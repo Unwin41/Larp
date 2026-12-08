@@ -35,6 +35,8 @@ def write(sector, data):
 
 # MBR
 mbr = bytearray(512)
+# Önyüklenebilir değil: BIOS'a "sonraki aygıtı dene" de (int 18h).
+mbr[0:5] = b"\xCD\x18\xF4\xEB\xFD"
 mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\x00\x02\x00", 0x0C, b"\xfe\xff\xff", part_start, part_sectors)
 mbr[510:512] = b"\x55\xaa"
 write(0, mbr)
