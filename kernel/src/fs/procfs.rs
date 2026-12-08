@@ -1,0 +1,223 @@
+//! /proc: çekirdek bilgilerini metin dosyaları olarak sunar.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::fmt::Write;
+
+use larp_abi::{Stat, errno::*};
+
+use super::{DirEntry, FileType, Inode, KResult, alloc_inode_number};
+use crate::util::Bytes;
+
+type Generator = fn() -> String;
+
+const FILES: &[(&str, Generator)] = &[
+    ("version", gen_version),
+    ("uptime", gen_uptime),
+    ("meminfo", gen_meminfo),
+    ("cpuinfo", gen_cpuinfo),
+    ("mounts", gen_mounts),
+    ("tasks", gen_tasks),
+    ("kmsg", gen_kmsg),
+    ("interrupts", gen_interrupts),
+];
+
+pub struct ProcDir {
+    ino: u64,
+    files: Vec<Arc<ProcFile>>,
+}
+
+pub struct ProcFile {
+    ino: u64,
+    name: &'static str,
+    generate: Generator,
+}
+
+pub fn new() -> Arc<ProcDir> {
+    Arc::new(ProcDir {
+        ino: alloc_inode_number(),
+        files: FILES
+            .iter()
+            .map(|&(name, generate)| {
+                Arc::new(ProcFile {
+                    ino: alloc_inode_number(),
+                    name,
+                    generate,
+                })
+            })
+            .collect(),
+    })
+}
+
+impl Inode for ProcDir {
+    fn stat(&self) -> Stat {
+        Stat {
+            kind: FileType::Directory as u8,
+            inode: self.ino,
+            mode: 0o555,
+            nlink: 2,
+            ..Default::default()
+        }
+    }
+    fn kind(&self) -> FileType {
+        FileType::Directory
+    }
+    fn lookup(&self, name: &str) -> KResult<Arc<dyn Inode>> {
+        self.files
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.clone() as Arc<dyn Inode>)
+            .ok_or(ENOENT)
+    }
+    fn readdir(&self) -> KResult<Vec<DirEntry>> {
+        Ok(self
+            .files
+            .iter()
+            .map(|f| DirEntry {
+                name: String::from(f.name),
+                kind: FileType::File,
+                inode: f.ino,
+            })
+            .collect())
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Inode for ProcFile {
+    fn stat(&self) -> Stat {
+        Stat {
+            kind: FileType::File as u8,
+            inode: self.ino,
+            mode: 0o444,
+            nlink: 1,
+            size: (self.generate)().len() as u64,
+            mtime: crate::time::now_unix(),
+            ..Default::default()
+        }
+    }
+    fn kind(&self) -> FileType {
+        FileType::File
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8], _: bool) -> KResult<usize> {
+        let s = (self.generate)();
+        let b = s.as_bytes();
+        let off = offset as usize;
+        if off >= b.len() {
+            return Ok(0);
+        }
+        let n = buf.len().min(b.len() - off);
+        buf[..n].copy_from_slice(&b[off..off + n]);
+        Ok(n)
+    }
+    fn write_at(&self, _: u64, _: &[u8]) -> KResult<usize> {
+        Err(EROFS)
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn gen_version() -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "Larp {} (x86_64) — Rust ile yazılmış işletim sistemi",
+        crate::VERSION
+    );
+    s
+}
+
+fn gen_uptime() -> String {
+    let ms = crate::time::uptime_ms();
+    let mut s = String::new();
+    let _ = writeln!(s, "{}.{:03}", ms / 1000, ms % 1000);
+    s
+}
+
+fn gen_meminfo() -> String {
+    let st = crate::mm::frame::stats();
+    let mut s = String::new();
+    let _ = writeln!(s, "Toplam:      {}", Bytes(st.total_bytes));
+    let _ = writeln!(s, "Boş:         {}", Bytes(st.free_bytes));
+    let _ = writeln!(s, "Kullanılan:  {}", Bytes(st.total_bytes - st.free_bytes));
+    let _ = writeln!(
+        s,
+        "Kernel heap: {}",
+        Bytes(crate::mm::heap::used_bytes() as u64)
+    );
+    s
+}
+
+fn gen_cpuinfo() -> String {
+    let mut s = String::new();
+    let mut b = [0u8; 48];
+    let mut v = [0u8; 12];
+    let brand = String::from(crate::arch::cpu::brand(&mut b));
+    let vendor = String::from(crate::arch::cpu::vendor(&mut v));
+    for i in 0..crate::smp::cpu_count() {
+        if let Some(c) = crate::smp::cpu(i) {
+            let ticks = c.ticks.load(core::sync::atomic::Ordering::Relaxed).max(1);
+            let idle = c.idle_ticks.load(core::sync::atomic::Ordering::Relaxed);
+            let _ = writeln!(
+                s,
+                "işlemci {i}: {brand} ({vendor}), APIC {} , yük %{}",
+                c.apic_id,
+                100 - (idle * 100 / ticks).min(100)
+            );
+        }
+    }
+    let _ = writeln!(s, "TSC: {} MHz", crate::time::tsc_hz() / 1_000_000);
+    s
+}
+
+fn gen_mounts() -> String {
+    let mut s = String::new();
+    for (path, fs) in super::mounts() {
+        let _ = writeln!(s, "{fs} {path}");
+    }
+    s
+}
+
+fn gen_tasks() -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:>5} {:>5} {:<10} {:>4} {:>8}  AD",
+        "TID", "PID", "DURUM", "CPU", "SÜRE(ms)"
+    );
+    for t in crate::task::list_threads() {
+        let _ = writeln!(
+            s,
+            "{:>5} {:>5} {:<10} {:>4} {:>8}  {}",
+            t.id,
+            t.pid,
+            t.state.name(),
+            t.last_cpu,
+            t.cpu_ticks * 1000 / crate::time::HZ,
+            t.name
+        );
+    }
+    s
+}
+
+fn gen_kmsg() -> String {
+    crate::logger::history()
+}
+
+fn gen_interrupts() -> String {
+    let mut s = String::new();
+    for i in 0..crate::smp::cpu_count() {
+        if let Some(c) = crate::smp::cpu(i) {
+            let _ = writeln!(
+                s,
+                "CPU{i}: {} zamanlayıcı tıkı",
+                c.ticks.load(core::sync::atomic::Ordering::Relaxed)
+            );
+        }
+    }
+    s
+}

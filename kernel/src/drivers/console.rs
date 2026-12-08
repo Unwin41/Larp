@@ -122,6 +122,11 @@ impl Console {
         &mut self.fb
     }
 
+    /// Ekranı gölge tampondan yeniden çizer.
+    pub fn redraw(&mut self) {
+        self.fb.flush_all();
+    }
+
     pub fn width(&self) -> usize {
         self.fb.width
     }
@@ -177,12 +182,38 @@ impl Console {
         ch: char,
         style: TextStyle,
     ) -> usize {
+        Self::draw_glyph_cell(fb, x, y, ch, style, style.size.val())
+    }
+
+    /// Bir karakteri `cell_h` yüksekliğindeki hücreye çizer (çizimle üretilen
+    /// karakterler satır aralığını da kaplar, böylece dikey çizgiler kesintisiz olur).
+    fn draw_glyph_cell(
+        fb: &mut Framebuffer,
+        x: usize,
+        y: usize,
+        ch: char,
+        style: TextStyle,
+        cell_h: usize,
+    ) -> usize {
         let TextStyle {
             weight,
             size,
             fg,
             bg,
         } = style;
+        let ch = super::glyphs::substitute(ch).unwrap_or(ch);
+        if get_raster(ch, weight, size).is_none() {
+            if let Some(shape) = super::glyphs::synth(ch) {
+                let w = get_raster_width(weight, size);
+                for dy in 0..cell_h {
+                    for dx in 0..w {
+                        let a = shape.coverage(dx, dy, w, cell_h, size.val());
+                        fb.put_pixel(x + dx, y + dy, bg.blend(fg, a));
+                    }
+                }
+                return w;
+            }
+        }
         let glyph = get_raster(ch, weight, size)
             .or_else(|| get_raster('\u{FFFD}', weight, size))
             .or_else(|| get_raster('?', weight, size));
@@ -220,7 +251,7 @@ impl Console {
             fg: self.fg,
             bg: self.bg,
         };
-        Self::draw_glyph(&mut self.fb, x, y, ch, style);
+        Self::draw_glyph_cell(&mut self.fb, x, y, ch, style, self.cell_h);
     }
 
     fn newline(&mut self) {

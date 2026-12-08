@@ -202,6 +202,7 @@ unsafe extern "C" fn ap_entry(info: &limine::mp::MpInfo) -> ! {
     gdt::load(unsafe { &mut *pc.tables }, ist);
     interrupts::load_idt();
     apic::init_local();
+    crate::syscall::init_cpu();
     let idle = unsafe { (*pc.idle_thread.get()).clone().unwrap() };
     unsafe { *pc.current.get() = Some(idle.clone()) };
     pc.set_kernel_stack(idle.kstack_top);

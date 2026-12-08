@@ -31,6 +31,7 @@ impl Log for KernelLogger {
             Some("kernel") | None => "init",
             Some(m) => m.rsplit("::").next().unwrap_or(m),
         };
+        remember(label.trim(), module, record.args());
         let line = format_args!(
             "{color}{label}\x1b[0m \x1b[90m{module:<10}\x1b[0m {}\n",
             record.args()
@@ -43,6 +44,68 @@ impl Log for KernelLogger {
     }
 
     fn flush(&self) {}
+}
+
+/// Kernel log geçmişi (dmesg / /proc/kmsg için), renk kodları olmadan.
+const HISTORY_SIZE: usize = 64 * 1024;
+
+struct History {
+    buf: [u8; HISTORY_SIZE],
+    head: usize,
+    len: usize,
+}
+
+static HISTORY: spin::Mutex<History> = spin::Mutex::new(History {
+    buf: [0; HISTORY_SIZE],
+    head: 0,
+    len: 0,
+});
+
+impl core::fmt::Write for History {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for &b in s.as_bytes() {
+            let idx = (self.head + self.len) % HISTORY_SIZE;
+            self.buf[idx] = b;
+            if self.len == HISTORY_SIZE {
+                self.head = (self.head + 1) % HISTORY_SIZE;
+            } else {
+                self.len += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn remember(level: &str, module: &str, args: &core::fmt::Arguments) {
+    use core::fmt::Write;
+    let ms = crate::time::uptime_ms();
+    crate::arch::without_interrupts(|| {
+        let mut h = HISTORY.lock();
+        let _ = writeln!(
+            h,
+            "[{:>5}.{:03}] {level} {module}: {args}",
+            ms / 1000,
+            ms % 1000
+        );
+    });
+}
+
+/// Log geçmişini metin olarak döner.
+pub fn history() -> alloc::string::String {
+    crate::arch::without_interrupts(|| {
+        let h = HISTORY.lock();
+        let mut v = alloc::vec::Vec::with_capacity(h.len);
+        for i in 0..h.len {
+            v.push(h.buf[(h.head + i) % HISTORY_SIZE]);
+        }
+        // Başta yarım kalmış UTF-8 dizisini atla.
+        let start = v
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|p| if h.len == HISTORY_SIZE { p + 1 } else { 0 })
+            .unwrap_or(0);
+        alloc::string::String::from_utf8_lossy(&v[start..]).into_owned()
+    })
 }
 
 pub fn init(level: LevelFilter) {

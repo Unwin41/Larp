@@ -171,7 +171,8 @@ impl<T> Mutex<T> {
             }
             core::hint::spin_loop();
         }
-        self.waiters.wait_until(|| self.try_acquire());
+        self.waiters
+            .wait_until_uninterruptible(|| self.try_acquire());
         MutexGuard { m: self }
     }
 

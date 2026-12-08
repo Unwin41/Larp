@@ -100,18 +100,19 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] SMP: diğer CPU çekirdeklerini başlatma, GS tabanlı per-CPU veriler, idle görevleri, IPI'ler
 - [x] Tek kilitli global çalışma kuyruğu (kayıp uyandırma ve çift çalışmaya karşı güvenli)
 
-### Aşama 7 — Kullanıcı alanı
-- [ ] Süreç yapısı: ayrı adres alanı, PID, dosya tanımlayıcı tablosu
-- [ ] Ring 3'e geçiş, `syscall`/`sysret`
-- [ ] Sistem çağrıları: `exit`, `write`, `read`, `open`, `close`, `spawn`, `wait`, `mmap`, `sleep`, ...
-- [ ] ELF64 yükleyici
-- [ ] `liblarp`: kullanıcı programları için Rust kütüphanesi
-- [ ] İlk kullanıcı programı: `init`
+### Aşama 7 — Kullanıcı alanı ✅
+- [x] Süreç yapısı: ayrı adres alanı, PID, dosya tanımlayıcı tablosu, talep üzerine sayfalama
+- [x] Ring 3'e geçiş, `syscall` girişi (dönüş `iretq` ile; kesilebilir bekleme + Ctrl+C ile sonlandırma)
+- [x] ~40 sistem çağrısı: `exit`, `write`, `read`, `open`, `close`, `spawn`, `wait`, `mmap`, `pipe`, `poll`, `ioctl`, `readdir`, ...
+- [x] ELF64 yükleyici (W^X segmentler)
+- [x] `liblarp`: kullanıcı programları için Rust kütüphanesi (ayırıcı, G/Ç, dosya, süreç, zaman, terminal)
+- [x] İlk kullanıcı programları: `init`, `minish`, `systest` (26 test), `hello`
+- [x] TTY satır disiplini (kanonik/ham mod), ACPI kapatma/yeniden başlatma
 
 ### Aşama 8 — Dosya sistemleri
-- [ ] VFS katmanı (inode, dentry, mount noktaları)
-- [ ] initramfs (Limine modülü olarak tar arşivi)
-- [ ] devfs (`/dev/console`, `/dev/null`, ...)
+- [x] VFS katmanı (inode, mount noktaları, yol çözümleme)
+- [x] initramfs (Limine modülü olarak tar arşivi)
+- [x] devfs (`/dev/tty`, `/dev/null`, `/dev/zero`, `/dev/random`), procfs, tmpfs
 - [ ] Blok cihaz katmanı + önbellek
 - [ ] FAT32 (okuma + yazma)
 - [ ] (İleride) ext2 veya kendi dosya sistemimiz

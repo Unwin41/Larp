@@ -110,6 +110,18 @@ impl Framebuffer {
         true
     }
 
+    /// Gölge tamponun tamamını ekrana kopyalar.
+    pub fn flush_all(&mut self) {
+        if let Some(sh) = self.shadow.as_deref() {
+            unsafe { ptr::copy_nonoverlapping(sh.as_ptr(), self.base, sh.len()) };
+        }
+    }
+
+    /// Ham piksel tamponu (fiziksel adres, boyut) — kullanıcı alanına eşleme için.
+    pub fn raw(&self) -> (*mut u8, usize) {
+        (self.base, self.pitch * self.height)
+    }
+
     pub fn has_shadow(&self) -> bool {
         self.shadow.is_some()
     }

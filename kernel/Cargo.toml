@@ -10,8 +10,9 @@ test = false
 bench = false
 
 [dependencies]
+larp-abi = { path = "../abi" }
 limine = "0.6"
-spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once", "lazylock"] }
+spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once", "lazylock", "rwlock"] }
 log = "0.4"
 x86_64 = { version = "0.15", default-features = false, features = ["instructions"] }
 

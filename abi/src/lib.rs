@@ -1,0 +1,371 @@
+//! Larp sistem çağrısı arayüzü.
+//!
+//! Çağrı kuralı (`syscall` komutu): `rax` = numara, argümanlar sırasıyla
+//! `rdi, rsi, rdx, r10, r8, r9`; dönüş `rax`. Negatif dönüş değerleri `-errno`'dur.
+
+#![no_std]
+
+pub mod syscall {
+    pub const EXIT: usize = 0;
+    pub const WRITE: usize = 1;
+    pub const READ: usize = 2;
+    pub const OPEN: usize = 3;
+    pub const CLOSE: usize = 4;
+    pub const SPAWN: usize = 5;
+    pub const WAIT: usize = 6;
+    pub const MMAP: usize = 7;
+    pub const MUNMAP: usize = 8;
+    pub const SLEEP: usize = 9;
+    pub const GETPID: usize = 10;
+    pub const CLOCK: usize = 11;
+    pub const YIELD: usize = 12;
+    pub const STAT: usize = 13;
+    pub const FSTAT: usize = 14;
+    pub const READDIR: usize = 15;
+    pub const SEEK: usize = 16;
+    pub const DUP2: usize = 17;
+    pub const PIPE: usize = 18;
+    pub const CHDIR: usize = 19;
+    pub const GETCWD: usize = 20;
+    pub const MKDIR: usize = 21;
+    pub const UNLINK: usize = 22;
+    pub const RENAME: usize = 23;
+    pub const KILL: usize = 24;
+    pub const IOCTL: usize = 25;
+    pub const SYSINFO: usize = 26;
+    pub const PROCLIST: usize = 27;
+    pub const TRUNCATE: usize = 28;
+    pub const POWER: usize = 29;
+    pub const POLL: usize = 30;
+    pub const FB_INFO: usize = 31;
+    pub const FB_MAP: usize = 32;
+    pub const GETPPID: usize = 33;
+    pub const SOCKET: usize = 40;
+    pub const CONNECT: usize = 41;
+    pub const BIND: usize = 42;
+    pub const SENDTO: usize = 43;
+    pub const RECVFROM: usize = 44;
+    pub const NETINFO: usize = 45;
+    pub const RESOLVE: usize = 46;
+    pub const LISTEN: usize = 47;
+    pub const ACCEPT: usize = 48;
+    pub const SHUTDOWN: usize = 49;
+}
+
+/// Hata kodları (POSIX değerleriyle uyumlu).
+pub mod errno {
+    pub const EPERM: isize = 1;
+    pub const ENOENT: isize = 2;
+    pub const ESRCH: isize = 3;
+    pub const EINTR: isize = 4;
+    pub const EIO: isize = 5;
+    pub const E2BIG: isize = 7;
+    pub const ENOEXEC: isize = 8;
+    pub const EBADF: isize = 9;
+    pub const ECHILD: isize = 10;
+    pub const EAGAIN: isize = 11;
+    pub const ENOMEM: isize = 12;
+    pub const EFAULT: isize = 14;
+    pub const EBUSY: isize = 16;
+    pub const EEXIST: isize = 17;
+    pub const EXDEV: isize = 18;
+    pub const ENODEV: isize = 19;
+    pub const ENOTDIR: isize = 20;
+    pub const EISDIR: isize = 21;
+    pub const EINVAL: isize = 22;
+    pub const EMFILE: isize = 24;
+    pub const ENOTTY: isize = 25;
+    pub const EFBIG: isize = 27;
+    pub const ENOSPC: isize = 28;
+    pub const ESPIPE: isize = 29;
+    pub const EROFS: isize = 30;
+    pub const EPIPE: isize = 32;
+    pub const ERANGE: isize = 34;
+    pub const ENAMETOOLONG: isize = 36;
+    pub const ENOSYS: isize = 38;
+    pub const ENOTEMPTY: isize = 39;
+    pub const ENOTCONN: isize = 107;
+    pub const ETIMEDOUT: isize = 110;
+    pub const ECONNREFUSED: isize = 111;
+    pub const EHOSTUNREACH: isize = 113;
+    pub const EADDRINUSE: isize = 98;
+    pub const ECONNRESET: isize = 104;
+    pub const ENETUNREACH: isize = 101;
+
+    /// Hata kodunun Türkçe açıklaması.
+    pub fn describe(e: isize) -> &'static str {
+        match e.abs() {
+            EPERM => "işlem izni yok",
+            ENOENT => "böyle bir dosya ya da dizin yok",
+            ESRCH => "böyle bir süreç yok",
+            EINTR => "kesintiye uğradı",
+            EIO => "giriş/çıkış hatası",
+            E2BIG => "argüman listesi çok uzun",
+            ENOEXEC => "çalıştırılabilir biçim hatası",
+            EBADF => "geçersiz dosya tanımlayıcı",
+            ECHILD => "alt süreç yok",
+            EAGAIN => "kaynak geçici olarak kullanılamıyor",
+            ENOMEM => "bellek yetersiz",
+            EFAULT => "geçersiz adres",
+            EBUSY => "aygıt ya da kaynak meşgul",
+            EEXIST => "dosya zaten var",
+            EXDEV => "farklı dosya sistemleri arasında bağlantı",
+            ENODEV => "böyle bir aygıt yok",
+            ENOTDIR => "bir dizin değil",
+            EISDIR => "bir dizin",
+            EINVAL => "geçersiz argüman",
+            EMFILE => "çok fazla açık dosya",
+            ENOTTY => "uygun olmayan aygıt denetimi",
+            EFBIG => "dosya çok büyük",
+            ENOSPC => "aygıtta boş alan yok",
+            ESPIPE => "geçersiz konumlama",
+            EROFS => "salt okunur dosya sistemi",
+            EPIPE => "kırık boru",
+            ERANGE => "sonuç çok büyük",
+            ENAMETOOLONG => "dosya adı çok uzun",
+            ENOSYS => "sistem çağrısı desteklenmiyor",
+            ENOTEMPTY => "dizin boş değil",
+            ENOTCONN => "bağlantı yok",
+            ETIMEDOUT => "zaman aşımı",
+            ECONNREFUSED => "bağlantı reddedildi",
+            EHOSTUNREACH => "sunucuya ulaşılamıyor",
+            EADDRINUSE => "adres kullanımda",
+            ECONNRESET => "bağlantı karşı taraftan kapatıldı",
+            ENETUNREACH => "ağa ulaşılamıyor",
+            _ => "bilinmeyen hata",
+        }
+    }
+}
+
+/// `open` bayrakları.
+pub mod open {
+    pub const READ: usize = 1 << 0;
+    pub const WRITE: usize = 1 << 1;
+    pub const CREATE: usize = 1 << 2;
+    pub const TRUNCATE: usize = 1 << 3;
+    pub const APPEND: usize = 1 << 4;
+    pub const EXCLUSIVE: usize = 1 << 5;
+    pub const DIRECTORY: usize = 1 << 6;
+    pub const NONBLOCK: usize = 1 << 7;
+}
+
+pub mod seek {
+    pub const SET: usize = 0;
+    pub const CUR: usize = 1;
+    pub const END: usize = 2;
+}
+
+/// `mmap` koruma bayrakları.
+pub mod prot {
+    pub const READ: usize = 1;
+    pub const WRITE: usize = 2;
+    pub const EXEC: usize = 4;
+}
+
+/// `ioctl` komutları.
+pub mod ioctl {
+    /// Terminal modunu ayarla (arg: `TTY_MODE_*` bitleri).
+    pub const TTY_SET_MODE: usize = 0x5401;
+    pub const TTY_GET_MODE: usize = 0x5402;
+    /// Terminal boyutu: dönüş = (sütun << 16) | satır.
+    pub const TTY_GET_SIZE: usize = 0x5403;
+    /// Ön plandaki süreci ayarla (Ctrl+C hedefi).
+    pub const TTY_SET_FOREGROUND: usize = 0x5404;
+    /// Klavye düzeni: 0 = Türkçe Q, 1 = ABD.
+    pub const KBD_SET_LAYOUT: usize = 0x4B01;
+    pub const KBD_GET_LAYOUT: usize = 0x4B02;
+    /// Konsolu (metin) duraklat/devam ettir: grafik arayüz ekranı devralırken.
+    pub const CONSOLE_SET_ACTIVE: usize = 0x4301;
+
+    pub const TTY_MODE_ECHO: usize = 1 << 0;
+    pub const TTY_MODE_CANONICAL: usize = 1 << 1;
+    pub const TTY_MODE_SIGNALS: usize = 1 << 2;
+}
+
+pub mod power {
+    pub const SHUTDOWN: usize = 0;
+    pub const REBOOT: usize = 1;
+}
+
+pub mod clock {
+    /// Açılıştan beri nanosaniye.
+    pub const MONOTONIC: usize = 0;
+    /// Unix zamanı (saniye).
+    pub const REALTIME: usize = 1;
+}
+
+/// Dosya türü.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileType {
+    File = 1,
+    Directory = 2,
+    CharDevice = 3,
+    BlockDevice = 4,
+    Pipe = 5,
+    Socket = 6,
+}
+
+impl FileType {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            1 => FileType::File,
+            2 => FileType::Directory,
+            3 => FileType::CharDevice,
+            4 => FileType::BlockDevice,
+            5 => FileType::Pipe,
+            6 => FileType::Socket,
+            _ => return None,
+        })
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stat {
+    pub kind: u8,
+    pub _pad: [u8; 7],
+    pub size: u64,
+    pub inode: u64,
+    pub mode: u32,
+    pub nlink: u32,
+    /// Unix zamanı (saniye)
+    pub mtime: u64,
+    pub ctime: u64,
+    pub blocks: u64,
+}
+
+/// `readdir` her girdiyi bu başlık + ad baytları olarak yazar (8 bayt hizalı).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DirEntryHeader {
+    /// Başlık + ad + dolgu toplam uzunluğu.
+    pub rec_len: u16,
+    pub name_len: u16,
+    pub kind: u8,
+    pub _pad: [u8; 3],
+    pub inode: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SysInfo {
+    pub uptime_ns: u64,
+    pub total_memory: u64,
+    pub free_memory: u64,
+    pub heap_used: u64,
+    pub cpu_count: u32,
+    pub process_count: u32,
+    pub thread_count: u32,
+    pub _pad: u32,
+    pub cpu_busy_ticks: u64,
+    pub cpu_total_ticks: u64,
+    pub kernel_version: [u8; 16],
+    pub cpu_brand: [u8; 48],
+}
+
+impl Default for SysInfo {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `proclist` her süreç için bu kaydı yazar.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub ppid: u32,
+    pub threads: u32,
+    pub state: u8,
+    pub _pad: [u8; 3],
+    pub cpu_ticks: u64,
+    pub memory: u64,
+    pub name: [u8; 32],
+}
+
+impl Default for ProcInfo {
+    fn default() -> Self {
+        Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32] }
+    }
+}
+
+/// `poll` için tanımlayıcı.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PollFd {
+    pub fd: i32,
+    /// İstenen olaylar (POLL_*)
+    pub events: u16,
+    /// Gerçekleşen olaylar
+    pub revents: u16,
+}
+
+pub const POLL_IN: u16 = 1;
+pub const POLL_OUT: u16 = 4;
+pub const POLL_HUP: u16 = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FbInfo {
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub bpp: u32,
+    pub red_shift: u8,
+    pub green_shift: u8,
+    pub blue_shift: u8,
+    pub _pad: u8,
+}
+
+/// `/dev/input` kayıtları (16 bayt).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InputEvent {
+    /// 1 = klavye, 2 = fare
+    pub kind: u8,
+    /// klavye: basıldı mı; fare: düğmeler
+    pub value: u8,
+    /// klavye: tuş kodu
+    pub code: u16,
+    /// klavye: karakter (yoksa 0); fare: dx
+    pub a: i32,
+    /// fare: dy
+    pub b: i32,
+    /// fare: tekerlek; klavye: değiştirici bitleri
+    pub c: i32,
+}
+
+pub const INPUT_KEY: u8 = 1;
+pub const INPUT_MOUSE: u8 = 2;
+
+/// Ağ soket türleri.
+pub mod net {
+    pub const SOCK_UDP: usize = 1;
+    pub const SOCK_TCP: usize = 2;
+    pub const SOCK_ICMP: usize = 3;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct SockAddr {
+        pub ip: [u8; 4],
+        pub port: u16,
+        pub _pad: u16,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct NetInfo {
+        pub up: u8,
+        pub _pad: [u8; 1],
+        pub mac: [u8; 6],
+        pub ip: [u8; 4],
+        pub netmask: [u8; 4],
+        pub gateway: [u8; 4],
+        pub dns: [u8; 4],
+        pub rx_packets: u64,
+        pub tx_packets: u64,
+        pub rx_bytes: u64,
+        pub tx_bytes: u64,
+    }
+}

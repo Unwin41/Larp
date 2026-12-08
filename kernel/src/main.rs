@@ -11,11 +11,17 @@ mod arch;
 mod boot;
 mod debug;
 mod drivers;
+mod elf;
+mod fs;
 mod logger;
 mod mm;
+mod net;
 mod panic;
+mod power;
+mod proc;
 mod smp;
 mod sync;
+mod syscall;
 mod task;
 mod time;
 mod util;
@@ -88,7 +94,10 @@ extern "C" fn kmain_stage2() -> ! {
     time::init();
     time::start_local_timer();
     arch::interrupts::enable();
+    syscall::init_cpu();
     smp::start_aps();
+    // Modül listesi bootloader belleğinde: geri kazanmadan önce initrd'yi aç.
+    fs::init();
     let reclaimed = unsafe { mm::reclaim_bootloader_memory() };
     debug!("Bootloader belleği geri kazanıldı: {}", Bytes(reclaimed));
     let ports = drivers::ps2::init();
@@ -98,13 +107,24 @@ extern "C" fn kmain_stage2() -> ! {
     if ports.mouse {
         drivers::mouse::init();
     }
-    arch::interrupts::enable();
+    drivers::tty::init();
+    proc::init();
+    scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 6 tamamlandı)\x1b[0m");
-    scheduler_self_test();
-    println!("Klavye düzeni: Türkçe Q. Yazmaya başlayın:");
-    input_demo()
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 7: kullanıcı alanı)\x1b[0m");
+    match proc::start_init() {
+        Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
+        Err(e) => {
+            error!("/bin/init başlatılamadı: {}", larp_abi::errno::describe(e));
+            println!(
+                "\x1b[1;31m/bin/init başlatılamadı:\x1b[0m {}",
+                larp_abi::errno::describe(e)
+            );
+        }
+    }
+    // Açılış görevi işini bitirdi; CPU'yu diğer görevlere bırak.
+    task::exit_current()
 }
 
 fn init_interrupt_controllers() {
@@ -144,7 +164,7 @@ fn scheduler_self_test() {
             wq.wake_all();
         });
     }
-    wq.wait_until(|| done.load(Ordering::SeqCst) == 8);
+    wq.wait_until_uninterruptible(|| done.load(Ordering::SeqCst) == 8);
     let total = *counter.lock();
     assert_eq!(total, 16_000);
     let mut cpus = alloc::collections::BTreeSet::new();
@@ -156,47 +176,6 @@ fn scheduler_self_test() {
         time::uptime_ms() - start,
         task::thread_count()
     );
-}
-
-/// Geçici: klavye ve fare olaylarını ekrana yansıtır (kabuk gelene kadar).
-fn input_demo() -> ! {
-    let mut last_report = 0;
-    loop {
-        while let Some(ev) = drivers::input::pop_key() {
-            if let Some(c) = ev.ch {
-                match c {
-                    '\x08' => print!("\x08"),
-                    c if (c as u32) < 0x20 && c != '\n' => {
-                        print!("^{}", ((c as u8) + b'@') as char)
-                    }
-                    c => print!("{c}"),
-                }
-            }
-        }
-        let mut moved = (0, 0, 0u8);
-        while let Some(m) = drivers::input::pop_mouse() {
-            moved.0 += m.dx;
-            moved.1 += m.dy;
-            moved.2 = m.buttons;
-        }
-        if moved != (0, 0, 0) {
-            debug!(
-                "fare: dx={} dy={} düğmeler={:03b}",
-                moved.0, moved.1, moved.2
-            );
-        }
-        let secs = time::uptime_ms() / 1000;
-        if secs >= last_report + 5 {
-            last_report = secs;
-            debug!(
-                "çalışma süresi {} sn, {} tık, saat {}",
-                secs,
-                time::ticks(),
-                time::now()
-            );
-        }
-        arch::enable_and_hlt();
-    }
 }
 
 /// Heap ve sayfa ayırıcının temel doğruluk testi.

@@ -25,6 +25,8 @@ mod bitflags_lite {
         pub const DIRTY: Self = Self(1 << 6);
         pub const HUGE: Self = Self(1 << 7);
         pub const GLOBAL: Self = Self(1 << 8);
+        /// Yazılıma ayrılmış bit: fiziksel sayfa sürece ait değil (aygıt belleği), serbest bırakılmaz.
+        pub const DEVICE: Self = Self(1 << 9);
         pub const NO_EXECUTE: Self = Self(1 << 63);
 
         pub const fn empty() -> Self {
@@ -320,7 +322,7 @@ impl PageTable {
                         let pt = table(e2 & ADDR_MASK);
                         for i1 in 0..ENTRIES {
                             let e1 = *pt.add(i1);
-                            if e1 & 1 != 0 {
+                            if e1 & 1 != 0 && e1 & PageFlags::DEVICE.0 == 0 {
                                 free_leaf(e1 & ADDR_MASK);
                             }
                         }

@@ -1,0 +1,736 @@
+//! Süreçler: adres alanı, dosya tanımlayıcıları, program yükleme, sonlanma.
+//!
+//! Kullanıcı adres alanı düzeni:
+//!
+//! | Aralık | Kullanım |
+//! |---|---|
+//! | `0x0040_0000…` | program (ELF segmentleri) |
+//! | `0x1000_0000_0000…` | `mmap` bölgeleri |
+//! | `0x7fff_ff00_0000…0x7fff_ffff_f000` | yığın (8 MiB, talep üzerine) |
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
+
+use larp_abi::{errno::*, open};
+use log::debug;
+
+use crate::arch::interrupts::{self, TrapFrame};
+use crate::fs::{self, File, KResult};
+use crate::mm::paging::{PageFlags, PageTable};
+use crate::mm::{self, PAGE_SIZE, frame};
+use crate::sync::{IrqMutex, Mutex, WaitQueue};
+use crate::task::{self, Thread};
+
+pub const USER_END: u64 = 0x0000_8000_0000_0000;
+pub const STACK_TOP: u64 = 0x7fff_ffff_f000;
+pub const STACK_SIZE: u64 = 8 * 1024 * 1024;
+pub const MMAP_BASE: u64 = 0x1000_0000_0000;
+pub const MAX_FDS: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegionKind {
+    /// Sıfırlanmış, ilk erişimde ayrılan bellek.
+    Anonymous,
+    /// Önceden eşlenmiş (ELF segmentleri).
+    Mapped,
+    /// Aygıt belleği (framebuffer).
+    Device,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Region {
+    pub start: u64,
+    pub end: u64,
+    pub flags: PageFlags,
+    pub kind: RegionKind,
+}
+
+pub struct AddressSpace {
+    pub pt: PageTable,
+    pub regions: Vec<Region>,
+    mmap_next: u64,
+    /// Ayrılmış (eşlenmiş) sayfa sayısı.
+    pub resident_pages: u64,
+}
+
+impl AddressSpace {
+    fn region_for(&self, addr: u64) -> Option<&Region> {
+        self.regions
+            .iter()
+            .find(|r| addr >= r.start && addr < r.end)
+    }
+
+    /// Bir sayfanın eşlenmiş olmasını sağlar (talep üzerine sayfalama).
+    fn fault_in(&mut self, addr: u64) -> bool {
+        let page = addr & !(PAGE_SIZE as u64 - 1);
+        if self.pt.translate(page).is_some() {
+            return true;
+        }
+        let Some(r) = self.region_for(addr).copied() else {
+            return false;
+        };
+        if r.kind != RegionKind::Anonymous {
+            return false;
+        }
+        let Some(phys) = frame::alloc_zeroed() else {
+            return false;
+        };
+        if self.pt.map(page, phys, r.flags | PageFlags::USER).is_err() {
+            unsafe { frame::free(phys) };
+            return false;
+        }
+        self.resident_pages += 1;
+        true
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum ProcState {
+    Running = 1,
+    Zombie = 2,
+}
+
+pub struct Process {
+    pub pid: u64,
+    pub ppid: AtomicU64,
+    pub name: String,
+    pub cr3: u64,
+    pub aspace: IrqMutex<AddressSpace>,
+    pub fds: Mutex<Vec<Option<Arc<File>>>>,
+    pub cwd: Mutex<String>,
+    state: AtomicU8,
+    pub exit_code: AtomicI64,
+    pub killed: AtomicBool,
+    /// Alt süreçlerin sonlanmasını bekleyenler.
+    pub child_wq: WaitQueue,
+    pub threads: IrqMutex<Vec<Arc<Thread>>>,
+    pub start_ms: u64,
+}
+
+impl Process {
+    pub fn state(&self) -> ProcState {
+        if self.state.load(Ordering::Acquire) == ProcState::Zombie as u8 {
+            ProcState::Zombie
+        } else {
+            ProcState::Running
+        }
+    }
+
+    pub fn get_fd(&self, fd: usize) -> KResult<Arc<File>> {
+        self.fds.lock().get(fd).and_then(|f| f.clone()).ok_or(EBADF)
+    }
+
+    pub fn alloc_fd(&self, file: Arc<File>) -> KResult<usize> {
+        let mut fds = self.fds.lock();
+        if let Some(i) = fds.iter().position(|f| f.is_none()) {
+            fds[i] = Some(file);
+            return Ok(i);
+        }
+        if fds.len() >= MAX_FDS {
+            return Err(EMFILE);
+        }
+        fds.push(Some(file));
+        Ok(fds.len() - 1)
+    }
+
+    pub fn close_fd(&self, fd: usize) -> KResult<()> {
+        let f = {
+            let mut fds = self.fds.lock();
+            fds.get_mut(fd).and_then(|f| f.take()).ok_or(EBADF)?
+        };
+        drop(f); // kilit dışında bırak (on_close bloklayabilir)
+        Ok(())
+    }
+
+    pub fn set_fd(&self, fd: usize, file: Arc<File>) -> KResult<()> {
+        if fd >= MAX_FDS {
+            return Err(EBADF);
+        }
+        let old = {
+            let mut fds = self.fds.lock();
+            if fds.len() <= fd {
+                fds.resize(fd + 1, None);
+            }
+            fds[fd].replace(file)
+        };
+        drop(old);
+        Ok(())
+    }
+
+    pub fn memory_usage(&self) -> u64 {
+        self.aspace.lock().resident_pages * PAGE_SIZE as u64
+    }
+}
+
+static PROCS: IrqMutex<BTreeMap<u64, Arc<Process>>> = IrqMutex::new(BTreeMap::new());
+static NEXT_PID: AtomicU64 = AtomicU64::new(1);
+
+pub fn get(pid: u64) -> Option<Arc<Process>> {
+    PROCS.lock().get(&pid).cloned()
+}
+
+pub fn all() -> Vec<Arc<Process>> {
+    PROCS.lock().values().cloned().collect()
+}
+
+/// Geçerli görevin süreci.
+pub fn current() -> Option<Arc<Process>> {
+    let pid = task::current().pid.load(Ordering::Relaxed);
+    if pid == 0 { None } else { get(pid) }
+}
+
+// ───────────────────────────── Kullanıcı belleği ─────────────────────────────
+
+/// Kullanıcı arabelleğinin geçerli olduğunu doğrular ve sayfalarını hazırlar.
+pub fn validate_user(proc: &Process, ptr: u64, len: usize, write: bool) -> KResult<()> {
+    if len == 0 {
+        return Ok(());
+    }
+    let end = ptr.checked_add(len as u64).ok_or(EFAULT)?;
+    if ptr == 0 || end > USER_END {
+        return Err(EFAULT);
+    }
+    let mut a = proc.aspace.lock();
+    let mut page = ptr & !(PAGE_SIZE as u64 - 1);
+    while page < end {
+        let region = a.region_for(page.max(ptr)).copied().ok_or(EFAULT)?;
+        if write && !region.flags.contains(PageFlags::WRITABLE) {
+            return Err(EFAULT);
+        }
+        if !a.fault_in(page.max(ptr)) {
+            return Err(EFAULT);
+        }
+        page += PAGE_SIZE as u64;
+    }
+    Ok(())
+}
+
+/// Kullanıcı belleğinden okunabilir dilim.
+pub fn user_slice<'a>(ptr: u64, len: usize) -> KResult<&'a [u8]> {
+    let p = current().ok_or(EFAULT)?;
+    validate_user(&p, ptr, len, false)?;
+    if len == 0 {
+        return Ok(&[]);
+    }
+    Ok(unsafe { core::slice::from_raw_parts(ptr as *const u8, len) })
+}
+
+/// Kullanıcı belleğine yazılabilir dilim.
+pub fn user_slice_mut<'a>(ptr: u64, len: usize) -> KResult<&'a mut [u8]> {
+    let p = current().ok_or(EFAULT)?;
+    validate_user(&p, ptr, len, true)?;
+    if len == 0 {
+        return Ok(&mut []);
+    }
+    Ok(unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len) })
+}
+
+pub fn user_str<'a>(ptr: u64, len: usize) -> KResult<&'a str> {
+    if len > 4096 {
+        return Err(ENAMETOOLONG);
+    }
+    core::str::from_utf8(user_slice(ptr, len)?).map_err(|_| EINVAL)
+}
+
+/// Bir yapıyı kullanıcı belleğine yazar.
+pub fn write_user<T: Copy>(ptr: u64, v: &T) -> KResult<()> {
+    let out = user_slice_mut(ptr, core::mem::size_of::<T>())?;
+    let bytes = unsafe {
+        core::slice::from_raw_parts(v as *const T as *const u8, core::mem::size_of::<T>())
+    };
+    out.copy_from_slice(bytes);
+    Ok(())
+}
+
+pub fn read_user<T: Copy>(ptr: u64) -> KResult<T> {
+    let b = user_slice(ptr, core::mem::size_of::<T>())?;
+    Ok(unsafe { core::ptr::read_unaligned(b.as_ptr() as *const T) })
+}
+
+/// Kullanıcı sayfa hatası işleyicisi: talep üzerine sayfalama.
+fn page_fault_hook(frame: &mut TrapFrame, addr: u64) -> bool {
+    if addr >= USER_END {
+        return false;
+    }
+    // Kernel, doğrulanmamış bir kullanıcı adresine dokunduysa da burada çözülür.
+    let pid = task::current().pid.load(Ordering::Relaxed);
+    if pid == 0 {
+        return false;
+    }
+    let Some(p) = get(pid) else { return false };
+    let write = frame.error_code & 2 != 0;
+    let present = frame.error_code & 1 != 0;
+    if present {
+        return false; // koruma ihlali
+    }
+    let mut a = p.aspace.lock();
+    if let Some(r) = a.region_for(addr) {
+        if write && !r.flags.contains(PageFlags::WRITABLE) {
+            return false;
+        }
+    }
+    a.fault_in(addr)
+}
+
+fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {
+    let name = current().map(|p| p.name.clone()).unwrap_or_default();
+    let mut extra = String::new();
+    if frame.vector == 14 {
+        use core::fmt::Write;
+        let _ = write!(extra, " adres {:#x}", crate::arch::cpu::read_cr2());
+    }
+    debug!(
+        "{name}: {what}{extra} (RIP {:#x}) — süreç sonlandırıldı",
+        frame.rip
+    );
+    crate::drivers::tty::output("\x1b[1;31m");
+    crate::drivers::tty::output(&name);
+    crate::drivers::tty::output(": ");
+    crate::drivers::tty::output(what);
+    crate::drivers::tty::output(" — bellek hatası, süreç sonlandırıldı\x1b[0m\n");
+    interrupts::enable();
+    exit_current(139);
+}
+
+// ───────────────────────────── Program başlatma ─────────────────────────────
+
+struct UserStart {
+    entry: u64,
+    rsp: u64,
+    argc: u64,
+    argv: u64,
+}
+
+/// Bir programı yeni bir süreç olarak başlatır.
+///
+/// `fd_map`: (alt süreçteki fd, dosya) eşlemeleri; boşsa ebeveynin 0-2'si devralınır.
+pub fn spawn(
+    path: &str,
+    args: &[&str],
+    fd_map: Vec<(usize, Arc<File>)>,
+    parent: Option<&Arc<Process>>,
+) -> KResult<u64> {
+    let image = fs::read_all(path)?;
+    let elf = crate::elf::parse(&image)?;
+    let mut pt = PageTable::new_user().ok_or(ENOMEM)?;
+    let mut regions = Vec::new();
+    let mut resident = 0u64;
+
+    // ELF segmentlerini yükle.
+    for seg in &elf.segments {
+        let start = seg.vaddr & !(PAGE_SIZE as u64 - 1);
+        let end = (seg.vaddr + seg.mem_size).next_multiple_of(PAGE_SIZE as u64);
+        let mut flags = PageFlags::USER;
+        if seg.flags & crate::elf::PF_W != 0 {
+            flags |= PageFlags::WRITABLE;
+        }
+        if seg.flags & crate::elf::PF_X == 0 {
+            flags |= PageFlags::NO_EXECUTE;
+        }
+        let mut page = start;
+        while page < end {
+            // Aynı sayfayı iki segment paylaşabilir: zaten eşlenmişse yeniden kullan.
+            let phys = match pt.translate(page) {
+                Some((p, _)) => p & !(PAGE_SIZE as u64 - 1),
+                None => {
+                    let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
+                    pt.map(page, p, flags).map_err(|_| ENOMEM)?;
+                    resident += 1;
+                    p
+                }
+            };
+            // Bu sayfaya düşen dosya içeriğini kopyala.
+            let copy_start = page.max(seg.vaddr);
+            let copy_end = (page + PAGE_SIZE as u64).min(seg.vaddr + seg.file_size);
+            if copy_end > copy_start {
+                let src = (seg.file_offset + (copy_start - seg.vaddr)) as usize;
+                let len = (copy_end - copy_start) as usize;
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        image.as_ptr().add(src),
+                        (mm::phys_to_virt(phys) + (copy_start - page)) as *mut u8,
+                        len,
+                    );
+                }
+            }
+            page += PAGE_SIZE as u64;
+        }
+        regions.push(Region {
+            start,
+            end,
+            flags,
+            kind: RegionKind::Mapped,
+        });
+    }
+
+    // Yığın: üst 64 KiB hemen, kalanı talep üzerine.
+    let stack_flags = PageFlags::USER | PageFlags::WRITABLE | PageFlags::NO_EXECUTE;
+    let stack_bottom = STACK_TOP - STACK_SIZE;
+    regions.push(Region {
+        start: stack_bottom,
+        end: STACK_TOP,
+        flags: stack_flags,
+        kind: RegionKind::Anonymous,
+    });
+    let eager = 16u64;
+    for i in 1..=eager {
+        let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
+        pt.map(STACK_TOP - i * PAGE_SIZE as u64, p, stack_flags)
+            .map_err(|_| ENOMEM)?;
+        resident += 1;
+    }
+
+    // Argümanları yığının tepesine yaz: dizgiler, ardından (ptr, len) çiftleri.
+    let total_str: usize = args.iter().map(|a| a.len()).sum();
+    if total_str + args.len() * 16 > (eager as usize - 1) * PAGE_SIZE {
+        return Err(E2BIG);
+    }
+    let write_user_mem = |pt: &PageTable, addr: u64, data: &[u8]| {
+        for (i, &b) in data.iter().enumerate() {
+            let a = addr + i as u64;
+            let (phys, _) = pt.translate(a).unwrap();
+            unsafe { *(mm::phys_to_virt(phys) as *mut u8) = b };
+        }
+    };
+    let mut sp = STACK_TOP;
+    let mut ptrs = Vec::with_capacity(args.len());
+    for a in args {
+        sp -= a.len() as u64;
+        write_user_mem(&pt, sp, a.as_bytes());
+        ptrs.push((sp, a.len() as u64));
+    }
+    sp &= !0xF;
+    sp -= (ptrs.len() * 16) as u64;
+    sp &= !0xF;
+    let argv = sp;
+    for (i, (p, l)) in ptrs.iter().enumerate() {
+        write_user_mem(&pt, argv + i as u64 * 16, &p.to_le_bytes());
+        write_user_mem(&pt, argv + i as u64 * 16 + 8, &l.to_le_bytes());
+    }
+    sp -= 8; // çağrı sonrası hizalama (sanki `call` ile girilmiş gibi)
+
+    let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+    let name = path.rsplit('/').next().unwrap_or(path).to_string();
+
+    // Dosya tanımlayıcıları
+    let mut fds: Vec<Option<Arc<File>>> = Vec::new();
+    if fd_map.is_empty() {
+        if let Some(par) = parent {
+            let pf = par.fds.lock();
+            fds = pf.iter().take(3).cloned().collect();
+        }
+    } else {
+        for (fd, file) in fd_map {
+            if fd >= MAX_FDS {
+                return Err(EBADF);
+            }
+            if fds.len() <= fd {
+                fds.resize(fd + 1, None);
+            }
+            fds[fd] = Some(file);
+        }
+    }
+
+    let cwd = parent
+        .map(|p| p.cwd.lock().clone())
+        .unwrap_or_else(|| String::from("/"));
+    let cr3 = pt.phys();
+    let proc = Arc::new(Process {
+        pid,
+        ppid: AtomicU64::new(parent.map(|p| p.pid).unwrap_or(0)),
+        name: name.clone(),
+        cr3,
+        aspace: IrqMutex::new(AddressSpace {
+            pt,
+            regions,
+            mmap_next: MMAP_BASE,
+            resident_pages: resident,
+        }),
+        fds: Mutex::new(fds),
+        cwd: Mutex::new(cwd),
+        state: AtomicU8::new(ProcState::Running as u8),
+        exit_code: AtomicI64::new(0),
+        killed: AtomicBool::new(false),
+        child_wq: WaitQueue::new(),
+        threads: IrqMutex::new(Vec::new()),
+        start_ms: crate::time::uptime_ms(),
+    });
+    PROCS.lock().insert(pid, proc.clone());
+
+    let start = Box::new(UserStart {
+        entry: elf.entry,
+        rsp: sp,
+        argc: args.len() as u64,
+        argv,
+    });
+    let t = task::spawn_raw(
+        &name,
+        user_thread_start,
+        Box::into_raw(start) as usize,
+        cr3,
+        pid,
+    );
+    proc.threads.lock().push(t);
+    debug!("süreç {pid} başlatıldı: {path}");
+    Ok(pid)
+}
+
+/// Kullanıcı görevlerinin kernel tarafındaki başlangıcı: ring 3'e iretq ile geçer.
+fn user_thread_start(arg: usize) {
+    let st = unsafe { Box::from_raw(arg as *mut UserStart) };
+    let frame = TrapFrame {
+        rip: st.entry,
+        cs: crate::arch::gdt::USER_CS as u64,
+        rflags: 0x202, // IF
+        rsp: st.rsp,
+        ss: crate::arch::gdt::USER_DS as u64,
+        rdi: st.argc,
+        rsi: st.argv,
+        ..Default::default()
+    };
+    drop(st);
+    let top = task::current().kstack_top;
+    let frame_addr = (top - core::mem::size_of::<TrapFrame>() as u64) & !0xF;
+    unsafe {
+        core::ptr::write(frame_addr as *mut TrapFrame, frame);
+        interrupts::disable();
+        core::arch::asm!(
+            "mov rsp, {0}",
+            "jmp {1}",
+            in(reg) frame_addr,
+            sym crate::arch::interrupts::isr_return,
+            options(noreturn)
+        );
+    }
+}
+
+// ───────────────────────────── Sonlanma ─────────────────────────────
+
+/// Geçerli süreci sonlandırır.
+pub fn exit_current(code: i64) -> ! {
+    let Some(p) = current() else {
+        task::exit_current()
+    };
+    p.exit_code.store(code, Ordering::Relaxed);
+    debug!("süreç {} ({}) çıktı: {code}", p.pid, p.name);
+
+    // Dosyaları kapat (borular karşı tarafa EOF bildirir).
+    let fds = core::mem::take(&mut *p.fds.lock());
+    drop(fds);
+
+    // Adres alanını bırak: önce kernel tablolarına geç.
+    unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
+    let pt = {
+        let mut a = p.aspace.lock();
+        a.regions.clear();
+        a.resident_pages = 0;
+        core::mem::replace(&mut a.pt, PageTable::from_phys(0))
+    };
+    unsafe { pt.destroy_user(|phys| frame::free(phys)) };
+
+    // Alt süreçleri init'e devret.
+    let children: Vec<Arc<Process>> = all()
+        .into_iter()
+        .filter(|c| c.ppid.load(Ordering::Relaxed) == p.pid)
+        .collect();
+    for c in &children {
+        c.ppid.store(1, Ordering::Relaxed);
+    }
+    if !children.is_empty() {
+        if let Some(init) = get(1) {
+            init.child_wq.wake_all();
+        }
+    }
+
+    if crate::drivers::tty::foreground() == p.pid {
+        crate::drivers::tty::set_foreground(p.ppid.load(Ordering::Relaxed));
+    }
+
+    p.state.store(ProcState::Zombie as u8, Ordering::Release);
+    let parent = get(p.ppid.load(Ordering::Relaxed));
+    drop(p);
+    match parent {
+        Some(par) => {
+            par.child_wq.wake_all();
+        }
+        None => {
+            // Ebeveyni olmayan süreç hemen temizlenir.
+            let pid = task::current().pid.load(Ordering::Relaxed);
+            PROCS.lock().remove(&pid);
+        }
+    }
+    task::exit_current()
+}
+
+/// Bir alt sürecin bitmesini bekler. `pid` = 0 ise herhangi biri. Dönüş: (pid, çıkış kodu).
+pub fn wait(parent: &Arc<Process>, pid: u64, nonblock: bool) -> KResult<(u64, i64)> {
+    let mut result = None;
+    let mut no_child = false;
+    let ok = parent.child_wq.wait_until(|| {
+        let procs = PROCS.lock();
+        let mut has_child = false;
+        for (cpid, c) in procs.iter() {
+            if c.ppid.load(Ordering::Relaxed) != parent.pid || (pid != 0 && *cpid != pid) {
+                continue;
+            }
+            has_child = true;
+            if c.state() == ProcState::Zombie {
+                result = Some((*cpid, c.exit_code.load(Ordering::Relaxed)));
+                return true;
+            }
+        }
+        if !has_child {
+            no_child = true;
+            return true;
+        }
+        nonblock
+    });
+    if let Some((cpid, code)) = result {
+        // Görevin tamamen bitmesini bekle, sonra kaydı sil.
+        PROCS.lock().remove(&cpid);
+        return Ok((cpid, code));
+    }
+    if no_child {
+        return Err(ECHILD);
+    }
+    if !ok {
+        return Err(EINTR);
+    }
+    Err(EAGAIN)
+}
+
+/// Bir süreci sonlandırma isteği (kesme bağlamından çağrılabilir).
+pub fn kill(pid: u64) -> bool {
+    let Some(p) = PROCS.lock().get(&pid).cloned() else {
+        return false;
+    };
+    if p.state() == ProcState::Zombie {
+        return false;
+    }
+    p.killed.store(true, Ordering::Release);
+    let threads: Vec<Arc<Thread>> = p.threads.lock().clone();
+    for t in &threads {
+        task::interrupt(t);
+    }
+    true
+}
+
+/// Kullanıcı moduna dönerken bekleyen sonlandırma isteklerini uygular.
+pub fn check_killed(frame: &TrapFrame) {
+    if !frame.from_user() {
+        return;
+    }
+    let t = task::current();
+    if t.pid.load(Ordering::Relaxed) == 0 || !t.killed.load(Ordering::Relaxed) {
+        return;
+    }
+    drop(t);
+    interrupts::enable();
+    exit_current(130);
+}
+
+// ───────────────────────────── Bellek eşleme ─────────────────────────────
+
+pub fn mmap(p: &Process, len: usize, prot: usize) -> KResult<u64> {
+    if len == 0 || len > 1 << 36 {
+        return Err(EINVAL);
+    }
+    let len = (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    let mut flags = PageFlags::USER;
+    if prot & larp_abi::prot::WRITE != 0 {
+        flags |= PageFlags::WRITABLE;
+    }
+    if prot & larp_abi::prot::EXEC == 0 {
+        flags |= PageFlags::NO_EXECUTE;
+    }
+    let mut a = p.aspace.lock();
+    let start = a.mmap_next;
+    a.mmap_next += len + PAGE_SIZE as u64; // bölgeler arasında koruma sayfası
+    a.regions.push(Region {
+        start,
+        end: start + len,
+        flags,
+        kind: RegionKind::Anonymous,
+    });
+    Ok(start)
+}
+
+pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
+    if addr % PAGE_SIZE as u64 != 0 || len == 0 {
+        return Err(EINVAL);
+    }
+    let end = addr + (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    let mut a = p.aspace.lock();
+    let mut freed = 0;
+    let mut page = addr;
+    while page < end {
+        if let Some((phys, flags)) = a.pt.translate(page) {
+            a.pt.unmap(page);
+            if !flags.contains(PageFlags::DEVICE) {
+                unsafe { frame::free(phys & !(PAGE_SIZE as u64 - 1)) };
+                freed += 1;
+            }
+        }
+        page += PAGE_SIZE as u64;
+    }
+    a.resident_pages = a.resident_pages.saturating_sub(freed);
+    // Bölgeleri kırp/böl.
+    let mut new = Vec::new();
+    for r in a.regions.drain(..) {
+        if r.end <= addr || r.start >= end {
+            new.push(r);
+            continue;
+        }
+        if r.start < addr {
+            new.push(Region { end: addr, ..r });
+        }
+        if r.end > end {
+            new.push(Region { start: end, ..r });
+        }
+    }
+    a.regions = new;
+    Ok(())
+}
+
+/// Fiziksel aygıt belleğini (framebuffer) sürece eşler.
+pub fn map_device(p: &Process, phys: u64, len: usize) -> KResult<u64> {
+    let len = (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    let mut a = p.aspace.lock();
+    let start = a.mmap_next;
+    a.mmap_next += len + PAGE_SIZE as u64;
+    let flags = PageFlags::USER
+        | PageFlags::WRITABLE
+        | PageFlags::NO_EXECUTE
+        | PageFlags::DEVICE
+        | mm::paging::cache_flags(mm::paging::CacheMode::WriteCombining);
+    let mut off = 0;
+    while off < len {
+        a.pt.map(start + off, phys + off, flags)
+            .map_err(|_| ENOMEM)?;
+        off += PAGE_SIZE as u64;
+    }
+    a.regions.push(Region {
+        start,
+        end: start + len,
+        flags,
+        kind: RegionKind::Device,
+    });
+    Ok(start)
+}
+
+pub fn init() {
+    interrupts::set_page_fault_hook(page_fault_hook);
+    interrupts::set_user_fault_hook(user_fault_hook);
+}
+
+/// İlk kullanıcı sürecini (/bin/init) başlatır.
+pub fn start_init() -> KResult<u64> {
+    let tty = || fs::open_path("/dev/tty", open::READ | open::WRITE);
+    let fds = alloc::vec![(0, tty()?), (1, tty()?), (2, tty()?)];
+    spawn("/bin/init", &["/bin/init"], fds, None)
+}

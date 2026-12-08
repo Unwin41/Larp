@@ -1,0 +1,2 @@
+Bu dosya initrd içinden geldi.
+Larp, Rust ile yazılmış bir x86_64 işletim sistemidir.

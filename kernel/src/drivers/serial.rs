@@ -105,6 +105,26 @@ impl fmt::Write for SerialPort {
 
 pub static SERIAL: Mutex<SerialPort> = Mutex::new(SerialPort::new(COM1));
 
+const SERIAL_VECTOR: u8 = crate::arch::interrupts::vector::IRQ_BASE + 4;
+
+/// Alım kesmesini açar: gelen baytlar terminale iletilir.
+pub fn enable_rx_interrupt() {
+    if !SERIAL.lock().present {
+        return;
+    }
+    crate::arch::interrupts::register_handler(SERIAL_VECTOR, |_| {
+        loop {
+            let b = crate::arch::without_interrupts(|| SERIAL.lock().try_read_byte());
+            match b {
+                Some(b) => super::tty::on_serial_byte(b),
+                None => break,
+            }
+        }
+    });
+    unsafe { Port8::new(COM1 + INT_ENABLE).write(0x01) };
+    crate::arch::apic::route_isa_irq(4, SERIAL_VECTOR);
+}
+
 pub fn init() {
     SERIAL.lock().init();
 }

@@ -1,0 +1,8 @@
+[package]
+name = "programs"
+version = "0.1.0"
+edition = "2024"
+description = "Larp'ın temel kullanıcı programları"
+
+[dependencies]
+liblarp = { path = "../liblarp" }

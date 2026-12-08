@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["kernel"]
+members = ["kernel", "abi"]
+exclude = ["userspace"]
 
 [profile.dev]
 panic = "abort"

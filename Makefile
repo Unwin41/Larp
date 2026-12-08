@@ -29,9 +29,16 @@ ISO     := larp.iso
 LIMINE  := $(BUILD)/limine
 ISO_ROOT := $(BUILD)/iso_root
 
+# Kullanıcı programları (userspace/ çalışma alanı, her zaman optimize derlenir)
+USER_DIR  := userspace
+USER_OUT  := $(USER_DIR)/target/x86_64-larp/release
+USER_BINS := $(basename $(notdir $(wildcard $(USER_DIR)/programs/src/bin/*.rs)))
+INITRD    := $(BUILD)/initrd.tar
+INITRD_ROOT := $(BUILD)/initrd_root
+
 QEMU_COMMON := -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
 
-.PHONY: all kernel iso run run-bios run-headless release clean distclean FORCE
+.PHONY: all kernel userspace initrd iso run run-bios run-headless release clean distclean FORCE
 
 all: iso
 
@@ -39,6 +46,18 @@ kernel:
 	cargo build --profile $(PROFILE)
 
 $(KERNEL): kernel
+
+userspace:
+	cd $(USER_DIR) && cargo build --release
+
+# initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
+initrd: userspace
+	@rm -rf $(INITRD_ROOT)
+	@mkdir -p $(INITRD_ROOT)/bin
+	@cp -r base/. $(INITRD_ROOT)/
+	@for b in $(USER_BINS); do cp $(USER_OUT)/$$b $(INITRD_ROOT)/bin/$$b; done
+	@cd $(INITRD_ROOT) && tar --format=ustar --owner=0 --group=0 -cf ../initrd.tar .
+	@echo "→ initrd: $(words $(USER_BINS)) program, $$(du -h $(INITRD) | cut -f1)"
 
 release:
 	$(MAKE) PROFILE=release iso
@@ -51,10 +70,11 @@ $(LIMINE)/BOOTX64.EFI:
 $(LIMINE)/limine: $(LIMINE)/BOOTX64.EFI
 	$(CC) -O2 -std=c99 $(LIMINE)/limine.c -o $@
 
-iso: kernel $(LIMINE)/limine
+iso: kernel initrd $(LIMINE)/limine
 	@rm -rf $(ISO_ROOT)
 	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
 	cp $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
+	cp $(INITRD) $(ISO_ROOT)/boot/initrd.tar
 	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/BOOTIA32.EFI $(ISO_ROOT)/EFI/BOOT/
@@ -87,6 +107,7 @@ run-headless: iso $(BUILD)/ovmf_vars.fd
 
 clean:
 	cargo clean
+	cd $(USER_DIR) && cargo clean
 	rm -rf $(ISO_ROOT) $(ISO)
 
 distclean: clean

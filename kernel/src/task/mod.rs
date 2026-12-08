@@ -72,6 +72,8 @@ pub struct Thread {
     pub last_cpu: AtomicU32,
     /// Kullanıcı modu FS tabanı (TLS).
     pub fs_base: AtomicU64,
+    /// Sonlandırma isteği: bloklayan beklemeler kesilir.
+    pub killed: core::sync::atomic::AtomicBool,
 }
 
 unsafe impl Send for Thread {}
@@ -193,6 +195,7 @@ fn new_thread(name: &str, kstack_top: u64, owns_stack: bool, is_idle: bool, cr3:
         cpu_ticks: AtomicU64::new(0),
         last_cpu: AtomicU32::new(0),
         fs_base: AtomicU64::new(0),
+        killed: core::sync::atomic::AtomicBool::new(false),
     }
 }
 
@@ -460,11 +463,13 @@ fn on_tick(_frame: &mut interrupts::TrapFrame) {
     }
 }
 
-fn on_interrupt_return(_frame: &mut interrupts::TrapFrame) {
+fn on_interrupt_return(frame: &mut interrupts::TrapFrame) {
     let cpu = percpu();
     if cpu.need_resched.load(Ordering::Relaxed) && cpu.preempt_count.load(Ordering::Relaxed) == 0 {
         schedule();
     }
+    // Kullanıcı moduna dönerken bekleyen sonlandırma isteğini uygula.
+    crate::proc::check_killed(frame);
 }
 
 fn wake_expired_sleepers() {
@@ -516,17 +521,31 @@ impl WaitQueue {
     /// `cond` doğru olana kadar bekler. `cond` zamanlayıcı kilidi altında çağrılır:
     /// içinde kısa süreli spinlock alınabilir; uyandıran taraf `wake_*`'ı bu kilitleri
     /// tutmadan çağırmalıdır.
-    pub fn wait_until(&self, mut cond: impl FnMut() -> bool) {
-        self.wait_until_deadline(&mut cond, None);
+    ///
+    /// Görev sonlandırılırsa (`killed`) `false` döner.
+    #[must_use]
+    pub fn wait_until(&self, mut cond: impl FnMut() -> bool) -> bool {
+        self.wait_until_deadline(&mut cond, None, true)
     }
 
-    /// Zaman aşımlı bekleme. Koşul sağlanırsa `true`, süre dolarsa `false`.
+    /// Sonlandırma isteğiyle kesilmeyen bekleme (ör. kilitler).
+    pub fn wait_until_uninterruptible(&self, mut cond: impl FnMut() -> bool) {
+        self.wait_until_deadline(&mut cond, None, false);
+    }
+
+    /// Zaman aşımlı bekleme. Koşul sağlanırsa `true`; süre dolarsa ya da görev
+    /// sonlandırılırsa `false`.
     pub fn wait_until_timeout(&self, mut cond: impl FnMut() -> bool, timeout_ns: u64) -> bool {
         let deadline = crate::time::uptime_ns().saturating_add(timeout_ns);
-        self.wait_until_deadline(&mut cond, Some(deadline))
+        self.wait_until_deadline(&mut cond, Some(deadline), true)
     }
 
-    fn wait_until_deadline(&self, cond: &mut dyn FnMut() -> bool, deadline: Option<u64>) -> bool {
+    fn wait_until_deadline(
+        &self,
+        cond: &mut dyn FnMut() -> bool,
+        deadline: Option<u64>,
+        interruptible: bool,
+    ) -> bool {
         loop {
             let irq = interrupts::are_enabled();
             interrupts::disable();
@@ -548,6 +567,14 @@ impl WaitQueue {
                 }
             }
             let cur = current_locked();
+            if interruptible && cur.killed.load(Ordering::Relaxed) {
+                drop(cur);
+                SCHED_LOCK.unlock();
+                if irq {
+                    interrupts::enable();
+                }
+                return false;
+            }
             let seq = cur.wait_seq.fetch_add(1, Ordering::Relaxed) + 1;
             cur.set_state(State::Blocked);
             unsafe { (*self.waiters.get()).push_back((seq, cur.clone())) };
@@ -617,6 +644,11 @@ pub fn sleep_ns(ns: u64) {
             break;
         }
         let cur = current_locked();
+        if cur.killed.load(Ordering::Relaxed) {
+            drop(cur);
+            SCHED_LOCK.unlock();
+            break;
+        }
         let seq = cur.wait_seq.fetch_add(1, Ordering::Relaxed) + 1;
         cur.set_state(State::Blocked);
         add_sleeper(unsafe { sched() }, deadline, seq, cur.clone());
@@ -626,6 +658,21 @@ pub fn sleep_ns(ns: u64) {
     if irq {
         interrupts::enable();
     }
+}
+
+/// Görevin sonlandırılmasını ister: bayrağı kurar ve bekliyorsa uyandırır.
+pub fn interrupt(t: &Arc<Thread>) {
+    t.killed.store(true, Ordering::Release);
+    with_sched(|s| {
+        if t.state() == State::Blocked {
+            make_ready(s, t.clone());
+        }
+    });
+}
+
+/// Kimliği verilen görevi bulur.
+pub fn find(tid: Tid) -> Option<Arc<Thread>> {
+    with_sched(|s| s.threads.get(&tid).cloned())
 }
 
 pub fn sleep_ms(ms: u64) {

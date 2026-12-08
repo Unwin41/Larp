@@ -1,0 +1,84 @@
+//! /bin/init — ilk kullanıcı süreci.
+//!
+//! Karşılama mesajını gösterir, kabuğu başlatır, kabuk kapanırsa yeniden açar
+//! ve sahipsiz kalan süreçleri toplar.
+
+#![no_std]
+#![no_main]
+
+use larp::process::{self, Command};
+use larp::{eprintln, fs, println, time, tty};
+
+larp::main!(main);
+
+const SHELLS: [&str; 2] = ["/bin/lsh", "/bin/minish"];
+
+fn main() -> i32 {
+    if process::getpid() != 1 {
+        eprintln!("init: yalnızca sistem tarafından (pid 1) başlatılabilir");
+        return 1;
+    }
+    banner();
+
+    loop {
+        let Some(shell) = SHELLS.iter().find(|s| fs::exists(s)) else {
+            eprintln!("init: kabuk bulunamadı ({})", SHELLS.join(", "));
+            loop {
+                // Yalnızca sahipsiz süreçleri topla.
+                if process::wait(0).is_err() {
+                    time::sleep_ms(1000);
+                }
+            }
+        };
+        let child = match Command::new(shell).spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("init: {shell} başlatılamadı: {e}");
+                time::sleep_ms(2000);
+                continue;
+            }
+        };
+        tty::set_foreground(child.pid);
+        // Kabuk bitene kadar tüm alt süreçleri (sahipsizler dahil) topla.
+        loop {
+            match process::wait(0) {
+                Ok((pid, code)) if pid == child.pid => {
+                    println!(
+                        "\n\x1b[33minit: kabuk sonlandı (kod {code}), yeniden başlatılıyor...\x1b[0m"
+                    );
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    time::sleep_ms(100);
+                }
+            }
+        }
+        time::sleep_ms(300);
+    }
+}
+
+fn banner() {
+    let info = larp::system::info().ok();
+    println!();
+    println!("\x1b[1;36m  _\x1b[0m");
+    println!("\x1b[1;36m | |    __ _ _ __ _ __\x1b[0m");
+    println!("\x1b[1;36m | |   / _` | '__| '_ \\\x1b[0m");
+    println!("\x1b[1;36m | |__| (_| | |  | |_) |\x1b[0m");
+    println!("\x1b[1;36m |_____\\__,_|_|  | .__/\x1b[0m");
+    println!("\x1b[1;36m                 |_|\x1b[0m");
+    if let Some(i) = info {
+        println!(
+            " \x1b[1mLarp {}\x1b[0m · {} işlemci · {} bellek",
+            larp::system::cstr(&i.kernel_version),
+            i.cpu_count,
+            larp::system::Bytes(i.total_memory)
+        );
+    }
+    println!(
+        " \x1b[90m{}, {}\x1b[0m",
+        time::DateTime::now(),
+        time::DateTime::now().weekday_name()
+    );
+    println!();
+}
