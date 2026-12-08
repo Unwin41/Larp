@@ -77,6 +77,8 @@ pub struct Console {
     cell_h: usize,
     fg: Color,
     bg: Color,
+    default_fg: Color,
+    default_bg: Color,
     bold: bool,
     esc: EscState,
     esc_params: [u16; 8],
@@ -98,6 +100,8 @@ impl Console {
             cell_h,
             fg: palette::FOREGROUND,
             bg: palette::BACKGROUND,
+            default_fg: palette::FOREGROUND,
+            default_bg: palette::BACKGROUND,
             bold: false,
             esc: EscState::Normal,
             esc_params: [0; 8],
@@ -139,9 +143,12 @@ impl Console {
         self.recompute_grid();
     }
 
+    /// Varsayılan renkleri ayarlar (ANSI sıfırlama bunlara döner).
     pub fn set_colors(&mut self, fg: Color, bg: Color) {
         self.fg = fg;
         self.bg = bg;
+        self.default_fg = fg;
+        self.default_bg = bg;
     }
 
     pub fn clear(&mut self) {
@@ -324,16 +331,16 @@ impl Console {
     fn apply_sgr(&mut self, code: u16) {
         match code {
             0 => {
-                self.fg = palette::FOREGROUND;
-                self.bg = palette::BACKGROUND;
+                self.fg = self.default_fg;
+                self.bg = self.default_bg;
                 self.bold = false;
             }
             1 => self.bold = true,
             22 => self.bold = false,
             30..=37 => self.fg = palette::ANSI[(code - 30) as usize],
-            39 => self.fg = palette::FOREGROUND,
+            39 => self.fg = self.default_fg,
             40..=47 => self.bg = palette::ANSI[(code - 40) as usize],
-            49 => self.bg = palette::BACKGROUND,
+            49 => self.bg = self.default_bg,
             90..=97 => self.fg = palette::ANSI[(code - 90 + 8) as usize],
             100..=107 => self.bg = palette::ANSI[(code - 100 + 8) as usize],
             _ => {}

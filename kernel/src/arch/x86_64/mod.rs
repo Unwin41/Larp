@@ -1,33 +1,54 @@
-//! x86_64 mimarisine özgü yardımcılar.
+//! x86_64 mimarisine özgü kod.
 
+pub mod cpu;
+pub mod gdt;
+pub mod interrupts;
 pub mod port;
 
-use ::x86_64::instructions::{hlt, interrupts};
+/// Önyükleme işlemcisinde (BSP) temel CPU yapılarını kurar.
+pub fn init_bsp() {
+    let features = cpu::features();
+    cpu::enable_features(&features);
+    gdt::load(unsafe { gdt::bsp_tables() });
+    interrupts::init_idt();
+    interrupts::load_idt();
+}
 
 /// Kesmeleri kapatıp işlemciyi sonsuza dek durdurur.
 pub fn halt_forever() -> ! {
     interrupts::disable();
     loop {
-        hlt();
+        unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
     }
 }
 
-/// Kesmeler açıkken bir sonraki kesmeye kadar bekleyen boşta döngüsü.
-#[allow(dead_code)]
-pub fn idle_loop() -> ! {
-    loop {
-        hlt();
-    }
+/// Kesmeyi bekler.
+#[inline]
+pub fn hlt() {
+    unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
+}
+
+/// Kesmeleri açıp bir sonraki kesmeye kadar uyur (yarış durumu olmadan).
+#[inline]
+pub fn enable_and_hlt() {
+    unsafe { core::arch::asm!("sti; hlt", options(nomem, nostack)) };
 }
 
 /// Verilen kapanışı kesmeler kapalıyken çalıştırır (kilit + kesme kilitlenmesini önler).
 #[inline]
 pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R {
-    interrupts::without_interrupts(f)
+    let was_enabled = interrupts::are_enabled();
+    if was_enabled {
+        interrupts::disable();
+    }
+    let r = f();
+    if was_enabled {
+        interrupts::enable();
+    }
+    r
 }
 
 /// Zaman damgası sayacı (TSC).
-#[allow(dead_code)]
 #[inline]
 pub fn rdtsc() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }

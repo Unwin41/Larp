@@ -29,7 +29,7 @@ impl Log for KernelLogger {
         };
         let module = match record.module_path() {
             Some("kernel") | None => "init",
-            Some(m) => m.strip_prefix("kernel::").unwrap_or(m),
+            Some(m) => m.rsplit("::").next().unwrap_or(m),
         };
         let line = format_args!(
             "{color}{label}\x1b[0m \x1b[90m{module:<10}\x1b[0m {}\n",

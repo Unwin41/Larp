@@ -43,6 +43,8 @@ Larp/
 
 Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi.
 
+> Not: APIC gibi MMIO aygıtları kendi sayfa tablolarımızı gerektirdiği için Aşama 5 (bellek), Aşama 4'ten önce uygulanır.
+
 ### Aşama 0 — Altyapı ✅
 - [x] Nightly toolchain sabitleme (`rust-toolchain.toml`)
 - [x] Cargo workspace, `x86_64-unknown-none` hedefi
@@ -64,11 +66,13 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Açılış ekranı: logo + sistem bilgisi
 - [ ] Heap gelince: çift tamponlama (back buffer) ile hızlı kaydırma → Aşama 5
 
-### Aşama 3 — CPU temelleri
-- [ ] GDT + TSS (çift hata için ayrı IST yığını)
-- [ ] IDT, tüm CPU istisnaları için işleyiciler (ayrıntılı hata ekranı: register dökümü)
-- [ ] Page fault ayrıntıları (CR2, hata kodu çözümleme)
-- [ ] Stack trace (frame pointer üzerinden) + kernel sembolleri
+### Aşama 3 — CPU temelleri ✅
+- [x] GDT + TSS (çift hata, NMI, makine denetimi için ayrı IST yığınları)
+- [x] IDT: 256 vektör için assembly giriş stub'ları, ortak `TrapFrame`
+- [x] Ayrıntılı hata ekranı: register dökümü, CR0-CR4
+- [x] Page fault ayrıntıları (CR2, hata kodu çözümleme)
+- [x] Stack trace (frame pointer) + kernel ELF sembol tablosundan isim çözümleme
+- [x] CPU özellikleri (CPUID), NX / WP / SMEP / UMIP etkinleştirme
 
 ### Aşama 4 — Kesmeler ve zaman
 - [ ] Eski 8259 PIC'i kapatma

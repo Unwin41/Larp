@@ -2,9 +2,11 @@
 
 #![no_std]
 #![no_main]
+#![allow(dead_code)]
 
 mod arch;
 mod boot;
+mod debug;
 mod drivers;
 mod logger;
 mod panic;
@@ -33,6 +35,9 @@ extern "C" fn kmain() -> ! {
         arch::halt_forever();
     }
 
+    arch::init_bsp();
+    load_kernel_symbols();
+
     let has_console = console::init();
     if has_console {
         draw_header();
@@ -42,14 +47,45 @@ extern "C" fn kmain() -> ! {
 
     info!("Larp {VERSION} başlatılıyor");
     print_boot_info();
+    print_cpu_info();
     print_memory_map();
 
     println!();
-    println!(
-        "\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 2 tamamlandı; sırada GDT/IDT var)\x1b[0m"
-    );
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 3 tamamlandı)\x1b[0m");
 
     arch::halt_forever()
+}
+
+fn load_kernel_symbols() {
+    if let Some(file) = boot::EXECUTABLE_FILE.response() {
+        let file = file.executable_file();
+        let image: &'static [u8] = file.data();
+        let n = unsafe { debug::symbols::init_from_elf(image) };
+        debug!("Kernel sembolleri yüklendi: {n}");
+    }
+}
+
+fn print_cpu_info() {
+    let mut vbuf = [0u8; 12];
+    let mut bbuf = [0u8; 48];
+    let f = arch::cpu::features();
+    info!(
+        "İşlemci      : {} ({})",
+        arch::cpu::brand(&mut bbuf),
+        arch::cpu::vendor(&mut vbuf)
+    );
+    debug!(
+        "CPU özellikleri: NX={} SMEP={} SMAP={} UMIP={} x2APIC={} TSC-deadline={} sabit-TSC={} 1G-sayfa={} hypervisor={}",
+        f.nx,
+        f.smep,
+        f.smap,
+        f.umip,
+        f.x2apic,
+        f.tsc_deadline,
+        f.invariant_tsc,
+        f.pdpe1gb,
+        f.hypervisor
+    );
 }
 
 /// Üst başlık çubuğunu çizer ve metin alanını altına yerleştirir.
