@@ -5,6 +5,7 @@
 //! bağlama noktasından başlar ve bileşen bileşen `lookup` yapar.
 
 pub mod devfs;
+pub mod fat;
 pub mod pipe;
 pub mod procfs;
 pub mod ramfs;
@@ -118,6 +119,11 @@ pub trait Inode: Send + Sync + Any {
         0
     }
 
+    /// Dosya sisteminin (toplam, boş) bayt miktarı (yalnızca kök inode'lar).
+    fn fs_usage(&self) -> Option<(u64, u64)> {
+        None
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -127,11 +133,26 @@ struct Mount {
     path: String,
     root: Arc<dyn Inode>,
     fs_name: &'static str,
+    source: String,
+}
+
+/// Bağlama tablosu girdisi (dışarıya verilen biçim).
+#[derive(Clone)]
+pub struct MountInfo {
+    pub path: String,
+    pub fs_name: &'static str,
+    pub source: String,
+    /// (toplam, boş) bayt
+    pub usage: Option<(u64, u64)>,
 }
 
 static MOUNTS: spin::RwLock<Vec<Mount>> = spin::RwLock::new(Vec::new());
 
 pub fn mount(path: &str, root: Arc<dyn Inode>, fs_name: &'static str) {
+    mount_from(path, root, fs_name, fs_name);
+}
+
+pub fn mount_from(path: &str, root: Arc<dyn Inode>, fs_name: &'static str, source: &str) {
     let path = normalize("/", path);
     let mut m = MOUNTS.write();
     m.retain(|x| x.path != path);
@@ -139,17 +160,92 @@ pub fn mount(path: &str, root: Arc<dyn Inode>, fs_name: &'static str) {
         path,
         root,
         fs_name,
+        source: source.to_string(),
     });
     // En uzun önek önce gelsin.
     m.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
 }
 
-pub fn mounts() -> Vec<(String, &'static str)> {
+pub fn mounts() -> Vec<MountInfo> {
     MOUNTS
         .read()
         .iter()
-        .map(|m| (m.path.clone(), m.fs_name))
+        .map(|m| MountInfo {
+            path: m.path.clone(),
+            fs_name: m.fs_name,
+            source: m.source.clone(),
+            usage: m.root.fs_usage(),
+        })
         .collect()
+}
+
+/// Bir bağlama noktasını kaldırır (önce önbellek diske yazılır).
+pub fn unmount(path: &str) -> KResult<()> {
+    let path = normalize("/", path);
+    if path == "/" || path == "/dev" || path == "/proc" {
+        return Err(EBUSY);
+    }
+    {
+        let m = MOUNTS.read();
+        if !m.iter().any(|x| x.path == path) {
+            return Err(EINVAL);
+        }
+        if m.iter()
+            .any(|x| x.path != path && x.path.starts_with(&(path.clone() + "/")))
+        {
+            return Err(EBUSY);
+        }
+    }
+    sync_all();
+    MOUNTS.write().retain(|x| x.path != path);
+    Ok(())
+}
+
+/// Bir yolun bağlı olduğu dosya sisteminin bilgisi.
+pub fn mount_of(path: &str) -> Option<MountInfo> {
+    let path = normalize("/", path);
+    mounts()
+        .into_iter()
+        .find(|m| path == m.path || m.path == "/" || path.starts_with(&(m.path.clone() + "/")))
+}
+
+/// Bir blok aygıtındaki dosya sistemini tanıyıp `target`'a bağlar.
+pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
+    let disk = crate::block::find(dev_name.trim_start_matches("/dev/")).ok_or(ENODEV)?;
+    let target = normalize("/", target);
+    if resolve(&target)?.kind() != FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    if mounts().iter().any(|m| m.source == disk.name) {
+        return Err(EBUSY);
+    }
+    let root = fat::mount(disk.clone())?;
+    mount_from(&target, root, "fat32", &disk.name);
+    Ok("fat32")
+}
+
+/// Bölümlerdeki dosya sistemlerini /mnt/<ad> altına otomatik bağlar.
+pub fn automount() {
+    for d in crate::block::disks() {
+        let candidate = match &d.partition {
+            Some(p) => p.may_be_fat(),
+            // Bölüm tablosu olmayan disk: doğrudan dosya sistemi olabilir.
+            None => !crate::block::disks()
+                .iter()
+                .any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
+        };
+        if !candidate {
+            continue;
+        }
+        let target = alloc::format!("/mnt/{}", d.name);
+        let _ = mkdir(&target);
+        match mount_device(&d.name, &target) {
+            Ok(_) => log::info!("Bağlandı     : /dev/{} → {target}", d.name),
+            Err(_) => {
+                let _ = unlink(&target);
+            }
+        }
+    }
 }
 
 /// Göreli/mutlak yolu `cwd`'ye göre normalleştirir (`.` ve `..` çözülür).

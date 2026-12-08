@@ -5,6 +5,7 @@
 #   make run-bios   → QEMU, BIOS (SeaBIOS)
 #   make run-headless → pencere yok, seri çıktı terminalde
 #   make release    → optimize derleme (PROFILE=release)
+#   make disk       → FAT32 veri diski (build/disk.img, virtio-blk)
 
 PROFILE   ?= dev
 LIMINE_BRANCH ?= v11.x-binary
@@ -35,10 +36,13 @@ USER_OUT  := $(USER_DIR)/target/x86_64-larp/release
 USER_BINS := $(basename $(notdir $(wildcard $(USER_DIR)/programs/src/bin/*.rs)))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
+# Veri diski (FAT32, virtio-blk olarak bağlanır; ilk çalıştırmada oluşturulur)
+DISK      ?= $(BUILD)/disk.img
+DISK_FLAGS := -drive file=$(DISK),format=raw,if=virtio
 
 QEMU_COMMON := -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
 
-.PHONY: all kernel userspace initrd iso run run-bios run-headless release clean distclean FORCE
+.PHONY: all kernel userspace initrd disk iso run run-bios run-headless release clean distclean FORCE
 
 all: iso
 
@@ -86,21 +90,27 @@ iso: kernel initrd $(LIMINE)/limine
 	$(LIMINE)/limine bios-install $(ISO) 2>/dev/null
 	@echo "→ $(ISO) hazır"
 
+$(DISK):
+	@mkdir -p $(BUILD)
+	python3 tools/mkdisk.py $@ 256
+
+disk: $(DISK)
+
 $(BUILD)/ovmf_vars.fd:
 	@mkdir -p $(BUILD)
 	cp $(OVMF_VARS) $@
 
-run: iso $(BUILD)/ovmf_vars.fd
-	$(QEMU) $(QEMU_COMMON) \
+run: iso $(BUILD)/ovmf_vars.fd $(DISK)
+	$(QEMU) $(QEMU_COMMON) $(DISK_FLAGS) \
 		-drive if=pflash,unit=0,format=raw,file=$(OVMF_CODE),readonly=on \
 		-drive if=pflash,unit=1,format=raw,file=$(BUILD)/ovmf_vars.fd \
 		-cdrom $(ISO)
 
-run-bios: iso
-	$(QEMU) $(QEMU_COMMON) -cdrom $(ISO)
+run-bios: iso $(DISK)
+	$(QEMU) $(QEMU_COMMON) $(DISK_FLAGS) -cdrom $(ISO)
 
-run-headless: iso $(BUILD)/ovmf_vars.fd
-	$(QEMU) $(QEMU_COMMON) -display none \
+run-headless: iso $(BUILD)/ovmf_vars.fd $(DISK)
+	$(QEMU) $(QEMU_COMMON) $(DISK_FLAGS) -display none \
 		-drive if=pflash,unit=0,format=raw,file=$(OVMF_CODE),readonly=on \
 		-drive if=pflash,unit=1,format=raw,file=$(BUILD)/ovmf_vars.fd \
 		-cdrom $(ISO)

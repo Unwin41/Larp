@@ -247,3 +247,40 @@ pub fn pipe() -> Result<(File, File)> {
         File::from_fd(fds[1] as usize),
     ))
 }
+
+/// Bir blok aygıtını (ör. "sda1") bir dizine bağlar.
+pub fn mount(device: &str, target: &str) -> Result<()> {
+    sys::call(
+        sys::nr::MOUNT,
+        &[
+            device.as_ptr() as usize,
+            device.len(),
+            target.as_ptr() as usize,
+            target.len(),
+        ],
+    )
+    .map(|_| ())
+}
+
+pub fn unmount(target: &str) -> Result<()> {
+    sys::call(sys::nr::UMOUNT, &[target.as_ptr() as usize, target.len()]).map(|_| ())
+}
+
+/// Önbellekteki bütün değişiklikleri diske yazar.
+pub fn sync() {
+    let _ = sys::call(sys::nr::SYNC, &[]);
+}
+
+/// Bir yolun bulunduğu dosya sisteminin bilgisi.
+pub fn statfs(path: &str) -> Result<larp_abi::StatFs> {
+    let mut st = larp_abi::StatFs::default();
+    sys::call(
+        sys::nr::STATFS,
+        &[
+            path.as_ptr() as usize,
+            path.len(),
+            &mut st as *mut _ as usize,
+        ],
+    )?;
+    Ok(st)
+}

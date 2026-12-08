@@ -268,6 +268,23 @@ pub fn register_handler(vector: u8, handler: Handler) {
     HANDLERS[vector as usize].store(handler as usize, Ordering::Release);
 }
 
+/// Aygıt kesmeleri (MSI) için boş bir vektör ayırır ve işleyiciyi bağlar.
+pub fn alloc_vector(handler: Handler) -> Option<u8> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0x50);
+    loop {
+        let v = NEXT.fetch_add(1, Ordering::Relaxed);
+        if v >= vector::IPI_RESCHEDULE as usize {
+            return None;
+        }
+        if HANDLERS[v]
+            .compare_exchange(0, handler as usize, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            return Some(v as u8);
+        }
+    }
+}
+
 #[allow(dead_code)]
 pub fn unregister_handler(vector: u8) {
     HANDLERS[vector as usize].store(0, Ordering::Release);

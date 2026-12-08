@@ -229,6 +229,34 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         nr::SYSINFO => sys_sysinfo(a[0] as u64),
         nr::PROCLIST => sys_proclist(a[0] as u64, a[1]),
         nr::POWER => crate::power::request(a[0]),
+        nr::MOUNT => {
+            let dev = user_str(a[0] as u64, a[1])?;
+            let target = path_arg(p, a[2], a[3])?;
+            fs::mount_device(dev, &target).map(|_| 0)
+        }
+        nr::UMOUNT => fs::unmount(&path_arg(p, a[0], a[1])?).map(|_| 0),
+        nr::SYNC => {
+            fs::sync_all();
+            Ok(0)
+        }
+        nr::STATFS => {
+            let path = path_arg(p, a[0], a[1])?;
+            fs::resolve(&path)?;
+            let m = fs::mount_of(&path).ok_or(ENOENT)?;
+            let mut st = larp_abi::StatFs::default();
+            if let Some((t, f)) = m.usage {
+                st.total = t;
+                st.free = f;
+            }
+            let copy = |dst: &mut [u8], src: &str| {
+                let n = src.len().min(dst.len());
+                dst[..n].copy_from_slice(&src.as_bytes()[..n]);
+            };
+            copy(&mut st.fs_name, m.fs_name);
+            copy(&mut st.source, &m.source);
+            copy(&mut st.mount_point, &m.path);
+            proc::write_user(a[2] as u64, &st).map(|_| 0)
+        }
         nr::POLL => sys_poll(p, a),
         nr::FB_INFO => crate::drivers::fbdev::info(a[0] as u64),
         nr::FB_MAP => crate::drivers::fbdev::map(p),

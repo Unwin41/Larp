@@ -22,7 +22,18 @@ const FILES: &[(&str, Generator)] = &[
     ("tasks", gen_tasks),
     ("kmsg", gen_kmsg),
     ("interrupts", gen_interrupts),
+    ("pci", crate::drivers::pci::describe),
+    ("disks", crate::block::describe),
+    ("cache", gen_cache),
 ];
+
+fn gen_cache() -> String {
+    let (blocks, dirty, hits, misses) = crate::block::cache::stats();
+    alloc::format!(
+        "bloklar: {blocks} ({})\nkirli: {dirty}\nisabet: {hits}\nıska: {misses}\n",
+        Bytes(blocks as u64 * 4096)
+    )
+}
 
 pub struct ProcDir {
     ino: u64,
@@ -176,8 +187,13 @@ fn gen_cpuinfo() -> String {
 
 fn gen_mounts() -> String {
     let mut s = String::new();
-    for (path, fs) in super::mounts() {
-        let _ = writeln!(s, "{fs} {path}");
+    for m in super::mounts() {
+        let (total, free) = m.usage.unwrap_or((0, 0));
+        let _ = writeln!(
+            s,
+            "{} {} {} {} {}",
+            m.source, m.path, m.fs_name, total, free
+        );
     }
     s
 }

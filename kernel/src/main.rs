@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod arch;
+mod block;
 mod boot;
 mod debug;
 mod drivers;
@@ -108,11 +109,16 @@ extern "C" fn kmain_stage2() -> ! {
         drivers::mouse::init();
     }
     drivers::tty::init();
+    drivers::pci::init();
+    block::init();
+    drivers::ahci::init();
+    drivers::virtio::blk::init();
+    fs::automount();
     proc::init();
     scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 7: kullanıcı alanı)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 8: dosya sistemleri)\x1b[0m");
     match proc::start_init() {
         Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
         Err(e) => {

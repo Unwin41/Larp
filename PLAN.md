@@ -109,17 +109,18 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] İlk kullanıcı programları: `init`, `minish`, `systest` (26 test), `hello`
 - [x] TTY satır disiplini (kanonik/ham mod), ACPI kapatma/yeniden başlatma
 
-### Aşama 8 — Dosya sistemleri
+### Aşama 8 — Dosya sistemleri ✅
 - [x] VFS katmanı (inode, mount noktaları, yol çözümleme)
 - [x] initramfs (Limine modülü olarak tar arşivi)
 - [x] devfs (`/dev/tty`, `/dev/null`, `/dev/zero`, `/dev/random`), procfs, tmpfs
-- [ ] Blok cihaz katmanı + önbellek
-- [ ] FAT32 (okuma + yazma)
+- [x] Blok cihaz katmanı + 4 KiB geri-yazmalı LRU önbellek (bdflush görevi), MBR/GPT bölümleri
+- [x] FAT32 (okuma + yazma, uzun dosya adları, dizinler, taşıma, küçültme), otomatik bağlama (`/mnt/<disk>`)
+- [x] Test için sürücüler: PCI/PCIe tarama, AHCI, virtio-blk (MSI/MSI-X)
 - [ ] (İleride) ext2 veya kendi dosya sistemimiz
 
 ### Aşama 9 — Sürücüler
-- [ ] PCI/PCIe tarama (ECAM)
-- [ ] AHCI (SATA diskler)
+- [x] PCI/PCIe tarama (ECAM)
+- [x] AHCI (SATA diskler)
 - [ ] NVMe
 - [ ] virtio-blk, virtio-net (QEMU için)
 - [ ] USB: xHCI + HID (klavye/fare) + mass storage

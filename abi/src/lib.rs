@@ -40,6 +40,12 @@ pub mod syscall {
     pub const FB_INFO: usize = 31;
     pub const FB_MAP: usize = 32;
     pub const GETPPID: usize = 33;
+    /// mount(aygıt_ptr, aygıt_len, hedef_ptr, hedef_len)
+    pub const MOUNT: usize = 34;
+    pub const UMOUNT: usize = 35;
+    pub const SYNC: usize = 36;
+    /// statfs(yol_ptr, yol_len, *StatFs)
+    pub const STATFS: usize = 37;
     pub const SOCKET: usize = 40;
     pub const CONNECT: usize = 41;
     pub const BIND: usize = 42;
@@ -287,6 +293,23 @@ pub struct ProcInfo {
 impl Default for ProcInfo {
     fn default() -> Self {
         Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32] }
+    }
+}
+
+/// Dosya sistemi bilgisi (`statfs`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct StatFs {
+    pub total: u64,
+    pub free: u64,
+    pub fs_name: [u8; 16],
+    pub source: [u8; 32],
+    pub mount_point: [u8; 64],
+}
+
+impl Default for StatFs {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
     }
 }
 
