@@ -6,7 +6,7 @@
 
 use limine::request::{
     BootloaderInfoRequest, ExecutableAddressRequest, ExecutableFileRequest, FirmwareTypeRequest,
-    FramebufferRequest, HhdmRequest, MemmapRequest, RsdpRequest, StackSizeRequest,
+    FramebufferRequest, HhdmRequest, MemmapRequest, MpRequest, RsdpRequest, StackSizeRequest,
 };
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
 
@@ -52,6 +52,10 @@ pub static EXECUTABLE_ADDRESS: ExecutableAddressRequest = ExecutableAddressReque
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 pub static EXECUTABLE_FILE: ExecutableFileRequest = ExecutableFileRequest::new();
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+pub static MP: MpRequest = MpRequest::new(0);
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]

@@ -12,7 +12,8 @@ pub mod stack;
 pub fn init_bsp() {
     let features = cpu::features();
     cpu::enable_features(&features);
-    gdt::load(unsafe { gdt::bsp_tables() });
+    let (tables, ist) = unsafe { gdt::bsp_tables() };
+    gdt::load(tables, ist);
     interrupts::init_idt();
     interrupts::load_idt();
 }

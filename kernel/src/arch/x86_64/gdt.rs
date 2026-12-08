@@ -33,7 +33,6 @@ pub const IST_STACK_SIZE: usize = 16 * 1024;
 pub struct CpuTables {
     pub gdt: GlobalDescriptorTable<8>,
     pub tss: TaskStateSegment,
-    pub ist_stacks: [[u8; IST_STACK_SIZE]; 3],
 }
 
 impl CpuTables {
@@ -41,26 +40,29 @@ impl CpuTables {
         Self {
             gdt: GlobalDescriptorTable::empty(),
             tss: TaskStateSegment::new(),
-            ist_stacks: [[0; IST_STACK_SIZE]; 3],
         }
     }
 }
 
-/// Önyükleme işlemcisinin (BSP) tabloları. Diğer çekirdekler heap'ten ayırır.
+/// Önyükleme işlemcisinin (BSP) tabloları ve IST yığınları (heap'ten önce gerekir).
 static mut BSP_TABLES: CpuTables = CpuTables::new();
+#[repr(align(16))]
+struct IstStacks([[u8; IST_STACK_SIZE]; 3]);
+static mut BSP_IST: IstStacks = IstStacks([[0; IST_STACK_SIZE]; 3]);
 
-/// BSP için tablolar.
+/// BSP için tablolar ve IST yığın tepeleri.
 ///
 /// # Güvenlik
 /// Yalnızca bir kez, BSP üzerinde çağrılmalıdır.
-pub unsafe fn bsp_tables() -> &'static mut CpuTables {
-    unsafe { &mut *(&raw mut BSP_TABLES) }
+pub unsafe fn bsp_tables() -> (&'static mut CpuTables, [u64; 3]) {
+    let ist = unsafe { &*(&raw const BSP_IST) };
+    let tops = core::array::from_fn(|i| ist.0[i].as_ptr() as u64 + IST_STACK_SIZE as u64);
+    (unsafe { &mut *(&raw mut BSP_TABLES) }, tops)
 }
 
 /// GDT ve TSS'i hazırlayıp bu CPU'ya yükler.
-pub fn load(tables: &'static mut CpuTables) {
-    for (i, stack) in tables.ist_stacks.iter().enumerate() {
-        let top = stack.as_ptr() as u64 + IST_STACK_SIZE as u64;
+pub fn load(tables: &'static mut CpuTables, ist_tops: [u64; 3]) {
+    for (i, top) in ist_tops.iter().enumerate() {
         tables.tss.interrupt_stack_table[i] = VirtAddr::new(top & !0xF);
     }
 

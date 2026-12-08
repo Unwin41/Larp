@@ -93,11 +93,12 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Bootloader-reclaimable belleği geri kazanma
 - [x] Konsol için RAM'de gölge tampon (hızlı kaydırma)
 
-### Aşama 6 — Çoklu görev
-- [ ] Kernel thread'leri, context switch (assembly)
-- [ ] Preemptive round-robin zamanlayıcı (APIC timer)
-- [ ] Uyku, bekleme kuyrukları, mutex/semafor
-- [ ] SMP: diğer CPU çekirdeklerini başlatma, per-CPU veriler, çekirdek başına çalışma kuyruğu
+### Aşama 6 — Çoklu görev ✅
+- [x] Kernel thread'leri, context switch (assembly), koruma sayfalı yığınlar
+- [x] Preemptive round-robin zamanlayıcı (APIC timer, 20 ms dilim, kesilebilir kernel)
+- [x] Uyku, zaman aşımlı bekleme kuyrukları, bloklayan mutex, kesme-güvenli spinlock
+- [x] SMP: diğer CPU çekirdeklerini başlatma, GS tabanlı per-CPU veriler, idle görevleri, IPI'ler
+- [x] Tek kilitli global çalışma kuyruğu (kayıp uyandırma ve çift çalışmaya karşı güvenli)
 
 ### Aşama 7 — Kullanıcı alanı
 - [ ] Süreç yapısı: ayrı adres alanı, PID, dosya tanımlayıcı tablosu

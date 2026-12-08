@@ -15,6 +15,8 @@ mod logger;
 mod mm;
 mod panic;
 mod smp;
+mod sync;
+mod task;
 mod time;
 mod util;
 
@@ -68,11 +70,12 @@ extern "C" fn kmain() -> ! {
     });
 
     // Bootloader yığınından, koruma sayfalı kendi kernel yığınımıza geç.
-    let stack = mm::alloc_kernel_stack(BOOT_STACK_SIZE).expect("açılış yığını ayrılamadı");
+    let stack = mm::alloc_kernel_stack(task::KERNEL_STACK_SIZE).expect("açılış yığını ayrılamadı");
+    BOOT_STACK_TOP.store(stack, core::sync::atomic::Ordering::Relaxed);
     unsafe { arch::stack::switch_to_stack(stack, kmain_stage2) }
 }
 
-const BOOT_STACK_SIZE: usize = 64 * 1024;
+static BOOT_STACK_TOP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Açılışın ikinci aşaması: kendi sayfa tablolarımız, heap ve yığınımızla.
 extern "C" fn kmain_stage2() -> ! {
@@ -80,8 +83,14 @@ extern "C" fn kmain_stage2() -> ! {
 
     acpi::init();
     init_interrupt_controllers();
+    smp::init_bsp();
+    task::init(BOOT_STACK_TOP.load(core::sync::atomic::Ordering::Relaxed));
     time::init();
     time::start_local_timer();
+    arch::interrupts::enable();
+    smp::start_aps();
+    let reclaimed = unsafe { mm::reclaim_bootloader_memory() };
+    debug!("Bootloader belleği geri kazanıldı: {}", Bytes(reclaimed));
     let ports = drivers::ps2::init();
     if ports.keyboard {
         drivers::keyboard::init();
@@ -92,7 +101,8 @@ extern "C" fn kmain_stage2() -> ! {
     arch::interrupts::enable();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 4 tamamlandı)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 6 tamamlandı)\x1b[0m");
+    scheduler_self_test();
     println!("Klavye düzeni: Türkçe Q. Yazmaya başlayın:");
     input_demo()
 }
@@ -108,9 +118,44 @@ fn init_interrupt_controllers() {
     };
     apic::init_global(lapic);
     apic::init_local();
-    smp::set_bsp();
     interrupts::set_eoi_hook(apic::eoi);
     apic::init_ioapics();
+}
+
+/// Zamanlayıcı testi: birden çok görev, uyku ve bloklayan mutex.
+fn scheduler_self_test() {
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    let counter = Arc::new(sync::Mutex::new(0u64));
+    let done = Arc::new(AtomicU64::new(0));
+    let wq = Arc::new(task::WaitQueue::new());
+    let start = time::uptime_ms();
+    for i in 0..8 {
+        let counter = counter.clone();
+        let done = done.clone();
+        let wq = wq.clone();
+        task::spawn("test", move || {
+            for _ in 0..2000 {
+                *counter.lock() += 1;
+            }
+            task::sleep_ms(10 * i);
+            done.fetch_add(1, Ordering::SeqCst);
+            wq.wake_all();
+        });
+    }
+    wq.wait_until(|| done.load(Ordering::SeqCst) == 8);
+    let total = *counter.lock();
+    assert_eq!(total, 16_000);
+    let mut cpus = alloc::collections::BTreeSet::new();
+    for t in task::list_threads() {
+        cpus.insert(t.last_cpu);
+    }
+    info!(
+        "Zamanlayıcı testi başarılı: 8 görev, sayaç {total}, {} ms, {} görev kayıtlı",
+        time::uptime_ms() - start,
+        task::thread_count()
+    );
 }
 
 /// Geçici: klavye ve fare olaylarını ekrana yansıtır (kabuk gelene kadar).
