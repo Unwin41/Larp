@@ -1,0 +1,93 @@
+# Larp derleme sistemi
+#
+#   make            → kernel + ISO
+#   make run        → QEMU, UEFI (OVMF)
+#   make run-bios   → QEMU, BIOS (SeaBIOS)
+#   make run-headless → pencere yok, seri çıktı terminalde
+#   make release    → optimize derleme (PROFILE=release)
+
+PROFILE   ?= dev
+LIMINE_BRANCH ?= v11.x-binary
+QEMU      ?= qemu-system-x86_64
+MEMORY    ?= 512M
+CPUS      ?= 2
+QEMUFLAGS ?=
+
+# OVMF (UEFI firmware) yolları; dağıtıma göre değişebilir.
+OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/qemu/edk2-x86_64-code.fd))
+OVMF_VARS ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd /usr/share/edk2/x64/OVMF_VARS.4m.fd /usr/share/edk2/x64/OVMF_VARS.fd /usr/share/edk2-ovmf/x64/OVMF_VARS.fd))
+
+ifeq ($(PROFILE),dev)
+  CARGO_PROFILE_DIR := debug
+else
+  CARGO_PROFILE_DIR := $(PROFILE)
+endif
+
+BUILD   := build
+KERNEL  := target/x86_64-unknown-none/$(CARGO_PROFILE_DIR)/kernel
+ISO     := larp.iso
+LIMINE  := $(BUILD)/limine
+ISO_ROOT := $(BUILD)/iso_root
+
+QEMU_COMMON := -M q35 -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
+
+.PHONY: all kernel iso run run-bios run-headless release clean distclean FORCE
+
+all: iso
+
+kernel:
+	cargo build --profile $(PROFILE)
+
+$(KERNEL): kernel
+
+release:
+	$(MAKE) PROFILE=release iso
+
+$(LIMINE)/BOOTX64.EFI:
+	@mkdir -p $(BUILD)
+	git clone --depth=1 --branch=$(LIMINE_BRANCH) https://github.com/limine-bootloader/limine.git $(LIMINE)
+
+# Limine'nin `bios-install` aracı (USB'den BIOS ile açılış için ISO'ya MBR yazar).
+$(LIMINE)/limine: $(LIMINE)/BOOTX64.EFI
+	$(CC) -O2 -std=c99 $(LIMINE)/limine.c -o $@
+
+iso: kernel $(LIMINE)/limine
+	@rm -rf $(ISO_ROOT)
+	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
+	cp $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
+	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
+	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
+	cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/BOOTIA32.EFI $(ISO_ROOT)/EFI/BOOT/
+	xorriso -as mkisofs -R -r -J -V LARP \
+		-b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
+		-hfsplus -apm-block-size 2048 \
+		--efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image \
+		--protective-msdos-label $(ISO_ROOT) -o $(ISO) 2>/dev/null
+	$(LIMINE)/limine bios-install $(ISO) 2>/dev/null
+	@echo "→ $(ISO) hazır"
+
+$(BUILD)/ovmf_vars.fd:
+	@mkdir -p $(BUILD)
+	cp $(OVMF_VARS) $@
+
+run: iso $(BUILD)/ovmf_vars.fd
+	$(QEMU) $(QEMU_COMMON) \
+		-drive if=pflash,unit=0,format=raw,file=$(OVMF_CODE),readonly=on \
+		-drive if=pflash,unit=1,format=raw,file=$(BUILD)/ovmf_vars.fd \
+		-cdrom $(ISO)
+
+run-bios: iso
+	$(QEMU) $(QEMU_COMMON) -cdrom $(ISO)
+
+run-headless: iso $(BUILD)/ovmf_vars.fd
+	$(QEMU) $(QEMU_COMMON) -display none \
+		-drive if=pflash,unit=0,format=raw,file=$(OVMF_CODE),readonly=on \
+		-drive if=pflash,unit=1,format=raw,file=$(BUILD)/ovmf_vars.fd \
+		-cdrom $(ISO)
+
+clean:
+	cargo clean
+	rm -rf $(ISO_ROOT) $(ISO)
+
+distclean: clean
+	rm -rf $(BUILD)

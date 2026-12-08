@@ -1,0 +1,145 @@
+# Larp — Geliştirme Planı
+
+Larp, x86_64 PC'ler için Rust ile sıfırdan yazılan bir işletim sistemi.
+Hedefimiz bir oyuncak değil: gerçek donanımda açılan, çoklu görev yapan, kendi
+dosya sistemi, sürücüleri, kabuğu ve grafik arayüzü olan, düzgün tasarlanmış bir OS.
+Hız değil sağlamlık önceliklidir; her aşama bitmeden bir sonrakine geçilmez.
+
+## Temel kararlar
+
+| Konu | Karar | Neden |
+|---|---|---|
+| Mimari | x86_64 | Hedef: normal PC'ler |
+| Önyükleme | [Limine](https://github.com/limine-bootloader/limine) (v11) | UEFI + BIOS, hazır framebuffer, bellek haritası, higher-half |
+| Dil | Rust nightly, `#![no_std]`, hedef `x86_64-unknown-none` | `x86-interrupt` ABI vb. için nightly gerekir |
+| Kernel tipi | Monolitik, modüler iç yapı | Daha basit ve hızlı; sürücüler net arayüzlerle ayrılır |
+| Adres düzeni | Higher-half kernel (`0xffffffff80000000`), HHDM üzerinden fiziksel bellek | Limine standardı |
+| Test | QEMU (OVMF/UEFI + SeaBIOS), seri port logu, otomatik testler | Telefondan geliştirme için ekran görüntüsü + log |
+| Kullanıcı alanı | Ring 3, `syscall`/`sysret`, ELF programlar | Gerçek süreç izolasyonu |
+| API tarzı | POSIX benzeri (open/read/write/fork-exec yerine spawn) | Tanıdık, port etmesi kolay |
+
+## Dizin yapısı
+
+```
+Larp/
+├── kernel/            # Kernel crate'i
+│   ├── src/
+│   │   ├── main.rs        # Giriş noktası (kmain)
+│   │   ├── boot.rs        # Limine istekleri
+│   │   ├── arch/x86_64/   # GDT, IDT, APIC, port I/O ...
+│   │   ├── drivers/       # Seri port, framebuffer, klavye, disk ...
+│   │   ├── mm/            # Fiziksel/sanal bellek, heap
+│   │   ├── task/          # Süreçler, zamanlayıcı
+│   │   ├── fs/            # VFS, dosya sistemleri
+│   │   └── ...
+│   └── linker.ld
+├── userspace/         # (ileride) libc benzeri kütüphane + programlar
+├── limine.conf        # Bootloader menüsü
+├── Makefile           # build / iso / run
+└── PLAN.md
+```
+
+## Yol haritası
+
+Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi.
+
+### Aşama 0 — Altyapı ✅
+- [x] Nightly toolchain sabitleme (`rust-toolchain.toml`)
+- [x] Cargo workspace, `x86_64-unknown-none` hedefi
+- [x] Linker script (higher-half, Limine request bölümleri)
+- [x] Makefile: `kernel`, `iso`, `run` (UEFI), `run-bios`, `run-headless`
+- [x] Limine'nin otomatik indirilmesi
+
+### Aşama 1 — İlk açılış ✅
+- [x] Limine istekleri: base revision, framebuffer, bellek haritası, HHDM, bootloader bilgisi, firmware tipi
+- [x] COM1 seri port sürücüsü (16550 UART)
+- [x] `log` crate'i ile seviyeli loglama (seri + ekran)
+- [x] Panic ekranı (seri + kırmızı ekran)
+- [x] `hlt` döngüsü
+
+### Aşama 2 — Ekran konsolu ✅
+- [x] Framebuffer sürücüsü (piksel formatından bağımsız renk dönüşümü)
+- [x] Anti-aliased Noto Sans Mono font, Türkçe karakter desteği (ç ğ ı İ ö ş ü)
+- [x] Kaydırma, renkler, `print!` / `println!`
+- [x] Açılış ekranı: logo + sistem bilgisi
+- [ ] Heap gelince: çift tamponlama (back buffer) ile hızlı kaydırma → Aşama 5
+
+### Aşama 3 — CPU temelleri
+- [ ] GDT + TSS (çift hata için ayrı IST yığını)
+- [ ] IDT, tüm CPU istisnaları için işleyiciler (ayrıntılı hata ekranı: register dökümü)
+- [ ] Page fault ayrıntıları (CR2, hata kodu çözümleme)
+- [ ] Stack trace (frame pointer üzerinden) + kernel sembolleri
+
+### Aşama 4 — Kesmeler ve zaman
+- [ ] Eski 8259 PIC'i kapatma
+- [ ] ACPI tablolarını okuma (RSDP → XSDT → MADT, HPET)
+- [ ] Local APIC + I/O APIC
+- [ ] APIC timer (HPET/PIT ile kalibrasyon), sistem saati (uptime)
+- [ ] CMOS RTC (tarih/saat)
+- [ ] PS/2 klavye sürücüsü (scancode set 1 → Türkçe Q ve US düzeni)
+- [ ] PS/2 fare
+
+### Aşama 5 — Bellek yönetimi
+- [ ] Fiziksel frame allocator (bitmap tabanlı, bellek haritasından)
+- [ ] Sanal bellek: kendi sayfa tablolarımız, map/unmap API
+- [ ] Kernel heap + `alloc` (`Box`, `Vec`, `String`, `BTreeMap`)
+- [ ] Slab allocator (küçük nesneler için)
+- [ ] Bootloader-reclaimable belleği geri kazanma
+- [ ] Konsol için back buffer
+
+### Aşama 6 — Çoklu görev
+- [ ] Kernel thread'leri, context switch (assembly)
+- [ ] Preemptive round-robin zamanlayıcı (APIC timer)
+- [ ] Uyku, bekleme kuyrukları, mutex/semafor
+- [ ] SMP: diğer CPU çekirdeklerini başlatma, per-CPU veriler, çekirdek başına çalışma kuyruğu
+
+### Aşama 7 — Kullanıcı alanı
+- [ ] Süreç yapısı: ayrı adres alanı, PID, dosya tanımlayıcı tablosu
+- [ ] Ring 3'e geçiş, `syscall`/`sysret`
+- [ ] Sistem çağrıları: `exit`, `write`, `read`, `open`, `close`, `spawn`, `wait`, `mmap`, `sleep`, ...
+- [ ] ELF64 yükleyici
+- [ ] `liblarp`: kullanıcı programları için Rust kütüphanesi
+- [ ] İlk kullanıcı programı: `init`
+
+### Aşama 8 — Dosya sistemleri
+- [ ] VFS katmanı (inode, dentry, mount noktaları)
+- [ ] initramfs (Limine modülü olarak tar arşivi)
+- [ ] devfs (`/dev/console`, `/dev/null`, ...)
+- [ ] Blok cihaz katmanı + önbellek
+- [ ] FAT32 (okuma + yazma)
+- [ ] (İleride) ext2 veya kendi dosya sistemimiz
+
+### Aşama 9 — Sürücüler
+- [ ] PCI/PCIe tarama (ECAM)
+- [ ] AHCI (SATA diskler)
+- [ ] NVMe
+- [ ] virtio-blk, virtio-net (QEMU için)
+- [ ] USB: xHCI + HID (klavye/fare) + mass storage
+
+### Aşama 10 — Kabuk ve araçlar
+- [ ] `lsh` (Larp shell): satır düzenleme, geçmiş, pipe, yönlendirme
+- [ ] Temel araçlar: `ls`, `cat`, `echo`, `mkdir`, `rm`, `cp`, `ps`, `kill`, `free`, `uptime`, `clear`
+- [ ] Metin editörü
+
+### Aşama 11 — Grafik arayüz
+- [ ] Pencere yöneticisi / compositor
+- [ ] Fare imleci, pencereler, sürükleme
+- [ ] Basit UI kütüphanesi
+- [ ] Terminal emülatörü, dosya yöneticisi
+
+### Aşama 12+ — İleri seviye
+- [ ] Ağ: e1000/virtio-net, Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS
+- [ ] Ses (Intel HDA)
+- [ ] Güç yönetimi (ACPI kapatma/yeniden başlatma)
+- [ ] Gerçek donanım uyumluluk testleri
+
+## Geliştirme
+
+```sh
+make run          # UEFI ile QEMU'da çalıştır (pencere)
+make run-bios     # BIOS ile QEMU'da çalıştır
+make run-headless # Pencere yok, seri çıktı terminalde
+make iso          # larp.iso üret
+```
+
+Gerçek PC'de denemek için `larp.iso` dosyasını USB'ye yaz (ör. `dd` veya Rufus/balenaEtcher, DD modu).
