@@ -64,7 +64,7 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Anti-aliased Noto Sans Mono font, Türkçe karakter desteği (ç ğ ı İ ö ş ü)
 - [x] Kaydırma, renkler, `print!` / `println!`
 - [x] Açılış ekranı: logo + sistem bilgisi
-- [ ] Heap gelince: çift tamponlama (back buffer) ile hızlı kaydırma → Aşama 5
+- [x] Heap gelince: gölge tampon ile hızlı kaydırma (Aşama 5'te yapıldı)
 
 ### Aşama 3 — CPU temelleri ✅
 - [x] GDT + TSS (çift hata, NMI, makine denetimi için ayrı IST yığınları)
@@ -83,13 +83,15 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [ ] PS/2 klavye sürücüsü (scancode set 1 → Türkçe Q ve US düzeni)
 - [ ] PS/2 fare
 
-### Aşama 5 — Bellek yönetimi
-- [ ] Fiziksel frame allocator (bitmap tabanlı, bellek haritasından)
-- [ ] Sanal bellek: kendi sayfa tablolarımız, map/unmap API
-- [ ] Kernel heap + `alloc` (`Box`, `Vec`, `String`, `BTreeMap`)
-- [ ] Slab allocator (küçük nesneler için)
-- [ ] Bootloader-reclaimable belleği geri kazanma
-- [ ] Konsol için back buffer
+### Aşama 5 — Bellek yönetimi ✅
+- [x] Fiziksel sayfa ayırıcı: buddy allocator (4 KiB – 8 MiB bloklar, kardeş birleştirme)
+- [x] Kendi sayfa tablolarımız: HHDM (2 MiB sayfalar), kernel bölümleri W^X izinleriyle
+- [x] PAT: framebuffer için write-combining, MMIO için önbelleksiz eşleme
+- [x] Kernel heap + `alloc` (`Box`, `Vec`, `String`, `BTreeMap`)
+- [x] Slab allocator (8 boyut sınıfı, 16 B – 2 KiB)
+- [x] Koruma sayfalı kernel yığınları
+- [x] Bootloader-reclaimable belleği geri kazanma
+- [x] Konsol için RAM'de gölge tampon (hızlı kaydırma)
 
 ### Aşama 6 — Çoklu görev
 - [ ] Kernel thread'leri, context switch (assembly)

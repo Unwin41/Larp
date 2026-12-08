@@ -29,7 +29,7 @@ ISO     := larp.iso
 LIMINE  := $(BUILD)/limine
 ISO_ROOT := $(BUILD)/iso_root
 
-QEMU_COMMON := -M q35 -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
+QEMU_COMMON := -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
 
 .PHONY: all kernel iso run run-bios run-headless release clean distclean FORCE
 

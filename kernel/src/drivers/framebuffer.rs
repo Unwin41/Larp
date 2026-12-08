@@ -59,6 +59,8 @@ impl PixelFormat {
 
 pub struct Framebuffer {
     base: *mut u8,
+    /// RAM'deki gölge kopya: VRAM'den okumak çok yavaş olduğundan kaydırma burada yapılır.
+    shadow: Option<&'static mut [u8]>,
     pub width: usize,
     pub height: usize,
     pub pitch: usize,
@@ -77,6 +79,7 @@ impl Framebuffer {
         }
         Some(Self {
             base: fb.address() as *mut u8,
+            shadow: None,
             width: fb.width as usize,
             height: fb.height as usize,
             pitch: fb.pitch as usize,
@@ -94,17 +97,59 @@ impl Framebuffer {
         y * self.pitch + x * self.format.bytes_per_pixel
     }
 
+    /// Gölge tamponu etkinleştirir (heap gerektirir). Mevcut içerik kopyalanır.
+    pub fn enable_shadow(&mut self) -> bool {
+        let size = self.pitch * self.height;
+        let layout = core::alloc::Layout::from_size_align(size, 4096).unwrap();
+        let buf = unsafe { alloc::alloc::alloc(layout) };
+        if buf.is_null() {
+            return false;
+        }
+        unsafe { ptr::copy_nonoverlapping(self.base, buf, size) };
+        self.shadow = Some(unsafe { core::slice::from_raw_parts_mut(buf, size) });
+        true
+    }
+
+    pub fn has_shadow(&self) -> bool {
+        self.shadow.is_some()
+    }
+
     #[inline]
     unsafe fn write_raw(&mut self, offset: usize, value: u32) {
+        if let Some(sh) = self.shadow.as_deref_mut() {
+            unsafe {
+                Self::store(
+                    sh.as_mut_ptr().add(offset),
+                    self.format.bytes_per_pixel,
+                    value,
+                    false,
+                )
+            };
+        }
         unsafe {
-            let p = self.base.add(offset);
-            if self.format.bytes_per_pixel == 4 {
-                ptr::write_volatile(p as *mut u32, value);
-            } else {
-                ptr::write_volatile(p, value as u8);
-                ptr::write_volatile(p.add(1), (value >> 8) as u8);
-                ptr::write_volatile(p.add(2), (value >> 16) as u8);
+            Self::store(
+                self.base.add(offset),
+                self.format.bytes_per_pixel,
+                value,
+                true,
+            )
+        };
+    }
+
+    #[inline]
+    unsafe fn store(p: *mut u8, bpp: usize, value: u32, volatile: bool) {
+        unsafe {
+            if bpp == 4 {
+                if volatile {
+                    ptr::write_volatile(p as *mut u32, value);
+                } else {
+                    ptr::write(p as *mut u32, value);
+                }
+                return;
             }
+            ptr::write_volatile(p, value as u8);
+            ptr::write_volatile(p.add(1), (value >> 8) as u8);
+            ptr::write_volatile(p.add(2), (value >> 16) as u8);
         }
     }
 
@@ -161,12 +206,16 @@ impl Framebuffer {
         if rows == 0 {
             return;
         }
+        let (src, dst, len) = (src_y * self.pitch, dst_y * self.pitch, rows * self.pitch);
         unsafe {
-            ptr::copy(
-                self.base.add(src_y * self.pitch),
-                self.base.add(dst_y * self.pitch),
-                rows * self.pitch,
-            );
+            match self.shadow.as_deref_mut() {
+                Some(sh) => {
+                    // RAM içinde kaydır, sonra sonucu VRAM'e yaz (VRAM'den okuma yok).
+                    ptr::copy(sh.as_ptr().add(src), sh.as_mut_ptr().add(dst), len);
+                    ptr::copy_nonoverlapping(sh.as_ptr().add(dst), self.base.add(dst), len);
+                }
+                None => ptr::copy(self.base.add(src), self.base.add(dst), len),
+            }
         }
     }
 }

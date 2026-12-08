@@ -4,11 +4,14 @@
 #![no_main]
 #![allow(dead_code)]
 
+extern crate alloc;
+
 mod arch;
 mod boot;
 mod debug;
 mod drivers;
 mod logger;
+mod mm;
 mod panic;
 mod util;
 
@@ -50,10 +53,88 @@ extern "C" fn kmain() -> ! {
     print_cpu_info();
     print_memory_map();
 
-    println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 3 tamamlandı)\x1b[0m");
+    mm::init();
+    debug::symbols::relocate(|size| {
+        let layout = core::alloc::Layout::from_size_align(size, 8).unwrap();
+        unsafe { alloc::alloc::alloc(layout) }
+    });
+    console::with(|c| {
+        if !c.framebuffer().enable_shadow() {
+            warn!("Ekran için gölge tampon ayrılamadı");
+        }
+    });
 
+    // Bootloader yığınından, koruma sayfalı kendi kernel yığınımıza geç.
+    let stack = mm::alloc_kernel_stack(BOOT_STACK_SIZE).expect("açılış yığını ayrılamadı");
+    unsafe { arch::stack::switch_to_stack(stack, kmain_stage2) }
+}
+
+const BOOT_STACK_SIZE: usize = 64 * 1024;
+
+/// Açılışın ikinci aşaması: kendi sayfa tablolarımız, heap ve yığınımızla.
+extern "C" fn kmain_stage2() -> ! {
+    heap_self_test();
+
+    println!();
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 5 tamamlandı)\x1b[0m");
     arch::halt_forever()
+}
+
+/// Heap ve sayfa ayırıcının temel doğruluk testi.
+fn heap_self_test() {
+    use alloc::boxed::Box;
+    use alloc::collections::BTreeMap;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    let before = mm::frame::stats().free_bytes;
+
+    let b = Box::new(0x1234_5678u64);
+    assert_eq!(*b, 0x1234_5678);
+
+    let mut v: Vec<u64> = (0..10_000).collect();
+    v.retain(|x| x % 3 == 0);
+    assert_eq!(
+        v.iter().sum::<u64>(),
+        (0..10_000u64).filter(|x| x % 3 == 0).sum()
+    );
+
+    let mut m = BTreeMap::new();
+    for i in 0..1000u32 {
+        m.insert(i.wrapping_mul(2_654_435_761), i);
+    }
+    assert_eq!(m.len(), 1000);
+
+    let mut s = String::new();
+    for w in ["Larp", " ", "çekirdeği", " ", "çalışıyor"] {
+        s.push_str(w);
+    }
+    assert_eq!(s, "Larp çekirdeği çalışıyor");
+
+    // Büyük ayırmalar (buddy yolu) ve parçalanma testi.
+    let mut bigs: Vec<Vec<u8>> = (0..32)
+        .map(|i| alloc::vec![i as u8; 8192 + i * 4096])
+        .collect();
+    for (i, b) in bigs.iter().enumerate() {
+        assert!(b.iter().all(|&x| x == i as u8));
+    }
+    bigs.clear();
+    drop((b, v, m, s, bigs));
+
+    // Sayfa ayırıcı: ayır/serbest bırak, kardeş birleştirme sonrası aynı boş miktar.
+    let pages: Vec<u64> = (0..512).filter_map(|_| mm::frame::alloc()).collect();
+    for p in &pages {
+        unsafe { mm::frame::free(*p) };
+    }
+    drop(pages);
+
+    let after = mm::frame::stats().free_bytes;
+    info!(
+        "Heap testi başarılı (heap: {} kullanımda, {} slab sayfası, boş bellek farkı {})",
+        Bytes(mm::heap::used_bytes() as u64),
+        mm::heap::slab_pages(),
+        Bytes(before.saturating_sub(after))
+    );
 }
 
 fn load_kernel_symbols() {
@@ -194,8 +275,8 @@ fn print_memory_map() {
             highest = highest.max(entry.base + entry.length);
         }
     }
-    info!(
-        "Bellek       : {} kullanılabilir, {} geri alınabilir ({} bölge)",
+    debug!(
+        "Bellek haritası: {} kullanılabilir, {} geri alınabilir ({} bölge)",
         Bytes(usable),
         Bytes(reclaimable),
         memmap.entries().len()

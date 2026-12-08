@@ -4,6 +4,7 @@ pub mod cpu;
 pub mod gdt;
 pub mod interrupts;
 pub mod port;
+pub mod stack;
 
 /// Önyükleme işlemcisinde (BSP) temel CPU yapılarını kurar.
 pub fn init_bsp() {
