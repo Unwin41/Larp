@@ -74,14 +74,14 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Stack trace (frame pointer) + kernel ELF sembol tablosundan isim çözümleme
 - [x] CPU özellikleri (CPUID), NX / WP / SMEP / UMIP etkinleştirme
 
-### Aşama 4 — Kesmeler ve zaman
-- [ ] Eski 8259 PIC'i kapatma
-- [ ] ACPI tablolarını okuma (RSDP → XSDT → MADT, HPET)
-- [ ] Local APIC + I/O APIC
-- [ ] APIC timer (HPET/PIT ile kalibrasyon), sistem saati (uptime)
-- [ ] CMOS RTC (tarih/saat)
-- [ ] PS/2 klavye sürücüsü (scancode set 1 → Türkçe Q ve US düzeni)
-- [ ] PS/2 fare
+### Aşama 4 — Kesmeler ve zaman ✅
+- [x] Eski 8259 PIC'i kapatma
+- [x] ACPI tablolarını okuma (RSDP → XSDT/RSDT → MADT, HPET, FADT, MCFG, DSDT'den `\_S5`)
+- [x] Local APIC (xAPIC/x2APIC) + I/O APIC, ISA kesme geçersiz kılmaları
+- [x] APIC timer (HPET/PIT ile kalibrasyon), TSC tabanlı monoton saat
+- [x] CMOS RTC (tarih/saat, BCD/12 saat desteği)
+- [x] PS/2 klavye sürücüsü (Türkçe Q ve ABD düzenleri, AltGr, Caps/Num Lock LED'leri)
+- [x] PS/2 fare (IntelliMouse tekerleği)
 
 ### Aşama 5 — Bellek yönetimi ✅
 - [x] Fiziksel sayfa ayırıcı: buddy allocator (4 KiB – 8 MiB bloklar, kardeş birleştirme)

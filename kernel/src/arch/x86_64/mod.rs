@@ -1,8 +1,10 @@
 //! x86_64 mimarisine özgü kod.
 
+pub mod apic;
 pub mod cpu;
 pub mod gdt;
 pub mod interrupts;
+pub mod pic;
 pub mod port;
 pub mod stack;
 

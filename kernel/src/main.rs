@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod acpi;
 mod arch;
 mod boot;
 mod debug;
@@ -13,6 +14,8 @@ mod drivers;
 mod logger;
 mod mm;
 mod panic;
+mod smp;
+mod time;
 mod util;
 
 use log::{LevelFilter, debug, error, info, warn};
@@ -75,9 +78,80 @@ const BOOT_STACK_SIZE: usize = 64 * 1024;
 extern "C" fn kmain_stage2() -> ! {
     heap_self_test();
 
+    acpi::init();
+    init_interrupt_controllers();
+    time::init();
+    time::start_local_timer();
+    let ports = drivers::ps2::init();
+    if ports.keyboard {
+        drivers::keyboard::init();
+    }
+    if ports.mouse {
+        drivers::mouse::init();
+    }
+    arch::interrupts::enable();
+
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 5 tamamlandı)\x1b[0m");
-    arch::halt_forever()
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 4 tamamlandı)\x1b[0m");
+    println!("Klavye düzeni: Türkçe Q. Yazmaya başlayın:");
+    input_demo()
+}
+
+fn init_interrupt_controllers() {
+    use arch::{apic, interrupts, pic};
+    pic::disable();
+    let info = acpi::info();
+    let lapic = if info.local_apic_address != 0 {
+        info.local_apic_address
+    } else {
+        0xFEE0_0000
+    };
+    apic::init_global(lapic);
+    apic::init_local();
+    smp::set_bsp();
+    interrupts::set_eoi_hook(apic::eoi);
+    apic::init_ioapics();
+}
+
+/// Geçici: klavye ve fare olaylarını ekrana yansıtır (kabuk gelene kadar).
+fn input_demo() -> ! {
+    let mut last_report = 0;
+    loop {
+        while let Some(ev) = drivers::input::pop_key() {
+            if let Some(c) = ev.ch {
+                match c {
+                    '\x08' => print!("\x08"),
+                    c if (c as u32) < 0x20 && c != '\n' => {
+                        print!("^{}", ((c as u8) + b'@') as char)
+                    }
+                    c => print!("{c}"),
+                }
+            }
+        }
+        let mut moved = (0, 0, 0u8);
+        while let Some(m) = drivers::input::pop_mouse() {
+            moved.0 += m.dx;
+            moved.1 += m.dy;
+            moved.2 = m.buttons;
+        }
+        if moved != (0, 0, 0) {
+            debug!(
+                "fare: dx={} dy={} düğmeler={:03b}",
+                moved.0, moved.1, moved.2
+            );
+        }
+        let secs = time::uptime_ms() / 1000;
+        if secs >= last_report + 5 {
+            last_report = secs;
+            debug!(
+                "çalışma süresi {} sn, {} tık, saat {}",
+                secs,
+                time::ticks(),
+                time::now()
+            );
+        }
+        arch::enable_and_hlt();
+    }
 }
 
 /// Heap ve sayfa ayırıcının temel doğruluk testi.
