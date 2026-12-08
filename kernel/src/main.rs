@@ -113,7 +113,14 @@ extern "C" fn kmain_stage2() -> ! {
     block::init();
     drivers::ahci::init();
     drivers::virtio::blk::init();
+    drivers::nvme::init();
+    drivers::virtio::net::init();
+    drivers::e1000::init();
     fs::automount();
+    // Geçici sürücü sınaması: QEMU kullanıcı ağı ağ geçidine ARP isteği.
+    for iface in net::interfaces() {
+        let _ = net::send_arp_request(&iface, [10, 0, 2, 15], [10, 0, 2, 2]);
+    }
     proc::init();
     scheduler_self_test();
 

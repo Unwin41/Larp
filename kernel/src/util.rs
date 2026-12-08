@@ -8,19 +8,16 @@ pub struct Bytes(pub u64);
 impl fmt::Display for Bytes {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-        let mut value = self.0;
+        // Değeri 1024'ün altına inene kadar böl; kesir varsa bir ondalık göster.
         let mut unit = 0;
-        // Tam bölünebildiği sürece büyük birime geç; aksi halde bir ondalık göster.
-        while value >= 1024 && unit < UNITS.len() - 1 {
-            if value % 1024 != 0 {
-                let tenths = (value * 10 / 1024) % 10;
-                let s = alloc_free_fmt(value / 1024, tenths, UNITS[unit + 1]);
-                return f.pad(s.as_str());
-            }
-            value /= 1024;
+        let mut div = 1u64;
+        while self.0 / div >= 1024 && unit < UNITS.len() - 1 {
+            div *= 1024;
             unit += 1;
         }
-        let s = alloc_free_fmt(value, 0, UNITS[unit]);
+        let whole = self.0 / div;
+        let tenths = (self.0 % div) * 10 / div;
+        let s = alloc_free_fmt(whole, tenths, UNITS[unit]);
         f.pad(s.as_str())
     }
 }
