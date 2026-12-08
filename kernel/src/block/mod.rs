@@ -216,12 +216,14 @@ pub fn describe() -> String {
             .as_ref()
             .map(|p| p.kind_name())
             .unwrap_or("disk");
+        let model = if d.partition.is_none() { d.dev.model() } else { String::new() };
         let _ = writeln!(
             s,
-            "{:<12} {:>12} {}",
+            "{:<12} {:>12} {:<6} {}",
             d.name,
             alloc::format!("{}", Bytes(d.size)),
-            kind
+            kind,
+            model.trim()
         );
     }
     s

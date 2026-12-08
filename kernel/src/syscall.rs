@@ -373,10 +373,13 @@ fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
                 .filter(|t| t.state() != task::State::Dead)
                 .count() as u32,
             state: p.state() as u8,
+            // Milisaniye cinsinden işlemci süresi
             cpu_ticks: threads
                 .iter()
                 .map(|t| t.cpu_ticks.load(Ordering::Relaxed))
-                .sum(),
+                .sum::<u64>()
+                * 1000
+                / crate::time::HZ,
             memory: p.memory_usage(),
             ..Default::default()
         };

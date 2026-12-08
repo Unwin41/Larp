@@ -164,7 +164,7 @@ pub fn input_char(c: char) {
             }
             drop(st);
             if removed && echo_on {
-                echo(b"\x08");
+                echo(b"\x08 \x08");
             }
         }
         '\x15' => {
@@ -176,7 +176,7 @@ pub fn input_char(c: char) {
             drop(st);
             if echo_on {
                 for _ in 0..n {
-                    echo(b"\x08");
+                    echo(b"\x08 \x08");
                 }
             }
         }

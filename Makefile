@@ -33,7 +33,7 @@ ISO_ROOT := $(BUILD)/iso_root
 # Kullanıcı programları (userspace/ çalışma alanı, her zaman optimize derlenir)
 USER_DIR  := userspace
 USER_OUT  := $(USER_DIR)/target/x86_64-larp/release
-USER_BINS := $(basename $(notdir $(wildcard $(USER_DIR)/programs/src/bin/*.rs)))
+USER_BINS := $(sort $(basename $(notdir $(wildcard $(USER_DIR)/programs/src/bin/*.rs))) $(notdir $(patsubst %/,%,$(dir $(wildcard $(USER_DIR)/programs/src/bin/*/main.rs)))))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
 # Veri diski (FAT32, virtio-blk olarak bağlanır; ilk çalıştırmada oluşturulur)

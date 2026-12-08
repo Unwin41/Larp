@@ -81,4 +81,8 @@ fn banner() {
         time::DateTime::now().weekday_name()
     );
     println!();
+    if let Ok(motd) = fs::read_to_string("/etc/motd") {
+        println!("{}", motd.trim_end());
+        println!();
+    }
 }

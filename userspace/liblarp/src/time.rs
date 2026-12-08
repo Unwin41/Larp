@@ -68,8 +68,14 @@ impl DateTime {
         }
     }
 
+    /// Yerel saat (bkz. [`tz_offset`]).
     pub fn now() -> Self {
-        Self::from_unix(unix_time())
+        Self::from_unix_local(unix_time())
+    }
+
+    /// Unix zamanını yerel saate çevirir.
+    pub fn from_unix_local(t: u64) -> Self {
+        Self::from_unix((t as i64 + tz_offset()).max(0) as u64)
     }
 
     pub fn weekday_name(&self) -> &'static str {
@@ -120,4 +126,34 @@ impl core::fmt::Display for Duration {
         }
         write!(f, "{sec} sn")
     }
+}
+
+/// Yerel saat farkı (saniye). `/etc/timezone` içinde "UTC+3", "+03:00" ya da "-5"
+/// biçiminde okunur; dosya yoksa 0 (UTC).
+pub fn tz_offset() -> i64 {
+    static CACHE: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
+    let c = CACHE.load(core::sync::atomic::Ordering::Relaxed);
+    if c != i64::MIN {
+        return c;
+    }
+    let v = crate::fs::read_to_string("/etc/timezone").ok().and_then(|s| parse_tz(s.trim())).unwrap_or(0);
+    CACHE.store(v, core::sync::atomic::Ordering::Relaxed);
+    v
+}
+
+fn parse_tz(s: &str) -> Option<i64> {
+    let s = s.trim_start_matches("UTC").trim_start_matches("GMT");
+    if s.is_empty() {
+        return Some(0);
+    }
+    let (sign, rest) = match s.as_bytes()[0] {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => (1, s),
+    };
+    let (h, m) = match rest.split_once(':') {
+        Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
+        None => (rest.parse::<i64>().ok()?, 0),
+    };
+    Some(sign * (h * 3600 + m * 60))
 }

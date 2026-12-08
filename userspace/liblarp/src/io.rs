@@ -171,3 +171,46 @@ pub fn read_to_end(fd: usize) -> Result<Vec<u8>> {
         out.extend_from_slice(&buf[..n]);
     }
 }
+
+/// Bir tanımlayıcıda okunacak veri gelene dek bekler (`timeout_ms` = None: süresiz).
+/// Veri hazırsa `true`.
+pub fn wait_readable(fd: usize, timeout_ms: Option<u64>) -> bool {
+    let mut p = larp_abi::PollFd { fd: fd as i32, events: larp_abi::POLL_IN, revents: 0 };
+    let t = timeout_ms.map(|t| t as usize).unwrap_or(usize::MAX);
+    matches!(sys::call(sys::nr::POLL, &[&mut p as *mut _ as usize, 1, t]), Ok(n) if n > 0)
+}
+
+/// Standart girişten satırları okuyan yineleyici (UTF-8 kayıplı).
+pub fn lines(fd: usize) -> Lines {
+    Lines { fd, buf: Vec::new(), done: false }
+}
+
+pub struct Lines {
+    fd: usize,
+    buf: Vec<u8>,
+    done: bool,
+}
+
+impl Iterator for Lines {
+    type Item = String;
+    fn next(&mut self) -> Option<String> {
+        loop {
+            if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.buf.drain(..=i).collect();
+                return Some(String::from_utf8_lossy(&line[..i]).into_owned());
+            }
+            if self.done {
+                if self.buf.is_empty() {
+                    return None;
+                }
+                let line = core::mem::take(&mut self.buf);
+                return Some(String::from_utf8_lossy(&line).into_owned());
+            }
+            let mut tmp = [0u8; 4096];
+            match sys::read(self.fd, &mut tmp) {
+                Ok(0) | Err(_) => self.done = true,
+                Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
+            }
+        }
+    }
+}

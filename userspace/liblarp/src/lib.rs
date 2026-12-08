@@ -15,18 +15,22 @@
 extern crate alloc;
 
 pub mod allocator;
+pub mod cli;
 pub mod env;
 pub mod fs;
 pub mod io;
 pub mod process;
+pub mod regex;
 pub mod sys;
 pub mod system;
+pub mod term;
 pub mod time;
 pub mod tty;
 
 pub use alloc::{
     borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec,
 };
+pub use core::format_args;
 pub use larp_abi as abi;
 
 /// Sistem çağrısı hatası (errno).

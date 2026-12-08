@@ -285,6 +285,7 @@ pub struct ProcInfo {
     pub threads: u32,
     pub state: u8,
     pub _pad: [u8; 3],
+    /// Toplam işlemci süresi (ms)
     pub cpu_ticks: u64,
     pub memory: u64,
     pub name: [u8; 32],

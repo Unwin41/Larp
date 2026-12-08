@@ -1,0 +1,179 @@
+//! /bin/ls — dizin içeriğini listeler.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use larp::abi::{FileType, Stat};
+use larp::system::Bytes;
+use larp::time::DateTime;
+use larp::{cli, fs, print, println, tty};
+
+larp::main!(main);
+
+struct Entry {
+    name: String,
+    stat: Option<Stat>,
+    kind: FileType,
+}
+
+fn kind_char(k: FileType) -> char {
+    match k {
+        FileType::Directory => 'd',
+        FileType::CharDevice => 'c',
+        FileType::BlockDevice => 'b',
+        FileType::Pipe => 'p',
+        FileType::Socket => 's',
+        FileType::File => '-',
+    }
+}
+
+fn colored(e: &Entry, color: bool, in_bin: bool) -> String {
+    let suffix = if e.kind == FileType::Directory { "/" } else { "" };
+    if !color {
+        return larp::format!("{}{suffix}", e.name);
+    }
+    let code = match e.kind {
+        FileType::Directory => "1;34",
+        FileType::CharDevice | FileType::BlockDevice => "1;33",
+        FileType::Pipe | FileType::Socket => "35",
+        FileType::File if in_bin => "1;32",
+        FileType::File => {
+            let lower = e.name.to_lowercase();
+            if [".txt", ".md", ".conf"].iter().any(|x| lower.ends_with(x)) {
+                "0"
+            } else if [".tar", ".gz", ".zip", ".img", ".iso"].iter().any(|x| lower.ends_with(x)) {
+                "31"
+            } else if [".png", ".bmp", ".ppm", ".jpg"].iter().any(|x| lower.ends_with(x)) {
+                "35"
+            } else if [".sh", ".lsh"].iter().any(|x| lower.ends_with(x)) {
+                "32"
+            } else {
+                "0"
+            }
+        }
+    };
+    larp::format!("\x1b[{code}m{}\x1b[0m{suffix}", e.name)
+}
+
+fn print_long(entries: &[Entry], human: bool, color: bool, in_bin: bool) {
+    let sizes: Vec<String> = entries
+        .iter()
+        .map(|e| {
+            let s = e.stat.map(|s| s.size).unwrap_or(0);
+            if human { larp::format!("{}", Bytes(s)) } else { larp::format!("{s}") }
+        })
+        .collect();
+    let w = sizes.iter().map(|s| s.len()).max().unwrap_or(1);
+    for (e, size) in entries.iter().zip(sizes) {
+        let date = match e.stat {
+            Some(s) if s.mtime > 0 => {
+                let d = DateTime::from_unix_local(s.mtime);
+                larp::format!("{:02}.{:02}.{} {:02}:{:02}", d.day, d.month, d.year, d.hour, d.minute)
+            }
+            _ => String::from("                "),
+        };
+        println!("{} {size:>w$}  {date}  {}", kind_char(e.kind), colored(e, color, in_bin));
+    }
+}
+
+fn print_columns(entries: &[Entry], color: bool, in_bin: bool) {
+    if entries.is_empty() {
+        return;
+    }
+    let cols = tty::size().0.max(20);
+    let width = entries.iter().map(|e| e.name.chars().count() + (e.kind == FileType::Directory) as usize).max().unwrap_or(1) + 2;
+    let per_row = (cols / width).max(1);
+    let rows = entries.len().div_ceil(per_row);
+    for r in 0..rows {
+        for c in 0..per_row {
+            let i = c * rows + r;
+            let Some(e) = entries.get(i) else { break };
+            let w = e.name.chars().count() + (e.kind == FileType::Directory) as usize;
+            print!("{}", colored(e, color, in_bin));
+            if (c + 1) * rows + r < entries.len() {
+                for _ in w..width {
+                    print!(" ");
+                }
+            }
+        }
+        println!();
+    }
+}
+
+fn main() -> i32 {
+    let a = cli::parse("");
+    if a.help_requested() {
+        cli::usage("[-l] [-a] [-1] [-H (okunabilir boyut)] [yol...]");
+        return 0;
+    }
+    let long = a.has('l');
+    let all = a.has('a');
+    let human = a.has('H') || a.has('h');
+    let is_tty = tty::is_tty(1);
+    let one = a.has('1') || !is_tty;
+    let color = is_tty;
+    let paths: Vec<&str> = if a.free.is_empty() { alloc::vec!["."] } else { a.free.clone() };
+    let mut status = 0;
+
+    let mut files: Vec<Entry> = Vec::new();
+    let mut dirs: Vec<&str> = Vec::new();
+    for p in &paths {
+        match fs::metadata(p) {
+            Ok(st) if st.kind == FileType::Directory as u8 => dirs.push(p),
+            Ok(st) => files.push(Entry {
+                name: String::from(*p),
+                stat: Some(st),
+                kind: FileType::from_u8(st.kind).unwrap_or(FileType::File),
+            }),
+            Err(e) => {
+                cli::error(larp::format_args!("{p}: {e}"));
+                status = 1;
+            }
+        }
+    }
+    let show = |entries: &[Entry], in_bin: bool| {
+        if long {
+            print_long(entries, human, color, in_bin);
+        } else if one {
+            for e in entries {
+                println!("{}", colored(e, color, in_bin));
+            }
+        } else {
+            print_columns(entries, color, in_bin);
+        }
+    };
+    show(&files, false);
+    let multiple = paths.len() > 1;
+    for (i, d) in dirs.iter().enumerate() {
+        if multiple {
+            if i > 0 || !files.is_empty() {
+                println!();
+            }
+            println!("{d}:");
+        }
+        let list = match fs::read_dir(d) {
+            Ok(l) => l,
+            Err(e) => {
+                cli::error(larp::format_args!("{d}: {e}"));
+                status = 1;
+                continue;
+            }
+        };
+        let entries: Vec<Entry> = list
+            .into_iter()
+            .filter(|e| all || !e.name.starts_with('.'))
+            .map(|e| {
+                let stat = if long { fs::metadata(&fs::join(d, &e.name)).ok() } else { None };
+                Entry { name: e.name, stat, kind: e.kind }
+            })
+            .collect();
+        let in_bin = fs::join(&larp::env::current_dir().unwrap_or_default(), d).trim_end_matches(['/', '.']) == "/bin" || *d == "/bin";
+        show(&entries, in_bin);
+    }
+    status
+}

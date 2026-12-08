@@ -1,0 +1,6 @@
+# lsh sistem geneli başlangıç dosyası (her kabukta okunur)
+alias ll='ls -l'
+alias la='ls -la'
+alias ..='cd ..'
+alias more=less
+alias cls=clear

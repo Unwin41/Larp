@@ -1,2 +1,17 @@
-Bu dosya initrd içinden geldi.
-Larp, Rust ile yazılmış bir x86_64 işletim sistemidir.
+Larp — Rust ile yazılmış x86_64 işletim sistemi
+================================================
+
+Bu dizin (/home/larp) bellekte tutulur; yeniden başlatınca değişiklikler
+kaybolur. Kalıcı dosyalar için takılı bir diske yazın (ör. /mnt/sda1).
+
+Bazı komutlar:
+  ls -l, cat, less, edit       dosyalar
+  cp, mv, rm -r, mkdir -p      dosya yönetimi
+  grep -n desen dosya          arama (düzenli ifade)
+  ps, top, kill, free, df      sistem
+  lsblk, lspci, dmesg          donanım
+  larpfetch, date, calc        diğer
+  shutdown, reboot             güç
+
+Kabuk özellikleri: a | b, a > dosya, a >> dosya, a 2>&1, a && b, a || b, a &
+Değişkenler: AD=değer ve $AD. Örnek betik: lsh ornek.sh

@@ -125,10 +125,11 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] virtio-blk, virtio-net (modern PCI taşıması), e1000/e1000e ağ kartları
 - [x] USB: xHCI + HID (klavye/fare, yazılımla tuş tekrarı) + yığın depolama (BOT/SCSI, sıcak takma ile otomatik bağlama)
 
-### Aşama 10 — Kabuk ve araçlar
-- [ ] `lsh` (Larp shell): satır düzenleme, geçmiş, pipe, yönlendirme
-- [ ] Temel araçlar: `ls`, `cat`, `echo`, `mkdir`, `rm`, `cp`, `ps`, `kill`, `free`, `uptime`, `clear`
-- [ ] Metin editörü
+### Aşama 10 — Kabuk ve araçlar ✅
+- [x] Konsol VT100/xterm alt kümesi: imleç, satır/karakter düzenleme, kaydırma bölgesi, alternatif ekran, 256 renk
+- [x] `lsh` (Larp shell): satır düzenleme, geçmiş, sekme tamamlama, pipe, yönlendirme, `&&`/`||`, arka plan işleri, değişkenler, joker karakterler, takma adlar, betikler
+- [x] Temel araçlar: `ls`, `cat`, `echo`, `mkdir`, `rm`, `cp`, `mv`, `touch`, `stat`, `ps`, `kill`, `free`, `uptime`, `clear`, `df`, `mount`, `umount`, `sync`, `shutdown`, `reboot`, `date`, `uname`, `sleep`, `head`, `tail`, `wc`, `grep` (düzenli ifade), `sort`, `uniq`, `tee`, `seq`, `yes`, `find`, `du`, `tree`, `hexdump`, `which`, `test`, `lsblk`, `lspci`, `dmesg`, `keymap`, `calc`, `larpfetch`
+- [x] Tam ekran uygulamalar: `edit` (metin editörü: renklendirme, arama/değiştirme, geri alma), `less`, `top`
 
 ### Aşama 11 — Grafik arayüz
 - [ ] Pencere yöneticisi / compositor
