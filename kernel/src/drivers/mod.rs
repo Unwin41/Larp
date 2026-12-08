@@ -14,4 +14,5 @@ pub mod pci;
 pub mod ps2;
 pub mod serial;
 pub mod tty;
+pub mod usb;
 pub mod virtio;

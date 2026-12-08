@@ -118,12 +118,12 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Test için sürücüler: PCI/PCIe tarama, AHCI, virtio-blk (MSI/MSI-X)
 - [ ] (İleride) ext2 veya kendi dosya sistemimiz
 
-### Aşama 9 — Sürücüler
-- [x] PCI/PCIe tarama (ECAM)
+### Aşama 9 — Sürücüler ✅
+- [x] PCI/PCIe tarama (ECAM, köprüleri izleyerek), MSI/MSI-X
 - [x] AHCI (SATA diskler)
-- [ ] NVMe
-- [ ] virtio-blk, virtio-net (QEMU için)
-- [ ] USB: xHCI + HID (klavye/fare) + mass storage
+- [x] NVMe (yönetici + G/Ç kuyruğu, PRP listeleri)
+- [x] virtio-blk, virtio-net (modern PCI taşıması), e1000/e1000e ağ kartları
+- [x] USB: xHCI + HID (klavye/fare, yazılımla tuş tekrarı) + yığın depolama (BOT/SCSI, sıcak takma ile otomatik bağlama)
 
 ### Aşama 10 — Kabuk ve araçlar
 - [ ] `lsh` (Larp shell): satır düzenleme, geçmiş, pipe, yönlendirme

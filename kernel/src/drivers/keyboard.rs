@@ -278,8 +278,20 @@ static STATE: Mutex<State> = Mutex::new(State {
 static LSHIFT: AtomicU8 = AtomicU8::new(0);
 static RSHIFT: AtomicU8 = AtomicU8::new(0);
 
-/// Klavyeden gelen bir tarama kodu baytını işler.
+/// PS/2 klavyeden gelen bir tarama kodu baytını işler.
 pub fn handle_scancode(byte: u8) {
+    feed(byte, true);
+}
+
+/// Klavye LED durumu (bit1 Num Lock, bit2 Caps Lock — PS/2 sırası).
+pub fn leds() -> u8 {
+    let st = STATE.lock();
+    (st.mods.caps_lock as u8) << 2 | (st.mods.num_lock as u8) << 1
+}
+
+/// Herhangi bir klavyeden (PS/2 ya da USB çevirisi) gelen set-1 baytını işler.
+/// Kesmeler kapalıyken çağrılmalıdır.
+pub fn feed(byte: u8, from_ps2: bool) {
     let mut st = STATE.lock();
     if st.skip > 0 {
         st.skip -= 1;
@@ -341,7 +353,7 @@ pub fn handle_scancode(byte: u8) {
     let leds = (st.mods.caps_lock as u8) << 2 | (st.mods.num_lock as u8) << 1;
     drop(st);
 
-    if leds_changed {
+    if leds_changed && from_ps2 {
         // LED komutu: yanıtları kesme işleyicisi ACK olarak yutacak.
         ps2::write_data(0xED);
         ps2::write_data(leds);

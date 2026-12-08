@@ -112,7 +112,7 @@ pub fn find(name: &str) -> Option<Arc<Disk>> {
 }
 
 /// Yeni bir aygıt kaydeder, bölümlerini bulur ve `/dev` altında yayınlar.
-pub fn register(name: &str, dev: Arc<dyn BlockDevice>) {
+pub fn register(name: &str, dev: Arc<dyn BlockDevice>) -> usize {
     let dev_id = NEXT_DEV.fetch_add(1, Ordering::Relaxed);
     let size = dev.sector_count() * dev.sector_size() as u64;
     let whole = Arc::new(Disk {
@@ -146,6 +146,7 @@ pub fn register(name: &str, dev: Arc<dyn BlockDevice>) {
             ino: crate::fs::alloc_inode_number(),
         }));
     }
+    dev_id
 }
 
 fn add(d: Arc<Disk>) {

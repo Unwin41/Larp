@@ -226,15 +226,26 @@ pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
 
 /// Bölümlerdeki dosya sistemlerini /mnt/<ad> altına otomatik bağlar.
 pub fn automount() {
-    for d in crate::block::disks() {
+    automount_where(|_| true);
+}
+
+/// Yalnızca verilen fiziksel aygıtın bölümlerini bağlar (sonradan takılan diskler).
+pub fn automount_device(dev_id: usize) {
+    automount_where(|d| d.dev_id == dev_id);
+}
+
+static AUTOMOUNT_LOCK: Mutex<()> = Mutex::new(());
+
+fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
+    let _g = AUTOMOUNT_LOCK.lock();
+    let all = crate::block::disks();
+    for d in all.iter().filter(|d| filter(d)) {
         let candidate = match &d.partition {
             Some(p) => p.may_be_fat(),
             // Bölüm tablosu olmayan disk: doğrudan dosya sistemi olabilir.
-            None => !crate::block::disks()
-                .iter()
-                .any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
+            None => !all.iter().any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
         };
-        if !candidate {
+        if !candidate || mounts().iter().any(|m| m.source == d.name) {
             continue;
         }
         let target = alloc::format!("/mnt/{}", d.name);

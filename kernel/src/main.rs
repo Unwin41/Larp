@@ -116,6 +116,7 @@ extern "C" fn kmain_stage2() -> ! {
     drivers::nvme::init();
     drivers::virtio::net::init();
     drivers::e1000::init();
+    drivers::usb::init();
     fs::automount();
     // Geçici sürücü sınaması: QEMU kullanıcı ağı ağ geçidine ARP isteği.
     for iface in net::interfaces() {
@@ -125,7 +126,7 @@ extern "C" fn kmain_stage2() -> ! {
     scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 8: dosya sistemleri)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 9: sürücüler)\x1b[0m");
     match proc::start_init() {
         Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
         Err(e) => {
