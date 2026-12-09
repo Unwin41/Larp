@@ -1,6 +1,6 @@
 //! /bin/stress — çekirdeği zorlayan dayanıklılık testi.
 //!
-//! Süreç fırtınası, borular, büyük bellek ayırma, TCP/UDP yerel döngü
+//! Kayan nokta durumu, süreç fırtınası, borular, büyük bellek ayırma, TCP/UDP yerel döngü
 //! aktarımları; sonunda boş bellek açılıştaki düzeye dönmüş mü (sızıntı) bakılır.
 
 #![no_std]
@@ -165,9 +165,50 @@ fn udp_test() -> bool {
     true
 }
 
+/// Kayan nokta yazmaçları bağlam değişiminde korunuyor mu: her süreç farklı
+/// bir artışla uzun bir toplama yapar; sonuç tam olarak beklenen olmalıdır.
+fn fpu_spin(k: u64) -> bool {
+    let step = core::hint::black_box(k as f64 * 0.25 + 0.5);
+    let step2 = core::hint::black_box(step * 2.0);
+    let n = core::hint::black_box(3_000_000u64);
+    let (mut a, mut b, mut c) = (0.0f64, 0.0f64, 1.0f32);
+    for i in 0..n {
+        a += step;
+        b += step2;
+        if i % 1024 == 0 {
+            c = core::hint::black_box(c * 1.0);
+        }
+    }
+    a == n as f64 * step && b == 2.0 * a && c == 1.0
+}
+
+fn fpu_test() -> bool {
+    let null = match File::open_with("/dev/null", larp::abi::open::WRITE) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    let mut kids = Vec::new();
+    for k in 0..6u64 {
+        match Command::new("/bin/stress")
+            .arg("--fpu")
+            .arg(&larp::format!("{k}"))
+            .fd(1, null.fd())
+            .spawn()
+        {
+            Ok(c) => kids.push(c),
+            Err(_) => return false,
+        }
+    }
+    let mine = fpu_spin(9);
+    kids.into_iter().all(|c| c.wait() == Ok(0)) && mine
+}
+
 /// Testleri çalıştıran alt süreç (`stress --isci`).
 fn worker(only: Option<&str>) -> i32 {
     let want = |name: &str| only.is_none_or(|o| o.split(',').any(|x| x == name));
+    if want("fpu") {
+        report("kayan nokta: 7 süreç aynı anda", fpu_test(), "");
+    }
     if want("surec") {
         let t = time::monotonic_ns();
         report("200 süreç (10'arlı dalgalar)", spawn_storm(200, 10), &larp::format!("{} ms", (time::monotonic_ns() - t) / 1_000_000));
@@ -193,10 +234,14 @@ fn worker(only: Option<&str>) -> i32 {
 fn main() -> i32 {
     let args = cli::parse("rt");
     if args.help_requested() {
-        cli::usage("stress [-q] [-v] [-r TUR] [-t TESTLER]\n  Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek sızıntısı denetimi.\n  -q  yalnızca hataları ve özeti yaz\n  -v  her turdan sonra bellek durumunu yaz\n  -r  tur sayısı (varsayılan 1)\n  -t  yalnızca bu testler (virgülle): surec,boru,bellek,tcp,udp");
+        cli::usage("stress [-q] [-v] [-r TUR] [-t TESTLER]\n  Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek sızıntısı denetimi.\n  -q  yalnızca hataları ve özeti yaz\n  -v  her turdan sonra bellek durumunu yaz\n  -r  tur sayısı (varsayılan 1)\n  -t  yalnızca bu testler (virgülle): fpu,surec,boru,bellek,tcp,udp");
         return 0;
     }
     unsafe { QUIET = args.has('q') };
+    if args.has_long("fpu") {
+        let k = args.free.first().and_then(|s| s.parse().ok()).unwrap_or(1);
+        return if fpu_spin(k) { 0 } else { 1 };
+    }
     if args.has_long("isci") {
         return worker(args.value('t'));
     }

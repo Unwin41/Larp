@@ -208,6 +208,7 @@ fn gen_cpuinfo() -> String {
         }
     }
     let _ = writeln!(s, "TSC: {} MHz", crate::time::tsc_hz() / 1_000_000);
+    let _ = writeln!(s, "kayan nokta: {}", crate::arch::fpu::describe());
     s
 }
 

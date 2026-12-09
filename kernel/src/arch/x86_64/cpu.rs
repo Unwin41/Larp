@@ -189,4 +189,6 @@ pub fn enable_features(f: &Features) {
         }
         write_cr4(cr4);
     }
+    // Kullanıcı programları için FPU/SSE/AVX
+    super::fpu::init_cpu();
 }

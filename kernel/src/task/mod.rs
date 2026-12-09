@@ -76,6 +76,8 @@ pub struct Thread {
     pub fs_base: AtomicU64,
     /// Sonlandırma isteği: bloklayan beklemeler kesilir.
     pub killed: core::sync::atomic::AtomicBool,
+    /// Kullanıcı iş parçacıklarının FPU/SSE durumu (çekirdek görevlerinde yok)
+    fpu: Option<arch::fpu::FpuState>,
 }
 
 unsafe impl Send for Thread {}
@@ -198,6 +200,7 @@ fn new_thread(name: &str, kstack_top: u64, owns_stack: bool, is_idle: bool, cr3:
         last_cpu: AtomicU32::new(0),
         fs_base: AtomicU64::new(0),
         killed: core::sync::atomic::AtomicBool::new(false),
+        fpu: None,
     }
 }
 
@@ -285,8 +288,11 @@ fn call_boxed(arg: usize) {
 /// Düşük seviye görev oluşturma: `entry(arg)` yeni yığında çalışır.
 pub fn spawn_raw(name: &str, entry: fn(usize), arg: usize, cr3: u64, pid: u64) -> Arc<Thread> {
     let top = crate::mm::alloc_kernel_stack(KERNEL_STACK_SIZE).expect("kernel yığını ayrılamadı");
-    let t = new_thread(name, top, true, false, cr3);
+    let mut t = new_thread(name, top, true, false, cr3);
     t.pid.store(pid, Ordering::Relaxed);
+    if cr3 != 0 {
+        t.fpu = arch::fpu::FpuState::new();
+    }
     unsafe { *t.rsp.get() = switch::prepare_stack(top, entry as usize as u64, arg as u64) };
     let t = Arc::new(t);
     with_sched(|s| {
@@ -378,6 +384,16 @@ fn schedule_locked() {
     if prev.state() == State::Dead {
         let dead = s.threads.remove(&prev.id);
         unsafe { *cpu.prev_dead.get() = dead };
+    }
+
+    // Kullanıcı kayan nokta durumu (çekirdek FPU kullanmaz)
+    if let Some(f) = &prev.fpu
+        && prev.state() != State::Dead
+    {
+        unsafe { f.save() };
+    }
+    if let Some(f) = &next.fpu {
+        unsafe { f.restore() };
     }
 
     let prev_rsp = prev.rsp.get();

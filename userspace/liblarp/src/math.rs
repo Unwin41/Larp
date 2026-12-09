@@ -7,9 +7,17 @@ pub fn floor(v: f64) -> f64 {
     if t > v { t - 1.0 } else { t }
 }
 
+#[allow(unreachable_code)]
 pub fn sqrt(v: f64) -> f64 {
     if v <= 0.0 {
         return 0.0;
+    }
+    // SSE2 varsa tek komut (sqrtsd), tam doğru yuvarlanmış sonuç
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_pd};
+        // SAFETY: SSE2 derleme yapılandırmasında etkin.
+        return unsafe { _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(v))) };
     }
     // İyi bir başlangıç tahmini: üssü yarıya indir.
     let mut x = f64::from_bits((v.to_bits() >> 1) + (1023u64 << 51));
