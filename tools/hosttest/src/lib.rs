@@ -25,5 +25,10 @@ pub mod math;
 #[path = "../../../userspace/liblarp/src/regex.rs"]
 pub mod regex;
 
+#[path = "../../../kernel/src/aml/mod.rs"]
+pub mod aml;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod aml_tests;

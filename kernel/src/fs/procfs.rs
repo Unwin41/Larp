@@ -32,9 +32,15 @@ const FILES: &[(&str, Generator)] = &[
     ("net", crate::net::describe),
     ("sound", crate::drivers::hda::describe),
     ("codec", crate::drivers::hda::describe_codecs),
-    ("acpi", crate::acpi::describe),
+    ("acpi", gen_acpi),
+    ("aml", crate::acpi_rt::dump),
+    ("pil", crate::acpi_rt::power_report),
     ("usb", crate::drivers::usb::describe),
 ];
+
+fn gen_acpi() -> String {
+    crate::acpi::describe() + &crate::acpi_rt::summary()
+}
 
 fn gen_cache() -> String {
     let (blocks, dirty, hits, misses) = crate::block::cache::stats();

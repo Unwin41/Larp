@@ -363,6 +363,28 @@ def t_shutdown(vm):
         raise Fail("shutdown sonrası QEMU kapanmadı")
 
 
+def t_power_button(vm):
+    """ACPI güç düğmesi (SCI → PM1 sabit olayı): sistem düzgün kapanmalı."""
+    if vm.proc.poll() is not None:
+        print("    (sistem zaten kapalı, atlandı)")
+        return
+    vm.qmp_cmd({"execute": "system_powerdown"})
+    expect(vm.wait_for(r"Güç düğmesine basıldı", 20), "güç düğmesi olayı gelmedi")
+    try:
+        vm.proc.wait(30)
+    except subprocess.TimeoutExpired:
+        raise Fail("güç düğmesinden sonra QEMU kapanmadı")
+
+
+def t_acpi(vm):
+    m = vm.wait_for(r"AML\s*: (\d+) tablo, (\d+) nesne, (\d+) yükleme / (\d+) başlatma hatası", 5)
+    expect(m, "AML yükleme satırı yok")
+    expect(m.group(3) == "0" and m.group(4) == "0", "AML hataları: " + m.group(0))
+    ok_run(vm, "cat /proc/aml", contains=("_S5_", "_PIC  metot", "PCI0  aygıt"))
+    ok_run(vm, "cat /proc/pil", contains=("pil: yok",))
+    ok_run(vm, "cat /proc/acpi", contains=("SCI kesmeleri",))
+
+
 def t_sound_file(vm):
     rate, s = wav_samples(vm.wav)
     expect(rate > 0 and len(s) > rate // 10, "ses kaydı boş")
@@ -381,6 +403,7 @@ TESTS = [
     ("açılış", t_boot),
     ("usb-hub", t_usb_hub),
     ("ehci", t_ehci),
+    ("acpi", t_acpi),
     ("systest", t_systest),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
@@ -393,6 +416,7 @@ TESTS = [
     ("stres", t_stress),
     ("masaüstü", t_desktop),
     ("kapanış", t_shutdown),
+    ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),
     ("usb-dosya", t_usb_file),
 ]
@@ -435,7 +459,7 @@ def main():
         except Exception as e:
             failed.append(name)
             print(f"  \x1b[31m[HATA ]\x1b[0m {name}: {type(e).__name__}: {e}")
-        if name == "kapanış":
+        if name in ("kapanış", "güç-düğmesi"):
             shut_down = True
         if vm.proc.poll() is not None and not shut_down:
             if "panik" in vm.text().lower() or "Kernel paniği" in vm.text():

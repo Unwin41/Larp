@@ -166,16 +166,33 @@ Amaç: her değişiklikte "bir şey bozuldu mu?" sorusunu makine yanıtlasın.
 - [x] IP parça birleştirme (16 paket, 15 sn zaman aşımı) ve büyük yüklerin parçalanarak gönderilmesi (`ping -s 4000`); ICMP "ulaşılamaz" gönderme (kapalı UDP portu, hız sınırlı) ve alma (bağlanan TCP ve UDP soketlerine hata olarak); DNS'te CNAME zinciri izleme, AAAA kaydı çözme (IPv6 Aşama 20'de).
 - [x] Ek: ramfs dosyaları sayfalı depoya geçti (8 MB üstü dosyalarda "yazma hatası" giderildi, seyrek dosyalar yer kaplamıyor).
 
-### Aşama 14 — Gerçek donanım uyumluluğu
+### Aşama 14 — Gerçek donanım uyumluluğu ✅
 Amaç: sıradan bir masaüstü/dizüstü bilgisayarda klavye, disk, ağ ve ses çalışsın.
-- [ ] **USB hub desteği** (çoğu bilgisayarda klavye/fare bir iç hub arkasındadır) — **M**
-- [ ] `larp-rapor`: `lspci`, `dmesg`, ACPI tabloları ve codec dökümünü USB belleğe yazan araç (gerçek donanımdan geri bildirim için) — **S**
-- [ ] Realtek RTL8111/8168 ağ kartı sürücüsü (en yaygın kablolu kart) — **M**
-- [ ] Intel I219 (yeni Intel PC'ler) — **M**
-- [ ] HDA: kulaklık takılınca hoparlörün kapanması (jack algılama), codec özel durumları, HDMI ses — **M**
-- [ ] EHCI (USB 2.0) denetleyicisi: xHCI'siz eski makineler için — **L**
-- [ ] Ekran: Limine'den çözünürlük seçimi, yüksek DPI için 2× ölçek — **S**
-- [ ] ACPI AML yorumlayıcısı (en azından `_S5`, `_PTS`, pil, kapak, güç düğmesi olayları) — **XL**
+- [x] **USB hub desteği**: USB 2.0 hub sürücüsü, iç içe hub'lar, rota dizgesi ve
+  TT (yüksek hızlı hub arkasında düşük/tam hızlı aygıtlar), çıkarma; testte
+  klavye ve fare bir hub arkasında
+- [x] `larp-rapor`: /proc'taki PCI, USB, disk, ses, codec, ACPI, AML, pil,
+  kesme ve günlük bilgilerini USB belleğe (yoksa /tmp) yazar
+- [x] Realtek RTL8111/8168/8169/8136 sürücüsü (C+ tanımlayıcıları, MSI)
+- [x] Intel I217/I218/I219 (PCH) desteği e1000 sürücüsünde (LANPHYPC uyandırma)
+- [x] HDA: jak algılama (kulaklık takılınca hoparlör susar), HDMI/DP ses
+  çıkışları, /proc/codec dökümü
+- [x] EHCI (USB 2.0) denetleyicisi; xHCI ile ortak `usb::Host` arayüzü. Intel
+  yonga setlerinde portlar açılışta xHCI'ye alınır
+- [x] Ekran: Limine menüsünden çözünürlük seçimi; 2560×1440 ve üzerinde
+  konsolda büyük yazı tipi ve masaüstünde 2× ölçek (`/etc/ekran`: `olcek=1|2`)
+- [x] ACPI AML yorumlayıcısı (`kernel/src/aml`): tüm veri/ifade işlem kodları,
+  metotlar, Field/IndexField/BankField, SystemMemory/IO/PCI/EC/CMOS bölgeleri,
+  `_OSI`, `_INI`/`_STA`/`_REG`, Load/LoadTable. Üzerine `acpi_rt`: SCI kesmesi,
+  GPE'ler, gömülü denetleyici (EC) sorguları (`_Qxx`), Notify; güç düğmesi
+  sistemi düzgünce kapatır, `\_PTS(5)` ve AML'den `\_S5`; kapak ve AC olayları;
+  `/proc/pil` (pil yüzdesi, durum, kalan süre), panelde pil göstergesi,
+  `/proc/aml` ad alanı dökümü. Ana makinede 13 test (iasl ile derlenmiş
+  dizüstü taklidi tablo + QEMU q35 DSDT)
+
+Not: RTL8168, I219, HDA jak/HDMI, pil/kapak/EC yalnızca derlenip birim
+testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
+`larp-rapor` çıktısı çok işe yarar.
 
 ### Aşama 15 — İşlemci gücünü kullanmak
 - [ ] Kullanıcı alanında FPU/SSE/AVX: bağlam değişiminde XSAVE/XRSTOR, `soft-float` kaldırılır (grafik, ses ve hesaplamada büyük hız kazancı) — **M**

@@ -87,7 +87,22 @@ pub fn init() {
     let mut regions = [(0u64, 0u64); MAX_REGIONS];
     let mut n = 0;
     let mut highest = 0;
+    let mut ram = RAM_REGIONS.lock();
     for e in memmap.entries() {
+        // Önbellek türü seçimi için RAM sayılan bölgeler (ACPI NVS dahil)
+        if matches!(
+            e.type_,
+            limine::memmap::MEMMAP_USABLE
+                | limine::memmap::MEMMAP_BOOTLOADER_RECLAIMABLE
+                | limine::memmap::MEMMAP_EXECUTABLE_AND_MODULES
+                | limine::memmap::MEMMAP_ACPI_RECLAIMABLE
+                | limine::memmap::MEMMAP_ACPI_NVS
+        ) && ram.1 < ram.0.len()
+        {
+            let i = ram.1;
+            ram.0[i] = (e.base, e.length);
+            ram.1 += 1;
+        }
         if e.type_ == limine::memmap::MEMMAP_USABLE && n < MAX_REGIONS {
             regions[n] = (e.base, e.length);
             n += 1;
@@ -102,6 +117,7 @@ pub fn init() {
             highest = highest.max(e.base + e.length);
         }
     }
+    drop(ram);
     frame::init(&mut regions[..n], highest);
 
     paging::init_pat();
@@ -221,6 +237,14 @@ fn build_kernel_page_tables() {
 static MMIO_NEXT: Mutex<u64> = Mutex::new(MMIO_BASE);
 
 /// Fiziksel bir aralığı kernel sanal adres alanına eşler (MMIO, ACPI tabloları vb.).
+static RAM_REGIONS: spin::Mutex<([(u64, u64); 64], usize)> = spin::Mutex::new(([(0, 0); 64], 0));
+
+/// Adres sistem belleğinde mi (MMIO değil)? Önbellek türü seçiminde kullanılır.
+pub fn is_ram(phys: u64) -> bool {
+    let r = RAM_REGIONS.lock();
+    r.0[..r.1].iter().any(|&(b, l)| phys >= b && phys < b + l)
+}
+
 pub fn map_physical(phys: u64, size: usize, cache: CacheMode) -> *mut u8 {
     let start = paging::page_align_down(phys);
     let end = paging::page_align_up(phys + size as u64);

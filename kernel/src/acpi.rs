@@ -101,6 +101,15 @@ pub struct FadtInfo {
     pub pm1a_control: u32,
     pub pm1b_control: u32,
     pub pm1a_event: u32,
+    pub pm1b_event: u32,
+    /// PM1 olay bloğu uzunluğu (durum + etkinleştirme)
+    pub pm1_event_len: u8,
+    /// GPE0/GPE1 blokları (G/Ç portu), uzunlukları ve GPE1'in ilk numarası
+    pub gpe0_block: u32,
+    pub gpe0_len: u8,
+    pub gpe1_block: u32,
+    pub gpe1_len: u8,
+    pub gpe1_base: u8,
     pub pm_timer: u32,
     pub century_register: u8,
     pub boot_arch_flags: u16,
@@ -323,6 +332,13 @@ fn parse_fadt(d: &[u8]) -> FadtInfo {
         smi_command: get32(48),
         acpi_enable: get8(52),
         pm1a_event: get32(56),
+        pm1b_event: get32(60),
+        pm1_event_len: get8(88),
+        gpe0_block: get32(80),
+        gpe0_len: get8(92),
+        gpe1_block: get32(84),
+        gpe1_len: get8(93),
+        gpe1_base: get8(94),
         pm1a_control: get32(64),
         pm1b_control: get32(68),
         pm_timer: get32(76),
@@ -335,6 +351,19 @@ fn parse_fadt(d: &[u8]) -> FadtInfo {
         f.reset_register =
             unsafe { ptr::read_unaligned(d.as_ptr().add(116) as *const GenericAddress) };
         f.reset_value = d[128];
+    }
+    // Yalnızca 64-bit (X_) alanlarda verilen G/Ç blokları (GAS, alan 1 = G/Ç)
+    let x_io = |o: usize| -> u32 {
+        if d.len() >= o + 12 && d[o] == 1 { rd64(d, o + 4) as u32 } else { 0 }
+    };
+    if f.pm1a_event == 0 {
+        f.pm1a_event = x_io(148);
+    }
+    if f.pm1a_control == 0 {
+        f.pm1a_control = x_io(172);
+    }
+    if f.gpe0_block == 0 {
+        f.gpe0_block = x_io(220);
     }
     // DSDT: 64-bit X_DSDT (ofset 140) varsa onu, yoksa 32-bit DSDT (ofset 40) kullan.
     let dsdt = if d.len() >= 148 && rd64(d, 140) != 0 {

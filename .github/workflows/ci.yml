@@ -63,7 +63,7 @@ jobs:
         run: make test TESTFLAGS="--keep build/test"
 
       - name: Sistem testleri, 4 çekirdek (stres)
-        run: make test TESTFLAGS="--smp 4 --only açılış,stres,kapanış --keep build/test-smp4"
+        run: make test TESTFLAGS="--smp 4 --only açılış,acpi,stres,güç-düğmesi --keep build/test-smp4"
 
       - name: Test çıktıları
         if: always()

@@ -27,6 +27,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("ses.txt", "/proc/sound"),
     ("codec.txt", "/proc/codec"),
     ("acpi.txt", "/proc/acpi"),
+    ("aml.txt", "/proc/aml"),
+    ("pil.txt", "/proc/pil"),
     ("kesmeler.txt", "/proc/interrupts"),
     ("gorevler.txt", "/proc/tasks"),
     ("gunluk.txt", "/proc/kmsg"),

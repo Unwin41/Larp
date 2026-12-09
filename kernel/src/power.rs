@@ -23,9 +23,11 @@ fn prepare() {
 
 /// ACPI S5 (yumuşak kapatma). Desteklenmezse QEMU/Bochs/VirtualBox portlarını dener.
 pub fn shutdown() -> ! {
+    // \_PTS(5) ve AML'deki \_S5 değerleri (kesmeler açıkken: AML uyuyabilir)
+    let s5 = crate::acpi_rt::prepare_sleep(5);
     prepare();
     if let Some(fadt) = crate::acpi::try_info().and_then(|i| i.fadt) {
-        if let Some((typ_a, typ_b)) = fadt.s5 {
+        if let Some((typ_a, typ_b)) = s5.or(fadt.s5) {
             const SLP_EN: u16 = 1 << 13;
             unsafe {
                 // ACPI modu kapalıysa SMI komutuyla aç.

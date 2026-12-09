@@ -72,7 +72,30 @@ fn sound(name: &str, wait: bool) {
 }
 
 /// Panelin sağındaki durum alanının genişliği
-const STATUS_W: i32 = 440;
+const STATUS_W: i32 = 560;
+
+/// /proc/pil'den kısa pil özeti: "Pil %85", şarjdaysa "Pil %85 (şarjda)". Pil yoksa boş.
+fn battery_summary() -> String {
+    let Ok(text) = larp::fs::read_to_string("/proc/pil") else { return String::new() };
+    let mut total = 0u64;
+    let mut n = 0u64;
+    let mut charging = false;
+    for line in text.lines().filter(|l| l.starts_with("pil ") && l.contains("yüzde=")) {
+        for tok in line.split_whitespace() {
+            if let Some(v) = tok.strip_prefix("yüzde=") {
+                total += v.parse::<u64>().unwrap_or(0);
+                n += 1;
+            }
+            if tok == "durum=şarj_oluyor" {
+                charging = true;
+            }
+        }
+    }
+    if n == 0 {
+        return String::new();
+    }
+    alloc::format!("Pil %{}{}", total / n, if charging { " (şarjda)" } else { "" })
+}
 
 fn vol_rect_at(right: i32) -> Rect {
     Rect::new(right - 20 - 64, 4, 64, PANEL_H - 8)
@@ -276,6 +299,9 @@ struct Desk {
     date: String,
     stats: String,
     cpu_prev: (u64, u64),
+    /// Pil özeti ("Pil %85") ve son okuma zamanı
+    battery: String,
+    battery_at: u64,
     quit: Option<Quit>,
     super_down: bool,
     dsp: Option<larp::sound::Dsp>,
@@ -310,6 +336,8 @@ impl Desk {
             date: String::new(),
             stats: String::new(),
             cpu_prev: (0, 0),
+            battery: String::new(),
+            battery_at: 0,
             quit: None,
             super_down: false,
             dsp: None,
@@ -955,6 +983,15 @@ impl Desk {
             self.cpu_prev = (b, tt);
             let mem = if si.total_memory > 0 { (si.total_memory - si.free_memory) * 100 / si.total_memory } else { 0 };
             stats = alloc::format!("İşlemci %{}   Bellek %{}", cpu.min(100), mem);
+        }
+        // Pil (ACPI): 20 saniyede bir okunur.
+        let now = larp::time::uptime_ms();
+        if self.battery_at == 0 || now - self.battery_at > 20_000 {
+            self.battery_at = now.max(1);
+            self.battery = battery_summary();
+        }
+        if !self.battery.is_empty() {
+            stats = alloc::format!("{}   {stats}", self.battery);
         }
         if clock != self.clock || date != self.date || stats != self.stats {
             self.clock = clock;

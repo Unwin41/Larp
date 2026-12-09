@@ -7,6 +7,8 @@
 extern crate alloc;
 
 mod acpi;
+mod acpi_rt;
+mod aml;
 mod arch;
 mod block;
 mod boot;
@@ -111,6 +113,7 @@ extern "C" fn kmain_stage2() -> ! {
     }
     drivers::tty::init();
     drivers::pci::init();
+    acpi_rt::init();
     block::init();
     drivers::ahci::init();
     drivers::virtio::blk::init();
