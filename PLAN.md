@@ -150,12 +150,83 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 
 **Tüm aşamalar tamamlandı — Larp 1.0.** 🎉
 
-### İleride yapılabilecekler
-- ext2 ya da kendi kalıcı kök dosya sistemimiz (şu an kök ramfs, kalıcı veri FAT32'de)
-- Daha fazla ağ kartı (Realtek RTL8111/8168, Intel I219), IPv6, TLS (https)
-- USB EHCI/OHCI, USB ses, HDMI ses
-- Ekran kartı sürücüleri (çözünürlük değiştirme, hızlandırma)
-- Daha çok uygulama: resim görüntüleyici, metin editörünün grafik sürümü, basit bir web tarayıcısı
+## Larp 2.0 yol haritası
+
+Boyut: **S** birkaç saat · **M** bir gün · **L** birkaç gün · **XL** bir hafta ve üstü.
+Önerilen sıra: 13 → 14 → 15 → 16 → 17 → 18 → 19 → 20. Her aşamanın sonunda yine
+QEMU testi, PLAN güncellemesi, commit ve push.
+
+### Aşama 13 — Sağlamlık ve otomatik testler
+Amaç: her değişiklikte "bir şey bozuldu mu?" sorusunu makine yanıtlasın.
+- [ ] `make test`: QEMU'yu başsız açıp seri port üzerinden senaryoları koşan test sürücüsü (açılış, `systest`, `fstest`, ağ, ses kaydı çözümlemesi, masaüstü ekran görüntüsü karşılaştırması) — **M**
+- [ ] GitHub Actions: her push'ta derleme + `make test`, ISO'yu yapıt olarak yükleme — **S**
+- [ ] Çekirdek birim testleri (`cargo test` ile ana makinede): TCP durum makinesi, FAT32 ayrıştırma, yol çözümleme, regex — **M**
+- [ ] Stres testleri: 4-8 çekirdekte süreç fırtınası, bellek sızıntısı denetimi (önce/sonra boş bellek), uzun süreli ağ aktarımı — **M**
+- [ ] TCP iyileştirmeleri: sıra dışı segment kuyruğu, gecikmeli ACK, Nagle, tıkanıklık denetimi (NewReno), RTT ölçümü (RFC 6298) — **M**
+- [ ] IP parça birleştirme, ICMP "ulaşılamaz" iletileri, DNS'te CNAME/AAAA — **S**
+
+### Aşama 14 — Gerçek donanım uyumluluğu
+Amaç: sıradan bir masaüstü/dizüstü bilgisayarda klavye, disk, ağ ve ses çalışsın.
+- [ ] **USB hub desteği** (çoğu bilgisayarda klavye/fare bir iç hub arkasındadır) — **M**
+- [ ] `larp-rapor`: `lspci`, `dmesg`, ACPI tabloları ve codec dökümünü USB belleğe yazan araç (gerçek donanımdan geri bildirim için) — **S**
+- [ ] Realtek RTL8111/8168 ağ kartı sürücüsü (en yaygın kablolu kart) — **M**
+- [ ] Intel I219 (yeni Intel PC'ler) — **M**
+- [ ] HDA: kulaklık takılınca hoparlörün kapanması (jack algılama), codec özel durumları, HDMI ses — **M**
+- [ ] EHCI (USB 2.0) denetleyicisi: xHCI'siz eski makineler için — **L**
+- [ ] Ekran: Limine'den çözünürlük seçimi, yüksek DPI için 2× ölçek — **S**
+- [ ] ACPI AML yorumlayıcısı (en azından `_S5`, `_PTS`, pil, kapak, güç düğmesi olayları) — **XL**
+
+### Aşama 15 — İşlemci gücünü kullanmak
+- [ ] Kullanıcı alanında FPU/SSE/AVX: bağlam değişiminde XSAVE/XRSTOR, `soft-float` kaldırılır (grafik, ses ve hesaplamada büyük hız kazancı) — **M**
+- [ ] Kullanıcı iş parçacıkları (`thread_spawn`, `futex`), liblarp'ta `Mutex`, `Condvar`, `thread::spawn` — **L**
+- [ ] CPU başına çalışma kuyrukları, öncelikler (`nice`), yük dengeleme — **L**
+- [ ] Bekleme sırasında `mwait`, boşta güç tasarrufu — **S**
+
+### Aşama 16 — Süreç modeli ve POSIX uyumu
+- [ ] Sinyaller: SIGINT, SIGTERM, SIGCHLD, SIGSEGV, kullanıcı işleyicileri, `sigreturn` — **L**
+- [ ] İş denetimi: Ctrl+Z, `fg`, `bg`, süreç grupları — **M**
+- [ ] `exec` (süreç görüntüsünü değiştirme), ortam değişkenleri çekirdekte — **M**
+- [ ] Dosya eşleme (`mmap` ile dosya), paylaşılan bellek — **L**
+- [ ] Kullanıcılar ve izinler: uid/gid, dosya kipleri, `login`, `su` — **L**
+- [ ] Güvenlik: ASLR, SMAP, kullanıcı yığını koruma sayfası, sistem çağrısı işaretçi denetimi gözden geçirmesi — **M**
+- [ ] C kütüphanesi (`liblarp-c`: stdio, string, malloc, POSIX alt kümesi) ve C programları için çapraz derleme — **XL**
+- [ ] İlk taşımalar: Lua yorumlayıcısı, TCC (Larp üzerinde C derlemek) — **L**
+
+### Aşama 17 — Kalıcı sistem ve kurulum
+- [ ] ext2 okuma/yazma (izinler, sembolik bağlar) — **L**
+- [ ] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M**
+- [ ] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L**
+- [ ] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M**
+- [ ] Sayfa önbelleği (dosya içerikleri için), takas (swap) dosyası — **L**
+
+### Aşama 18 — Kabuk ve araçlar
+- [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**
+- [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
+- [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
+- [ ] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S**
+
+### Aşama 19 — Masaüstü 2.0
+- [ ] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL**
+- [ ] `liblarp::gui`: düğme, metin kutusu, liste, kaydırma çubuğu, menü gibi bileşenler — **L**
+- [ ] Orantılı yazı tipi: kendi TrueType çizicimiz, birden çok boyut, kalın/italik — **L**
+- [ ] Resim çözücüler: BMP, PNG (inflate), JPEG (temel) → resim görüntüleyici, duvar kâğıdı seçimi — **L**
+- [ ] Uygulamalar: Ayarlar (klavye, ses, ağ, ekran, saat dilimi, duvar kâğıdı), Not Defteri (GUI editör), Müzik çalar (WAV, FLAC), Saat/Takvim, Ekran görüntüsü aracı — **L**
+- [ ] Pano (kopyala/yapıştır), dosya sürükle-bırak, bildirimler, pencere yaslama (snap), sanal masaüstleri, kilit ekranı — **L**
+- [ ] Kendi tasarımımız küçük oyunlar — **M**
+
+### Aşama 20 — İnternet
+- [ ] Kriptografi: SHA-256, HMAC, X25519, ChaCha20-Poly1305, AES-GCM, RSA/ECDSA doğrulama — **L**
+- [ ] TLS 1.3 istemcisi + sertifika doğrulama → `fetch https://...` — **XL**
+- [ ] HTTP/1.1 (kalıcı bağlantı, chunked), `httpd`'de CGI benzeri betikler — **M**
+- [ ] Metin tabanlı web tarayıcısı (`gez`: HTML → biçimli metin, bağlantılar) ve sonra grafik sürümü — **XL**
+- [ ] IPv6 (SLAAC, ICMPv6, ND) — **L**
+- [ ] SSH istemcisi — **XL**
+- [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
+
+### Sürekli işler
+- İngilizce README ve `docs/` altında mimari belgeleri (bellek, zamanlayıcı, VFS, ağ yığını)
+- GitHub sürümleri: etiketlenen her sürümde hazır ISO
+- Ekran görüntülerinin güncel tutulması
 
 ## Geliştirme
 
