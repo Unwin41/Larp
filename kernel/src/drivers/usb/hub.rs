@@ -170,7 +170,7 @@ fn attach_child(hub: &Arc<UsbDevice>, port: u8) -> KResult<Arc<UsbDevice>> {
     if hub.speed == 3 && speed != 3 {
         route.tt = Some((hub.slot, port));
     }
-    hub.ctrl.address(route, speed)
+    hub.ctrl.clone().address(route, speed)
 }
 
 fn describe(e: isize) -> &'static str {

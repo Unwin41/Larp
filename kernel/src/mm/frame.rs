@@ -205,6 +205,27 @@ pub fn alloc_zeroed() -> Option<u64> {
     Some(p)
 }
 
+/// 4 GiB altında sıfırlanmış bir sayfa ayırır (yalnızca 32 bit adresleyebilen
+/// DMA aygıtları için). Üstte kalan sayfalar geri verilir.
+pub fn alloc_zeroed_dma32() -> Option<u64> {
+    let mut rejected = alloc::vec::Vec::new();
+    let mut found = None;
+    for _ in 0..4096 {
+        let p = alloc()?;
+        if p + PAGE_SIZE as u64 <= 1 << 32 {
+            found = Some(p);
+            break;
+        }
+        rejected.push(p);
+    }
+    for p in rejected {
+        unsafe { free(p) };
+    }
+    let p = found?;
+    unsafe { ptr::write_bytes(phys_to_virt(p) as *mut u8, 0, PAGE_SIZE) };
+    Some(p)
+}
+
 /// # Güvenlik
 /// `phys` daha önce aynı `order` ile ayrılmış olmalı ve artık kullanılmamalıdır.
 pub unsafe fn free_order(phys: u64, order: usize) {

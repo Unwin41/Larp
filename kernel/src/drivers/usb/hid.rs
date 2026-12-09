@@ -150,7 +150,7 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
     loop {
         let trb = match pending {
             Some(t) => t,
-            None => match dev.ctrl.queue_transfer(dev.slot, dci, buf, len, true) {
+            None => match dev.ctrl.queue_transfer(&dev, dci, buf, len, true) {
                 Ok(t) => t,
                 Err(_) => return,
             },
@@ -160,7 +160,7 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
             Some((_, at)) => at.saturating_sub(crate::time::uptime_ms()).max(1),
             None => 0,
         };
-        match dev.ctrl.wait(trb, timeout) {
+        match dev.ctrl.wait(trb, len, timeout) {
             None => {
                 // Zaman aşımı: tekrar zamanı geldi.
                 if let Some((u, _)) = repeat {
@@ -169,9 +169,9 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
                 }
                 continue;
             }
-            Some(c) => {
+            Some(r) => {
                 pending = None;
-                if super::xhci::Xhci::transfer_result(c, len).is_err() {
+                if r.is_err() {
                     errors += 1;
                     if errors > 10 {
                         info!("USB klavye   : port {} yanıt vermiyor, bırakıldı", dev.path);

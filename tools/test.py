@@ -43,8 +43,10 @@ class Vm:
         self.wav = os.path.join(work, "ses.wav")
         self.disk = os.path.join(work, "disk.img")
         self.http_port = free_port()
-        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), self.disk, "160"], check=True,
-                       stdout=subprocess.DEVNULL)
+        self.stick = os.path.join(work, "usb.img")
+        for img in (self.disk, self.stick):
+            subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), img, "160"], check=True,
+                           stdout=subprocess.DEVNULL)
         args = [
             "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
@@ -60,6 +62,9 @@ class Vm:
             # Klavye ve fare bir hub arkasında (gerçek bilgisayarlardaki gibi).
             "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
             "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
+            # Yüksek hızlı USB bellek ayrı bir EHCI denetleyicisinde.
+            "-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
+            "-device", "usb-storage,bus=ehci.0,drive=usbst",
         ]
         args += os.environ.get("LARP_QEMU_EXTRA", "").split()
         if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
@@ -230,6 +235,34 @@ def t_usb_hub(vm):
     expect(re.search(r"USB klavye\s+: port \d+\.1 hazır", vm.text()), "hub arkasındaki klavye bulunamadı")
 
 
+def t_ehci(vm):
+    expect(vm.wait_for(r"Bağlandı\s*: /dev/usb0p1", 30), "EHCI üzerindeki USB bellek bağlanmadı")
+    ok_run(vm, "cat /proc/usb", contains=("480 Mbit/s",))
+    ok_run(vm, "cp /bin/masa /mnt/usb0p1/masa", timeout=120)
+    ok_run(vm, "sync", timeout=60)
+    ok_run(vm, "ls -l /mnt/usb0p1/masa", contains=(f" {len(initrd_file('bin/masa'))} ",))
+
+
+def initrd_file(name):
+    import tarfile
+    with tarfile.open(os.path.join(ROOT, "build", "initrd.tar")) as t:
+        for m in t.getmembers():
+            if m.name.lstrip("./") == name:
+                return t.extractfile(m).read()
+    raise Fail(f"initrd'de {name} yok")
+
+
+def t_usb_file(vm):
+    """Kapanıştan sonra: USB belleğe yazılan dosya bayt bayt aynı mı (mtools ile)."""
+    if shutil.which("mcopy") is None:
+        print("    (mcopy yok, atlandı)")
+        return
+    out = os.path.join(vm.work, "masa.out")
+    r = subprocess.run(["mcopy", "-o", "-i", vm.stick + "@@1M", "::masa", out], capture_output=True, text=True)
+    expect(r.returncode == 0, "mcopy: " + r.stderr.strip())
+    expect(open(out, "rb").read() == initrd_file("bin/masa"), "USB bellekteki dosya bozuk")
+
+
 def t_systest(vm):
     ok_run(vm, "systest", 60, ["Tüm testler başarılı"])
 
@@ -347,6 +380,7 @@ def t_sound_file(vm):
 TESTS = [
     ("açılış", t_boot),
     ("usb-hub", t_usb_hub),
+    ("ehci", t_ehci),
     ("systest", t_systest),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
@@ -360,6 +394,7 @@ TESTS = [
     ("masaüstü", t_desktop),
     ("kapanış", t_shutdown),
     ("ses-kaydı", t_sound_file),
+    ("usb-dosya", t_usb_file),
 ]
 
 

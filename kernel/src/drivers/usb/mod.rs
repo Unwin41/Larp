@@ -1,5 +1,6 @@
 //! USB çekirdeği: tanımlayıcılar, aygıt soyutlaması ve sınıf sürücüleri.
 
+pub mod ehci;
 pub mod hid;
 pub mod hub;
 pub mod storage;
@@ -151,8 +152,27 @@ pub struct HubInfo {
     pub mtt: bool,
 }
 
+/// USB denetleyicisi (xHCI, EHCI): aygıt adresleme ve aktarımlar.
+pub trait Host: Send + Sync {
+    /// Kontrol aktarımı (EP0); veri aşaması aygıtın DMA sayfasını kullanır.
+    fn control(&self, dev: &UsbDevice, setup: SetupPacket, data_out: Option<&[u8]>) -> KResult<usize>;
+    /// Bulk/kesme uç noktasını hazırlar; aktarımlarda kullanılacak tanıtıcıyı döner.
+    fn configure_endpoint(&self, dev: &UsbDevice, ep: &EndpointInfo) -> KResult<u8>;
+    /// Aktarım başlatır; beklemede kullanılacak jetonu döner.
+    fn queue_transfer(&self, dev: &UsbDevice, ep: u8, phys: u64, len: usize, dir_in: bool) -> KResult<u64>;
+    /// Aktarımı bekler (`timeout_ms` = 0: süresiz). `None`: zaman aşımı (aktarım
+    /// sürer, yeniden beklenebilir); `Some`: aktarılan bayt ya da hata.
+    fn wait(&self, token: u64, len: usize, timeout_ms: u64) -> Option<KResult<usize>>;
+    /// Sıfırlanmış aygıtı adresler, aygıt tanımlayıcısını okur.
+    fn address(self: Arc<Self>, route: Route, speed: u8) -> KResult<Arc<UsbDevice>>;
+    /// Çıkarılan aygıtın kaynaklarını bırakır.
+    fn release(&self, dev: &UsbDevice);
+    fn name(&self) -> &'static str;
+}
+
 pub struct UsbDevice {
-    pub ctrl: Arc<xhci::Xhci>,
+    pub ctrl: Arc<dyn Host>,
+    /// xHCI'de yuva, EHCI'de USB adresi
     pub slot: u8,
     /// Kök port
     pub port: u8,
@@ -187,10 +207,14 @@ impl UsbDevice {
     }
 
     /// Eşzamanlı bulk/kesme aktarımı (`timeout_ms` = 0: süresiz).
-    pub fn transfer(&self, dci: u8, phys: u64, len: usize, dir_in: bool, timeout_ms: u64) -> KResult<usize> {
-        let trb = self.ctrl.queue_transfer(self.slot, dci, phys, len, dir_in)?;
-        let c = self.ctrl.wait(trb, timeout_ms).ok_or(ETIMEDOUT)?;
-        xhci::Xhci::transfer_result(c, len)
+    pub fn transfer(&self, ep: u8, phys: u64, len: usize, dir_in: bool, timeout_ms: u64) -> KResult<usize> {
+        let t = self.ctrl.queue_transfer(self, ep, phys, len, dir_in)?;
+        self.ctrl.wait(t, len, timeout_ms).ok_or(ETIMEDOUT)?
+    }
+
+    /// Denetleyiciyi tanıtan anahtar (/proc/usb kayıtları için)
+    fn host_key(&self) -> usize {
+        Arc::as_ptr(&self.ctrl) as *const () as usize
     }
 
     /// UTF-16 dize tanımlayıcısını okur.
@@ -306,7 +330,7 @@ pub fn attach(dev: &Arc<UsbDevice>) {
         classes.push_str(&alloc::format!(" {:02x}:{:02x}:{:02x}", iface.class, iface.subclass, iface.protocol));
     }
     DEVICES.lock().push((
-        Arc::as_ptr(&dev.ctrl) as usize,
+        dev.host_key(),
         dev.slot,
         alloc::format!(
             "{:<8} {:04x}:{:04x} sınıf {:02x}{} yuva {:<3} {:<10} {} {}",
@@ -326,11 +350,12 @@ pub fn attach(dev: &Arc<UsbDevice>) {
 /// Çıkarılan aygıtın yuvasını kapatır; sınıf sürücülerinin bekleyen
 /// aktarımları hata alıp kendiliğinden biter.
 pub fn detach(dev: &Arc<UsbDevice>) {
-    let key = Arc::as_ptr(&dev.ctrl) as usize;
+    let key = dev.host_key();
     DEVICES.lock().retain(|(c, s, _)| !(*c == key && *s == dev.slot));
-    dev.ctrl.disable_slot(dev.slot);
+    dev.ctrl.release(dev);
 }
 
 pub fn init() {
     xhci::init();
+    ehci::init();
 }

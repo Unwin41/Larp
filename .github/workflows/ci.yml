@@ -36,7 +36,7 @@ jobs:
       - name: Paketler
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso mtools
 
       - name: Rust araç zinciri (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
