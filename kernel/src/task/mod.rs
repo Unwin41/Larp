@@ -62,7 +62,9 @@ pub struct Thread {
     owns_stack: bool,
     pub is_idle: bool,
     /// Kullanıcı süreci adres alanı (PML4 fiziksel adresi; 0 = kernel tabloları).
-    pub cr3: u64,
+    /// Süreç sonlanırken tablolar serbest bırakılmadan önce 0 yapılır; yoksa
+    /// görev o arada kesilip yeniden seçilirse serbest bırakılmış tabloya geçilir.
+    pub cr3: AtomicU64,
     /// Bu görevin ait olduğu süreç kimliği (0 = kernel).
     pub pid: AtomicU64,
     /// Bekleme kuşağı: zaman aşımı ve kuyruk uyandırmalarının karışmaması için.
@@ -188,7 +190,7 @@ fn new_thread(name: &str, kstack_top: u64, owns_stack: bool, is_idle: bool, cr3:
         kstack_size: KERNEL_STACK_SIZE,
         owns_stack,
         is_idle,
-        cr3,
+        cr3: AtomicU64::new(cr3),
         pid: AtomicU64::new(0),
         wait_seq: AtomicU64::new(0),
         slice: AtomicU32::new(TIME_SLICE),
@@ -357,8 +359,9 @@ fn schedule_locked() {
     next.last_cpu.store(cpu.index as u32, Ordering::Relaxed);
 
     // Adres alanı ve kernel yığını.
-    let want_cr3 = if next.cr3 != 0 {
-        next.cr3
+    let next_cr3 = next.cr3.load(Ordering::Acquire);
+    let want_cr3 = if next_cr3 != 0 {
+        next_cr3
     } else {
         crate::mm::paging::KERNEL_PML4.load(Ordering::Relaxed)
     };
@@ -368,7 +371,7 @@ fn schedule_locked() {
     cpu.set_kernel_stack(next.kstack_top);
     // Kullanıcı TLS (FS tabanı)
     let fs = next.fs_base.load(Ordering::Relaxed);
-    if fs != prev.fs_base.load(Ordering::Relaxed) || next.cr3 != 0 {
+    if fs != prev.fs_base.load(Ordering::Relaxed) || next_cr3 != 0 {
         unsafe { arch::cpu::wrmsr(arch::cpu::msr::IA32_FS_BASE, fs) };
     }
 

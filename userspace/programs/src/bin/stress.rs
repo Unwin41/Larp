@@ -1,0 +1,247 @@
+//! /bin/stress — çekirdeği zorlayan dayanıklılık testi.
+//!
+//! Süreç fırtınası, borular, büyük bellek ayırma, TCP/UDP yerel döngü
+//! aktarımları; sonunda boş bellek açılıştaki düzeye dönmüş mü (sızıntı) bakılır.
+
+#![no_std]
+#![no_main]
+
+use larp::fs::{self, File};
+use larp::net::{TcpListener, UdpSocket};
+use larp::process::Command;
+use larp::{Vec, cli, println, system, time};
+
+larp::main!(main);
+
+static mut QUIET: bool = false;
+static mut FAILED: u32 = 0;
+
+fn report(name: &str, ok: bool, detail: &str) {
+    if !ok {
+        unsafe { FAILED += 1 };
+    }
+    if unsafe { QUIET } && ok {
+        return;
+    }
+    let tag = if ok { "\x1b[32m[ OK ]\x1b[0m" } else { "\x1b[31m[HATA]\x1b[0m" };
+    println!("  {tag} {name} {detail}");
+}
+
+fn free_mem() -> u64 {
+    system::info().map(|s| s.free_memory).unwrap_or(0)
+}
+
+/// Kısa ömürlü süreçleri dalgalar halinde başlatır.
+fn spawn_storm(total: usize, batch: usize) -> bool {
+    let null = match File::open_with("/dev/null", larp::abi::open::WRITE) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    let mut done = 0;
+    while done < total {
+        let mut kids = Vec::new();
+        for _ in 0..batch.min(total - done) {
+            match Command::new("/bin/echo").arg("x").fd(1, null.fd()).fd(2, null.fd()).spawn() {
+                Ok(c) => kids.push(c),
+                Err(_) => return false,
+            }
+        }
+        for c in kids {
+            if c.wait() != Ok(0) {
+                return false;
+            }
+        }
+        done += batch;
+    }
+    true
+}
+
+/// 1 MiB veriyi bir borudan `wc -c`'ye gönderir.
+fn pipe_test() -> bool {
+    let Ok((r_in, w_in)) = fs::pipe() else { return false };
+    let Ok((r_out, w_out)) = fs::pipe() else { return false };
+    let Ok(child) = Command::new("/bin/wc").arg("-c").fd(0, r_in.fd()).fd(1, w_out.fd()).spawn() else {
+        return false;
+    };
+    drop(r_in);
+    drop(w_out);
+    let chunk = [0x5Au8; 4096];
+    for _ in 0..256 {
+        if w_in.write_all(&chunk).is_err() {
+            return false;
+        }
+    }
+    drop(w_in);
+    let out = r_out.read_to_end().unwrap_or_default();
+    let _ = child.wait();
+    core::str::from_utf8(&out).map(|s| s.trim().starts_with("1048576")).unwrap_or(false)
+}
+
+fn memory_test() -> bool {
+    for round in 0..4u8 {
+        let n = 16 * 1024 * 1024;
+        let mut v: Vec<u8> = Vec::with_capacity(n);
+        v.resize(n, round);
+        // Her sayfaya dokun ve doğrula.
+        for i in (0..n).step_by(4096) {
+            v[i] = v[i].wrapping_add(1);
+        }
+        if (0..n).step_by(4096).any(|i| v[i] != round.wrapping_add(1)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `nc` istemcisi 4 MiB'lık dosyayı TCP ile bu sürece gönderir.
+fn tcp_test() -> (bool, u64) {
+    let size = 4 * 1024 * 1024usize;
+    let path = "/tmp/stres.bin";
+    {
+        let Ok(f) = File::create(path) else { return (false, 0) };
+        let mut block = [0u8; 4096];
+        for i in 0..size / 4096 {
+            for (j, b) in block.iter_mut().enumerate() {
+                *b = (i * 31 + j) as u8;
+            }
+            if f.write_all(&block).is_err() {
+                return (false, 0);
+            }
+        }
+    }
+    let port = 9300;
+    let Ok(l) = TcpListener::bind(port) else { return (false, 0) };
+    let Ok(input) = File::open(path) else { return (false, 0) };
+    let null = File::open_with("/dev/null", larp::abi::open::WRITE).ok();
+    let mut cmd = Command::new("/bin/nc");
+    cmd.args(["127.0.0.1", "9300"]).fd(0, input.fd());
+    if let Some(n) = &null {
+        cmd.fd(1, n.fd()).fd(2, n.fd());
+    }
+    let Ok(child) = cmd.spawn() else { return (false, 0) };
+    let start = time::monotonic_ns();
+    let Ok((s, _)) = l.accept() else { return (false, 0) };
+    let mut got = 0usize;
+    let mut ok = true;
+    let mut buf = [0u8; 8192];
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                for (k, &b) in buf[..n].iter().enumerate() {
+                    let pos = got + k;
+                    if b != ((pos / 4096) * 31 + pos % 4096) as u8 {
+                        ok = false;
+                    }
+                }
+                got += n;
+            }
+            Err(_) => {
+                ok = false;
+                break;
+            }
+        }
+    }
+    drop(s);
+    let _ = child.wait();
+    let _ = fs::remove(path);
+    let ms = ((time::monotonic_ns() - start) / 1_000_000).max(1);
+    (ok && got == size, got as u64 * 1000 / ms / 1024)
+}
+
+fn udp_test() -> bool {
+    let (Ok(a), Ok(b)) = (UdpSocket::bind(9400), UdpSocket::bind(9401)) else { return false };
+    let mut buf = [0u8; 2048];
+    for i in 0..200u32 {
+        let msg = i.to_le_bytes();
+        if a.send_to(&msg, [127, 0, 0, 1], 9401).is_err() {
+            return false;
+        }
+        match b.recv_from(&mut buf, Some(1000)) {
+            Ok((4, from)) if buf[..4] == msg && from.port == 9400 => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Testleri çalıştıran alt süreç (`stress --isci`).
+fn worker(only: Option<&str>) -> i32 {
+    let want = |name: &str| only.is_none_or(|o| o.split(',').any(|x| x == name));
+    if want("surec") {
+        let t = time::monotonic_ns();
+        report("200 süreç (10'arlı dalgalar)", spawn_storm(200, 10), &larp::format!("{} ms", (time::monotonic_ns() - t) / 1_000_000));
+    }
+    if want("boru") {
+        for i in 0..3 {
+            report(&larp::format!("boru 1 MiB #{}", i + 1), pipe_test(), "");
+        }
+    }
+    if want("bellek") {
+        report("bellek 4 × 16 MiB", memory_test(), "");
+    }
+    if want("tcp") {
+        let (ok, kbps) = tcp_test();
+        report("TCP 4 MiB yerel döngü", ok, &larp::format!("{kbps} KB/s"));
+    }
+    if want("udp") {
+        report("UDP 200 datagram", udp_test(), "");
+    }
+    unsafe { FAILED as i32 }
+}
+
+fn main() -> i32 {
+    let args = cli::parse("rt");
+    if args.help_requested() {
+        cli::usage("stress [-q] [-v] [-r TUR] [-t TESTLER]\n  Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek sızıntısı denetimi.\n  -q  yalnızca hataları ve özeti yaz\n  -v  her turdan sonra bellek durumunu yaz\n  -r  tur sayısı (varsayılan 1)\n  -t  yalnızca bu testler (virgülle): surec,boru,bellek,tcp,udp");
+        return 0;
+    }
+    unsafe { QUIET = args.has('q') };
+    if args.has_long("isci") {
+        return worker(args.value('t'));
+    }
+    println!("\x1b[1mLarp stres testi\x1b[0m");
+    let rounds = args.num('r', 1).max(1);
+    // Isınma: ilk kullanımda ayrılan önbellekler ölçümü bozmasın.
+    let _ = spawn_storm(4, 4);
+    let _ = pipe_test();
+    time::sleep_ms(200);
+    let before = free_mem();
+    for r in 0..rounds {
+        if rounds > 1 && !unsafe { QUIET } {
+            println!("tur {}/{rounds}", r + 1);
+        }
+        let mut cmd = Command::new("/bin/stress");
+        cmd.arg("--isci");
+        if let Some(t) = args.value('t') {
+            cmd.arg("-t");
+            cmd.arg(t);
+        }
+        if unsafe { QUIET } {
+            cmd.arg("-q");
+        }
+        match cmd.spawn().and_then(|c| c.wait()) {
+            Ok(0) => {}
+            Ok(n) => unsafe { FAILED += n as u32 },
+            Err(_) => unsafe { FAILED += 1 },
+        }
+        if args.has('v') {
+            let i = system::info().unwrap_or_default();
+            println!("  tur {}: boş {} KiB, çekirdek yığını {} KiB, {} süreç, {} görev", r + 1, i.free_memory / 1024, i.heap_used / 1024, i.process_count, i.thread_count);
+        }
+    }
+    // Kapanan bağlantıların ve süreçlerin belleği geri verilsin.
+    time::sleep_ms(500);
+    let after = free_mem();
+    let leak = before.saturating_sub(after);
+    report("bellek sızıntısı", leak < 1024 * 1024, &larp::format!("(fark {} KiB)", leak / 1024));
+
+    let failed = unsafe { FAILED };
+    if failed == 0 {
+        println!("stres testi başarılı");
+        0
+    } else {
+        println!("stres testi: {failed} hata");
+        1
+    }
+}

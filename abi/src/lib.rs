@@ -92,6 +92,8 @@ pub mod errno {
     pub const ENAMETOOLONG: isize = 36;
     pub const ENOSYS: isize = 38;
     pub const ENOTEMPTY: isize = 39;
+    pub const ELOOP: isize = 40;
+    pub const EMSGSIZE: isize = 90;
     pub const ENOTCONN: isize = 107;
     pub const ETIMEDOUT: isize = 110;
     pub const ECONNREFUSED: isize = 111;
@@ -133,6 +135,8 @@ pub mod errno {
             ENAMETOOLONG => "dosya adı çok uzun",
             ENOSYS => "sistem çağrısı desteklenmiyor",
             ENOTEMPTY => "dizin boş değil",
+            ELOOP => "çok fazla yönlendirme",
+            EMSGSIZE => "ileti çok uzun",
             ENOTCONN => "bağlantı yok",
             ETIMEDOUT => "zaman aşımı",
             ECONNREFUSED => "bağlantı reddedildi",

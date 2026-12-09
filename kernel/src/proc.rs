@@ -527,8 +527,12 @@ pub fn exit_current(code: i64) -> ! {
     drop(fds);
     crate::drivers::input::on_process_exit(p.pid);
 
-    // Adres alanını bırak: önce kernel tablolarına geç.
-    unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
+    // Adres alanını bırak: önce kernel tablolarına geç. Görev bundan sonra
+    // kesilip yeniden seçilirse de kernel tablolarıyla çalışmalı.
+    crate::arch::without_interrupts(|| {
+        task::current().cr3.store(0, Ordering::Release);
+        unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
+    });
     let pt = {
         let mut a = p.aspace.lock();
         a.regions.clear();
@@ -555,6 +559,9 @@ pub fn exit_current(code: i64) -> ! {
         crate::drivers::tty::set_foreground(p.ppid.load(Ordering::Relaxed));
     }
 
+    // Görev kayıtları artık gerekmez; süreç kaydı bir süre (zombi) yaşasa da
+    // görevlerin kernel yığınları bırakılabilsin.
+    p.threads.lock().clear();
     p.state.store(ProcState::Zombie as u8, Ordering::Release);
     let parent = get(p.ppid.load(Ordering::Relaxed));
     drop(p);

@@ -3,3 +3,5 @@
 *.iso
 *.img
 /userspace/target
+/tools/hosttest/target
+/tools/hosttest/Cargo.lock

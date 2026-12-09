@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Larp otomatik test sürücüsü (`make test`).
+
+QEMU'yu pencere olmadan açar, kabuğa seri port üzerinden komut yazar ve
+çıktıları denetler. Aygıtlar: virtio-blk FAT32 test diski, e1000e ağ kartı
+(ana makineden konuğa port yönlendirmeli), Intel HDA (sesi WAV dosyasına
+yazar), xHCI + USB klavye.
+
+Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
+Çıkış kodu: tüm testler geçerse 0.
+"""
+import argparse, json, math, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def ovmf():
+    for c, v in [
+        ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+        ("/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+        ("/usr/share/edk2/x64/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_VARS.fd"),
+    ]:
+        if os.path.exists(c) and os.path.exists(v):
+            return c, v
+    return None
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class Vm:
+    def __init__(self, iso, work, bios=False, smp=2, mem="1G"):
+        self.work = work
+        self.serial_path = os.path.join(work, "serial.sock")
+        self.qmp_path = os.path.join(work, "qmp.sock")
+        self.wav = os.path.join(work, "ses.wav")
+        self.disk = os.path.join(work, "disk.img")
+        self.http_port = free_port()
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), self.disk, "160"], check=True,
+                       stdout=subprocess.DEVNULL)
+        args = [
+            "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
+            "-display", "none", "-no-reboot",
+            "-chardev", f"socket,id=s0,path={self.serial_path},server=on,wait=off",
+            "-serial", "chardev:s0",
+            "-qmp", f"unix:{self.qmp_path},server,nowait",
+            "-cdrom", iso,
+            "-drive", f"file={self.disk},format=raw,if=virtio",
+            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.http_port}-:80",
+            "-device", "e1000e,netdev=n0",
+            "-audiodev", f"wav,id=snd0,path={self.wav}",
+            "-device", "ich9-intel-hda", "-device", "hda-output,audiodev=snd0",
+            "-device", "qemu-xhci", "-device", "usb-kbd",
+        ]
+        args += os.environ.get("LARP_QEMU_EXTRA", "").split()
+        if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
+            args += ["-accel", "kvm"]
+        if not bios:
+            fw = ovmf()
+            if fw is None:
+                raise SystemExit("OVMF bulunamadı (--bios ile deneyin)")
+            vars_copy = os.path.join(work, "vars.fd")
+            shutil.copy(fw[1], vars_copy)
+            args += ["-drive", f"if=pflash,unit=0,format=raw,file={fw[0]},readonly=on",
+                     "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}"]
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(os.path.join(work, "qemu.err"), "w"))
+        self.buf = ""
+        self.lock = threading.Lock()
+        self.log = open(os.path.join(work, "serial.log"), "w")
+        self.ser = self._connect(self.serial_path)
+        threading.Thread(target=self._reader, daemon=True).start()
+        self.qmp = None
+
+    def _connect(self, path):
+        for _ in range(200):
+            try:
+                s = socket.socket(socket.AF_UNIX)
+                s.connect(path)
+                return s
+            except OSError:
+                time.sleep(0.05)
+        raise SystemExit("QEMU başlatılamadı: " + open(os.path.join(self.work, "qemu.err")).read())
+
+    def _reader(self):
+        import codecs
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            try:
+                d = self.ser.recv(4096)
+            except OSError:
+                return
+            if not d:
+                return
+            t = dec.decode(d)
+            self.log.write(t)
+            self.log.flush()
+            with self.lock:
+                self.buf += t
+
+    def text(self):
+        with self.lock:
+            return ANSI.sub("", self.buf).replace("\r", "")
+
+    def wait_for(self, pattern, timeout, start=0):
+        """Çıktıda (start konumundan sonra) düzenli ifade arar."""
+        end = time.time() + timeout
+        rx = re.compile(pattern)
+        while time.time() < end:
+            m = rx.search(self.text(), start)
+            if m:
+                return m
+            if self.proc.poll() is not None:
+                return None
+            time.sleep(0.1)
+        return None
+
+    def type(self, s):
+        for ch in s.encode():
+            self.ser.send(bytes([ch]))
+            time.sleep(0.002)
+
+    def run(self, cmd, timeout=30):
+        """Komutu çalıştırır; (çıkış kodu, çıktı) döner. Zaman aşımında kod None."""
+        start = len(self.text())
+        self.type(cmd + " ; echo @@KOD=$?@@\r")
+        m = self.wait_for(r"@@KOD=(\d+)@@", timeout, start)
+        out = self.text()[start:m.start() if m else None]
+        # İlk satır yankılanan komuttur.
+        out = out.split("\n", 1)[1] if "\n" in out else ""
+        out = "\n".join(l for l in out.split("\n") if not l.startswith(("DEBUG ", "BİLGİ ", "UYARI ")))
+        if m is None:
+            self.type("\x03")
+            time.sleep(0.5)
+        return (int(m.group(1)) if m else None), out
+
+    def qmp_cmd(self, c):
+        if self.qmp is None:
+            s = self._connect(self.qmp_path)
+            self.qmp = s.makefile("rw")
+            self.qmp.readline()
+            self.qmp_cmd({"execute": "qmp_capabilities"})
+        self.qmp.write(json.dumps(c) + "\n")
+        self.qmp.flush()
+        while True:
+            r = json.loads(self.qmp.readline())
+            if "event" not in r:
+                return r
+
+    def keys(self, *combos):
+        for combo in combos:
+            self.qmp_cmd({"execute": "send-key",
+                          "arguments": {"keys": [{"type": "qcode", "data": k} for k in combo.split("-")]}})
+            time.sleep(0.1)
+
+    def screenshot(self, path):
+        self.qmp_cmd({"execute": "screendump", "arguments": {"filename": path}})
+        time.sleep(0.3)
+        return read_ppm(path)
+
+    def stop(self, timeout=20):
+        try:
+            self.proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+def read_ppm(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    parts = data.split(b"\n", 3)
+    w, h = map(int, parts[1].split())
+    return w, h, parts[3]
+
+
+def pixel(img, x, y):
+    w, h, px = img
+    o = (y * w + x) * 3
+    return px[o], px[o + 1], px[o + 2]
+
+
+def wav_samples(path):
+    """QEMU'nun yazdığı WAV'dan sol kanal örnekleri (başlık eksik olsa bile)."""
+    with open(path, "rb") as f:
+        d = f.read()
+    if len(d) < 44:
+        return 0, []
+    rate = struct.unpack("<I", d[24:28])[0] or 44100
+    pcm = d[44:]
+    n = len(pcm) // 4
+    return rate, struct.unpack("<" + "hh" * n, pcm[: n * 4])[0::2]
+
+
+# ───────────────────────────── Testler ─────────────────────────────
+
+class Fail(Exception):
+    pass
+
+
+def expect(cond, msg):
+    if not cond:
+        raise Fail(msg)
+
+
+def ok_run(vm, cmd, timeout=30, contains=()):
+    rc, out = vm.run(cmd, timeout)
+    expect(rc is not None, f"`{cmd}` zaman aşımına uğradı")
+    expect(rc == 0, f"`{cmd}` çıkış kodu {rc}:\n{out[-800:]}")
+    for c in contains:
+        expect(c in out, f"`{cmd}` çıktısında '{c}' yok:\n{out[-800:]}")
+    return out
+
+
+def t_boot(vm):
+    expect("Çekirdek hazır" in vm.text(), "çekirdek açılış mesajı yok")
+    expect("panik" not in vm.text().lower(), "açılışta panik")
+
+
+def t_systest(vm):
+    ok_run(vm, "systest", 60, ["Tüm testler başarılı"])
+
+
+def t_fstest_ram(vm):
+    ok_run(vm, "fstest /tmp", 60, ["Tüm dosya sistemi testleri başarılı"])
+
+
+def t_fstest_fat(vm):
+    out = ok_run(vm, "ls /mnt")
+    expect("vda1" in out, "FAT32 disk /mnt/vda1 olarak bağlanmadı")
+    ok_run(vm, "fstest /mnt/vda1", 90, ["Tüm dosya sistemi testleri başarılı"])
+
+
+def t_shell(vm):
+    ok_run(vm, "echo merhaba dünya | wc -w", contains=["2"])
+    ok_run(vm, "seq 1 100 | sort -n | tail -1", contains=["100"])
+    ok_run(vm, "X=larp ; echo deger=$X", contains=["deger=larp"])
+    rc, _ = vm.run("false")
+    expect(rc == 1, "false çıkış kodu 1 değil")
+    ok_run(vm, "echo abc > /tmp/a.txt && cat /tmp/a.txt", contains=["abc"])
+    ok_run(vm, "grep -n b /tmp/a.txt", contains=["1:abc"])
+
+
+def t_calc(vm):
+    ok_run(vm, "echo '2^10+sqrt(16)' | calc", contains=["1028"])
+
+
+def t_net(vm):
+    ok_run(vm, "ifconfig", contains=["10.0.2.15"])
+    ok_run(vm, "ping -c 2 10.0.2.2", 20, ["2 alındı"])
+    # Büyük yük: giderken parçalanır, yanıt parçaları birleştirilir.
+    ok_run(vm, "ping -c 2 -s 4000 10.0.2.2", 20, ["4008 bayt", "2 alındı"])
+    ok_run(vm, "ping -c 1 -s 30000 127.0.0.1", 20, ["1 alındı"])
+    ok_run(vm, "host localhost", contains=["127.0.0.1"])
+
+
+def t_tcp_loopback(vm):
+    ok_run(vm, "httpd -p 8081 /etc > /dev/null &")
+    time.sleep(0.5)
+    ok_run(vm, "fetch -q http://127.0.0.1:8081/hostname", contains=["larp"])
+    ok_run(vm, "fetch -o /tmp/indir http://127.0.0.1:8081/motd", 30, ["durum 200"])
+    sizes = re.findall(r"(\d+)\s+/", ok_run(vm, "wc -c /tmp/indir /etc/motd"))
+    expect(len(sizes) >= 2 and sizes[0] == sizes[1], f"indirilen dosya boyutu farklı: {sizes}")
+    ok_run(vm, "nc -l 9000 > /tmp/nc.txt &")
+    time.sleep(0.5)
+    ok_run(vm, "echo tcp-veri | nc 127.0.0.1 9000")
+    time.sleep(0.5)
+    ok_run(vm, "cat /tmp/nc.txt", contains=["tcp-veri"])
+
+
+def t_http_host(vm):
+    """Ana makineden konuktaki httpd'ye HTTP isteği (port yönlendirme)."""
+    ok_run(vm, "httpd > /dev/null &")
+    time.sleep(0.5)
+    import urllib.request
+    body = urllib.request.urlopen(f"http://127.0.0.1:{vm.http_port}/etc/hostname", timeout=10).read()
+    expect(b"larp" in body, f"beklenmeyen yanıt: {body[:80]!r}")
+    big = urllib.request.urlopen(f"http://127.0.0.1:{vm.http_port}/bin/masa", timeout=30).read()
+    expect(len(big) > 100_000, f"büyük dosya eksik: {len(big)} bayt")
+
+
+def t_sound(vm):
+    ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
+    ok_run(vm, "volume 100")
+    ok_run(vm, "beep -f 1000 -l 400", 20)
+
+
+def t_desktop(vm):
+    vm.type("masa\r")
+    time.sleep(6)
+    img = vm.screenshot(os.path.join(vm.work, "masa.ppm"))
+    w, h, _ = img
+    expect(w >= 640 and h >= 480, f"ekran boyutu {w}x{h}")
+    # Üst panel koyu, masaüstü panelden farklı olmalı.
+    pr, pg, pb = pixel(img, w // 2, 10)
+    expect(pr < 60 and pg < 60 and pb < 80, f"panel rengi beklenmedik: {(pr, pg, pb)}")
+    colors = {pixel(img, x, y) for x in range(0, w, 37) for y in range(0, h, 41)}
+    expect(len(colors) > 50, "ekran tek düze (masaüstü çizilmemiş)")
+    vm.keys("ctrl-alt-t")
+    time.sleep(2)
+    img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
+    expect(img2[2] != img[2], "Ctrl+Alt+T ile terminal açılmadı")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, "echo konsola-donuldu", contains=["konsola-donuldu"])
+
+
+def t_stress(vm):
+    ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
+
+
+def t_shutdown(vm):
+    vm.type("shutdown\r")
+    try:
+        vm.proc.wait(30)
+    except subprocess.TimeoutExpired:
+        raise Fail("shutdown sonrası QEMU kapanmadı")
+
+
+def t_sound_file(vm):
+    rate, s = wav_samples(vm.wav)
+    expect(rate > 0 and len(s) > rate // 10, "ses kaydı boş")
+    # 1000 Hz bipi bul: sıfır geçişlerinden frekans.
+    win = rate // 100
+    loud = [i for i in range(0, len(s) - win, win) if max(abs(x) for x in s[i:i + win]) > 3000]
+    expect(loud, "ses kaydında duyulur ses yok")
+    a = loud[0]
+    seg = s[a:a + rate // 5]
+    zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
+    freq = zc / 2 / (len(seg) / rate)
+    expect(900 < freq < 1100, f"bip frekansı {freq:.0f} Hz (1000 bekleniyordu)")
+
+
+TESTS = [
+    ("açılış", t_boot),
+    ("systest", t_systest),
+    ("fstest-ram", t_fstest_ram),
+    ("fstest-fat32", t_fstest_fat),
+    ("kabuk", t_shell),
+    ("calc", t_calc),
+    ("ağ", t_net),
+    ("tcp-döngü", t_tcp_loopback),
+    ("http-dışarıdan", t_http_host),
+    ("ses", t_sound),
+    ("stres", t_stress),
+    ("masaüstü", t_desktop),
+    ("kapanış", t_shutdown),
+    ("ses-kaydı", t_sound_file),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("iso")
+    ap.add_argument("--bios", action="store_true")
+    ap.add_argument("--keep", help="çıktıları bu dizinde tut")
+    ap.add_argument("--only", help="yalnızca bu testler (virgülle)")
+    ap.add_argument("--smp", type=int, default=2)
+    a = ap.parse_args()
+    work = a.keep or tempfile.mkdtemp(prefix="larp-test-")
+    os.makedirs(work, exist_ok=True)
+    only = set(a.only.split(",")) if a.only else None
+
+    t0 = time.time()
+    vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp)
+    if not vm.wait_for(r"larp@larp", 120):
+        print("Kabuk istemi görünmedi. Seri günlük:", os.path.join(work, "serial.log"))
+        vm.proc.kill()
+        sys.exit(1)
+    time.sleep(1)
+    vm.run("keymap us")
+    print(f"Larp açıldı ({time.time() - t0:.1f} sn)\n")
+
+    failed = []
+    shut_down = False
+    for name, fn in TESTS:
+        if only and name not in only:
+            continue
+        t = time.time()
+        try:
+            fn(vm)
+            print(f"  \x1b[32m[GEÇTİ]\x1b[0m {name} ({time.time() - t:.1f} sn)")
+        except Fail as e:
+            failed.append(name)
+            print(f"  \x1b[31m[KALDI]\x1b[0m {name}: {e}")
+        except Exception as e:
+            failed.append(name)
+            print(f"  \x1b[31m[HATA ]\x1b[0m {name}: {type(e).__name__}: {e}")
+        if name == "kapanış":
+            shut_down = True
+        if vm.proc.poll() is not None and not shut_down:
+            if "panik" in vm.text().lower() or "Kernel paniği" in vm.text():
+                print("\n" + vm.text()[-2500:])
+            print("QEMU beklenmedik biçimde kapandı.")
+            failed.append("(qemu)")
+            break
+    vm.stop(5)
+    print()
+    if failed:
+        print(f"\x1b[31m{len(failed)} test başarısız:\x1b[0m {', '.join(failed)}")
+        print("Seri günlük:", os.path.join(work, "serial.log"))
+        sys.exit(1)
+    print(f"\x1b[32mTüm testler geçti\x1b[0m ({time.time() - t0:.0f} sn)")
+    if not a.keep:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

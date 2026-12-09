@@ -82,6 +82,11 @@ extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
             frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9,
         ],
     );
+    // exit geri dönmez: süreç referansı tutulmadan çağrılmalı, yoksa süreç
+    // (ve görevlerinin kernel yığınları) hiç serbest kalmaz.
+    if n == nr::EXIT {
+        proc::exit_current(a[0] as i32 as i64);
+    }
     let result = match proc::current() {
         Some(p) => handle(&p, n, a.map(|x| x as usize)),
         None => Err(ENOSYS),
@@ -109,7 +114,6 @@ fn path_arg(p: &Process, ptr: usize, len: usize) -> KResult<String> {
 
 fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
     match n {
-        nr::EXIT => proc::exit_current(a[0] as i32 as i64),
         nr::WRITE => {
             let f = p.get_fd(a[0])?;
             let buf = user_slice(a[1] as u64, a[2])?;

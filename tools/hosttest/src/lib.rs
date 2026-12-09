@@ -1,0 +1,29 @@
+//! Ana makinede (`cargo test`) çalışan birim testleri.
+//!
+//! Larp'ın yalnızca `core`/`alloc` kullanan modülleri buraya `#[path]` ile
+//! olduğu gibi alınır; böylece QEMU açmadan saniyeler içinde denenebilir.
+//! Çalıştırma: `make unit` (ya da bu dizinde `cargo test --target <ana makine>`).
+
+#![allow(dead_code)]
+
+extern crate alloc;
+
+#[path = "../../../kernel/src/net/frag.rs"]
+pub mod frag;
+#[path = "../../../kernel/src/net/dnswire.rs"]
+pub mod dnswire;
+#[path = "../../../kernel/src/net/checksum.rs"]
+pub mod checksum;
+#[path = "../../../kernel/src/fs/fatname.rs"]
+pub mod fatname;
+#[path = "../../../kernel/src/fs/paged.rs"]
+pub mod paged;
+#[path = "../../../kernel/src/fs/path.rs"]
+pub mod path;
+#[path = "../../../userspace/liblarp/src/math.rs"]
+pub mod math;
+#[path = "../../../userspace/liblarp/src/regex.rs"]
+pub mod regex;
+
+#[cfg(test)]
+mod tests;

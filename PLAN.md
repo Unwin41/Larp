@@ -156,14 +156,15 @@ Boyut: **S** birkaç saat · **M** bir gün · **L** birkaç gün · **XL** bir 
 Önerilen sıra: 13 → 14 → 15 → 16 → 17 → 18 → 19 → 20. Her aşamanın sonunda yine
 QEMU testi, PLAN güncellemesi, commit ve push.
 
-### Aşama 13 — Sağlamlık ve otomatik testler
+### Aşama 13 — Sağlamlık ve otomatik testler ✅
 Amaç: her değişiklikte "bir şey bozuldu mu?" sorusunu makine yanıtlasın.
-- [ ] `make test`: QEMU'yu başsız açıp seri port üzerinden senaryoları koşan test sürücüsü (açılış, `systest`, `fstest`, ağ, ses kaydı çözümlemesi, masaüstü ekran görüntüsü karşılaştırması) — **M**
-- [ ] GitHub Actions: her push'ta derleme + `make test`, ISO'yu yapıt olarak yükleme — **S**
-- [ ] Çekirdek birim testleri (`cargo test` ile ana makinede): TCP durum makinesi, FAT32 ayrıştırma, yol çözümleme, regex — **M**
-- [ ] Stres testleri: 4-8 çekirdekte süreç fırtınası, bellek sızıntısı denetimi (önce/sonra boş bellek), uzun süreli ağ aktarımı — **M**
-- [ ] TCP iyileştirmeleri: sıra dışı segment kuyruğu, gecikmeli ACK, Nagle, tıkanıklık denetimi (NewReno), RTT ölçümü (RFC 6298) — **M**
-- [ ] IP parça birleştirme, ICMP "ulaşılamaz" iletileri, DNS'te CNAME/AAAA — **S**
+- [x] `make test` (`tools/test.py`): QEMU'yu başsız açar, seri port üzerinden 14 senaryo koşar (açılış, `systest`, `fstest` ramfs/FAT32, kabuk, calc, ağ, TCP döngü, ana makineden HTTP, ses, stres, masaüstü ekran görüntüsü, kapanış, ses kaydında 1000 Hz bip çözümlemesi). `--smp`, `--bios`, `--only`, `--keep` seçenekleri.
+- [x] GitHub Actions (`.github/workflows/ci.yml`): her push'ta birim testleri + ISO + `make test` (2 ve 4 çekirdek), ISO ve test çıktıları yapıt olarak; `v*` etiketinde optimize ISO GitHub sürümüne eklenir.
+- [x] Birim testleri (`make unit`, `tools/hosttest`, 32 test): IP parça birleştirme, DNS ileti çözme (CNAME/AAAA, sıkıştırma döngüsü), sağlama toplamı, FAT 8.3/LFN adları, yol normalleştirme, sayfalı dosya deposu, liblarp `math` ve `regex`. Bunun için saf modüller ayrıldı (`net/frag`, `net/dnswire`, `net/checksum`, `fs/fatname`, `fs/path`, `fs/paged`). TCP durum makinesi QEMU içinde (tcp-döngü, stres, 20 MB aktarımlar) sınanıyor.
+- [x] `stress [-r TUR] [-t testler] [-v]`: 200 süreç fırtınası, boru, 4×16 MiB bellek, 4 MiB TCP ve 200 UDP datagramı; sonunda boş bellek karşılaştırması. 4 çekirdekte sorunsuz. Bulunan hatalar: (1) çıkan sürecin sayfa tablosu, görev kesilip yeniden seçildiğinde kullanılmaya devam ediyordu → üçlü hata (cr3 artık atomik, serbest bırakmadan önce sıfırlanıyor); (2) `exit` sistem çağrısı süreç referansını geri dönmeyen bir çerçevede tutuyordu → her süreçte 64 KiB çekirdek yığını sızıyordu.
+- [x] TCP: sıra dışı bölüm kuyruğu, gecikmeli ACK (2 bölüm / 40 ms), Nagle, NewReno (yavaş başlangıç, tıkanıklıktan kaçınma, hızlı yeniden gönderim/kurtarma, kısmi ACK), RFC 6298 RTT/RTO (Karn kuralı). QEMU'da ölçülen hız: indirme 11 → 16,5 MB/s, gönderme 4 → 14,8 MB/s.
+- [x] IP parça birleştirme (16 paket, 15 sn zaman aşımı) ve büyük yüklerin parçalanarak gönderilmesi (`ping -s 4000`); ICMP "ulaşılamaz" gönderme (kapalı UDP portu, hız sınırlı) ve alma (bağlanan TCP ve UDP soketlerine hata olarak); DNS'te CNAME zinciri izleme, AAAA kaydı çözme (IPv6 Aşama 20'de).
+- [x] Ek: ramfs dosyaları sayfalı depoya geçti (8 MB üstü dosyalarda "yazma hatası" giderildi, seyrek dosyalar yer kaplamıyor).
 
 ### Aşama 14 — Gerçek donanım uyumluluğu
 Amaç: sıradan bir masaüstü/dizüstü bilgisayarda klavye, disk, ağ ve ses çalışsın.

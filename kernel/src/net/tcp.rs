@@ -1,8 +1,13 @@
 //! TCP: bağlantı kurma (istemci ve sunucu), güvenilir sıralı veri aktarımı,
 //! yeniden gönderim (üstel geri çekilme), akış denetimi (pencere) ve kapanış.
 //!
-//! Basitleştirmeler: sırası bozuk gelen bölümler atılır (gönderen yeniden
-//! gönderir), tıkanıklık denetimi yoktur, seçenek olarak yalnızca MSS kullanılır.
+//! - Sırası bozuk gelen bölümler bekletilir, boşluk dolunca sıraya eklenir.
+//! - Gecikmeli ACK: tam boy bölümlerde iki bölümde bir (en geç 40 ms) onay.
+//! - Nagle: onaylanmamış veri varken küçük bölümler biriktirilir.
+//! - Tıkanıklık denetimi: NewReno (yavaş başlangıç, tıkanıklıktan kaçınma,
+//!   üç yinelenen ACK'te hızlı yeniden gönderim ve hızlı kurtarma).
+//! - Yeniden gönderim süresi RFC 6298'e göre ölçülen RTT'den hesaplanır.
+//! Seçenek olarak yalnızca MSS kullanılır.
 //!
 //! Kilit kuralı: bir bağlantının kilidi tutulurken paket gönderilmez ve
 //! bekleyenler uyandırılmaz; bunlar kilit bırakıldıktan sonra yapılır
@@ -29,7 +34,11 @@ const MSS: usize = 1460;
 const RECV_CAP: usize = 64 * 1024;
 const SEND_CAP: usize = 64 * 1024;
 const RTO_INIT: u64 = 1000;
+const RTO_MIN: u64 = 200;
 const RTO_MAX: u64 = 16_000;
+const DELAYED_ACK_MS: u64 = 40;
+/// Başlangıç tıkanıklık penceresi (RFC 6928: 10 bölüm)
+const INIT_CWND: usize = 10 * MSS;
 const MAX_RETRIES: u32 = 8;
 const TIME_WAIT_MS: u64 = 2000;
 
@@ -95,6 +104,20 @@ pub struct Tcb {
     tw_until: u64,
     peer_mss: usize,
     dup_acks: u32,
+    /// Sırası bozuk gelen bölümler: (sıra numarası, veri)
+    ooo: Vec<(u32, Vec<u8>)>,
+    /// Onaylanmamış tam boy bölüm sayısı ve gecikmeli ACK'in son anı
+    ack_pending: u32,
+    ack_due: Option<u64>,
+    /// Tıkanıklık penceresi ve eşiği (bayt)
+    cwnd: usize,
+    ssthresh: usize,
+    /// Hızlı kurtarmadaysa, kurtarmanın bittiği sıra numarası
+    recover: Option<u32>,
+    /// RTT ölçümü (ms): düzleştirilmiş RTT, sapma, ölçülen bölüm (bitiş sırası, gönderim anı)
+    srtt: Option<u64>,
+    rttvar: u64,
+    rtt_probe: Option<(u32, u64)>,
     accept_q: VecDeque<Arc<TcpSocket>>,
     backlog: usize,
     listener: Option<Weak<TcpSocket>>,
@@ -130,6 +153,15 @@ impl Tcb {
             tw_until: 0,
             peer_mss: 536,
             dup_acks: 0,
+            ooo: Vec::new(),
+            ack_pending: 0,
+            ack_due: None,
+            cwnd: INIT_CWND,
+            ssthresh: usize::MAX,
+            recover: None,
+            srtt: None,
+            rttvar: 0,
+            rtt_probe: None,
             accept_q: VecDeque::new(),
             backlog: 0,
             listener: None,
@@ -146,6 +178,11 @@ impl Tcb {
     }
 
     fn segment(&mut self, flags: u8, seq: u32, data: &[u8]) {
+        if flags & ACK != 0 {
+            // Her ACK'li bölüm bekleyen onayı da taşır.
+            self.ack_pending = 0;
+            self.ack_due = None;
+        }
         let opts: &[u8] = if flags & SYN != 0 { &[2, 4, (MSS >> 8) as u8, MSS as u8] } else { &[] };
         let ack = if flags & ACK != 0 { self.rcv_nxt } else { 0 };
         let s = build(self.local, self.remote, seq, ack, flags, self.window(), opts, data);
@@ -154,6 +191,84 @@ impl Tcb {
 
     fn send_ack(&mut self) {
         self.segment(ACK, self.snd_nxt, &[]);
+    }
+
+    /// RTT örneğiyle RTO'yu günceller (RFC 6298).
+    fn rtt_sample(&mut self, r: u64) {
+        match self.srtt {
+            None => {
+                self.srtt = Some(r);
+                self.rttvar = r / 2;
+            }
+            Some(s) => {
+                self.rttvar = (3 * self.rttvar + s.abs_diff(r)) / 4;
+                self.srtt = Some((7 * s + r) / 8);
+            }
+        }
+        self.rto = self.base_rto();
+    }
+
+    fn base_rto(&self) -> u64 {
+        match self.srtt {
+            Some(s) => (s + (4 * self.rttvar).max(10)).clamp(RTO_MIN, RTO_MAX),
+            None => RTO_INIT,
+        }
+    }
+
+    fn flight(&self) -> usize {
+        self.snd_nxt.wrapping_sub(self.snd_una) as usize
+    }
+
+    /// Yalnızca ilk onaylanmamış bölümü yeniden gönderir (snd_nxt değişmez).
+    fn retransmit_first(&mut self) {
+        let n = self.send_buf.len().min(self.peer_mss.min(MSS));
+        let seq = self.snd_una;
+        if n > 0 {
+            let data: Vec<u8> = self.send_buf.range(..n).copied().collect();
+            self.segment(ACK | PSH, seq, &data);
+        } else if self.fin_sent {
+            self.segment(FIN | ACK, seq, &[]);
+        }
+        self.rtt_probe = None; // Karn: yeniden gönderilen bölümden RTT ölçülmez
+    }
+
+    /// Gelen sıralı veriyi alır, ardından bekleyen sırası bozuk bölümlerden
+    /// boşluğu dolanları ekler.
+    fn take_data(&mut self, seq: u32, data: &[u8]) -> bool {
+        let mut accepted = false;
+        // Önceden alınmış kısmı atla.
+        let skip = self.rcv_nxt.wrapping_sub(seq) as usize;
+        if le(seq, self.rcv_nxt) && skip < data.len() {
+            let d = &data[skip..];
+            let room = RECV_CAP - self.recv_buf.len();
+            let n = d.len().min(room);
+            self.recv_buf.extend(&d[..n]);
+            self.rcv_nxt = self.rcv_nxt.wrapping_add(n as u32);
+            accepted = n > 0;
+        } else if lt(self.rcv_nxt, seq) && !data.is_empty() {
+            // Sırası bozuk: pencere içindeyse sakla.
+            let off = seq.wrapping_sub(self.rcv_nxt) as usize;
+            let stored: usize = self.ooo.iter().map(|(_, d)| d.len()).sum();
+            let room = RECV_CAP - self.recv_buf.len();
+            if off + data.len() <= room && stored + data.len() <= room && !self.ooo.iter().any(|(s, _)| *s == seq) {
+                let at = self.ooo.iter().position(|(s, _)| lt(seq, *s)).unwrap_or(self.ooo.len());
+                self.ooo.insert(at, (seq, data.to_vec()));
+            }
+            return false;
+        }
+        // Boşluk dolduysa bekleyenleri ekle.
+        while let Some(i) = self.ooo.iter().position(|(s, d)| le(*s, self.rcv_nxt) && lt(self.rcv_nxt, s.wrapping_add(d.len() as u32)) || le(s.wrapping_add(d.len() as u32), self.rcv_nxt)) {
+            let (s, d) = self.ooo.remove(i);
+            let skip = self.rcv_nxt.wrapping_sub(s) as usize;
+            if skip < d.len() {
+                let room = RECV_CAP - self.recv_buf.len();
+                let n = (d.len() - skip).min(room);
+                self.recv_buf.extend(&d[skip..skip + n]);
+                self.rcv_nxt = self.rcv_nxt.wrapping_add(n as u32);
+                accepted = true;
+            }
+        }
+        accepted
     }
 
     fn arm(&mut self, now: u64) {
@@ -172,18 +287,29 @@ impl Tcb {
             let sent_data = in_flight - self.fin_sent as usize;
             let unsent = self.send_buf.len().saturating_sub(sent_data);
             if unsent > 0 && !self.fin_sent {
-                let mut avail = (self.snd_wnd as usize).saturating_sub(in_flight);
+                let wnd = (self.snd_wnd as usize).min(self.cwnd);
+                let mut avail = wnd.saturating_sub(in_flight);
                 if avail == 0 {
                     if in_flight > 0 {
                         break;
                     }
                     avail = 1; // sıfır pencere yoklaması
                 }
-                let n = unsent.min(avail).min(self.peer_mss.min(MSS));
+                let seg = self.peer_mss.min(MSS);
+                let n = unsent.min(avail).min(seg);
+                // Nagle: onaylanmamış veri varken tam boy olmayan bölümü beklet
+                // (kapanış sırasında bekletme).
+                if n < seg && in_flight > 0 && !self.fin_queued && n == unsent {
+                    break;
+                }
                 let data: Vec<u8> = self.send_buf.range(sent_data..sent_data + n).copied().collect();
                 let seq = self.snd_nxt;
-                self.segment(ACK | PSH, seq, &data);
+                let flags = if n == unsent { ACK | PSH } else { ACK };
+                self.segment(flags, seq, &data);
                 self.snd_nxt = self.snd_nxt.wrapping_add(n as u32);
+                if self.rtt_probe.is_none() {
+                    self.rtt_probe = Some((self.snd_nxt, now));
+                }
             } else if self.fin_queued && !self.fin_sent && unsent == 0 {
                 let seq = self.snd_nxt;
                 self.segment(FIN | ACK, seq, &[]);
@@ -701,18 +827,43 @@ fn segment_arrives(
                 t.send_buf.drain(..data_acked);
                 t.snd_una = ack;
                 t.retries = 0;
-                t.rto = RTO_INIT;
+                if let Some((end, at)) = t.rtt_probe
+                    && le(end, ack)
+                {
+                    t.rtt_sample(now.saturating_sub(at).max(1));
+                    t.rtt_probe = None;
+                }
+                t.rto = t.base_rto();
                 t.rtx_at = if t.snd_una != t.snd_nxt { Some(now + t.rto) } else { None };
                 t.dup_acks = 0;
+                // Tıkanıklık denetimi (NewReno)
+                match t.recover {
+                    Some(r) if lt(ack, r) => {
+                        // Kısmi ACK: sıradaki kayıp bölümü hemen gönder, pencereyi daralt.
+                        t.retransmit_first();
+                        t.cwnd = t.cwnd.saturating_sub(acked).max(MSS) + MSS;
+                    }
+                    Some(_) => {
+                        t.recover = None;
+                        t.cwnd = t.ssthresh;
+                    }
+                    None if t.cwnd < t.ssthresh => t.cwnd += acked.min(MSS),
+                    None => t.cwnd += (MSS * MSS / t.cwnd).max(1),
+                }
+                t.cwnd = t.cwnd.min(4 * SEND_CAP);
                 t.wake = true;
             } else if ack == t.snd_una && data.is_empty() && flags & FIN == 0 && wnd == t.snd_wnd && t.snd_nxt != t.snd_una {
-                // Yinelenen ACK: karşı taraf bir parçayı kaçırdı. Üçüncüde beklemeden
-                // onaylanmamış veriyi yeniden gönder (hızlı yeniden gönderim).
+                // Yinelenen ACK: karşı taraf bir bölümü kaçırdı.
                 t.dup_acks += 1;
-                if t.dup_acks == 3 {
-                    t.snd_nxt = t.snd_una;
-                    t.fin_sent = false;
-                    t.rtx_at = None;
+                if t.dup_acks == 3 && t.recover.is_none() {
+                    // Hızlı yeniden gönderim + hızlı kurtarma
+                    t.ssthresh = (t.flight() / 2).max(2 * MSS);
+                    t.recover = Some(t.snd_nxt);
+                    t.retransmit_first();
+                    t.cwnd = t.ssthresh + 3 * MSS;
+                    t.rtx_at = Some(now + t.rto);
+                } else if t.dup_acks > 3 && t.recover.is_some() {
+                    t.cwnd += MSS; // her yinelenen ACK bir bölümün ağdan çıktığını gösterir
                 }
             }
             if le(t.snd_una, ack) {
@@ -735,14 +886,25 @@ fn segment_arrives(
             // Veri
             let mut need_ack = false;
             if !data.is_empty() {
-                if matches!(t.state, State::Established | State::FinWait1 | State::FinWait2) && seq == t.rcv_nxt {
-                    let room = RECV_CAP - t.recv_buf.len();
-                    let n = data.len().min(room);
-                    t.recv_buf.extend(&data[..n]);
-                    t.rcv_nxt = t.rcv_nxt.wrapping_add(n as u32);
-                    t.wake = true;
+                let mut in_order = false;
+                if matches!(t.state, State::Established | State::FinWait1 | State::FinWait2) {
+                    in_order = le(seq, t.rcv_nxt);
+                    if t.take_data(seq, data) {
+                        t.wake = true;
+                    }
                 }
-                need_ack = true;
+                if in_order && t.ooo.is_empty() && data.len() >= MSS && flags & FIN == 0 {
+                    // Gecikmeli ACK: iki tam bölümde bir ya da en geç 40 ms sonra.
+                    t.ack_pending += 1;
+                    if t.ack_pending >= 2 {
+                        need_ack = true;
+                    } else if t.ack_due.is_none() {
+                        t.ack_due = Some(now + DELAYED_ACK_MS);
+                    }
+                } else {
+                    // Küçük ya da sırası bozuk bölüm: hemen (yinelenen) ACK.
+                    need_ack = true;
+                }
             }
             // FIN: önceki tüm veri alındıysa
             if flags & FIN != 0 && seq.wrapping_add(data.len() as u32) == t.rcv_nxt && !t.peer_fin {
@@ -775,6 +937,22 @@ fn segment_arrives(
 }
 
 /// Zamanlayıcı: yeniden gönderim, TIME_WAIT bitişi, kapanmış bağlantıları atma.
+/// ICMP "ulaşılamaz": bağlanmaya çalışan soketi hemen başarısız say. Kurulu
+/// bağlantılarda (RFC 1122 4.2.3.9) yumuşak hata sayılır ve yok sayılır.
+pub fn on_unreachable(sport: u16, dst: Ip, dport: u16, err: isize) {
+    let sock = CONNS.lock().iter().find(|c| {
+        let t = c.tcb.lock();
+        t.local.1 == sport && t.remote == (dst, dport) && t.state == State::SynSent
+    }).cloned();
+    if let Some(s) = sock {
+        s.with(|t| {
+            if t.state == State::SynSent {
+                t.fail(err);
+            }
+        });
+    }
+}
+
 pub fn tick(now: u64) {
     let conns: Vec<Arc<TcpSocket>> = CONNS.lock().clone();
     for c in &conns {
@@ -783,6 +961,12 @@ pub fn tick(now: u64) {
                 t.state = State::Closed;
                 t.wake = true;
                 return;
+            }
+            if let Some(due) = t.ack_due
+                && now >= due
+                && matches!(t.state, State::Established | State::FinWait1 | State::FinWait2 | State::CloseWait)
+            {
+                t.send_ack();
             }
             let Some(at) = t.rtx_at else { return };
             if now < at {
@@ -795,6 +979,12 @@ pub fn tick(now: u64) {
             }
             t.rto = (t.rto * 2).min(RTO_MAX);
             t.rtx_at = Some(now + t.rto);
+            // Zaman aşımı: tıkanıklık penceresi bir bölüme iner.
+            t.ssthresh = (t.flight() / 2).max(2 * MSS);
+            t.cwnd = MSS;
+            t.recover = None;
+            t.dup_acks = 0;
+            t.rtt_probe = None;
             match t.state {
                 State::SynSent => {
                     let iss = t.iss;

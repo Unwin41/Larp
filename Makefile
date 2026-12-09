@@ -6,6 +6,8 @@
 #   make run-headless → pencere yok, seri çıktı terminalde
 #   make release    → optimize derleme (PROFILE=release)
 #   make disk       → FAT32 veri diski (build/disk.img, virtio-blk)
+#   make test       → otomatik testler (QEMU, pencere yok)
+#   make unit       → ana makinede birim testleri (QEMU gerekmez)
 
 PROFILE   ?= dev
 LIMINE_BRANCH ?= v11.x-binary
@@ -49,7 +51,7 @@ AUDIO_FLAGS = -audiodev $(AUDIO),id=snd0 -device ich9-intel-hda -device hda-outp
 QEMU_COMMON = -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown \
 	$(NET_FLAGS) $(AUDIO_FLAGS) $(QEMUFLAGS)
 
-.PHONY: all kernel userspace initrd disk iso run run-bios run-headless release clean distclean FORCE
+.PHONY: all kernel userspace initrd disk iso run run-bios run-headless release test unit clean distclean FORCE
 
 all: iso
 
@@ -123,9 +125,20 @@ run-headless: iso $(BUILD)/ovmf_vars.fd $(DISK)
 		-drive if=pflash,unit=1,format=raw,file=$(BUILD)/ovmf_vars.fd \
 		-cdrom $(ISO)
 
+# Otomatik testler: QEMU pencere olmadan açılır, senaryolar seri porttan koşulur.
+# TESTFLAGS ör.: --bios, --only ağ,ses, --keep build/test, --smp 4
+test: iso
+	python3 tools/test.py $(ISO) $(TESTFLAGS)
+
+# Birim testleri: çekirdek ve liblarp'ın saf modülleri ana makinede derlenir.
+HOST_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
+unit:
+	cd tools/hosttest && cargo test --target $(HOST_TRIPLE)
+
 clean:
 	cargo clean
 	cd $(USER_DIR) && cargo clean
+	cd tools/hosttest && cargo clean
 	rm -rf $(ISO_ROOT) $(ISO)
 
 distclean: clean

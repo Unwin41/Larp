@@ -1,5 +1,6 @@
 //! ICMP: yankı isteklerine yanıt verir; yankı yanıtlarını ICMP soketlerine
-//! (ping) iletir.
+//! (ping) iletir; "ulaşılamaz" iletilerini gönderir ve ilgili TCP/UDP
+//! soketlerine hata olarak bildirir.
 
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
@@ -37,7 +38,7 @@ impl IcmpSock {
     /// Kullanıcının hazırladığı ICMP iletisini gönderir: kimlik alanı bu
     /// soketinkiyle değiştirilir, sağlama toplamı hesaplanır.
     pub fn send(&self, dst: Ip, msg: &[u8]) -> KResult<usize> {
-        if msg.len() < 8 || msg.len() > 1472 {
+        if msg.len() < 8 || msg.len() > 65507 {
             return Err(EINVAL);
         }
         let mut m = msg.to_vec();
@@ -47,6 +48,53 @@ impl IcmpSock {
         m[2..4].copy_from_slice(&c.to_be_bytes());
         ip::send(dst, ip::ICMP, &m)?;
         Ok(msg.len())
+    }
+}
+
+/// "Hedef ulaşılamaz" (tür 3) iletisi gönderir. `orig`: özgün IP başlığı + ilk 8 bayt.
+pub fn send_unreachable(dst: Ip, code: u8, orig: &[u8]) {
+    // Saniyede en çok ~20 ileti (taşkın ve yansıtma saldırılarına karşı).
+    static LAST: IrqMutex<(u64, u32)> = IrqMutex::new((0, 0));
+    let now = crate::time::uptime_ms();
+    {
+        let mut l = LAST.lock();
+        if now / 1000 != l.0 {
+            *l = (now / 1000, 0);
+        }
+        if l.1 >= 20 {
+            return;
+        }
+        l.1 += 1;
+    }
+    let mut m = Vec::with_capacity(8 + orig.len());
+    m.extend_from_slice(&[3, code, 0, 0, 0, 0, 0, 0]);
+    m.extend_from_slice(orig);
+    let c = checksum(&m);
+    m[2..4].copy_from_slice(&c.to_be_bytes());
+    let _ = ip::send(dst, ip::ICMP, &m);
+}
+
+/// Gelen "ulaşılamaz" iletisini, içindeki özgün başlığa göre sokete iletir.
+fn on_unreachable(code: u8, inner: &[u8]) {
+    if inner.len() < 20 || inner[0] >> 4 != 4 {
+        return;
+    }
+    let ihl = ((inner[0] & 0x0F) as usize) * 4;
+    let Some(ports) = inner.get(ihl..ihl + 4) else { return };
+    let proto = inner[9];
+    let dst: Ip = inner[16..20].try_into().unwrap();
+    let sport = u16::from_be_bytes([ports[0], ports[1]]);
+    let dport = u16::from_be_bytes([ports[2], ports[3]]);
+    let err = match code {
+        2 | 3 => ECONNREFUSED, // protokol / port ulaşılamaz
+        4 => EMSGSIZE,
+        0 | 6 => ENETUNREACH,
+        _ => EHOSTUNREACH,
+    };
+    match proto {
+        ip::UDP => super::udp::on_unreachable(sport, dst, dport, err),
+        ip::TCP => super::tcp::on_unreachable(sport, dst, dport, err),
+        _ => {}
     }
 }
 
@@ -77,6 +125,8 @@ pub fn handle(src: Ip, _dst: Ip, p: &[u8]) {
                 s.wq.wake_all();
             }
         }
+        // Hedef ulaşılamaz
+        3 => on_unreachable(p[1], &p[8..]),
         _ => {}
     }
 }

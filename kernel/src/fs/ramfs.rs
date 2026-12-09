@@ -9,13 +9,14 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use larp_abi::{Stat, errno::*};
 
+use super::paged::PagedBuf;
 use super::{DirEntry, FileType, Inode, KResult, alloc_inode_number};
 use crate::sync::Mutex;
 
 static NEXT_FS_ID: AtomicUsize = AtomicUsize::new(1000);
 
 enum Data {
-    File(Vec<u8>),
+    File(PagedBuf),
     Dir(BTreeMap<String, Arc<RamInode>>),
 }
 
@@ -46,7 +47,7 @@ impl RamInode {
             kind,
             data: Mutex::new(match kind {
                 FileType::Directory => Data::Dir(BTreeMap::new()),
-                _ => Data::File(Vec::new()),
+                _ => Data::File(PagedBuf::new()),
             }),
             mtime: AtomicU64::new(now),
             ctime: now,
@@ -61,7 +62,7 @@ impl RamInode {
     pub fn set_contents(&self, bytes: &[u8]) {
         if let Data::File(v) = &mut *self.data.lock() {
             v.clear();
-            v.extend_from_slice(bytes);
+            let _ = v.write_at(0, bytes);
         }
     }
 
@@ -91,6 +92,10 @@ impl Inode for RamInode {
             Data::File(v) => (v.len() as u64, 1),
             Data::Dir(m) => (m.len() as u64, 2),
         };
+        let resident = match &*self.data.lock() {
+            Data::File(v) => v.resident_pages() as u64 * 8,
+            Data::Dir(_) => 0,
+        };
         Stat {
             kind: self.kind as u8,
             size,
@@ -103,7 +108,7 @@ impl Inode for RamInode {
             nlink,
             mtime: self.mtime.load(Ordering::Relaxed),
             ctime: self.ctime,
-            blocks: size.div_ceil(512),
+            blocks: if self.kind == FileType::Directory { size.div_ceil(512) } else { resident },
             ..Default::default()
         }
     }
@@ -114,15 +119,7 @@ impl Inode for RamInode {
 
     fn read_at(&self, offset: u64, buf: &mut [u8], _nb: bool) -> KResult<usize> {
         match &*self.data.lock() {
-            Data::File(v) => {
-                let off = offset as usize;
-                if off >= v.len() {
-                    return Ok(0);
-                }
-                let n = buf.len().min(v.len() - off);
-                buf[..n].copy_from_slice(&v[off..off + n]);
-                Ok(n)
-            }
+            Data::File(v) => Ok(v.read_at(offset as usize, buf)),
             Data::Dir(_) => Err(EISDIR),
         }
     }
@@ -137,11 +134,7 @@ impl Inode for RamInode {
         if end > 1 << 32 {
             return Err(EFBIG);
         }
-        if v.len() < end {
-            v.try_reserve(end - v.len()).map_err(|_| ENOSPC)?;
-            v.resize(end, 0);
-        }
-        v[off..end].copy_from_slice(buf);
+        v.write_at(off, buf).map_err(|_| ENOSPC)?;
         drop(d);
         self.touch();
         Ok(buf.len())
@@ -152,8 +145,10 @@ impl Inode for RamInode {
         let Data::File(v) = &mut *d else {
             return Err(EISDIR);
         };
-        v.resize(size as usize, 0);
-        v.shrink_to_fit();
+        if size > 1 << 32 {
+            return Err(EFBIG);
+        }
+        v.truncate(size as usize);
         drop(d);
         self.touch();
         Ok(())
