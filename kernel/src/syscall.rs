@@ -213,6 +213,19 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                 return Ok((threads.first().map_or(0, |t| t.nice()) as i64 + 20) as usize);
             }
             let nice = (a[2] as i64).clamp(-20, 19) as i8;
+            // Başka kullanıcının sürecine dokunmak ve önceliği yükseltmek kök işi.
+            let c = *p.creds.lock();
+            if !c.is_root() {
+                for t in &threads {
+                    let owner = proc::get(t.pid.load(Ordering::Relaxed)).ok_or(ESRCH)?;
+                    if !crate::signal::may_signal(p, &owner, 0) {
+                        return Err(EPERM);
+                    }
+                    if nice < t.nice() {
+                        return Err(EACCES);
+                    }
+                }
+            }
             for t in &threads {
                 task::set_nice(t, nice);
             }
@@ -277,9 +290,11 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         }
         nr::CHDIR => {
             let path = path_arg(p, a[0], a[1])?;
-            if fs::resolve(&path)?.kind() != fs::FileType::Directory {
+            let dir = fs::resolve(&path)?;
+            if dir.kind() != fs::FileType::Directory {
                 return Err(ENOTDIR);
             }
+            fs::check_access(&dir, larp_abi::mode::X)?;
             *p.cwd.lock() = path;
             Ok(0)
         }
@@ -308,13 +323,20 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             let target = a[0] as i64;
             if target > 0 {
                 let t = proc::get(target as u64).ok_or(ESRCH)?;
+                if !crate::signal::may_signal(p, &t, sig) {
+                    return Err(EPERM);
+                }
                 crate::signal::send(&t, sig).map(|_| 0)
             } else {
                 let pgid = if target == 0 { p.pgid.load(Ordering::Relaxed) } else { (-target) as u64 };
                 if sig >= larp_abi::signal::NSIG {
                     return Err(EINVAL);
                 }
-                if crate::signal::send_group(pgid, sig) > 0 { Ok(0) } else { Err(ESRCH) }
+                match crate::signal::send_group_from(p, pgid, sig) {
+                    (0, 0) => Err(ESRCH),
+                    (0, _) => Err(EPERM),
+                    _ => Ok(0),
+                }
             }
         }
         nr::TKILL => {
@@ -348,6 +370,76 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         nr::SYSINFO => sys_sysinfo(a[0] as u64),
         nr::PROCLIST => sys_proclist(a[0] as u64, a[1]),
         nr::POWER => crate::power::request(a[0]),
+        nr::MOUNT | nr::UMOUNT if !p.creds.lock().is_root() => Err(EPERM),
+        nr::GETCREDS => {
+            let c = *p.creds.lock();
+            proc::write_user(a[0] as u64, &c).map(|_| 0)
+        }
+        nr::SETUID | nr::SETGID => {
+            let id = u32::try_from(a[0]).map_err(|_| EINVAL)?;
+            let mut c = p.creds.lock();
+            let (real, eff) = if n == nr::SETUID { (c.uid, c.euid) } else { (c.gid, c.egid) };
+            let (nr_, ne) = if c.is_root() {
+                // Kök kimliğini tamamen bırakır (geri dönüş yok).
+                (id, id)
+            } else if id == real || id == eff {
+                // Etkin kimliği gerçek/etkin olanlardan birine çevirebilir.
+                (real, id)
+            } else {
+                return Err(EPERM);
+            };
+            if n == nr::SETUID {
+                c.uid = nr_;
+                c.euid = ne;
+            } else {
+                c.gid = nr_;
+                c.egid = ne;
+            }
+            Ok(0)
+        }
+        nr::SETGROUPS => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            if a[1] > larp_abi::NGROUPS {
+                return Err(EINVAL);
+            }
+            let raw = user_slice(a[0] as u64, a[1] * 4)?;
+            let mut c = p.creds.lock();
+            c.groups = [0; larp_abi::NGROUPS];
+            for (i, ch) in raw.chunks(4).enumerate() {
+                c.groups[i] = u32::from_le_bytes(ch.try_into().unwrap());
+            }
+            c.ngroups = a[1] as u32;
+            Ok(0)
+        }
+        nr::CHMOD => {
+            let path = path_arg(p, a[0], a[1])?;
+            let inode = fs::resolve(&path)?;
+            let st = inode.stat();
+            let c = *p.creds.lock();
+            if !c.is_root() && c.euid != st.uid {
+                return Err(EPERM);
+            }
+            let mut mode = a[2] as u32 & larp_abi::mode::ALL;
+            // Üyesi olmadığı grubun setgid bitini sıradan kullanıcı koyamaz.
+            if !c.is_root() && !c.in_group(st.gid) {
+                mode &= !larp_abi::mode::SETGID;
+            }
+            inode.set_attr(Some(mode), None, None).map(|_| 0)
+        }
+        nr::CHOWN => {
+            let path = path_arg(p, a[0], a[1])?;
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let inode = fs::resolve(&path)?;
+            let uid = (a[2] as u32 != u32::MAX).then_some(a[2] as u32);
+            let gid = (a[3] as u32 != u32::MAX).then_some(a[3] as u32);
+            // Sahip değişince setuid/setgid bitleri düşer (güvenlik).
+            let mode = inode.stat().mode & !(larp_abi::mode::SETUID | larp_abi::mode::SETGID);
+            inode.set_attr(Some(mode), uid, gid).map(|_| 0)
+        }
         nr::MOUNT => {
             let dev = user_str(a[0] as u64, a[1])?;
             let target = path_arg(p, a[2], a[3])?;
@@ -560,6 +652,8 @@ fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
             memory: p.memory_usage(),
             ..Default::default()
         };
+        info.uid = p.creds.lock().euid;
+        info.pgid = p.pgid.load(Ordering::Relaxed) as u32;
         let name = p.name.lock().clone();
         let name = name.as_bytes();
         let l = name.len().min(31);

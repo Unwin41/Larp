@@ -109,6 +109,17 @@ pub mod syscall {
     pub const SHM_OPEN: usize = 70;
     /// (ad, ad_uzunluğu)
     pub const SHM_UNLINK: usize = 71;
+    /// (&mut Creds)
+    pub const GETCREDS: usize = 72;
+    /// (uid): kök her şeyi ayarlar; diğerleri yalnızca gerçek/etkin kimliğine
+    pub const SETUID: usize = 73;
+    pub const SETGID: usize = 74;
+    /// (&[u32], adet): yalnızca kök
+    pub const SETGROUPS: usize = 75;
+    /// (yol, uzunluk, kip): sahibi ya da kök
+    pub const CHMOD: usize = 76;
+    /// (yol, uzunluk, uid, gid): yalnızca kök; `u32::MAX` = değiştirme
+    pub const CHOWN: usize = 77;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -518,12 +529,72 @@ pub struct Stat {
     pub _pad: [u8; 7],
     pub size: u64,
     pub inode: u64,
+    /// İzin bitleri (0o7777: setuid, setgid, yapışkan, rwx×3)
     pub mode: u32,
     pub nlink: u32,
     /// Unix zamanı (saniye)
     pub mtime: u64,
     pub ctime: u64,
     pub blocks: u64,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// Kip bitleri
+pub mod mode {
+    pub const SETUID: u32 = 0o4000;
+    pub const SETGID: u32 = 0o2000;
+    /// Dizinde: yalnızca sahibi silebilir (/tmp)
+    pub const STICKY: u32 = 0o1000;
+    pub const ALL: u32 = 0o7777;
+    pub const R: u32 = 4;
+    pub const W: u32 = 2;
+    pub const X: u32 = 1;
+}
+
+/// Süreç kimlikleri
+pub const NGROUPS: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Creds {
+    /// Gerçek kullanıcı (kim başlattı)
+    pub uid: u32,
+    /// Etkin kullanıcı (izin denetimi; setuid programlarda dosya sahibi)
+    pub euid: u32,
+    pub gid: u32,
+    pub egid: u32,
+    pub ngroups: u32,
+    pub groups: [u32; NGROUPS],
+}
+
+impl Creds {
+    pub const ROOT: Creds = Creds { uid: 0, euid: 0, gid: 0, egid: 0, ngroups: 0, groups: [0; NGROUPS] };
+
+    pub fn is_root(&self) -> bool {
+        self.euid == 0
+    }
+
+    pub fn in_group(&self, gid: u32) -> bool {
+        self.egid == gid || self.groups[..(self.ngroups as usize).min(NGROUPS)].contains(&gid)
+    }
+
+    /// `kip` izinleri bu kimliğe `want` (R/W/X birleşimi) erişimini veriyor mu?
+    /// Kök her şeyi okur/yazar; çalıştırmak için en az bir x biti gerekir
+    /// (dizinlerde gerekmez).
+    pub fn may(&self, mode: u32, uid: u32, gid: u32, want: u32, is_dir: bool) -> bool {
+        if self.euid == 0 {
+            return want & mode::X == 0 || is_dir || mode & 0o111 != 0;
+        }
+        let bits = if self.euid == uid {
+            (mode >> 6) & 7
+        } else if self.in_group(gid) {
+            (mode >> 3) & 7
+        } else {
+            mode & 7
+        };
+        bits & want == want
+    }
 }
 
 /// `readdir` her girdiyi bu başlık + ad baytları olarak yazar (8 bayt hizalı).
@@ -574,11 +645,14 @@ pub struct ProcInfo {
     pub cpu_ticks: u64,
     pub memory: u64,
     pub name: [u8; 32],
+    /// Etkin kullanıcı
+    pub uid: u32,
+    pub pgid: u32,
 }
 
 impl Default for ProcInfo {
     fn default() -> Self {
-        Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32] }
+        Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32], uid: 0, pgid: 0 }
     }
 }
 

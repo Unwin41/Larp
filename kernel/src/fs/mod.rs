@@ -128,7 +128,41 @@ pub trait Inode: Send + Sync + Any {
         None
     }
 
+    /// Sahip/kip değiştirme (`chmod`, `chown`). İzin denetimini çağıran yapar.
+    fn set_attr(&self, _mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>) -> KResult<()> {
+        Err(EPERM)
+    }
+
     fn as_any(&self) -> &dyn Any;
+}
+
+// ───────────────────────────── İzinler ─────────────────────────────
+
+/// Geçerli sürecin kimliği; kernel görevleri (süreçsiz) için kök.
+pub fn current_creds() -> larp_abi::Creds {
+    crate::proc::current().map(|p| *p.creds.lock()).unwrap_or(larp_abi::Creds::ROOT)
+}
+
+/// Geçerli sürecin `inode` üzerinde `want` (mode::R/W/X) iznini denetler.
+pub fn check_access(inode: &Arc<dyn Inode>, want: u32) -> KResult<()> {
+    check_access_as(&current_creds(), inode, want)
+}
+
+pub fn check_access_as(c: &larp_abi::Creds, inode: &Arc<dyn Inode>, want: u32) -> KResult<()> {
+    let st = inode.stat();
+    let is_dir = st.kind == FileType::Directory as u8;
+    if c.may(st.mode, st.uid, st.gid, want, is_dir) { Ok(()) } else { Err(EACCES) }
+}
+
+/// Yapışkan dizinde (/tmp) yalnızca dosyanın ya da dizinin sahibi ve kök silebilir/taşıyabilir.
+fn check_sticky(dir: &Arc<dyn Inode>, name: &str) -> KResult<()> {
+    let c = current_creds();
+    let ds = dir.stat();
+    if c.is_root() || ds.mode & larp_abi::mode::STICKY == 0 || ds.uid == c.euid {
+        return Ok(());
+    }
+    let child = dir.lookup(name)?;
+    if child.stat().uid == c.euid { Ok(()) } else { Err(EPERM) }
 }
 
 // ───────────────────────────── Bağlama tablosu ─────────────────────────────
@@ -280,9 +314,13 @@ pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
         };
         (mnt.root.clone(), rest.to_string())
     };
+    let creds = current_creds();
     for comp in rest.split('/').filter(|c| !c.is_empty()) {
         if comp.len() > 255 {
             return Err(ENAMETOOLONG);
+        }
+        if !creds.is_root() && node.kind() == FileType::Directory {
+            check_access_as(&creds, &node, larp_abi::mode::X)?;
         }
         node = node.lookup(comp)?;
     }
@@ -392,10 +430,19 @@ pub fn open_path(path: &str, flags: usize) -> KResult<Arc<File>> {
             if flags & open::CREATE != 0 && flags & open::EXCLUSIVE != 0 {
                 return Err(EEXIST);
             }
+            let mut want = 0;
+            if flags & open::READ != 0 {
+                want |= larp_abi::mode::R;
+            }
+            if flags & (open::WRITE | open::TRUNCATE | open::APPEND) != 0 {
+                want |= larp_abi::mode::W;
+            }
+            check_access(&i, want)?;
             i
         }
         Err(ENOENT) if flags & open::CREATE != 0 => {
             let (parent, name) = resolve_parent(path)?;
+            check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
             parent.create(&name, FileType::File)?
         }
         Err(e) => return Err(e),
@@ -434,6 +481,7 @@ pub fn mkdir(path: &str) -> KResult<()> {
         return Err(EEXIST);
     }
     let (parent, name) = resolve_parent(path)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
     parent.create(&name, FileType::Directory).map(|_| ())
 }
 
@@ -442,6 +490,8 @@ pub fn unlink(path: &str) -> KResult<()> {
         return Err(EBUSY);
     }
     let (parent, name) = resolve_parent(path)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_sticky(&parent, &name)?;
     parent.unlink(&name)
 }
 
@@ -450,6 +500,12 @@ pub fn rename(old: &str, new: &str) -> KResult<()> {
     let (np, nname) = resolve_parent(new)?;
     if op.fs_id() != np.fs_id() {
         return Err(EXDEV);
+    }
+    check_access(&op, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_access(&np, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_sticky(&op, &oname)?;
+    if np.lookup(&nname).is_ok() {
+        check_sticky(&np, &nname)?;
     }
     op.rename(&oname, &np, &nname)
 }
@@ -472,7 +528,10 @@ pub fn init() {
     }
     mount("/dev", devfs::init(), "devfs");
     mount("/proc", procfs::new(), "procfs");
-    mount("/tmp", ramfs::RamFs::new_root(), "tmpfs");
+    let tmp = ramfs::RamFs::new_root();
+    // Herkes yazabilir, ama yalnızca kendi dosyasını silebilir.
+    let _ = tmp.set_attr(Some(0o1777), None, None);
+    mount("/tmp", tmp, "tmpfs");
     log::info!("VFS          : kök ramfs, initramfs'ten {loaded} dosya");
 }
 

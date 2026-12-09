@@ -114,6 +114,38 @@ pub fn send_group(pgid: u64, sig: u32) -> usize {
     members.len()
 }
 
+/// `from` süreci `to` sürecine sinyal gönderebilir mi? Kök herkese; diğerleri
+/// gerçek ya da etkin kullanıcısı hedefinkilerden biriyle eşleşenlere. SIGCONT
+/// aynı süreç grubunda her zaman serbest.
+pub fn may_signal(from: &Process, to: &Process, sig: u32) -> bool {
+    let a = *from.creds.lock();
+    let b = *to.creds.lock();
+    a.euid == 0
+        || a.uid == b.uid
+        || a.euid == b.uid
+        || a.uid == b.euid
+        || a.euid == b.euid
+        || (sig == SIGCONT && from.pgid.load(Ordering::Relaxed) == to.pgid.load(Ordering::Relaxed))
+}
+
+/// Kullanıcı isteğiyle gruba gönderim: yalnızca izin verilen üyelere.
+/// (gönderilen, izin verilmeyen) sayılarını döner.
+pub fn send_group_from(from: &Process, pgid: u64, sig: u32) -> (usize, usize) {
+    let members: Vec<Arc<Process>> =
+        proc::all().into_iter().filter(|p| p.pgid.load(Ordering::Relaxed) == pgid && p.state() != proc::ProcState::Zombie).collect();
+    let mut sent = 0;
+    let mut denied = 0;
+    for p in &members {
+        if may_signal(from, p, sig) {
+            let _ = send(p, sig);
+            sent += 1;
+        } else {
+            denied += 1;
+        }
+    }
+    (sent, denied)
+}
+
 /// Ön plan hedefine (terminal): önce süreç grubu, grup yoksa aynı numaralı süreç.
 pub fn send_foreground(id: u64, sig: u32) {
     if id == 0 {

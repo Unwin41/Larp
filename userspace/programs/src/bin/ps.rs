@@ -26,12 +26,16 @@ fn main() -> i32 {
         Ok(l) => l,
         Err(e) => cli::fail(e),
     };
-    println!("\x1b[1m{:>5} {:>5} {:<10} {:>4} {:>10} {:>9}  AD\x1b[0m", "PID", "PPID", "DURUM", "İŞP", "BELLEK", "CPU(ms)");
+    let users = larp::users::users();
+    let uname = |u: u32| users.iter().find(|x| x.uid == u).map(|x| x.name.clone()).unwrap_or_else(|| larp::format!("{u}"));
+    println!("\x1b[1m{:>5} {:>5} {:>5} {:<8} {:<10} {:>4} {:>10} {:>9}  AD\x1b[0m", "PID", "PPID", "GRUP", "KULLANICI", "DURUM", "İŞP", "BELLEK", "CPU(ms)");
     for p in &list {
         println!(
-            "{:>5} {:>5} {:<10} {:>4} {:>10} {:>9}  {}",
+            "{:>5} {:>5} {:>5} {:<8} {:<10} {:>4} {:>10} {:>9}  {}",
             p.pid,
             p.ppid,
+            p.pgid,
+            uname(p.uid),
             process::state_name(p.state),
             p.threads,
             larp::format!("{}", Bytes(p.memory)),

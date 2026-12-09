@@ -336,6 +336,65 @@ def t_jobs(vm):
     expect("PATH=" not in out, f"env -i ortamı temizlemedi:\n{out}")
 
 
+def run_with_password(vm, cmd, passwords, timeout=30):
+    """Parola soran komutu çalıştırır: her "Parola" isteminde sıradaki parolayı yazar."""
+    start = len(vm.text())
+    vm.type(cmd + " ; echo @@KOD=$?@@\r")
+    pos = start
+    for pw in passwords:
+        m = vm.wait_for(r"[Pp]arola[^:\n]*: ", 15, pos)
+        expect(m is not None, f"`{cmd}` parola sormadı")
+        pos = m.end()
+        time.sleep(0.2)
+        vm.type(pw + "\r")
+    m = vm.wait_for(r"@@KOD=(\d+)@@", timeout, pos)
+    expect(m is not None, f"`{cmd}` zaman aşımı")
+    out = vm.text()[start:m.start()]
+    return int(m.group(1)), out
+
+
+def t_users(vm):
+    """Kullanıcılar ve izinler: kimlik, dosya izinleri, su, passwd, useradd, /tmp."""
+    ok_run(vm, "id", contains=["uid=1000(larp)", "gid=1000(larp)", "10(wheel)"])
+    ok_run(vm, "whoami", contains=["larp"])
+    rc, out = vm.run("cat /etc/shadow")
+    expect(rc != 0 and "erişim reddedildi" in out, f"sıradan kullanıcı /etc/shadow okudu:\n{out}")
+    rc, out = vm.run("echo x > /etc/deneme")
+    expect(rc != 0, "sıradan kullanıcı /etc'ye yazdı")
+    ok_run(vm, "ls -l /bin/su", contains=["-rwsr-xr-x root"])
+    ok_run(vm, "ls -ld /tmp", contains=["drwxrwxrwt"])
+    # Dosya kipleri ve çalıştırma izni
+    ok_run(vm, "echo gizli > /tmp/k.txt && chmod 600 /tmp/k.txt && ls -l /tmp/k.txt", contains=["-rw------- larp"])
+    ok_run(vm, "cp /bin/echo /tmp/e && chmod 644 /tmp/e")
+    rc, out = vm.run("/tmp/e merhaba")
+    expect(rc != 0 and "merhaba" not in out.replace("/tmp/e merhaba", ""), f"x biti olmadan çalıştı:\n{out}")
+    ok_run(vm, "chmod u+x /tmp/e && /tmp/e izinli", contains=["izinli"])
+    # Başka kullanıcının sürecine sinyal
+    rc, out = vm.run("kill -0 1")
+    expect(rc != 0 and "izni" in out, f"init'e sinyal izni verildi:\n{out}")
+    # su: yanlış ve doğru parola
+    rc, out = run_with_password(vm, "su -c id", ["yanlis"])
+    expect(rc != 0 and "başarısız" in out, f"su yanlış parolayla geçti:\n{out}")
+    rc, out = run_with_password(vm, "su -c id", ["larp"])
+    expect(rc == 0 and "uid=0(root)" in out, f"su ile kök olunamadı:\n{out}")
+    # Kök ile kullanıcı ekle, o kullanıcıyla dosya oluştur
+    rc, out = run_with_password(vm, "su -c 'useradd -p ali123 -c Ali ali'", ["larp"])
+    expect(rc == 0 and "eklendi" in out, f"useradd başarısız:\n{out}")
+    rc, out = run_with_password(vm, "su ali -c 'id; echo ali > /tmp/ali.txt'", ["ali123"])
+    expect(rc == 0 and "uid=1001(ali)" in out, f"ali olarak çalışılamadı:\n{out}")
+    # Yapışkan /tmp: başkasının dosyası silinemez
+    rc, out = vm.run("rm /tmp/ali.txt")
+    expect(rc != 0 and "izni" in out, f"/tmp yapışkan biti işlemiyor:\n{out}")
+    ok_run(vm, "ls -l /tmp/ali.txt", contains=["ali"])
+    # passwd: kendi parolasını değiştir, yenisiyle su
+    rc, out = run_with_password(vm, "passwd", ["larp", "yeni1234", "yeni1234"])
+    expect(rc == 0 and "güncellendi" in out, f"passwd başarısız:\n{out}")
+    rc, out = run_with_password(vm, "su larp -c whoami", ["yeni1234"])
+    expect(rc == 0 and "larp" in out, f"yeni parola çalışmadı:\n{out}")
+    rc, out = run_with_password(vm, "passwd", ["yeni1234", "larp", "larp"])
+    expect(rc == 0, f"parola geri alınamadı:\n{out}")
+
+
 def t_calc(vm):
     ok_run(vm, "echo '2^10+sqrt(16)' | calc", contains=["1028"])
 
@@ -465,6 +524,7 @@ TESTS = [
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
+    ("kullanıcılar", t_users),
     ("calc", t_calc),
     ("ağ", t_net),
     ("tcp-döngü", t_tcp_loopback),

@@ -136,6 +136,8 @@ pub struct Process {
     /// Ebeveyne bildirilecek durdurma sinyali (0 = yok)
     pub stop_report: core::sync::atomic::AtomicU32,
     pub stop_wq: WaitQueue,
+    /// Kullanıcı/grup kimlikleri
+    pub creds: IrqMutex<larp_abi::Creds>,
 }
 
 impl Process {
@@ -351,6 +353,20 @@ struct Image {
     regions: Vec<Region>,
     resident: u64,
     start: UserStart,
+    /// setuid/setgid programın sahibi (uygulanacak etkin kimlikler)
+    set_uid: Option<u32>,
+    set_gid: Option<u32>,
+}
+
+impl Image {
+    fn apply_setid(&self, c: &mut larp_abi::Creds) {
+        if let Some(u) = self.set_uid {
+            c.euid = u;
+        }
+        if let Some(g) = self.set_gid {
+            c.egid = g;
+        }
+    }
 }
 
 /// Argüman ve ortam için yığında ayrılan en büyük alan
@@ -359,7 +375,17 @@ const ARG_MAX: usize = 15 * PAGE_SIZE;
 /// Programı yeni bir adres alanına yükler; argümanlar ve ortam yığının
 /// tepesine (ptr, len) çiftleri olarak yazılır. Hata olursa ayrılan her şey
 /// geri verilir.
-fn load_image(path: &str, args: &[&str], env: &[&str]) -> KResult<Image> {
+fn load_image(path: &str, args: &[&str], env: &[&str], creds: &larp_abi::Creds) -> KResult<Image> {
+    // Çalıştırma izni: normal dosya ve x biti
+    let inode = fs::resolve(path)?;
+    let st = inode.stat();
+    if st.kind != larp_abi::FileType::File as u8 {
+        return Err(EACCES);
+    }
+    fs::check_access_as(creds, &inode, larp_abi::mode::X)?;
+    let set_uid = (st.mode & larp_abi::mode::SETUID != 0).then_some(st.uid);
+    let set_gid = (st.mode & larp_abi::mode::SETGID != 0).then_some(st.gid);
+    drop(inode);
     let image = fs::read_all(path)?;
     let elf = crate::elf::parse(&image)?;
     let total: usize = args.iter().chain(env).map(|a| a.len() + 16).sum::<usize>() + 64;
@@ -371,7 +397,7 @@ fn load_image(path: &str, args: &[&str], env: &[&str]) -> KResult<Image> {
     let mut resident = 0u64;
     let r = fill_image(&mut pt, &mut regions, &mut resident, &elf, &image, args, env);
     match r {
-        Ok(start) => Ok(Image { pt, regions, resident, start }),
+        Ok(start) => Ok(Image { pt, regions, resident, start, set_uid, set_gid }),
         Err(e) => {
             unsafe { pt.destroy_user(|phys| frame::free(phys)) };
             Err(e)
@@ -544,7 +570,9 @@ pub fn spawn_with(
     {
         return Err(EPERM);
     }
-    let img = load_image(path, args, opts.env)?;
+    let mut creds = parent.map(|p| *p.creds.lock()).unwrap_or(larp_abi::Creds::ROOT);
+    let img = load_image(path, args, opts.env, &creds)?;
+    img.apply_setid(&mut creds);
 
     // Dosya tanımlayıcıları
     let mut fds: Vec<Option<Arc<File>>> = Vec::new();
@@ -588,7 +616,7 @@ pub fn spawn_with(
         Some(g) => g,
         None => parent.map(|p| p.pgid.load(Ordering::Relaxed)).unwrap_or(pid),
     };
-    let Image { pt, regions, resident, start } = img;
+    let Image { pt, regions, resident, start, .. } = img;
     let cr3 = pt.phys();
     let proc = Arc::new(Process {
         pid,
@@ -618,6 +646,7 @@ pub fn spawn_with(
         stopped: AtomicBool::new(false),
         stop_report: core::sync::atomic::AtomicU32::new(0),
         stop_wq: WaitQueue::new(),
+        creds: IrqMutex::new(creds),
     });
 
     let raw = Box::into_raw(Box::new(start));
@@ -649,7 +678,8 @@ pub fn spawn_with(
 /// korunur; diğer iş parçacıkları sonlandırılır.
 pub fn exec(p: &Arc<Process>, frame: &mut TrapFrame, path: &str, args: &[&str], env: &[&str]) -> KResult<()> {
     // Önce yükle: hata olursa süreç olduğu gibi sürer.
-    let img = load_image(path, args, env)?;
+    let creds = *p.creds.lock();
+    let img = load_image(path, args, env, &creds)?;
 
     // Dönüşü olmayan nokta. Diğer iş parçacıkları biter (exit_current'taki
     // gibi); süreç bu arada başka biri tarafından sonlandırılıyorsa yalnızca
@@ -670,8 +700,9 @@ pub fn exec(p: &Arc<Process>, frame: &mut TrapFrame, path: &str, args: &[&str], 
     p.exiting.store(false, Ordering::Release);
     THREAD_CLEAR.lock().remove(&me.id);
 
+    img.apply_setid(&mut p.creds.lock());
     // Kullanıcı yarısını yeni tablolarla değiştir: cr3 aynı kalır.
-    let Image { mut pt, regions, resident, start } = img;
+    let Image { mut pt, regions, resident, start, .. } = img;
     let old_pt = {
         let mut a = p.aspace.lock();
         unsafe { a.pt.swap_user_half(&mut pt) };

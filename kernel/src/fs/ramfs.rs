@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use larp_abi::{Stat, errno::*};
 
@@ -27,6 +27,9 @@ pub struct RamInode {
     data: Mutex<Data>,
     mtime: AtomicU64,
     ctime: u64,
+    mode: AtomicU32,
+    uid: AtomicU32,
+    gid: AtomicU32,
 }
 
 pub struct RamFs;
@@ -41,6 +44,8 @@ impl RamFs {
 impl RamInode {
     fn new(kind: FileType, fs_id: usize) -> Arc<Self> {
         let now = crate::time::now_unix();
+        // Sahip: oluşturan sürecin etkin kimliği
+        let c = super::current_creds();
         Arc::new(Self {
             ino: alloc_inode_number(),
             fs_id,
@@ -51,6 +56,9 @@ impl RamInode {
             }),
             mtime: AtomicU64::new(now),
             ctime: now,
+            mode: AtomicU32::new(if kind == FileType::Directory { 0o755 } else { 0o644 }),
+            uid: AtomicU32::new(c.euid),
+            gid: AtomicU32::new(c.egid),
         })
     }
 
@@ -100,11 +108,9 @@ impl Inode for RamInode {
             kind: self.kind as u8,
             size,
             inode: self.ino,
-            mode: if self.kind == FileType::Directory {
-                0o755
-            } else {
-                0o644
-            },
+            mode: self.mode.load(Ordering::Relaxed),
+            uid: self.uid.load(Ordering::Relaxed),
+            gid: self.gid.load(Ordering::Relaxed),
             nlink,
             mtime: self.mtime.load(Ordering::Relaxed),
             ctime: self.ctime,
@@ -227,6 +233,19 @@ impl Inode for RamInode {
             return Err(ENOTDIR);
         };
         map.insert(String::from(new_name), node);
+        Ok(())
+    }
+
+    fn set_attr(&self, mode: Option<u32>, uid: Option<u32>, gid: Option<u32>) -> KResult<()> {
+        if let Some(m) = mode {
+            self.mode.store(m & larp_abi::mode::ALL, Ordering::Relaxed);
+        }
+        if let Some(u) = uid {
+            self.uid.store(u, Ordering::Relaxed);
+        }
+        if let Some(g) = gid {
+            self.gid.store(g, Ordering::Relaxed);
+        }
         Ok(())
     }
 

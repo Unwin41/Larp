@@ -69,7 +69,16 @@ initrd: userspace
 	@mkdir -p $(INITRD_ROOT)/bin
 	@cp -r base/. $(INITRD_ROOT)/
 	@for b in $(USER_BINS); do cp $(USER_OUT)/$$b $(INITRD_ROOT)/bin/$$b; done
-	@cd $(INITRD_ROOT) && tar --format=ustar --owner=0 --group=0 -cf ../initrd.tar .
+	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
+	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
+	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
+	@chmod 0755 $(INITRD_ROOT)/bin/*
+	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd
+	@chmod 0700 $(INITRD_ROOT)/root
+	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow
+	@chmod 0600 $(INITRD_ROOT)/etc/shadow
+	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 --exclude=./home/larp -cf ../initrd.tar . \
+		&& tar --format=ustar --numeric-owner --owner=1000 --group=1000 -rf ../initrd.tar ./home/larp
 	@echo "→ initrd: $(words $(USER_BINS)) program, $$(du -h $(INITRD) | cut -f1)"
 
 release:

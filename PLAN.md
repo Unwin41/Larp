@@ -222,7 +222,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] İş denetimi: Ctrl+Z, `fg`, `bg`, süreç grupları — **M** ✅ (`jobs -l`, `kill %1`, `wait %1`, kapanışta SIGHUP)
 - [x] `exec` (süreç görüntüsünü değiştirme), ortam değişkenleri çekirdekte — **M** ✅ (çok iş parçacıklı exec, `SPAWN_EX`, `/bin/env`, `export`, PATH araması)
 - [x] Dosya eşleme (`mmap` ile dosya), paylaşılan bellek — **L** ✅ (memfd, adlı shm, MAP_SHARED/PRIVATE, mprotect + çalıştırılabilir bellek, /proc/shm)
-- [ ] Kullanıcılar ve izinler: uid/gid, dosya kipleri, `login`, `su` — **L**
+- [x] Kullanıcılar ve izinler: uid/gid, dosya kipleri, `login`, `su` — **L** ✅ (gerçek/etkin kimlik, ek gruplar, setuid, yapışkan /tmp, SHA-256 tuzlu parola, `passwd`, `useradd`, `id`, `chmod`, `chown`, otomatik giriş)
 - [ ] Güvenlik: ASLR, SMAP, kullanıcı yığını koruma sayfası, sistem çağrısı işaretçi denetimi gözden geçirmesi — **M**
 - [ ] C kütüphanesi (`liblarp-c`: stdio, string, malloc, POSIX alt kümesi) ve C programları için çapraz derleme — **XL**
 - [ ] İlk taşımalar: Lua yorumlayıcısı, TCC (Larp üzerinde C derlemek) — **L**

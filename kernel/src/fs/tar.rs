@@ -2,7 +2,7 @@
 
 use alloc::sync::Arc;
 
-use super::FileType;
+use super::{FileType, Inode};
 use super::ramfs::RamInode;
 
 fn octal(field: &[u8]) -> usize {
@@ -65,14 +65,21 @@ pub fn unpack(data: &[u8], root: &Arc<RamInode>) -> usize {
                 }
             }
             if ok {
+                // Arşivdeki kip ve sahiplik korunur.
+                let mode = octal(&h[100..108]) as u32 & larp_abi::mode::ALL;
+                let uid = octal(&h[108..116]) as u32;
+                let gid = octal(&h[116..124]) as u32;
                 match kind {
                     b'5' => {
-                        let _ = dir.create_child(last, FileType::Directory);
+                        if let Ok(d) = dir.create_child(last, FileType::Directory) {
+                            let _ = d.set_attr(Some(mode), Some(uid), Some(gid));
+                        }
                     }
                     b'0' | 0 => {
                         if let Ok(f) = dir.create_child(last, FileType::File) {
                             let end = (body + size).min(data.len());
                             f.set_contents(&data[body..end]);
+                            let _ = f.set_attr(Some(mode), Some(uid), Some(gid));
                             count += 1;
                         }
                     }

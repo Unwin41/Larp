@@ -304,7 +304,9 @@ impl Shell {
         };
         let status = if self.status != 0 { format!("\x1b[31m[{}]\x1b[0m ", self.status) } else { String::new() };
         let host = self.vars.get("HOSTNAME").map(String::as_str).unwrap_or("larp");
-        format!("{status}\x1b[1;32m{}@{host}\x1b[0m:\x1b[1;34m{shown}\x1b[0m$ ", self.vars.get("USER").map(String::as_str).unwrap_or("larp"))
+        // Kök kullanıcıda kırmızı ad ve # istemi
+        let (color, sym) = if larp::users::euid() == 0 { ("1;31", '#') } else { ("1;32", '$') };
+        format!("{status}\x1b[{color}m{}@{host}\x1b[0m:\x1b[1;34m{shown}\x1b[0m{sym} ", self.vars.get("USER").map(String::as_str).unwrap_or("larp"))
     }
 
     /// Arka plan işlerinin durum değişikliklerini toplar ve bildirir.

@@ -16,6 +16,7 @@ extern crate alloc;
 
 pub mod allocator;
 pub mod cli;
+pub mod crypto;
 pub mod env;
 pub mod fb;
 pub mod fs;
@@ -34,6 +35,7 @@ pub mod term;
 pub mod thread;
 pub mod time;
 pub mod tty;
+pub mod users;
 
 pub use alloc::{
     borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec,

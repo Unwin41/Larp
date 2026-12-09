@@ -623,10 +623,11 @@ impl Inode for FatInode {
             } as u8,
             size: if self.is_dir { 0 } else { m.size as u64 },
             inode: self.ino,
+            // FAT'te sahiplik yok: çıkarılabilir ortam herkese açık.
             mode: if m.attr & ATTR_READ_ONLY != 0 {
                 0o555
             } else {
-                0o755
+                0o777
             },
             nlink: 1,
             mtime: m.mtime,

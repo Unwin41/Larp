@@ -170,6 +170,28 @@ fn main() -> i32 {
             .unwrap_or(false),
     );
 
+    // SHA-256 test vektörleri (FIPS 180-4)
+    check(
+        "sha256(\"abc\")",
+        larp::crypto::hex(&larp::crypto::sha256(b"abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    check(
+        "sha256(1 milyon 'a')",
+        {
+            let mut h = larp::crypto::Sha256::new();
+            let block = [b'a'; 1000];
+            for _ in 0..1000 {
+                h.update(&block);
+            }
+            larp::crypto::hex(&h.finalize()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        },
+    );
+    let hp = larp::users::hash_password("deneme");
+    check(
+        "parola özeti doğrulama",
+        larp::users::verify_password(&hp, "deneme") && !larp::users::verify_password(&hp, "Deneme"),
+    );
+
     signal_tests();
     exec_tests();
     mem_tests();

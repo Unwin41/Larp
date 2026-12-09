@@ -60,7 +60,39 @@ fn colored(e: &Entry, color: bool, in_bin: bool) -> String {
     larp::format!("\x1b[{code}m{}\x1b[0m{suffix}", e.name)
 }
 
+/// "rwxr-sr-t" biçiminde izinler
+fn mode_string(m: u32) -> String {
+    let mut s = String::new();
+    for (i, who) in [(6, 0o4000), (3, 0o2000), (0, 0o1000)] {
+        let bits = (m >> i) & 7;
+        s.push(if bits & 4 != 0 { 'r' } else { '-' });
+        s.push(if bits & 2 != 0 { 'w' } else { '-' });
+        let x = bits & 1 != 0;
+        let special = m & who != 0;
+        s.push(match (i, special, x) {
+            (0, true, true) => 't',
+            (0, true, false) => 'T',
+            (_, true, true) => 's',
+            (_, true, false) => 'S',
+            (_, false, true) => 'x',
+            _ => '-',
+        });
+    }
+    s
+}
+
 fn print_long(entries: &[Entry], human: bool, color: bool, in_bin: bool) {
+    // Ad tabloları bir kez okunur.
+    let users = larp::users::users();
+    let groups = larp::users::groups();
+    let uname = |u: u32| users.iter().find(|x| x.uid == u).map(|x| x.name.clone()).unwrap_or_else(|| larp::format!("{u}"));
+    let gname = |g: u32| groups.iter().find(|x| x.gid == g).map(|x| x.name.clone()).unwrap_or_else(|| larp::format!("{g}"));
+    let owners: Vec<(String, String)> = entries
+        .iter()
+        .map(|e| e.stat.map(|s| (uname(s.uid), gname(s.gid))).unwrap_or_default())
+        .collect();
+    let uw = owners.iter().map(|o| o.0.chars().count()).max().unwrap_or(1);
+    let gw = owners.iter().map(|o| o.1.chars().count()).max().unwrap_or(1);
     let sizes: Vec<String> = entries
         .iter()
         .map(|e| {
@@ -69,7 +101,7 @@ fn print_long(entries: &[Entry], human: bool, color: bool, in_bin: bool) {
         })
         .collect();
     let w = sizes.iter().map(|s| s.len()).max().unwrap_or(1);
-    for (e, size) in entries.iter().zip(sizes) {
+    for ((e, size), (on, gn)) in entries.iter().zip(sizes).zip(owners) {
         let date = match e.stat {
             Some(s) if s.mtime > 0 => {
                 let d = DateTime::from_unix_local(s.mtime);
@@ -77,7 +109,13 @@ fn print_long(entries: &[Entry], human: bool, color: bool, in_bin: bool) {
             }
             _ => String::from("                "),
         };
-        println!("{} {size:>w$}  {date}  {}", kind_char(e.kind), colored(e, color, in_bin));
+        let mode = e.stat.map(|s| mode_string(s.mode)).unwrap_or_else(|| String::from("?????????"));
+        let exe = e.kind == FileType::File && e.stat.is_some_and(|s| s.mode & 0o111 != 0);
+        println!(
+            "{}{mode} {on:<uw$} {gn:<gw$} {size:>w$}  {date}  {}",
+            kind_char(e.kind),
+            colored(e, color, in_bin || exe)
+        );
     }
 }
 
@@ -108,7 +146,7 @@ fn print_columns(entries: &[Entry], color: bool, in_bin: bool) {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() {
-        cli::usage("[-l] [-a] [-1] [-H (okunabilir boyut)] [yol...]");
+        cli::usage("[-l] [-a] [-d (dizinin kendisi)] [-1] [-H (okunabilir boyut)] [yol...]");
         return 0;
     }
     let long = a.has('l');
@@ -124,7 +162,7 @@ fn main() -> i32 {
     let mut dirs: Vec<&str> = Vec::new();
     for p in &paths {
         match fs::metadata(p) {
-            Ok(st) if st.kind == FileType::Directory as u8 => dirs.push(p),
+            Ok(st) if st.kind == FileType::Directory as u8 && !a.has('d') => dirs.push(p),
             Ok(st) => files.push(Entry {
                 name: String::from(*p),
                 stat: Some(st),
