@@ -133,7 +133,7 @@ impl QueuePair {
             } else {
                 let head = self.cq_head as usize;
                 let want = self.phase;
-                WQ.wait_until_timeout(
+                WQ.wait_until_timeout_uninterruptible(
                     || unsafe { (read_volatile(cq.add(head))[3] & (1 << 16) != 0) == want },
                     2_000_000,
                 );

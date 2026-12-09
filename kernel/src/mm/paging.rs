@@ -336,6 +336,22 @@ impl PageTable {
         }
     }
 
+    /// İki adres alanının kullanıcı yarılarını (PML4 0..256) değiş tokuş eder.
+    /// Kernel yarısı ve tablo kökleri yerinde kalır; `exec` bununla cr3'ü
+    /// değiştirmeden yeni programa geçer.
+    ///
+    /// # Güvenlik
+    /// Ardından etkin olan CPU'larda TLB temizlenmelidir.
+    pub unsafe fn swap_user_half(&mut self, other: &mut PageTable) {
+        unsafe {
+            let a = table(self.pml4);
+            let b = table(other.pml4);
+            for i in 0..256 {
+                core::ptr::swap(a.add(i), b.add(i));
+            }
+        }
+    }
+
     /// Bu adres alanını etkin hale getirir.
     ///
     /// # Güvenlik

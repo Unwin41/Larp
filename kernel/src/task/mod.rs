@@ -100,6 +100,12 @@ pub struct Thread {
     fpu: Option<arch::fpu::FpuState>,
     /// Öncelik: -20 (en yüksek) .. 19 (en düşük)
     nice: core::sync::atomic::AtomicI8,
+    /// Engellenen sinyaller (bit n = sinyal n)
+    pub sig_mask: AtomicU64,
+    /// Bu iş parçacığına yönelik bekleyen sinyaller
+    pub sig_pending: AtomicU64,
+    /// Teslim edilecek sinyal var: kesilebilir beklemeler sona ersin
+    pub sig_hint: core::sync::atomic::AtomicBool,
 }
 
 unsafe impl Send for Thread {}
@@ -112,6 +118,16 @@ impl Thread {
 
     fn set_state(&self, s: State) {
         unsafe { *self.state.get() = s };
+    }
+
+    /// Kesilebilir beklemeler bitmeli mi (sonlandırma ya da bekleyen sinyal)
+    pub fn interrupted(&self) -> bool {
+        self.killed.load(Ordering::Relaxed) || self.sig_hint.load(Ordering::Relaxed)
+    }
+
+    /// Kullanıcı FPU durumu (yalnızca kullanıcı iş parçacıklarında)
+    pub fn fpu(&self) -> Option<&arch::fpu::FpuState> {
+        self.fpu.as_ref()
     }
 
     pub fn nice(&self) -> i8 {
@@ -310,6 +326,9 @@ fn new_thread(name: &str, kstack_top: u64, owns_stack: bool, is_idle: bool, cr3:
         fs_base: AtomicU64::new(0),
         killed: core::sync::atomic::AtomicBool::new(false),
         nice: core::sync::atomic::AtomicI8::new(0),
+        sig_mask: AtomicU64::new(0),
+        sig_pending: AtomicU64::new(0),
+        sig_hint: core::sync::atomic::AtomicBool::new(false),
         fpu: None,
     }
 }
@@ -410,9 +429,15 @@ pub fn create_raw(name: &str, entry: fn(usize), arg: usize, cr3: u64, pid: u64) 
     t.pid.store(pid, Ordering::Relaxed);
     // Kullanıcı görevleri önceliği oluşturan görevden devralır.
     if pid != 0 && smp::percpu_ready() {
-        let parent = arch::without_interrupts(|| unsafe { (*percpu().current.get()).as_ref().map(|c| c.nice()) });
-        if let Some(n) = parent {
+        let parent = arch::without_interrupts(|| unsafe {
+            (*percpu().current.get()).as_ref().map(|c| (c.nice(), c.sig_mask.load(Ordering::Relaxed), c.pid.load(Ordering::Relaxed)))
+        });
+        if let Some((n, mask, ppid)) = parent {
             *t.nice.get_mut() = n;
+            // Sinyal maskesi de devralınır (kernel görevinden başlatılan init hariç).
+            if ppid != 0 {
+                *t.sig_mask.get_mut() = mask;
+            }
         }
     }
     if cr3 != 0 {
@@ -772,8 +797,8 @@ fn on_interrupt_return(frame: &mut interrupts::TrapFrame) {
     if cpu.need_resched.load(Ordering::Relaxed) && cpu.preempt_count.load(Ordering::Relaxed) == 0 {
         schedule();
     }
-    // Kullanıcı moduna dönerken bekleyen sonlandırma isteğini uygula.
-    crate::proc::check_killed(frame);
+    // Kullanıcı moduna dönerken bekleyen sonlandırma isteği ve sinyaller.
+    crate::proc::on_user_return(frame);
 }
 
 fn wake_expired_sleepers() {
@@ -837,6 +862,12 @@ impl WaitQueue {
         self.wait_until_deadline(&mut cond, None, false);
     }
 
+    /// Sinyalle kesilmeyen zaman aşımlı bekleme (sürücülerin G/Ç tamamlanması).
+    pub fn wait_until_timeout_uninterruptible(&self, mut cond: impl FnMut() -> bool, timeout_ns: u64) -> bool {
+        let deadline = crate::time::uptime_ns().saturating_add(timeout_ns);
+        self.wait_until_deadline(&mut cond, Some(deadline), false)
+    }
+
     /// Zaman aşımlı bekleme. Koşul sağlanırsa `true`; süre dolarsa ya da görev
     /// sonlandırılırsa `false`.
     pub fn wait_until_timeout(&self, mut cond: impl FnMut() -> bool, timeout_ns: u64) -> bool {
@@ -871,7 +902,7 @@ impl WaitQueue {
                 }
             }
             let cur = current_locked();
-            if interruptible && cur.killed.load(Ordering::Relaxed) {
+            if interruptible && cur.interrupted() {
                 drop(cur);
                 SCHED_LOCK.unlock();
                 if irq {
@@ -938,8 +969,21 @@ fn add_sleeper(s: &mut Sched, wake_at: u64, seq: u64, t: Arc<Thread>) {
 
 /// Geçerli görevi en az `ns` nanosaniye uyutur.
 pub fn sleep_ns(ns: u64) {
+    // Çekirdek içi beklemeler (sürücüler) sinyalle kesilmez; yalnızca
+    // sonlandırma isteği kısaltır.
+    sleep_inner(ns, |t| t.killed.load(Ordering::Relaxed));
+}
+
+/// Kullanıcının istediği uyku: sinyal ya da sonlandırma gelirse erken biter
+/// (`false`).
+pub fn sleep_ns_interruptible(ns: u64) -> bool {
+    sleep_inner(ns, |t| t.interrupted())
+}
+
+fn sleep_inner(ns: u64, stop: fn(&Thread) -> bool) -> bool {
     let deadline = crate::time::uptime_ns().saturating_add(ns);
     let irq = interrupts::are_enabled();
+    let mut full = true;
     loop {
         interrupts::disable();
         SCHED_LOCK.lock();
@@ -948,9 +992,10 @@ pub fn sleep_ns(ns: u64) {
             break;
         }
         let cur = current_locked();
-        if cur.killed.load(Ordering::Relaxed) {
+        if stop(&cur) {
             drop(cur);
             SCHED_LOCK.unlock();
+            full = false;
             break;
         }
         let seq = cur.wait_seq.fetch_add(1, Ordering::Relaxed) + 1;
@@ -962,11 +1007,22 @@ pub fn sleep_ns(ns: u64) {
     if irq {
         interrupts::enable();
     }
+    full
 }
 
 /// Görevin sonlandırılmasını ister: bayrağı kurar ve bekliyorsa uyandırır.
 pub fn interrupt(t: &Arc<Thread>) {
     t.killed.store(true, Ordering::Release);
+    with_sched(|s| {
+        if t.state() == State::Blocked {
+            make_ready(s, t.clone());
+        }
+    });
+}
+
+/// Sinyal geldi: kesilebilir bekleme içindeyse görevi uyandırır.
+pub fn signal_wake(t: &Arc<Thread>) {
+    t.sig_hint.store(true, Ordering::Release);
     with_sched(|s| {
         if t.state() == State::Blocked {
             make_ready(s, t.clone());

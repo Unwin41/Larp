@@ -263,15 +263,18 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                         got = i.queue.lock().pop_front();
                         got.is_some() || nonblock
                     };
-                    match timeout {
-                        Some(t) => {
-                            i.wq.wait_until_timeout(&mut cond, t * 1_000_000);
-                        }
-                        None => {
-                            let _ = i.wq.wait_until(&mut cond);
-                        }
-                    }
-                    let (ip, d) = got.ok_or(if nonblock { EAGAIN } else { ETIMEDOUT })?;
+                    let ok = match timeout {
+                        Some(t) => i.wq.wait_until_timeout(&mut cond, t * 1_000_000),
+                        None => i.wq.wait_until(&mut cond),
+                    };
+                    let interrupted = !ok && crate::task::current().interrupted();
+                    let (ip, d) = got.ok_or(if nonblock {
+                        EAGAIN
+                    } else if interrupted {
+                        EINTR
+                    } else {
+                        ETIMEDOUT
+                    })?;
                     ((ip, 0), d)
                 }
                 Inner::NewTcp(_) => return Err(ENOTCONN),

@@ -13,6 +13,8 @@ use super::cpu::{read_cr0, read_cr4, write_cr0, write_cr4};
 
 static USE_XSAVE: AtomicBool = AtomicBool::new(false);
 static AREA_SIZE: AtomicUsize = AtomicUsize::new(512);
+/// İşlemcinin kabul ettiği MXCSR bitleri (FXSAVE'in bildirdiği maske)
+static MXCSR_MASK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0xFFBF);
 static XCR0: AtomicU64 = AtomicU64::new(0);
 
 const CR0_MP: u64 = 1 << 1;
@@ -60,6 +62,36 @@ pub fn init_cpu() {
             USE_XSAVE.store(true, Ordering::Relaxed);
         }
         asm!("fninit", options(nomem, nostack));
+        if has_fxsr {
+            #[repr(C, align(16))]
+            struct Area([u8; 512]);
+            let mut a = Area([0; 512]);
+            asm!("fxsave64 [{}]", in(reg) a.0.as_mut_ptr(), options(nostack));
+            let m = u32::from_le_bytes(a.0[28..32].try_into().unwrap());
+            MXCSR_MASK.store(if m == 0 { 0xFFBF } else { m }, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Kayıt alanının boyutu (bayt)
+pub fn area_size() -> usize {
+    AREA_SIZE.load(Ordering::Relaxed)
+}
+
+/// Kullanıcıdan gelen bir kayıt alanını güvenli hale getirir: işlemcinin
+/// reddedeceği (ve çekirdekte #GP'ye yol açacak) bitleri temizler.
+pub fn sanitize(area: &mut [u8]) {
+    if area.len() < 512 {
+        return;
+    }
+    let mx = u32::from_le_bytes(area[24..28].try_into().unwrap()) & MXCSR_MASK.load(Ordering::Relaxed);
+    area[24..28].copy_from_slice(&mx.to_le_bytes());
+    area[28..32].copy_from_slice(&MXCSR_MASK.load(Ordering::Relaxed).to_le_bytes());
+    if USE_XSAVE.load(Ordering::Relaxed) && area.len() >= 576 {
+        let bv = u64::from_le_bytes(area[512..520].try_into().unwrap()) & XCR0.load(Ordering::Relaxed);
+        area[512..520].copy_from_slice(&bv.to_le_bytes());
+        // XCOMP_BV = 0 (standart biçim) ve ayrılmış baytlar sıfır olmalı
+        area[520..576].fill(0);
     }
 }
 
@@ -116,6 +148,37 @@ impl FpuState {
                 asm!("fxrstor64 [{}]", in(reg) self.ptr, options(nostack));
             }
         }
+    }
+}
+
+impl FpuState {
+    /// Başlangıç durumuna döndürür ve CPU'ya yükler (`exec`).
+    ///
+    /// # Güvenlik
+    /// Geçerli iş parçacığının durumu olmalı; kesmeler kapalı çağrılır.
+    pub unsafe fn reset(&self) {
+        unsafe {
+            core::ptr::write_bytes(self.ptr, 0, self.size);
+            (self.ptr as *mut u16).write(FCW_DEFAULT);
+            (self.ptr.add(24) as *mut u32).write(MXCSR_DEFAULT);
+            self.restore();
+        }
+    }
+
+    /// Kaydedilmiş alanın kopyası
+    pub fn bytes(&self) -> alloc::vec::Vec<u8> {
+        unsafe { core::slice::from_raw_parts(self.ptr, self.size) }.to_vec()
+    }
+
+    /// Alanı verilen baytlarla değiştirir (önce `sanitize` uygulanır).
+    ///
+    /// # Güvenlik
+    /// Ardından `restore` çağrılmadan bağlam değişimi olmamalıdır (kesmeler kapalı).
+    pub unsafe fn load_bytes(&self, src: &[u8]) {
+        let n = src.len().min(self.size);
+        let dst = unsafe { core::slice::from_raw_parts_mut(self.ptr, self.size) };
+        dst[..n].copy_from_slice(&src[..n]);
+        sanitize(dst);
     }
 }
 

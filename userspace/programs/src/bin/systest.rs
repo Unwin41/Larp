@@ -9,7 +9,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use larp::fs::{self, File};
-use larp::process::{self, Command};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use larp::process::{self, Command, WaitStatus};
+use larp::signal::{self, Handler};
 use larp::{env, eprintln, io, print, println, system, time};
 
 larp::main!(main);
@@ -145,7 +148,7 @@ fn main() -> i32 {
         .unwrap();
     time::sleep_ms(50);
     let _ = c.kill();
-    check("kill", c.wait().ok() == Some(130));
+    check("kill (SIGKILL → 137)", c.wait().ok() == Some(137));
     check(
         "proclist",
         process::list()
@@ -165,6 +168,9 @@ fn main() -> i32 {
             .map(|i| i.cpu_count >= 1 && i.free_memory > 0)
             .unwrap_or(false),
     );
+
+    signal_tests();
+    exec_tests();
 
     let failed = unsafe { FAILED };
     if failed == 0 {
@@ -191,9 +197,209 @@ fn child_mode(what: &str) -> i32 {
             time::sleep_ms(10_000);
             0
         }
+        "segv-handler" => {
+            let _ = signal::set_handler(signal::SIGSEGV, Handler::Func(segv_handler));
+            unsafe { core::ptr::write_volatile(0xdead_0000 as *mut u8, 1) };
+            1
+        }
+        "sigpipe" => {
+            let (r, w) = fs::pipe().unwrap();
+            drop(r);
+            let _ = w.write(b"x");
+            2
+        }
+        "late-write" => {
+            time::sleep_ms(150);
+            let _ = io::write_all(1, "geç".as_bytes());
+            0
+        }
+        "fpu" => fpu_child(),
+        "exec" => {
+            let me = alloc::format!("{}", process::getpid());
+            let e = Command::new("/bin/systest").arg("child").arg("env").env("B", "2").env("OLDPID", &me).exec();
+            eprintln!("exec: {e}");
+            3
+        }
+        "exec-thread" => {
+            // Diğer iş parçacığı exec ile sonlandırılmalı.
+            let _t = larp::thread::spawn(|| loop {
+                time::sleep_ms(1000);
+            });
+            time::sleep_ms(20);
+            let me = alloc::format!("{}", process::getpid());
+            let e = Command::new("/bin/systest").arg("child").arg("env").env("B", "2").env("OLDPID", &me).exec();
+            eprintln!("exec: {e}");
+            3
+        }
+        "env" => {
+            let ok = env::var("LARP_TEST").as_deref() == Some("merhaba")
+                && env::var("B").as_deref() == Some("2")
+                && env::var("OLDPID").and_then(|p| p.parse::<u64>().ok()) == Some(process::getpid())
+                && env::var("PATH").is_some()
+                && signal::handler(signal::SIGUSR1).is_ok_and(|h| h.is_default());
+            if ok { 55 } else { 4 }
+        }
         _ => {
             eprintln!("bilinmeyen alt mod");
             1
         }
     }
+}
+
+// ───────────────────────────── Sinyaller ─────────────────────────────
+
+static USR1: AtomicU32 = AtomicU32::new(0);
+static ALRM: AtomicU32 = AtomicU32::new(0);
+static CHLD: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn on_usr1(_sig: u32, _addr: u64) {
+    USR1.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn on_alrm(_sig: u32, _addr: u64) {
+    ALRM.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn on_chld(_sig: u32, _addr: u64) {
+    CHLD.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn segv_handler(sig: u32, addr: u64) {
+    let code = if sig == signal::SIGSEGV && addr == 0xdead_0000 { 77 } else { 5 };
+    process::exit(code);
+}
+
+fn child(mode: &str) -> Command {
+    let mut c = Command::new("/bin/systest");
+    c.arg("child").arg(mode);
+    c
+}
+
+fn signal_tests() {
+    // İşleyici ve raise
+    let _ = signal::set_handler(signal::SIGUSR1, Handler::Func(on_usr1));
+    let _ = signal::raise(signal::SIGUSR1);
+    check("sinyal: işleyici çalıştı", USR1.load(Ordering::SeqCst) == 1);
+
+    // Engelleme: bekler, engel kalkınca teslim edilir.
+    signal::block(signal::mask_of(signal::SIGUSR1));
+    let _ = signal::raise(signal::SIGUSR1);
+    let held = USR1.load(Ordering::SeqCst) == 1 && signal::pending() & signal::mask_of(signal::SIGUSR1) != 0;
+    signal::unblock(signal::mask_of(signal::SIGUSR1));
+    check("sinyal: engelle / bekleyen / teslim", held && USR1.load(Ordering::SeqCst) == 2);
+
+    // Kendine kill
+    let _ = process::signal(process::getpid(), signal::SIGUSR1);
+    check("sinyal: kill(getpid)", USR1.load(Ordering::SeqCst) == 3);
+
+    // SA_RESTART: alarm boru okumasını keser, okuma kendiliğinden sürer.
+    let (r, w) = fs::pipe().unwrap();
+    let c = child("late-write").fd(1, w.fd()).fd(2, 2).spawn().unwrap();
+    drop(w);
+    let _ = signal::set_handler(signal::SIGALRM, Handler::Func(on_alrm));
+    signal::alarm(50);
+    let mut buf = [0u8; 16];
+    let n = r.read(&mut buf);
+    let _ = c.wait();
+    check(
+        "sinyal: alarm + SA_RESTART ile okuma sürer",
+        ALRM.load(Ordering::SeqCst) == 1 && n.ok().map(|n| &buf[..n]) == Some("geç".as_bytes()),
+    );
+
+    // SA_RESTART olmadan uyku erken biter.
+    let _ = signal::set_action(signal::SIGALRM, Handler::Func(on_alrm), 0, 0);
+    signal::alarm(50);
+    let t0 = time::monotonic_ns();
+    let full = time::sleep_ms(1000);
+    let dt = (time::monotonic_ns() - t0) / 1_000_000;
+    check("sinyal: alarm uykuyu keser (EINTR)", !full && dt < 600 && ALRM.load(Ordering::SeqCst) == 2);
+    check("sinyal: alarm iptal", { signal::alarm(5000); signal::alarm(0) > 4000 });
+
+    // SIGCHLD
+    let _ = signal::set_handler(signal::SIGCHLD, Handler::Func(on_chld));
+    let c = child("boru").fd(1, 1).spawn().unwrap();
+    let _ = c.wait();
+    check("sinyal: SIGCHLD", CHLD.load(Ordering::SeqCst) >= 1);
+    let _ = signal::reset(signal::SIGCHLD);
+
+    // Varsayılan eylemler
+    let c = child("sigpipe").spawn().unwrap();
+    check("sinyal: kırık boru → SIGPIPE (141)", c.wait().ok() == Some(141));
+    let _ = signal::ignore(signal::SIGPIPE);
+    let (r, w) = fs::pipe().unwrap();
+    drop(r);
+    check(
+        "sinyal: SIGPIPE yoksayılınca EPIPE",
+        w.write(b"x").err().map(|e| e.0) == Some(larp::abi::errno::EPIPE),
+    );
+    let _ = signal::reset(signal::SIGPIPE);
+    let c = child("segv-handler").spawn().unwrap();
+    check("sinyal: SIGSEGV işleyicisi adresi alır", c.wait().ok() == Some(77));
+
+    // Durdur / sürdür / sonlandır
+    let c = child("sleep").spawn().unwrap();
+    let _ = c.signal(signal::SIGSTOP);
+    let st = process::wait_flags(c.pid, signal::WUNTRACED).ok().flatten().map(|(_, s)| s);
+    check("sinyal: SIGSTOP → durdu (WUNTRACED)", st == Some(WaitStatus::Stopped(signal::SIGSTOP)));
+    let _ = c.signal(signal::SIGCONT);
+    let _ = c.signal(signal::SIGTERM);
+    check("sinyal: SIGCONT + SIGTERM (143)", c.wait().ok() == Some(143));
+
+    // Süreç grupları
+    let c = child("sleep").new_group().spawn().unwrap();
+    let pg = process::getpgid(c.pid).unwrap_or(0);
+    let _ = process::signal_group(c.pid, signal::SIGTERM);
+    check("süreç grubu: yeni grup + gruba sinyal", pg == c.pid && c.wait().ok() == Some(143));
+
+    // FPU durumu işleyici boyunca korunur
+    let c = child("fpu").spawn().unwrap();
+    check("sinyal: işleyici FPU/SSE durumunu bozmaz", c.wait().ok() == Some(0));
+}
+
+/// Kayan noktalı döngü; sık alarm işleyicileri yazmaçları bozmaya çalışır.
+fn fpu_child() -> i32 {
+    static HITS: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn junk(_s: u32, _a: u64) {
+        // İşleyici kendi kayan nokta hesaplarını yapar (xmm yazmaçlarını kirletir).
+        let mut x = core::hint::black_box(1.2345f64);
+        for _ in 0..200 {
+            x = x * 1.0001 + 0.37;
+        }
+        core::hint::black_box(x);
+        HITS.fetch_add(1, Ordering::SeqCst);
+        signal::alarm(2);
+    }
+    let _ = signal::set_handler(signal::SIGALRM, Handler::Func(junk));
+    signal::alarm(2);
+    let t0 = time::monotonic_ns();
+    let mut rounds = 0u64;
+    // En az birkaç işleyici çalışana dek (ya da 3 s)
+    while HITS.load(Ordering::SeqCst) < 5 && time::monotonic_ns() - t0 < 3_000_000_000 {
+        let mut a = core::hint::black_box(0.0f64);
+        let mut b = core::hint::black_box(1.0f64);
+        for i in 0..20_000u32 {
+            a += 0.5;
+            b *= 1.0;
+            if i % 4096 == 0 {
+                core::hint::black_box(&a);
+            }
+        }
+        if a != 10_000.0 || b != 1.0 {
+            eprintln!("fpu: bozuldu a={a} b={b}");
+            return 6;
+        }
+        rounds += 1;
+    }
+    signal::alarm(0);
+    if HITS.load(Ordering::SeqCst) == 0 || rounds == 0 { 7 } else { 0 }
+}
+
+fn exec_tests() {
+    let c = child("exec").env("LARP_TEST", "merhaba").spawn().unwrap();
+    check("exec: pid ve ortam korunur, işleyiciler sıfırlanır", c.wait().ok() == Some(55));
+    let c = child("exec-thread").env("LARP_TEST", "merhaba").spawn().unwrap();
+    check("exec: çok iş parçacıklı süreç", c.wait().ok() == Some(55));
+    let e = Command::new("/bin/yok-boyle-program").exec();
+    check("exec: olmayan dosya → ENOENT, süreç sürer", e.0 == larp::abi::errno::ENOENT);
+    check("ortam: PATH devralındı", env::var("PATH").is_some());
 }

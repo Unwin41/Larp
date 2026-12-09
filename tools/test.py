@@ -144,7 +144,7 @@ class Vm:
         out = "\n".join(l for l in out.split("\n") if not l.startswith(("DEBUG ", "BİLGİ ", "UYARI ")))
         if m is None:
             # Zaman aşımı: çekirdekten görev dökümü iste (Ctrl+\), sonra kes.
-            self.type("\x1c")
+            self.type("\x1d")
             time.sleep(1.5)
             self.type("\x03")
             time.sleep(0.5)
@@ -290,6 +290,52 @@ def t_shell(vm):
     ok_run(vm, "grep -n b /tmp/a.txt", contains=["1:abc"])
 
 
+def t_jobs(vm):
+    """İş denetimi: Ctrl+Z, jobs, fg, Ctrl+C, arka plan işi, SIGTTIN, kill %n."""
+    start = len(vm.text())
+    vm.type("sleep 30\r")
+    time.sleep(1.0)
+    vm.type("\x1a")  # Ctrl+Z
+    expect(vm.wait_for(r"\[1\]\+ durdu\s+sleep 30", 10, start), "Ctrl+Z işi durdurmadı")
+    expect(vm.wait_for(r"larp@larp", 5, start), "durdurulan işten sonra istem gelmedi")
+    time.sleep(0.3)
+    ok_run(vm, "jobs", contains=["durdu", "sleep 30"])
+    # fg ile sürdür, Ctrl+C ile kes: durum 130 olmalı.
+    start = len(vm.text())
+    vm.type("fg ; echo @@FG=$?@@\r")
+    time.sleep(1.0)
+    vm.type("\x03")
+    m = vm.wait_for(r"@@FG=(\d+)@@", 10, start)
+    expect(m is not None, "fg sonrası Ctrl+C işi kesmedi")
+    expect(m.group(1) == "130", f"fg + Ctrl+C durumu {m.group(1)} (130 bekleniyordu)")
+    out = ok_run(vm, "jobs")
+    expect("sleep" not in out, f"iş listesi boşalmadı:\n{out}")
+    # Arka plan işi ve kill %1
+    ok_run(vm, "sleep 30 &")
+    ok_run(vm, "jobs", contains=["çalışıyor"])
+    ok_run(vm, "kill %1")
+    time.sleep(0.5)
+    start = len(vm.text())
+    ok_run(vm, "true")
+    expect("sonlandırıldı" in vm.text()[start - 400:], "kill %1 sonrası iş bitişi bildirilmedi")
+    # Terminalden okuyan arka plan işi SIGTTIN ile durur.
+    ok_run(vm, "cat &")
+    time.sleep(1.0)
+    ok_run(vm, "jobs", contains=["terminal girişi"])
+    ok_run(vm, "kill %1")
+    time.sleep(0.5)
+    ok_run(vm, "true")
+    out = ok_run(vm, "jobs")
+    expect("cat" not in out, f"cat işi sonlanmadı:\n{out}")
+    # Ortam ve exec
+    ok_run(vm, "export LARPX=42 ; lsh -c 'echo deger=$LARPX'", contains=["deger=42"])
+    ok_run(vm, "lsh -c 'exec echo merhaba-exec'", contains=["merhaba-exec"])
+    ok_run(vm, "kill -l", contains=["TERM", "sonlandırıldı"])
+    ok_run(vm, "env -i A=1 env", contains=["A=1"])
+    out = ok_run(vm, "env -i A=1 env")
+    expect("PATH=" not in out, f"env -i ortamı temizlemedi:\n{out}")
+
+
 def t_calc(vm):
     ok_run(vm, "echo '2^10+sqrt(16)' | calc", contains=["1028"])
 
@@ -418,6 +464,7 @@ TESTS = [
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),
+    ("iş-denetimi", t_jobs),
     ("calc", t_calc),
     ("ağ", t_net),
     ("tcp-döngü", t_tcp_loopback),

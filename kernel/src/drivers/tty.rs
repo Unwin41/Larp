@@ -36,7 +36,8 @@ pub struct Ldisc {
 #[derive(Default)]
 pub struct InputEffect {
     pub echo: Vec<u8>,
-    pub kill: Option<u64>,
+    /// Ön plan grubuna gönderilecek sinyal: (grup, sinyal)
+    pub signal: Option<(u64, u32)>,
     pub wake: bool,
     /// Ctrl+\: görev dökümü (hata ayıklama)
     pub dump: bool,
@@ -56,18 +57,25 @@ impl Ldisc {
         let signals = self.mode & ioctl::TTY_MODE_SIGNALS != 0;
         let echo_on = self.mode & ioctl::TTY_MODE_ECHO != 0;
 
-        if c == '\x1c' {
+        if c == '\x1d' {
+            // Ctrl+]: çekirdek görev dökümü (hata ayıklama)
             fx.dump = true;
             return;
         }
-        if signals && c == '\x03' {
+        let sig = match c {
+            '\x03' => Some((larp_abi::signal::SIGINT, &b"^C\n"[..])),
+            '\x1a' => Some((larp_abi::signal::SIGTSTP, &b"^Z\n"[..])),
+            '\x1c' => Some((larp_abi::signal::SIGQUIT, &b"^\\\n"[..])),
+            _ => None,
+        };
+        if signals && let Some((sig, echo)) = sig {
             self.line.clear();
             self.ready.clear();
             if echo_on {
-                fx.echo.extend_from_slice(b"^C\n");
+                fx.echo.extend_from_slice(echo);
             }
             if self.fg_pid != 0 {
-                fx.kill = Some(self.fg_pid);
+                fx.signal = Some((self.fg_pid, sig));
             }
             fx.wake = true;
             return;
@@ -274,8 +282,8 @@ fn apply(fx: InputEffect) {
     if !fx.echo.is_empty() {
         output(&alloc::string::String::from_utf8_lossy(&fx.echo));
     }
-    if let Some(pid) = fx.kill {
-        crate::proc::kill(pid);
+    if let Some((fg, sig)) = fx.signal {
+        crate::signal::send_foreground(fg, sig);
     }
     if fx.dump {
         super::serial::_print(format_args!("{}", crate::task::debug_dump()));
@@ -283,6 +291,27 @@ fn apply(fx: InputEffect) {
     if fx.wake {
         WQ.wake_all();
     }
+}
+
+/// Arka plandaki bir süreç terminalden okumak isterse grubu SIGTTIN ile
+/// durdurulur (okuma sürdürülünce yeniden denenir). Sinyal yoksayılıyorsa EIO.
+pub fn background_read_check(fg: u64) -> KResult<()> {
+    if fg == 0 {
+        return Ok(());
+    }
+    let Some(p) = crate::proc::current() else { return Ok(()) };
+    let pgid = p.pgid.load(core::sync::atomic::Ordering::Relaxed);
+    if pgid == fg || p.pid == fg || crate::proc::get(fg).is_none_or(|f| f.state() == crate::proc::ProcState::Zombie) && crate::proc::all().iter().all(|q| q.pgid.load(core::sync::atomic::Ordering::Relaxed) != fg) {
+        return Ok(());
+    }
+    let sig = larp_abi::signal::SIGTTIN;
+    let ignored = p.sig_actions.lock()[sig as usize].handler == larp_abi::signal::SIG_IGN
+        || crate::task::current().sig_mask.load(core::sync::atomic::Ordering::Relaxed) & (1 << sig) != 0;
+    if ignored {
+        return Err(EIO);
+    }
+    crate::signal::send_group(pgid, sig);
+    Err(EINTR)
 }
 
 /// Klavye olayını işler (kesme bağlamında çağrılır).
@@ -393,6 +422,7 @@ impl Inode for TtyDevice {
         if buf.is_empty() {
             return Ok(0);
         }
+        background_read_check(STATE.lock().fg_pid)?;
         let mut result = None;
         let ok = WQ.wait_until(|| {
             result = STATE.lock().read(buf);

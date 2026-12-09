@@ -218,9 +218,9 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - Gerçek donanımda denenmedi: MWAIT derin uyku ipuçları (QEMU'da yalnızca C1).
 
 ### Aşama 16 — Süreç modeli ve POSIX uyumu
-- [ ] Sinyaller: SIGINT, SIGTERM, SIGCHLD, SIGSEGV, kullanıcı işleyicileri, `sigreturn` — **L**
-- [ ] İş denetimi: Ctrl+Z, `fg`, `bg`, süreç grupları — **M**
-- [ ] `exec` (süreç görüntüsünü değiştirme), ortam değişkenleri çekirdekte — **M**
+- [x] Sinyaller: SIGINT, SIGTERM, SIGCHLD, SIGSEGV, kullanıcı işleyicileri, `sigreturn` — **L** ✅ (32 sinyal, engelleme/bekleyen, SA_RESTART, alarm, FPU korunur, SIGPIPE/SIGTTIN; `kill -l`)
+- [x] İş denetimi: Ctrl+Z, `fg`, `bg`, süreç grupları — **M** ✅ (`jobs -l`, `kill %1`, `wait %1`, kapanışta SIGHUP)
+- [x] `exec` (süreç görüntüsünü değiştirme), ortam değişkenleri çekirdekte — **M** ✅ (çok iş parçacıklı exec, `SPAWN_EX`, `/bin/env`, `export`, PATH araması)
 - [ ] Dosya eşleme (`mmap` ile dosya), paylaşılan bellek — **L**
 - [ ] Kullanıcılar ve izinler: uid/gid, dosya kipleri, `login`, `su` — **L**
 - [ ] Güvenlik: ASLR, SMAP, kullanıcı yığını koruma sayfası, sistem çağrısı işaretçi denetimi gözden geçirmesi — **M**

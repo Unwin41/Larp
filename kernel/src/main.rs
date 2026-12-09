@@ -23,6 +23,7 @@ mod net;
 mod panic;
 mod power;
 mod proc;
+mod signal;
 mod smp;
 mod sync;
 mod syscall;
@@ -127,6 +128,7 @@ extern "C" fn kmain_stage2() -> ! {
     fs::automount();
     net::init();
     proc::init();
+    signal::init();
     scheduler_self_test();
 
     println!();

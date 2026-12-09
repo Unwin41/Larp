@@ -195,7 +195,7 @@ impl AhciDisk {
         let deadline = crate::time::uptime_ns() + 5_000_000_000;
         let mut failed = false;
         loop {
-            let done = WQ.wait_until_timeout(
+            let done = WQ.wait_until_timeout_uninterruptible(
                 || {
                     let is = port.read(P_IS);
                     port.read(P_CI) & 1 == 0 || is & IS_TFES != 0

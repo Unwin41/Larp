@@ -30,7 +30,7 @@ syscall_entry:
     push 0x23
     push rcx
     push 0
-    push 0x80
+    push 0x100
     push rax
     push rbx
     push rcx
@@ -90,7 +90,16 @@ extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
     if n == nr::THREAD_EXIT {
         proc::thread_exit(a[0] as i32 as i64, a[1], a[2], a[3] as usize);
     }
+    // Sinyalle kesilirse yeniden başlatmak için çağrı numarası saklanır.
+    frame.error_code = n as u64;
+    if n == nr::SIGRETURN {
+        crate::signal::sigreturn(frame);
+        crate::arch::interrupts::disable();
+        proc::on_user_return(frame);
+        return;
+    }
     let result = match proc::current() {
+        Some(p) if n == nr::EXEC => sys_exec(&p, frame, a[0] as usize),
         Some(p) => handle(&p, n, a.map(|x| x as usize)),
         None => Err(ENOSYS),
     };
@@ -100,7 +109,7 @@ extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
     };
     // Dönüşte bekleyen sonlandırma / görev değişimi.
     crate::arch::interrupts::disable();
-    proc::check_killed(frame);
+    proc::on_user_return(frame);
     let cpu = crate::smp::percpu();
     if cpu.need_resched.load(Ordering::Relaxed) && cpu.preempt_count.load(Ordering::Relaxed) == 0 {
         task::schedule();
@@ -138,21 +147,41 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         }
         nr::CLOSE => p.close_fd(a[0]).map(|_| 0),
         nr::SPAWN => sys_spawn(p, a),
+        nr::SPAWN_EX => {
+            let mut req = SpawnArgs::read(p, a[0] as u64)?;
+            let fds = core::mem::take(&mut req.fds);
+            let args: Vec<&str> = req.argv(&req.path);
+            let env: Vec<&str> = req.env.iter().map(String::as_str).collect();
+            let opts = proc::SpawnOpts {
+                env: &env,
+                pgid: match req.pgid {
+                    larp_abi::spawn::PGID_INHERIT => None,
+                    g if g < 0 => return Err(EINVAL),
+                    g => Some(g as u64),
+                },
+                reset_signals: req.flags & larp_abi::spawn::RESET_SIGNALS != 0,
+                foreground: req.flags & larp_abi::spawn::FOREGROUND != 0,
+            };
+            proc::spawn_with(&req.path, &args, fds, Some(p), &opts).map(|pid| pid as usize)
+        }
         nr::WAIT => {
-            let (pid, code) = proc::wait(p, a[0] as u64, a[2] != 0)?;
+            // (pid, &mut i64 çıkış kodu, bayraklar, &mut u32 durdurma sinyali)
+            let (pid, code, stop) = proc::wait(p, a[0] as u64, a[2])?;
             if a[1] != 0 {
                 proc::write_user(a[1] as u64, &code)?;
+            }
+            if a[3] != 0 {
+                proc::write_user(a[3] as u64, &stop)?;
             }
             Ok(pid as usize)
         }
         nr::MMAP => proc::mmap(p, a[1], a[2]).map(|v| v as usize),
         nr::MUNMAP => proc::munmap(p, a[0] as u64, a[1]).map(|_| 0),
         nr::SLEEP => {
-            task::sleep_ns(a[0] as u64);
-            if task::current().killed.load(Ordering::Relaxed) {
-                Err(EINTR)
-            } else {
+            if task::sleep_ns_interruptible(a[0] as u64) {
                 Ok(0)
+            } else {
+                Err(EINTR)
             }
         }
         nr::GETPID => Ok(p.pid as usize),
@@ -253,11 +282,46 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             f.inode.truncate(a[1] as u64).map(|_| 0)
         }
         nr::KILL => {
-            if proc::kill(a[0] as u64) {
-                Ok(0)
+            // (pid, sinyal): pid > 0 süreç, 0 kendi grubu, < 0 grup -pid
+            let sig = a[1] as u32;
+            let target = a[0] as i64;
+            if target > 0 {
+                let t = proc::get(target as u64).ok_or(ESRCH)?;
+                crate::signal::send(&t, sig).map(|_| 0)
             } else {
-                Err(ESRCH)
+                let pgid = if target == 0 { p.pgid.load(Ordering::Relaxed) } else { (-target) as u64 };
+                if sig >= larp_abi::signal::NSIG {
+                    return Err(EINVAL);
+                }
+                if crate::signal::send_group(pgid, sig) > 0 { Ok(0) } else { Err(ESRCH) }
             }
+        }
+        nr::TKILL => {
+            let t = task::find(a[0] as u64).ok_or(ESRCH)?;
+            if t.pid.load(Ordering::Relaxed) != p.pid {
+                return Err(ESRCH);
+            }
+            crate::signal::send_thread(p, &t, a[1] as u32).map(|_| 0)
+        }
+        nr::SIGACTION => crate::signal::sigaction(p, a[0], a[1] as u64, a[2] as u64),
+        nr::SIGPROCMASK => crate::signal::sigprocmask(p, a[0], a[1] as u64),
+        nr::SIGPENDING => Ok(crate::signal::pending(p)),
+        nr::ALARM => Ok(crate::signal::alarm(p, a[0] as u64)),
+        nr::SETPGID => {
+            let pid = if a[0] == 0 { p.pid } else { a[0] as u64 };
+            let target = proc::get(pid).ok_or(ESRCH)?;
+            // Yalnızca kendisi ya da kendi alt süreci
+            if pid != p.pid && target.ppid.load(Ordering::Relaxed) != p.pid {
+                return Err(ESRCH);
+            }
+            let pgid = if a[1] == 0 { pid } else { a[1] as u64 };
+            target.pgid.store(pgid, Ordering::Release);
+            Ok(0)
+        }
+        nr::GETPGID => {
+            let pid = if a[0] == 0 { p.pid } else { a[0] as u64 };
+            let target = proc::get(pid).ok_or(ESRCH)?;
+            Ok(target.pgid.load(Ordering::Relaxed) as usize)
         }
         nr::IOCTL => p.get_fd(a[0])?.inode.ioctl(a[1], a[2]),
         nr::SYSINFO => sys_sysinfo(a[0] as u64),
@@ -297,6 +361,64 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         n if (nr::SOCKET..=nr::SHUTDOWN).contains(&n) => crate::net::syscall(p, n, a),
         _ => Err(ENOSYS),
     }
+}
+
+/// `SpawnRequest`ten okunan, çekirdeğe kopyalanmış istek
+struct SpawnArgs {
+    path: String,
+    args: Vec<String>,
+    env: Vec<String>,
+    fds: Vec<(usize, Arc<crate::fs::File>)>,
+    pgid: i64,
+    flags: u64,
+}
+
+impl SpawnArgs {
+    fn read(p: &Arc<Process>, ptr: u64) -> KResult<SpawnArgs> {
+        let r: larp_abi::spawn::SpawnRequest = proc::read_user(ptr)?;
+        let path = path_arg(p, r.path as usize, r.path_len as usize)?;
+        let split = |ptr: u64, len: u64| -> KResult<Vec<String>> {
+            if len == 0 {
+                return Ok(Vec::new());
+            }
+            if len as usize > 128 * 1024 {
+                return Err(E2BIG);
+            }
+            let s = user_str(ptr, len as usize)?;
+            Ok(s.split('\0').map(String::from).collect())
+        };
+        let args = split(r.args, r.args_len)?;
+        let env = split(r.env, r.env_len)?;
+        let mut fds = Vec::new();
+        if r.fd_count > 0 {
+            if r.fd_count > 64 {
+                return Err(EINVAL);
+            }
+            let pairs = user_slice(r.fds, r.fd_count as usize * 8)?;
+            for c in pairs.chunks(8) {
+                let child = u32::from_le_bytes(c[0..4].try_into().unwrap()) as usize;
+                let parent = u32::from_le_bytes(c[4..8].try_into().unwrap()) as usize;
+                fds.push((child, p.get_fd(parent)?));
+            }
+        }
+        Ok(SpawnArgs { path, args, env, fds, pgid: r.pgid, flags: r.flags })
+    }
+
+    fn argv<'a>(&'a self, path: &'a str) -> Vec<&'a str> {
+        if self.args.is_empty() {
+            alloc::vec![path]
+        } else {
+            self.args.iter().map(String::as_str).collect()
+        }
+    }
+}
+
+fn sys_exec(p: &Arc<Process>, frame: &mut TrapFrame, req: usize) -> KResult<usize> {
+    let req = SpawnArgs::read(p, req as u64)?;
+    let args = req.argv(&req.path);
+    let env: Vec<&str> = req.env.iter().map(String::as_str).collect();
+    proc::exec(p, frame, &req.path, &args, &env)?;
+    Ok(0)
 }
 
 fn sys_spawn(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
@@ -417,7 +539,8 @@ fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
             memory: p.memory_usage(),
             ..Default::default()
         };
-        let name = p.name.as_bytes();
+        let name = p.name.lock().clone();
+        let name = name.as_bytes();
         let l = name.len().min(31);
         info.name[..l].copy_from_slice(&name[..l]);
         let b = unsafe { core::slice::from_raw_parts(&info as *const _ as *const u8, size) };
@@ -458,7 +581,7 @@ fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
             }
         }
         let now = crate::time::uptime_ns();
-        if ready > 0 || now >= deadline || task::current().killed.load(Ordering::Relaxed) {
+        if ready > 0 || now >= deadline || task::current().interrupted() {
             for (i, pf) in fds.iter().enumerate() {
                 proc::write_user(a[0] as u64 + (i * size) as u64, pf)?;
             }

@@ -51,7 +51,7 @@ pub fn wait(p: &Process, addr: u64, expected: u32, timeout_ms: u64) -> KResult<u
             };
             if ok {
                 Ok(0)
-            } else if crate::task::current().killed.load(Ordering::Relaxed) {
+            } else if crate::task::current().interrupted() {
                 Err(EINTR)
             } else {
                 Err(ETIMEDOUT)

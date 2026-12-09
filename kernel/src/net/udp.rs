@@ -103,11 +103,10 @@ impl UdpSock {
         if nonblock {
             return Err(EAGAIN);
         }
-        if timeout_ms.is_some() && !crate::task::current().killed.load(Ordering::Relaxed) {
-            return Err(ETIMEDOUT);
+        if !ok && crate::task::current().interrupted() {
+            return Err(EINTR);
         }
-        let _ = ok;
-        Err(EINTR)
+        Err(ETIMEDOUT)
     }
 }
 

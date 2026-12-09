@@ -208,7 +208,7 @@ impl Xhci {
                 return None;
             }
             let step = if self.msi.load(Ordering::Relaxed) { 100_000_000 } else { 2_000_000 };
-            self.wq.wait_until_timeout(|| self.results.lock().contains_key(&trb), step.min(deadline - now));
+            self.wq.wait_until_timeout_uninterruptible(|| self.results.lock().contains_key(&trb), step.min(deadline - now));
             if !self.msi.load(Ordering::Relaxed) {
                 self.process_events();
             }
@@ -511,7 +511,7 @@ fn event_task(c: Arc<Xhci>) {
         let base = mm::phys_to_virt(c.event_phys) as *const [u32; 4];
         let (idx, cycle) = *ev;
         drop(ev);
-        c.wq.wait_until_timeout(|| unsafe { (read_volatile(base.add(idx))[3] & 1 != 0) == cycle }, timeout);
+        c.wq.wait_until_timeout_uninterruptible(|| unsafe { (read_volatile(base.add(idx))[3] & 1 != 0) == cycle }, timeout);
         c.process_events();
     }
 }

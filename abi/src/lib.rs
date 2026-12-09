@@ -78,6 +78,160 @@ pub mod syscall {
     pub const SET_PRIORITY: usize = 55;
     /// (tür, kimlik) → öncelik + 20
     pub const GET_PRIORITY: usize = 56;
+    /// (sinyal, &SigAction yeni ya da 0, &mut SigAction eski ya da 0)
+    pub const SIGACTION: usize = 57;
+    /// (nasıl: 0 ekle / 1 çıkar / 2 ata, küme) → eski küme
+    pub const SIGPROCMASK: usize = 58;
+    /// İşleyiciden dönüş (yalnızca sinyal geri dönüş trambolininden)
+    pub const SIGRETURN: usize = 59;
+    /// (pid, pgid): pid 0 = kendisi, pgid 0 = pid
+    pub const SETPGID: usize = 60;
+    /// (pid) → pgid
+    pub const GETPGID: usize = 61;
+    /// (tid, sinyal): aynı süreçteki bir iş parçacığına
+    pub const TKILL: usize = 62;
+    /// () → bekleyen sinyal kümesi
+    pub const SIGPENDING: usize = 63;
+    /// (ms): ms sonra SIGALRM; 0 = iptal → kalan ms
+    pub const ALARM: usize = 64;
+    /// (&SpawnRequest) → pid: ortam değişkenleri, süreç grubu, sinyal sıfırlama
+    pub const SPAWN_EX: usize = 65;
+    /// (&SpawnRequest) → dönmez: süreç görüntüsünü yeni programla değiştirir
+    /// (pid, açık dosyalar, çalışma dizini, süreç grubu korunur)
+    pub const EXEC: usize = 66;
+}
+
+/// Sinyaller (numaralar Linux/x86-64 ile aynı).
+pub mod signal {
+    pub const SIGHUP: u32 = 1;
+    pub const SIGINT: u32 = 2;
+    pub const SIGQUIT: u32 = 3;
+    pub const SIGILL: u32 = 4;
+    pub const SIGTRAP: u32 = 5;
+    pub const SIGABRT: u32 = 6;
+    pub const SIGBUS: u32 = 7;
+    pub const SIGFPE: u32 = 8;
+    pub const SIGKILL: u32 = 9;
+    pub const SIGUSR1: u32 = 10;
+    pub const SIGSEGV: u32 = 11;
+    pub const SIGUSR2: u32 = 12;
+    pub const SIGPIPE: u32 = 13;
+    pub const SIGALRM: u32 = 14;
+    pub const SIGTERM: u32 = 15;
+    pub const SIGCHLD: u32 = 17;
+    pub const SIGCONT: u32 = 18;
+    pub const SIGSTOP: u32 = 19;
+    pub const SIGTSTP: u32 = 20;
+    pub const SIGTTIN: u32 = 21;
+    pub const SIGTTOU: u32 = 22;
+    pub const SIGURG: u32 = 23;
+    pub const SIGWINCH: u32 = 28;
+    pub const SIGSYS: u32 = 31;
+    /// Geçerli sinyaller 1..=NSIG-1
+    pub const NSIG: u32 = 32;
+
+    /// İşleyici değerleri
+    pub const SIG_DFL: u64 = 0;
+    pub const SIG_IGN: u64 = 1;
+
+    /// `SigAction::flags`
+    /// Kesilen sistem çağrısı işleyiciden sonra yeniden başlatılsın.
+    pub const SA_RESTART: u64 = 1 << 0;
+    /// İşleyici çalışırken aynı sinyal engellenmesin.
+    pub const SA_NODEFER: u64 = 1 << 1;
+    /// İşleyici bir kez çalışınca varsayılana dönsün.
+    pub const SA_RESETHAND: u64 = 1 << 2;
+
+    /// `SIGPROCMASK` işlemleri
+    pub const SIG_BLOCK: usize = 0;
+    pub const SIG_UNBLOCK: usize = 1;
+    pub const SIG_SETMASK: usize = 2;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, Debug)]
+    pub struct SigAction {
+        /// `SIG_DFL`, `SIG_IGN` ya da `extern "C" fn(sinyal, adres)` adresi
+        pub handler: u64,
+        pub flags: u64,
+        /// İşleyici çalışırken ek olarak engellenecek sinyaller
+        pub mask: u64,
+        /// İşleyici dönünce çağrılacak geri dönüş trambolini (SIGRETURN yapar)
+        pub restorer: u64,
+    }
+
+    /// `WAIT` bayrakları: hemen dön / durdurulan alt süreçleri de bildir
+    pub const WNOHANG: usize = 1;
+    pub const WUNTRACED: usize = 2;
+
+    pub fn name(sig: u32) -> &'static str {
+        match sig {
+            SIGHUP => "SIGHUP",
+            SIGINT => "SIGINT",
+            SIGQUIT => "SIGQUIT",
+            SIGILL => "SIGILL",
+            SIGTRAP => "SIGTRAP",
+            SIGABRT => "SIGABRT",
+            SIGBUS => "SIGBUS",
+            SIGFPE => "SIGFPE",
+            SIGKILL => "SIGKILL",
+            SIGUSR1 => "SIGUSR1",
+            SIGSEGV => "SIGSEGV",
+            SIGUSR2 => "SIGUSR2",
+            SIGPIPE => "SIGPIPE",
+            SIGALRM => "SIGALRM",
+            SIGTERM => "SIGTERM",
+            SIGCHLD => "SIGCHLD",
+            SIGCONT => "SIGCONT",
+            SIGSTOP => "SIGSTOP",
+            SIGTSTP => "SIGTSTP",
+            SIGTTIN => "SIGTTIN",
+            SIGTTOU => "SIGTTOU",
+            SIGURG => "SIGURG",
+            SIGWINCH => "SIGWINCH",
+            SIGSYS => "SIGSYS",
+            _ => "?",
+        }
+    }
+
+    /// "INT", "SIGINT" ya da "2" → 2
+    pub fn parse(s: &str) -> Option<u32> {
+        if let Ok(n) = s.parse::<u32>() {
+            return (n < NSIG).then_some(n);
+        }
+        let up = s.trim_start_matches("SIG");
+        (1..NSIG).find(|&n| name(n).trim_start_matches("SIG").eq_ignore_ascii_case(up))
+    }
+
+    /// Kullanıcıya gösterilecek açıklama
+    pub fn describe(sig: u32) -> &'static str {
+        match sig {
+            SIGHUP => "bağlantı kesildi",
+            SIGINT => "kesildi",
+            SIGQUIT => "çıkış",
+            SIGILL => "geçersiz komut",
+            SIGTRAP => "kesme noktası",
+            SIGABRT => "iptal edildi",
+            SIGBUS => "veriyolu hatası",
+            SIGFPE => "aritmetik hata",
+            SIGKILL => "öldürüldü",
+            SIGSEGV => "bellek hatası",
+            SIGPIPE => "kırık boru",
+            SIGALRM => "alarm",
+            SIGTERM => "sonlandırıldı",
+            SIGUSR1 => "kullanıcı sinyali 1",
+            SIGUSR2 => "kullanıcı sinyali 2",
+            SIGCHLD => "alt süreç durumu değişti",
+            SIGCONT => "sürdürüldü",
+            SIGSTOP => "durduruldu (engellenemez)",
+            SIGTSTP => "durduruldu (Ctrl+Z)",
+            SIGTTIN => "arka planda terminal okuması",
+            SIGTTOU => "arka planda terminal yazması",
+            SIGURG => "acil veri",
+            SIGWINCH => "pencere boyutu değişti",
+            SIGSYS => "geçersiz sistem çağrısı",
+            _ => "sinyal",
+        }
+    }
 }
 
 /// Hata kodları (POSIX değerleriyle uyumlu).
@@ -192,6 +346,37 @@ pub mod prot {
     pub const READ: usize = 1;
     pub const WRITE: usize = 2;
     pub const EXEC: usize = 4;
+}
+
+/// Program başlatma (`SPAWN_EX`, `EXEC`)
+pub mod spawn {
+    /// `pgid` alanı: ebeveynin grubunda kal
+    pub const PGID_INHERIT: i64 = -1;
+    /// `pgid` alanı: kendi pid'iyle yeni grup kur
+    pub const PGID_NEW: i64 = 0;
+
+    /// Ebeveynden devralınan "yoksay" sinyal eylemlerini ve engel maskesini sıfırla
+    pub const RESET_SIGNALS: u64 = 1 << 0;
+    /// Alt sürecin grubunu, standart girişi olan terminalin ön planı yap
+    pub const FOREGROUND: u64 = 1 << 1;
+
+    /// Argümanlar ve ortam NUL ile ayrılmış tek bir arabellekte verilir;
+    /// `args_len` 0 ise argv = [yol]. `fds`: (alt fd, üst fd) u32 çiftleri;
+    /// `fd_count` 0 ise 0-2 devralınır (EXEC'te dosyalar her zaman korunur).
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, Debug)]
+    pub struct SpawnRequest {
+        pub path: u64,
+        pub path_len: u64,
+        pub args: u64,
+        pub args_len: u64,
+        pub env: u64,
+        pub env_len: u64,
+        pub fds: u64,
+        pub fd_count: u64,
+        pub pgid: i64,
+        pub flags: u64,
+    }
 }
 
 /// `ioctl` komutları.

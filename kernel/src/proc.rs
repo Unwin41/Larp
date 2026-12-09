@@ -98,7 +98,7 @@ pub enum ProcState {
 pub struct Process {
     pub pid: u64,
     pub ppid: AtomicU64,
-    pub name: String,
+    pub name: Mutex<String>,
     pub cr3: u64,
     pub aspace: IrqMutex<AddressSpace>,
     pub fds: Mutex<Vec<Option<Arc<File>>>>,
@@ -114,6 +114,18 @@ pub struct Process {
     /// İş parçacıkları sonlandıkça uyandırılır.
     pub thread_wq: WaitQueue,
     pub start_ms: u64,
+    /// Süreç grubu (iş denetimi, terminal ön planı)
+    pub pgid: AtomicU64,
+    /// Öldürülünce çıkış kodu (128 + sinyal)
+    pub kill_code: AtomicI64,
+    /// Sinyal eylemleri ve sürece yönelik bekleyen sinyaller
+    pub sig_actions: IrqMutex<[larp_abi::signal::SigAction; larp_abi::signal::NSIG as usize]>,
+    pub sig_pending: AtomicU64,
+    /// Durdurulmuş (SIGSTOP/SIGTSTP...); SIGCONT ile sürer
+    pub stopped: AtomicBool,
+    /// Ebeveyne bildirilecek durdurma sinyali (0 = yok)
+    pub stop_report: core::sync::atomic::AtomicU32,
+    pub stop_wq: WaitQueue,
 }
 
 impl Process {
@@ -282,7 +294,15 @@ fn page_fault_hook(frame: &mut TrapFrame, addr: u64) -> bool {
 }
 
 fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {
-    let name = current().map(|p| p.name.clone()).unwrap_or_default();
+    // Süreç bu istisna için bir sinyal işleyicisi kurduysa ona teslim et.
+    let sig = crate::signal::for_exception(frame.vector);
+    let addr = if frame.vector == 14 { crate::arch::cpu::read_cr2() } else { frame.rip };
+    interrupts::enable();
+    if crate::signal::fault(frame, sig, addr) {
+        interrupts::disable();
+        return;
+    }
+    let name = current().map(|p| p.name.lock().clone()).unwrap_or_default();
     let mut extra = String::new();
     if frame.vector == 14 {
         use core::fmt::Write;
@@ -301,7 +321,7 @@ fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {
         }
         None => crate::drivers::tty::output(&msg),
     }
-    exit_current(139);
+    exit_current(128 + sig as i64);
 }
 
 // ───────────────────────────── Program başlatma ─────────────────────────────
@@ -311,27 +331,60 @@ struct UserStart {
     rsp: u64,
     argc: u64,
     argv: u64,
+    envc: u64,
+    envp: u64,
 }
 
-/// Bir programı yeni bir süreç olarak başlatır.
-///
-/// `fd_map`: (alt süreçteki fd, dosya) eşlemeleri; boşsa ebeveynin 0-2'si devralınır.
-pub fn spawn(
-    path: &str,
-    args: &[&str],
-    fd_map: Vec<(usize, Arc<File>)>,
-    parent: Option<&Arc<Process>>,
-) -> KResult<u64> {
+/// Belleğe yüklenmiş, henüz hiçbir sürece bağlanmamış program görüntüsü.
+struct Image {
+    pt: PageTable,
+    regions: Vec<Region>,
+    resident: u64,
+    start: UserStart,
+}
+
+/// Argüman ve ortam için yığında ayrılan en büyük alan
+const ARG_MAX: usize = 15 * PAGE_SIZE;
+
+/// Programı yeni bir adres alanına yükler; argümanlar ve ortam yığının
+/// tepesine (ptr, len) çiftleri olarak yazılır. Hata olursa ayrılan her şey
+/// geri verilir.
+fn load_image(path: &str, args: &[&str], env: &[&str]) -> KResult<Image> {
     let image = fs::read_all(path)?;
     let elf = crate::elf::parse(&image)?;
+    let total: usize = args.iter().chain(env).map(|a| a.len() + 16).sum::<usize>() + 64;
+    if total > ARG_MAX {
+        return Err(E2BIG);
+    }
     let mut pt = PageTable::new_user().ok_or(ENOMEM)?;
     let mut regions = Vec::new();
     let mut resident = 0u64;
+    let r = fill_image(&mut pt, &mut regions, &mut resident, &elf, &image, args, env);
+    match r {
+        Ok(start) => Ok(Image { pt, regions, resident, start }),
+        Err(e) => {
+            unsafe { pt.destroy_user(|phys| frame::free(phys)) };
+            Err(e)
+        }
+    }
+}
 
+fn fill_image(
+    pt: &mut PageTable,
+    regions: &mut Vec<Region>,
+    resident: &mut u64,
+    elf: &crate::elf::ElfInfo,
+    image: &[u8],
+    args: &[&str],
+    env: &[&str],
+) -> KResult<UserStart> {
     // ELF segmentlerini yükle.
     for seg in &elf.segments {
         let start = seg.vaddr & !(PAGE_SIZE as u64 - 1);
         let end = (seg.vaddr + seg.mem_size).next_multiple_of(PAGE_SIZE as u64);
+        if end > USER_END || end <= start && seg.mem_size > 0 {
+            return Err(ENOEXEC);
+        }
         let mut flags = PageFlags::USER;
         if seg.flags & crate::elf::PF_W != 0 {
             flags |= PageFlags::WRITABLE;
@@ -346,8 +399,11 @@ pub fn spawn(
                 Some((p, _)) => p & !(PAGE_SIZE as u64 - 1),
                 None => {
                     let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
-                    pt.map(page, p, flags).map_err(|_| ENOMEM)?;
-                    resident += 1;
+                    if pt.map(page, p, flags).is_err() {
+                        unsafe { frame::free(p) };
+                        return Err(ENOMEM);
+                    }
+                    *resident += 1;
                     p
                 }
             };
@@ -357,6 +413,9 @@ pub fn spawn(
             if copy_end > copy_start {
                 let src = (seg.file_offset + (copy_start - seg.vaddr)) as usize;
                 let len = (copy_end - copy_start) as usize;
+                if src + len > image.len() {
+                    return Err(ENOEXEC);
+                }
                 unsafe {
                     core::ptr::copy_nonoverlapping(
                         image.as_ptr().add(src),
@@ -387,16 +446,14 @@ pub fn spawn(
     let eager = 16u64;
     for i in 1..=eager {
         let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
-        pt.map(STACK_TOP - i * PAGE_SIZE as u64, p, stack_flags)
-            .map_err(|_| ENOMEM)?;
-        resident += 1;
+        if pt.map(STACK_TOP - i * PAGE_SIZE as u64, p, stack_flags).is_err() {
+            unsafe { frame::free(p) };
+            return Err(ENOMEM);
+        }
+        *resident += 1;
     }
 
-    // Argümanları yığının tepesine yaz: dizgiler, ardından (ptr, len) çiftleri.
-    let total_str: usize = args.iter().map(|a| a.len()).sum();
-    if total_str + args.len() * 16 > (eager as usize - 1) * PAGE_SIZE {
-        return Err(E2BIG);
-    }
+    // Argümanlar ve ortam yığının tepesine: dizgiler, ardından (ptr, len) çiftleri.
     let write_user_mem = |pt: &PageTable, addr: u64, data: &[u8]| {
         for (i, &b) in data.iter().enumerate() {
             let a = addr + i as u64;
@@ -405,24 +462,77 @@ pub fn spawn(
         }
     };
     let mut sp = STACK_TOP;
-    let mut ptrs = Vec::with_capacity(args.len());
-    for a in args {
-        sp -= a.len() as u64;
-        write_user_mem(&pt, sp, a.as_bytes());
-        ptrs.push((sp, a.len() as u64));
-    }
+    let push_strings = |pt: &PageTable, sp: &mut u64, list: &[&str]| -> Vec<(u64, u64)> {
+        let mut ptrs = Vec::with_capacity(list.len());
+        for a in list {
+            *sp -= a.len() as u64;
+            write_user_mem(pt, *sp, a.as_bytes());
+            ptrs.push((*sp, a.len() as u64));
+        }
+        ptrs
+    };
+    let arg_ptrs = push_strings(pt, &mut sp, args);
+    let env_ptrs = push_strings(pt, &mut sp, env);
+    let push_pairs = |pt: &PageTable, sp: &mut u64, ptrs: &[(u64, u64)]| -> u64 {
+        *sp &= !0xF;
+        *sp -= (ptrs.len() * 16) as u64;
+        for (i, (p, l)) in ptrs.iter().enumerate() {
+            write_user_mem(pt, *sp + i as u64 * 16, &p.to_le_bytes());
+            write_user_mem(pt, *sp + i as u64 * 16 + 8, &l.to_le_bytes());
+        }
+        *sp
+    };
+    let envp = push_pairs(pt, &mut sp, &env_ptrs);
+    let argv = push_pairs(pt, &mut sp, &arg_ptrs);
     sp &= !0xF;
-    sp -= (ptrs.len() * 16) as u64;
-    sp &= !0xF;
-    let argv = sp;
-    for (i, (p, l)) in ptrs.iter().enumerate() {
-        write_user_mem(&pt, argv + i as u64 * 16, &p.to_le_bytes());
-        write_user_mem(&pt, argv + i as u64 * 16 + 8, &l.to_le_bytes());
-    }
     sp -= 8; // çağrı sonrası hizalama (sanki `call` ile girilmiş gibi)
+    Ok(UserStart {
+        entry: elf.entry,
+        rsp: sp,
+        argc: args.len() as u64,
+        argv,
+        envc: env.len() as u64,
+        envp,
+    })
+}
 
-    let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
-    let name = path.rsplit('/').next().unwrap_or(path).to_string();
+/// Program başlatma seçenekleri
+#[derive(Default)]
+pub struct SpawnOpts<'a> {
+    pub env: &'a [&'a str],
+    /// `None`: ebeveynin grubu; `Some(0)`: yeni grup; `Some(g)`: g grubu
+    pub pgid: Option<u64>,
+    pub reset_signals: bool,
+    pub foreground: bool,
+}
+
+/// Bir programı yeni bir süreç olarak başlatır (ortamsız, varsayılan seçenekler).
+///
+/// `fd_map`: (alt süreçteki fd, dosya) eşlemeleri; boşsa ebeveynin 0-2'si devralınır.
+pub fn spawn(
+    path: &str,
+    args: &[&str],
+    fd_map: Vec<(usize, Arc<File>)>,
+    parent: Option<&Arc<Process>>,
+) -> KResult<u64> {
+    spawn_with(path, args, fd_map, parent, &SpawnOpts::default())
+}
+
+pub fn spawn_with(
+    path: &str,
+    args: &[&str],
+    fd_map: Vec<(usize, Arc<File>)>,
+    parent: Option<&Arc<Process>>,
+    opts: &SpawnOpts,
+) -> KResult<u64> {
+    // Hedef grup var olmalı ve aynı oturumda (aynı ebeveynin altında) olmalı.
+    if let Some(g) = opts.pgid
+        && g != 0
+        && !all().iter().any(|q| q.pgid.load(Ordering::Relaxed) == g && q.state() != ProcState::Zombie)
+    {
+        return Err(EPERM);
+    }
+    let img = load_image(path, args, opts.env)?;
 
     // Dosya tanımlayıcıları
     let mut fds: Vec<Option<Arc<File>>> = Vec::new();
@@ -434,6 +544,7 @@ pub fn spawn(
     } else {
         for (fd, file) in fd_map {
             if fd >= MAX_FDS {
+                unsafe { img.pt.destroy_user(|phys| frame::free(phys)) };
                 return Err(EBADF);
             }
             if fds.len() <= fd {
@@ -443,14 +554,34 @@ pub fn spawn(
         }
     }
 
+    let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+    let name = path.rsplit('/').next().unwrap_or(path).to_string();
     let cwd = parent
         .map(|p| p.cwd.lock().clone())
         .unwrap_or_else(|| String::from("/"));
+    // Yeni program: işleyiciler varsayılana döner, yoksayılanlar yoksayılmaya
+    // devam eder (POSIX exec kuralı) — istenmedikçe.
+    let mut actions = [larp_abi::signal::SigAction::default(); larp_abi::signal::NSIG as usize];
+    if let Some(par) = parent
+        && !opts.reset_signals
+    {
+        for (a, pa) in actions.iter_mut().zip(par.sig_actions.lock().iter()) {
+            if pa.handler == larp_abi::signal::SIG_IGN {
+                a.handler = larp_abi::signal::SIG_IGN;
+            }
+        }
+    }
+    let pgid = match opts.pgid {
+        Some(0) => pid,
+        Some(g) => g,
+        None => parent.map(|p| p.pgid.load(Ordering::Relaxed)).unwrap_or(pid),
+    };
+    let Image { pt, regions, resident, start } = img;
     let cr3 = pt.phys();
     let proc = Arc::new(Process {
         pid,
         ppid: AtomicU64::new(parent.map(|p| p.pid).unwrap_or(0)),
-        name: name.clone(),
+        name: Mutex::new(name.clone()),
         cr3,
         aspace: IrqMutex::new(AddressSpace {
             pt,
@@ -468,25 +599,118 @@ pub fn spawn(
         exiting: AtomicBool::new(false),
         thread_wq: WaitQueue::new(),
         start_ms: crate::time::uptime_ms(),
+        pgid: AtomicU64::new(pgid),
+        kill_code: AtomicI64::new(128 + larp_abi::signal::SIGKILL as i64),
+        sig_actions: IrqMutex::new(actions),
+        sig_pending: AtomicU64::new(0),
+        stopped: AtomicBool::new(false),
+        stop_report: core::sync::atomic::AtomicU32::new(0),
+        stop_wq: WaitQueue::new(),
     });
-    PROCS.lock().insert(pid, proc.clone());
 
-    let start = Box::new(UserStart {
-        entry: elf.entry,
-        rsp: sp,
-        argc: args.len() as u64,
-        argv,
-    });
-    let t = task::spawn_raw(
-        &name,
-        user_thread_start,
-        Box::into_raw(start) as usize,
-        cr3,
-        pid,
-    );
-    proc.threads.lock().push(t);
+    let raw = Box::into_raw(Box::new(start));
+    let Some(t) = task::create_raw(&name, user_thread_start, raw as usize, cr3, pid) else {
+        drop(unsafe { Box::from_raw(raw) });
+        // Süreç hiç başlamadı: adres alanını geri ver.
+        let pt = core::mem::replace(&mut proc.aspace.lock().pt, PageTable::from_phys(0));
+        unsafe { pt.destroy_user(|phys| frame::free(phys)) };
+        return Err(ENOMEM);
+    };
+    if opts.reset_signals {
+        t.sig_mask.store(0, Ordering::Relaxed);
+    }
+    if opts.foreground
+        && let Some(Some(f)) = proc.fds.lock().first()
+    {
+        let _ = f.inode.ioctl(larp_abi::ioctl::TTY_SET_FOREGROUND, pgid as usize);
+    }
+    PROCS.lock().insert(pid, proc.clone());
+    proc.threads.lock().push(t.clone());
+    task::start(&t);
     debug!("süreç {pid} başlatıldı: {path}");
     Ok(pid)
+}
+
+/// Geçerli sürecin görüntüsünü yeni bir programla değiştirir. Başarılı olursa
+/// `frame` yeni programın girişine ayarlanır. pid, ebeveyn, grup, açık
+/// dosyalar, çalışma dizini, yoksayılan sinyaller, engel maskesi ve alarm
+/// korunur; diğer iş parçacıkları sonlandırılır.
+pub fn exec(p: &Arc<Process>, frame: &mut TrapFrame, path: &str, args: &[&str], env: &[&str]) -> KResult<()> {
+    // Önce yükle: hata olursa süreç olduğu gibi sürer.
+    let img = load_image(path, args, env)?;
+
+    // Dönüşü olmayan nokta. Diğer iş parçacıkları biter (exit_current'taki
+    // gibi); süreç bu arada başka biri tarafından sonlandırılıyorsa yalnızca
+    // biz de çıkarız.
+    if p.exiting.swap(true, Ordering::AcqRel) {
+        // Sonlandıran iş parçacığı bizi de kesti: dönüşte çıkarız.
+        unsafe { img.pt.destroy_user(|phys| frame::free(phys)) };
+        return Err(EINTR);
+    }
+    let me = task::current();
+    let others: Vec<Arc<Thread>> = p.threads.lock().iter().filter(|t| t.id != me.id).cloned().collect();
+    let had_others = !others.is_empty();
+    for t in &others {
+        task::interrupt(t);
+    }
+    drop(others);
+    p.thread_wq.wait_until_uninterruptible(|| p.threads.lock().iter().all(|t| t.id == me.id));
+    p.exiting.store(false, Ordering::Release);
+    THREAD_CLEAR.lock().remove(&me.id);
+
+    // Kullanıcı yarısını yeni tablolarla değiştir: cr3 aynı kalır.
+    let Image { mut pt, regions, resident, start } = img;
+    let old_pt = {
+        let mut a = p.aspace.lock();
+        unsafe { a.pt.swap_user_half(&mut pt) };
+        a.regions = regions;
+        a.mmap_next = MMAP_BASE;
+        a.resident_pages = resident;
+        pt
+    };
+    // Eski eşlemeler hiçbir CPU'da kalmamalı: bu CPU'da cr3'ü yeniden yükle,
+    // başka iş parçacıkları vardıysa diğer CPU'ları da temizle.
+    crate::arch::without_interrupts(|| unsafe {
+        crate::arch::cpu::write_cr3(crate::arch::cpu::read_cr3());
+    });
+    if had_others {
+        crate::smp::tlb_shootdown();
+    }
+    unsafe { old_pt.destroy_user(|phys| frame::free(phys)) };
+
+    *p.name.lock() = path.rsplit('/').next().unwrap_or(path).to_string();
+    // İşleyiciler varsayılana döner; yoksayılanlar korunur.
+    {
+        let mut acts = p.sig_actions.lock();
+        for a in acts.iter_mut() {
+            if a.handler != larp_abi::signal::SIG_IGN {
+                *a = larp_abi::signal::SigAction::default();
+            } else {
+                a.flags = 0;
+                a.mask = 0;
+                a.restorer = 0;
+            }
+        }
+    }
+
+    // Yazmaçlar: temiz başlangıç durumu
+    *frame = TrapFrame {
+        rip: start.entry,
+        cs: crate::arch::gdt::USER_CS as u64,
+        rflags: 0x202,
+        rsp: start.rsp,
+        ss: crate::arch::gdt::USER_DS as u64,
+        rdi: start.argc,
+        rsi: start.argv,
+        rdx: start.envc,
+        rcx: start.envp,
+        ..Default::default()
+    };
+    if let Some(f) = me.fpu() {
+        crate::arch::without_interrupts(|| unsafe { f.reset() });
+    }
+    debug!("süreç {} yeni program: {path}", p.pid);
+    Ok(())
 }
 
 /// Kullanıcı görevlerinin kernel tarafındaki başlangıcı: ring 3'e iretq ile geçer.
@@ -500,6 +724,8 @@ fn user_thread_start(arg: usize) {
         ss: crate::arch::gdt::USER_DS as u64,
         rdi: st.argc,
         rsi: st.argv,
+        rdx: st.envc,
+        rcx: st.envp,
         ..Default::default()
     };
     drop(st);
@@ -543,7 +769,7 @@ pub fn exit_current(code: i64) -> ! {
     drop(others);
     p.thread_wq.wait_until_uninterruptible(|| p.threads.lock().iter().all(|t| t.id == me));
     p.exit_code.store(code, Ordering::Relaxed);
-    debug!("süreç {} ({}) çıktı: {code}", p.pid, p.name);
+    debug!("süreç {} ({}) çıktı: {code}", p.pid, p.name.lock().as_str());
 
     // Dosyaları kapat (borular karşı tarafa EOF bildirir).
     let fds = core::mem::take(&mut *p.fds.lock());
@@ -586,11 +812,13 @@ pub fn exit_current(code: i64) -> ! {
     // görevlerin kernel yığınları bırakılabilsin.
     p.threads.lock().clear();
     p.state.store(ProcState::Zombie as u8, Ordering::Release);
+    crate::signal::on_exit(p.pid);
     let parent = get(p.ppid.load(Ordering::Relaxed));
     drop(p);
     match parent {
         Some(par) => {
             par.child_wq.wake_all();
+            let _ = crate::signal::send(&par, larp_abi::signal::SIGCHLD);
         }
         None => {
             // Ebeveyni olmayan süreç hemen temizlenir.
@@ -632,9 +860,9 @@ pub fn thread_spawn(p: &Arc<Process>, entry: u64, stack_top: u64, arg: u64, clea
         validate_user(p, clear, 4, true)?;
     }
     // İşlev çağrısı sonrası hizalama: rsp ≡ 8 (mod 16)
-    let start = Box::new(UserStart { entry, rsp: (stack_top & !0xF) - 8, argc: arg, argv: 0 });
+    let start = Box::new(UserStart { entry, rsp: (stack_top & !0xF) - 8, argc: arg, argv: 0, envc: 0, envp: 0 });
     let raw = Box::into_raw(start);
-    let Some(t) = task::create_raw(&p.name, user_thread_start, raw as usize, p.cr3, p.pid) else {
+    let Some(t) = task::create_raw(&p.name.lock().clone(), user_thread_start, raw as usize, p.cr3, p.pid) else {
         drop(unsafe { Box::from_raw(raw) });
         return Err(ENOMEM);
     };
@@ -699,7 +927,9 @@ pub fn thread_exit(code: i64, stack: u64, stack_len: u64, flags: usize) -> ! {
 }
 
 /// Bir alt sürecin bitmesini bekler. `pid` = 0 ise herhangi biri. Dönüş: (pid, çıkış kodu).
-pub fn wait(parent: &Arc<Process>, pid: u64, nonblock: bool) -> KResult<(u64, i64)> {
+pub fn wait(parent: &Arc<Process>, pid: u64, flags: usize) -> KResult<(u64, i64, u32)> {
+    use larp_abi::signal::{WNOHANG, WUNTRACED};
+    let nonblock = flags & WNOHANG != 0;
     let mut result = None;
     let mut no_child = false;
     let ok = parent.child_wq.wait_until(|| {
@@ -711,8 +941,15 @@ pub fn wait(parent: &Arc<Process>, pid: u64, nonblock: bool) -> KResult<(u64, i6
             }
             has_child = true;
             if c.state() == ProcState::Zombie {
-                result = Some((*cpid, c.exit_code.load(Ordering::Relaxed)));
+                result = Some((*cpid, c.exit_code.load(Ordering::Relaxed), 0));
                 return true;
+            }
+            if flags & WUNTRACED != 0 {
+                let sig = c.stop_report.swap(0, Ordering::AcqRel);
+                if sig != 0 {
+                    result = Some((*cpid, 0, sig));
+                    return true;
+                }
             }
         }
         if !has_child {
@@ -721,10 +958,11 @@ pub fn wait(parent: &Arc<Process>, pid: u64, nonblock: bool) -> KResult<(u64, i6
         }
         nonblock
     });
-    if let Some((cpid, code)) = result {
-        // Görevin tamamen bitmesini bekle, sonra kaydı sil.
-        PROCS.lock().remove(&cpid);
-        return Ok((cpid, code));
+    if let Some((cpid, code, stop)) = result {
+        if stop == 0 {
+            PROCS.lock().remove(&cpid);
+        }
+        return Ok((cpid, code, stop));
     }
     if no_child {
         return Err(ECHILD);
@@ -748,12 +986,23 @@ pub fn kill(pid: u64) -> bool {
     if p.state() == ProcState::Zombie {
         return false;
     }
-    p.killed.store(true, Ordering::Release);
+    kill_process(&p, 128 + larp_abi::signal::SIGKILL as i64);
+    true
+}
+
+/// Süreci koşulsuz sonlandırır (SIGKILL): tüm iş parçacıkları bir sonraki
+/// fırsatta `code` ile çıkar. Durdurulmuşsa önce sürdürülür.
+pub fn kill_process(p: &Arc<Process>, code: i64) {
+    if !p.killed.swap(true, Ordering::AcqRel) {
+        p.kill_code.store(code, Ordering::Release);
+    }
     let threads: Vec<Arc<Thread>> = p.threads.lock().clone();
     for t in &threads {
         task::interrupt(t);
     }
-    true
+    if p.stopped.swap(false, Ordering::AcqRel) {
+        p.stop_wq.wake_all();
+    }
 }
 
 /// Kullanıcı moduna dönerken bekleyen sonlandırma isteklerini uygular.
@@ -766,8 +1015,17 @@ pub fn check_killed(frame: &TrapFrame) {
         return;
     }
     drop(t);
+    let code = current().map(|p| p.kill_code.load(Ordering::Relaxed)).unwrap_or(137);
     interrupts::enable();
-    exit_current(130);
+    exit_current(code);
+}
+
+/// Kullanıcı moduna dönüş: sonlandırma isteği ve bekleyen sinyaller.
+/// Kesmeler kapalı çağrılır.
+pub fn on_user_return(frame: &mut TrapFrame) {
+    check_killed(frame);
+    crate::signal::deliver(frame);
+    check_killed(frame);
 }
 
 // ───────────────────────────── Bellek eşleme ─────────────────────────────
@@ -876,5 +1134,9 @@ pub fn init() {
 pub fn start_init() -> KResult<u64> {
     let tty = || fs::open_path("/dev/tty", open::READ | open::WRITE);
     let fds = alloc::vec![(0, tty()?), (1, tty()?), (2, tty()?)];
-    spawn("/bin/init", &["/bin/init"], fds, None)
+    let opts = SpawnOpts {
+        env: &["PATH=/bin", "HOME=/home/larp", "USER=larp", "SHELL=/bin/lsh", "TERM=larp", "LANG=tr_TR.UTF-8"],
+        ..Default::default()
+    };
+    spawn_with("/bin/init", &["/bin/init"], fds, None, &opts)
 }

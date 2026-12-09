@@ -132,6 +132,9 @@ impl Inode for PipeWriter {
                 true
             });
             if broken {
+                if written == 0 {
+                    crate::signal::raise(larp_abi::signal::SIGPIPE);
+                }
                 return if written > 0 { Ok(written) } else { Err(EPIPE) };
             }
             if !ok {
