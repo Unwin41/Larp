@@ -11,7 +11,18 @@ Bazı komutlar:
   ps, top, kill, free, df      sistem
   lsblk, lspci, dmesg          donanım
   larpfetch, date, calc        diğer
+  masa                         grafik masaüstü
   shutdown, reboot             güç
 
 Kabuk özellikleri: a | b, a > dosya, a >> dosya, a 2>&1, a && b, a || b, a &
 Değişkenler: AD=değer ve $AD. Örnek betik: lsh ornek.sh
+
+Masaüstü (masa) kısayolları:
+  Ctrl+Alt+T          yeni terminal
+  Alt+Tab             pencereler arasında geçiş
+  Alt+F4              pencereyi kapat
+  Super (Windows)     başlat menüsü
+  Ctrl+Alt+Backspace  oturumu kapat (metin konsoluna dön)
+  Shift+PgUp/PgDn     terminalde geri kaydırma (fare tekerleği de olur)
+Pencereler başlıktan sürüklenir, kenar ve köşelerden boyutlandırılır;
+başlığa çift tıklamak pencereyi büyütür.

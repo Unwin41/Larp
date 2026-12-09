@@ -131,11 +131,12 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Temel araçlar: `ls`, `cat`, `echo`, `mkdir`, `rm`, `cp`, `mv`, `touch`, `stat`, `ps`, `kill`, `free`, `uptime`, `clear`, `df`, `mount`, `umount`, `sync`, `shutdown`, `reboot`, `date`, `uname`, `sleep`, `head`, `tail`, `wc`, `grep` (düzenli ifade), `sort`, `uniq`, `tee`, `seq`, `yes`, `find`, `du`, `tree`, `hexdump`, `which`, `test`, `lsblk`, `lspci`, `dmesg`, `keymap`, `calc`, `larpfetch`
 - [x] Tam ekran uygulamalar: `edit` (metin editörü: renklendirme, arama/değiştirme, geri alma), `less`, `top`
 
-### Aşama 11 — Grafik arayüz
-- [ ] Pencere yöneticisi / compositor
-- [ ] Fare imleci, pencereler, sürükleme
-- [ ] Basit UI kütüphanesi
-- [ ] Terminal emülatörü, dosya yöneticisi
+### Aşama 11 — Grafik arayüz ✅
+- [x] Çekirdek: sözde terminaller (PTY, `openpty`), `/dev/input` (klavye/fare devralma), framebuffer'ın kullanıcı alanına eşlenmesi; grafik arayüz açıkken metin konsolu gölge tampona çizilir
+- [x] `masa` masaüstü: hasar takipli birleştirici (compositor), duvar kâğıdı, üst panel (başlat menüsü, görev düğmeleri, saat, işlemci/bellek), masaüstü simgeleri
+- [x] Pencereler: gölge, yuvarlak köşeler, sürükleme, kenar/köşeden boyutlandırma, büyütme/küçültme/kapatma, odak, Alt+Tab, Alt+F4, Ctrl+Alt+T
+- [x] Çizim katmanı: kenar yumuşatmalı şekiller, ikonlar, Noto Sans Mono yazı tipi (16/24 px)
+- [x] Uygulamalar: Terminal (VT100 öykünücüsü, geri kaydırma), Dosyalar, Sistem İzleyici (grafikler, süreç sonlandırma), Hesap Makinesi, Larp Hakkında
 
 ### Aşama 12+ — İleri seviye
 - [ ] Ağ: e1000/virtio-net, Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS

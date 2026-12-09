@@ -203,7 +203,7 @@ impl App for Files {
         // Araç çubuğu
         c.fill(Rect::new(0, 0, w, TOOLBAR_H), SURFACE);
         c.hline(0, TOOLBAR_H - 1, w, BORDER);
-        let labels = ["←", "↑", "⌂"];
+        let labels = ["←", "↑", "~"];
         for (i, r) in self.buttons().iter().enumerate() {
             let state = if self.pressed_btn == Some(i) { 2 } else { 0 };
             button(c, *r, labels[i], state, false);
