@@ -194,11 +194,28 @@ Not: RTL8168, I219, HDA jak/HDMI, pil/kapak/EC yalnızca derlenip birim
 testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 `larp-rapor` çıktısı çok işe yarar.
 
-### Aşama 15 — İşlemci gücünü kullanmak
-- [ ] Kullanıcı alanında FPU/SSE/AVX: bağlam değişiminde XSAVE/XRSTOR, `soft-float` kaldırılır (grafik, ses ve hesaplamada büyük hız kazancı) — **M**
-- [ ] Kullanıcı iş parçacıkları (`thread_spawn`, `futex`), liblarp'ta `Mutex`, `Condvar`, `thread::spawn` — **L**
-- [ ] CPU başına çalışma kuyrukları, öncelikler (`nice`), yük dengeleme — **L**
-- [ ] Bekleme sırasında `mwait`, boşta güç tasarrufu — **S**
+### Aşama 15 — İşlemci gücünü kullanmak ✅
+- [x] Kullanıcı alanında FPU/SSE/AVX: iş parçacığı başına XSAVE/FXSAVE alanı, bağlam değişiminde kaydet/yükle; kullanıcı hedefinde `soft-float` kaldırıldı — **M**
+- [x] Kullanıcı iş parçacıkları — **L**
+  - Sistem çağrıları: `THREAD_SPAWN`, `THREAD_EXIT`, `FUTEX_WAIT`/`FUTEX_WAKE`, `GETTID`.
+  - liblarp: `thread::spawn`/`Builder`/`JoinHandle` (join, ayrık iş parçacıkları), `sync::Mutex`, `Condvar`, `Once`. Standart çıktı tamponu ve bellek ayırıcı iş parçacıklarına uygun hale geldi.
+  - Süreç çıkarken diğer iş parçacıkları durdurulup beklenir; iş parçacığı bitince yığını bırakılır, bekleyen `join` uyandırılır.
+  - Çok iş parçacıklı süreçlerde `munmap` sonrası diğer işlemcilere TLB temizliği (IPI ile, onay beklenerek).
+- [x] CPU başına çalışma kuyrukları, öncelikler, yük dengeleme — **L**
+  - Her işlemcinin 5 öncelik bantlı kendi kuyruğu (nice -20..19); bant başına zaman dilimi.
+  - Açlığı önleme: üst bant art arda 6 kez seçilince alt bantlar sırayla bir pay alır.
+  - Uyanan görev önbelleği sıcak olan işlemciye gider; o belirgin biçimde yüklüyse en az yüklü işlemciye.
+  - Boştaki işlemci başka kuyruktan en acil görevi çalar; düzenli dengeleme hem sayıya hem önceliğe bakar.
+  - `SET_PRIORITY`/`GET_PRIORITY` sistem çağrıları, `nice` ve `renice` komutları, `/proc/zamanlayici`, `/proc/tasks`'ta NICE sütunu.
+- [x] Bekleme sırasında `mwait` — **S**
+  - MONITOR/MWAIT varsa boşta bekleme onunla yapılır (`sti; mwait`).
+  - 100 ms'den uzun boşlukta daha derin C-state ipucu kullanılır; yalnızca APIC zamanlayıcısı derin uykuda da sayıyorsa (ARAT).
+- [x] Testler: `stress -t thread` (mutex, condvar, join, ayrık, iş parçacıkları dönerken süreç çıkışı), `stress -t oncelik` (yüksek/düşük öncelik oranı > 4, 1/2/4 işlemcide ~20), `stress -t fpu`.
+- [x] Hata ayıklama: Ctrl+\ çekirdek görev dökümünü seri porta yazar (test zaman aşımında otomatik basılır). Kilit (`IrqMutex`) tutarken uyuyan kod yığın iziyle raporlanır; `çekirdek-günlüğü` testi bunu denetler.
+- Bulunan ve düzeltilen hatalar:
+  - `fs::sync_all`, kancaları `IrqMutex` tutarken çağırıyordu. USB diske `sync` sırasında görev başka işlemcide uyanınca işlemci başına kesinti sayacı bozuluyor, iki işlemcide de kesinti (preemption) kalıcı olarak kapanıyordu.
+  - Yeni iş parçacığının kullanıcı moduna giriş çerçevesi kesmeler açıkken o anki yığının üstüne yazılıyordu; araya giren bir kesme çerçeveyi bozabiliyordu.
+- Gerçek donanımda denenmedi: MWAIT derin uyku ipuçları (QEMU'da yalnızca C1).
 
 ### Aşama 16 — Süreç modeli ve POSIX uyumu
 - [ ] Sinyaller: SIGINT, SIGTERM, SIGCHLD, SIGSEGV, kullanıcı işleyicileri, `sigreturn` — **L**

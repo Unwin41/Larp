@@ -478,7 +478,9 @@ pub fn init() {
 
 /// Bütün dosya sistemlerinin önbelleklerini diske yazar.
 pub fn sync_all() {
-    for f in SYNC_HOOKS.lock().iter() {
+    // Kancalar diske yazar (uyur): kilit tutulurken çağrılmamalı.
+    let hooks: Vec<fn()> = SYNC_HOOKS.lock().clone();
+    for f in hooks {
         f();
     }
 }

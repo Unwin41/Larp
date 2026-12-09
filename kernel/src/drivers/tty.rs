@@ -38,6 +38,8 @@ pub struct InputEffect {
     pub echo: Vec<u8>,
     pub kill: Option<u64>,
     pub wake: bool,
+    /// Ctrl+\: görev dökümü (hata ayıklama)
+    pub dump: bool,
 }
 
 impl Ldisc {
@@ -54,6 +56,10 @@ impl Ldisc {
         let signals = self.mode & ioctl::TTY_MODE_SIGNALS != 0;
         let echo_on = self.mode & ioctl::TTY_MODE_ECHO != 0;
 
+        if c == '\x1c' {
+            fx.dump = true;
+            return;
+        }
         if signals && c == '\x03' {
             self.line.clear();
             self.ready.clear();
@@ -270,6 +276,9 @@ fn apply(fx: InputEffect) {
     }
     if let Some(pid) = fx.kill {
         crate::proc::kill(pid);
+    }
+    if fx.dump {
+        super::serial::_print(format_args!("{}", crate::task::debug_dump()));
     }
     if fx.wake {
         WQ.wake_all();

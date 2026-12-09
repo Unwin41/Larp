@@ -109,6 +109,10 @@ pub struct Process {
     /// Alt süreçlerin sonlanmasını bekleyenler.
     pub child_wq: WaitQueue,
     pub threads: IrqMutex<Vec<Arc<Thread>>>,
+    /// Bir iş parçacığı süreci sonlandırıyor: diğerleri yalnızca kendilerini bitirir.
+    pub exiting: AtomicBool,
+    /// İş parçacıkları sonlandıkça uyandırılır.
+    pub thread_wq: WaitQueue,
     pub start_ms: u64,
 }
 
@@ -461,6 +465,8 @@ pub fn spawn(
         killed: AtomicBool::new(false),
         child_wq: WaitQueue::new(),
         threads: IrqMutex::new(Vec::new()),
+        exiting: AtomicBool::new(false),
+        thread_wq: WaitQueue::new(),
         start_ms: crate::time::uptime_ms(),
     });
     PROCS.lock().insert(pid, proc.clone());
@@ -497,11 +503,15 @@ fn user_thread_start(arg: usize) {
         ..Default::default()
     };
     drop(st);
-    let top = task::current().kstack_top;
-    let frame_addr = (top - core::mem::size_of::<TrapFrame>() as u64) & !0xF;
+    // Çerçeve şu anki yığın işaretçisinin altına, kesmeler kapalıyken yazılır:
+    // yığının en üstü bu işlevin kendi çerçevesiyle çakışabilir ve araya giren
+    // bir kesme (ör. TLB IPI'si) yazılmış çerçeveyi bozardı.
+    interrupts::disable();
+    let rsp: u64;
+    unsafe { core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags)) };
+    let frame_addr = (rsp - 256 - core::mem::size_of::<TrapFrame>() as u64) & !0xF;
     unsafe {
         core::ptr::write(frame_addr as *mut TrapFrame, frame);
-        interrupts::disable();
         core::arch::asm!(
             "mov rsp, {0}",
             "jmp {1}",
@@ -519,6 +529,19 @@ pub fn exit_current(code: i64) -> ! {
     let Some(p) = current() else {
         task::exit_current()
     };
+    if p.exiting.swap(true, Ordering::AcqRel) {
+        // Süreci başka bir iş parçacığı sonlandırıyor: yalnızca bu iş parçacığı biter.
+        leave_process(p);
+    }
+    // Diğer iş parçacıklarını durdur ve bitmelerini bekle; adres alanı ancak
+    // sonra bırakılabilir.
+    let me = task::current().id;
+    let others: Vec<Arc<Thread>> = p.threads.lock().iter().filter(|t| t.id != me).cloned().collect();
+    for t in &others {
+        task::interrupt(t);
+    }
+    drop(others);
+    p.thread_wq.wait_until_uninterruptible(|| p.threads.lock().iter().all(|t| t.id == me));
     p.exit_code.store(code, Ordering::Relaxed);
     debug!("süreç {} ({}) çıktı: {code}", p.pid, p.name);
 
@@ -576,6 +599,103 @@ pub fn exit_current(code: i64) -> ! {
         }
     }
     task::exit_current()
+}
+
+/// Geçerli iş parçacığını süreçten çıkarır ve sonlandırır (süreç sürer).
+fn leave_process(p: Arc<Process>) -> ! {
+    let me = task::current();
+    // Adres alanı bu andan sonra bırakılabilir: kernel tablolarına geç.
+    crate::arch::without_interrupts(|| {
+        me.cr3.store(0, Ordering::Release);
+        unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
+    });
+    THREAD_CLEAR.lock().remove(&me.id);
+    p.threads.lock().retain(|t| t.id != me.id);
+    p.thread_wq.wake_all();
+    drop(me);
+    drop(p);
+    task::exit_current()
+}
+
+/// Yeni bir kullanıcı iş parçacığı başlatır: `entry(arg)` verilen yığında çalışır.
+pub fn thread_spawn(p: &Arc<Process>, entry: u64, stack_top: u64, arg: u64, clear: u64) -> KResult<usize> {
+    if entry == 0 || entry >= USER_END || stack_top < 4096 || stack_top > USER_END {
+        return Err(EINVAL);
+    }
+    if p.exiting.load(Ordering::Acquire) {
+        return Err(ESRCH);
+    }
+    if p.threads.lock().len() >= MAX_THREADS {
+        return Err(EAGAIN);
+    }
+    if clear != 0 {
+        validate_user(p, clear, 4, true)?;
+    }
+    // İşlev çağrısı sonrası hizalama: rsp ≡ 8 (mod 16)
+    let start = Box::new(UserStart { entry, rsp: (stack_top & !0xF) - 8, argc: arg, argv: 0 });
+    let raw = Box::into_raw(start);
+    let Some(t) = task::create_raw(&p.name, user_thread_start, raw as usize, p.cr3, p.pid) else {
+        drop(unsafe { Box::from_raw(raw) });
+        return Err(ENOMEM);
+    };
+    if clear != 0 {
+        THREAD_CLEAR.lock().insert(t.id, clear);
+    }
+    p.threads.lock().push(t.clone());
+    // Süreç bu arada sonlandırılmaya başladıysa (exit_current listeyi bizden
+    // önce okumuş olabilir) yeni iş parçacığı da hemen sonlanmalı.
+    if p.exiting.load(Ordering::Acquire) {
+        task::interrupt(&t);
+    }
+    task::start(&t);
+    Ok(t.id as usize)
+}
+
+/// Çıkışta sıfırlanıp futex ile uyandırılacak adresler (iş parçacığı → adres)
+static THREAD_CLEAR: IrqMutex<alloc::collections::BTreeMap<task::Tid, u64>> =
+    IrqMutex::new(alloc::collections::BTreeMap::new());
+
+const MAX_THREADS: usize = 256;
+
+/// İş parçacığı çıkışı. Son iş parçacığıysa süreç de biter. İstenirse yığını
+/// bırakır (iş parçacığı kendi yığınını kendisi bırakamaz).
+pub fn thread_exit(code: i64, stack: u64, stack_len: u64, flags: usize) -> ! {
+    let Some(p) = current() else { task::exit_current() };
+    let me = task::current();
+    if stack_len > 0 {
+        let _ = munmap(&p, stack, stack_len as usize);
+    }
+    let clear = THREAD_CLEAR.lock().remove(&me.id);
+    if let Some(addr) = clear
+        && flags & larp_abi::thread::NO_CLEAR == 0
+        && write_user(addr, &0u32).is_ok()
+    {
+        crate::futex::wake(p.pid, addr, usize::MAX);
+    }
+    // Adres alanı, son iş parçacığı listeden çıktığı anda bırakılabilir:
+    // önce kernel tablolarına geç.
+    crate::arch::without_interrupts(|| {
+        me.cr3.store(0, Ordering::Release);
+        unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
+    });
+    // "Son muyum?" denetimi ve listeden çıkış tek kilit altında: iki iş
+    // parçacığı aynı anda çıkarsa ikisi de "son değilim" deyip süreci sahipsiz
+    // bırakmasın.
+    let last = {
+        let mut th = p.threads.lock();
+        if th.iter().all(|t| t.id == me.id) {
+            true
+        } else {
+            th.retain(|t| t.id != me.id);
+            false
+        }
+    };
+    drop(me);
+    if last {
+        drop(p);
+        exit_current(code);
+    }
+    leave_process(p)
 }
 
 /// Bir alt sürecin bitmesini bekler. `pid` = 0 ise herhangi biri. Dönüş: (pid, çıkış kodu).
@@ -682,19 +802,18 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
     }
     let end = addr + (len as u64).next_multiple_of(PAGE_SIZE as u64);
     let mut a = p.aspace.lock();
-    let mut freed = 0;
+    let mut frames = Vec::new();
     let mut page = addr;
     while page < end {
         if let Some((phys, flags)) = a.pt.translate(page) {
             a.pt.unmap(page);
             if !flags.contains(PageFlags::DEVICE) {
-                unsafe { frame::free(phys & !(PAGE_SIZE as u64 - 1)) };
-                freed += 1;
+                frames.push(phys & !(PAGE_SIZE as u64 - 1));
             }
         }
         page += PAGE_SIZE as u64;
     }
-    a.resident_pages = a.resident_pages.saturating_sub(freed);
+    a.resident_pages = a.resident_pages.saturating_sub(frames.len() as u64);
     // Bölgeleri kırp/böl.
     let mut new = Vec::new();
     for r in a.regions.drain(..) {
@@ -710,6 +829,15 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
         }
     }
     a.regions = new;
+    drop(a);
+    // Süreç başka işlemcilerde de çalışıyor olabilir: eski TLB girdileri
+    // temizlenmeden çerçeveler başka işe verilmemeli.
+    if !frames.is_empty() && p.threads.lock().len() > 1 {
+        crate::smp::tlb_shootdown();
+    }
+    for f in frames {
+        unsafe { frame::free(f) };
+    }
     Ok(())
 }
 

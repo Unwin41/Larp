@@ -26,12 +26,16 @@ pub struct PerCpu {
     pub preempt_count: AtomicU32,
     pub need_resched: AtomicBool,
     pub is_idle: AtomicBool,
+    /// Zamanlayıcı bir sonraki seçimde başka işlemciden görev çalsın
+    pub want_balance: AtomicBool,
     pub online: AtomicBool,
     pub current: UnsafeCell<Option<Arc<Thread>>>,
     pub idle_thread: UnsafeCell<Option<Arc<Thread>>>,
     pub prev_dead: UnsafeCell<Option<Arc<Thread>>>,
     pub ticks: AtomicU64,
     pub idle_ticks: AtomicU64,
+    /// Bu işlemcinin boşta kalmaya başladığı tık (derin uyku kararı için)
+    pub idle_since: AtomicU64,
 }
 
 unsafe impl Sync for PerCpu {}
@@ -48,12 +52,14 @@ impl PerCpu {
             preempt_count: AtomicU32::new(0),
             need_resched: AtomicBool::new(false),
             is_idle: AtomicBool::new(false),
+            want_balance: AtomicBool::new(false),
             online: AtomicBool::new(false),
             current: UnsafeCell::new(None),
             idle_thread: UnsafeCell::new(None),
             prev_dead: UnsafeCell::new(None),
             ticks: AtomicU64::new(0),
             idle_ticks: AtomicU64::new(0),
+            idle_since: AtomicU64::new(0),
         }
     }
 
@@ -80,6 +86,10 @@ pub fn percpu() -> &'static PerCpu {
         core::arch::asm!("mov {}, gs:[0]", out(reg) p, options(nostack, readonly, preserves_flags))
     };
     unsafe { &*p }
+}
+
+pub fn percpu_ready() -> bool {
+    PERCPU_READY.load(Ordering::Relaxed)
 }
 
 pub fn cpu_count() -> usize {
@@ -142,8 +152,9 @@ pub fn init_bsp() {
     PERCPU_READY.store(true, Ordering::Release);
 
     interrupts::register_handler(interrupts::vector::IPI_HALT, |_| arch::halt_forever());
-    interrupts::register_handler(interrupts::vector::IPI_TLB_FLUSH, |_| unsafe {
-        cpu::write_cr3(cpu::read_cr3());
+    interrupts::register_handler(interrupts::vector::IPI_TLB_FLUSH, |_| {
+        unsafe { cpu::write_cr3(cpu::read_cr3()) };
+        SHOOTDOWN_PENDING.fetch_sub(1, Ordering::AcqRel);
     });
     crate::panic::set_halt_others_hook(|| {
         if cpu_count() > 1 {
@@ -153,6 +164,39 @@ pub fn init_bsp() {
 }
 
 static ONLINE: AtomicUsize = AtomicUsize::new(1);
+
+static SHOOTDOWN_LOCK: AtomicBool = AtomicBool::new(false);
+static SHOOTDOWN_PENDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Diğer işlemcilerin TLB'lerini temizler ve hepsi bitirene kadar bekler
+/// (kullanıcı sayfası kaldırıldıktan sonra, çerçeve geri verilmeden önce).
+///
+/// Kesmeler açıkken çağrılmalıdır: iki işlemci aynı anda isterse biri kilidi
+/// beklerken diğerinin kesmesini işleyebilmelidir.
+pub fn tlb_shootdown() {
+    let others = ONLINE.load(Ordering::Acquire).saturating_sub(1);
+    if others == 0 {
+        return;
+    }
+    debug_assert!(interrupts::are_enabled(), "tlb_shootdown kesmeler kapalıyken çağrıldı");
+    while SHOOTDOWN_LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    SHOOTDOWN_PENDING.store(others, Ordering::Release);
+    apic::broadcast_ipi(interrupts::vector::IPI_TLB_FLUSH);
+    let start = crate::time::uptime_ns();
+    while SHOOTDOWN_PENDING.load(Ordering::Acquire) > 0 {
+        if crate::time::uptime_ns() - start > 500_000_000 {
+            warn!("TLB temizliği: {} işlemci yanıt vermedi", SHOOTDOWN_PENDING.load(Ordering::Relaxed));
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    SHOOTDOWN_LOCK.store(false, Ordering::Release);
+}
 
 /// Diğer işlemcileri başlatır ve hazır olmalarını bekler.
 pub fn start_aps() {

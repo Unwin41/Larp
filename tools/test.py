@@ -143,6 +143,9 @@ class Vm:
         out = out.split("\n", 1)[1] if "\n" in out else ""
         out = "\n".join(l for l in out.split("\n") if not l.startswith(("DEBUG ", "BİLGİ ", "UYARI ")))
         if m is None:
+            # Zaman aşımı: çekirdekten görev dökümü iste (Ctrl+\), sonra kes.
+            self.type("\x1c")
+            time.sleep(1.5)
             self.type("\x03")
             time.sleep(0.5)
         return (int(m.group(1)) if m else None), out
@@ -399,6 +402,13 @@ def t_sound_file(vm):
     expect(900 < freq < 1100, f"bip frekansı {freq:.0f} Hz (1000 bekleniyordu)")
 
 
+def t_kernel_log(vm):
+    """Çekirdek günlüğünde kilit/zamanlayıcı hatası ya da TLB uyarısı olmamalı."""
+    text = vm.text()
+    for pat in ("kilit tutarken uyuyor", "TLB temizliği", "iç içe çökme"):
+        expect(pat not in text, f"çekirdek günlüğünde '{pat}' var")
+
+
 TESTS = [
     ("açılış", t_boot),
     ("usb-hub", t_usb_hub),
@@ -419,6 +429,7 @@ TESTS = [
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),
     ("usb-dosya", t_usb_file),
+    ("çekirdek-günlüğü", t_kernel_log),
 ]
 
 

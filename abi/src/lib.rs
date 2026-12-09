@@ -5,6 +5,12 @@
 
 #![no_std]
 
+/// THREAD_EXIT bayrakları
+pub mod thread {
+    /// Başlatırken verilen adres sıfırlanmasın (bellek artık geçersiz).
+    pub const NO_CLEAR: usize = 1;
+}
+
 pub mod syscall {
     pub const EXIT: usize = 0;
     pub const WRITE: usize = 1;
@@ -58,6 +64,20 @@ pub mod syscall {
     pub const LISTEN: usize = 47;
     pub const ACCEPT: usize = 48;
     pub const SHUTDOWN: usize = 49;
+    /// İş parçacığı: (giriş, yığın tepesi, argüman, çıkışta sıfırlanacak u32 adresi) → tid
+    pub const THREAD_SPAWN: usize = 50;
+    /// (kod, bırakılacak yığın adresi, uzunluğu, bayraklar) — dönmez; son iş parçacığıysa süreç biter
+    pub const THREAD_EXIT: usize = 51;
+    /// (adres, beklenen değer, zaman aşımı ms; 0 = sonsuz)
+    pub const FUTEX_WAIT: usize = 52;
+    /// (adres, en çok uyandırılacak) → uyandırılan sayısı
+    pub const FUTEX_WAKE: usize = 53;
+    pub const GETTID: usize = 54;
+    /// (tür, kimlik, öncelik -20..19): tür 0 = süreç (tüm iş parçacıkları),
+    /// 1 = iş parçacığı; kimlik 0 = kendisi
+    pub const SET_PRIORITY: usize = 55;
+    /// (tür, kimlik) → öncelik + 20
+    pub const GET_PRIORITY: usize = 56;
 }
 
 /// Hata kodları (POSIX değerleriyle uyumlu).

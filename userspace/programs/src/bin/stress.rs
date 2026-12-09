@@ -11,6 +11,8 @@ use larp::net::{TcpListener, UdpSocket};
 use larp::process::Command;
 use larp::{Vec, cli, println, system, time};
 
+extern crate alloc;
+
 larp::main!(main);
 
 static mut QUIET: bool = false;
@@ -203,11 +205,207 @@ fn fpu_test() -> bool {
     kids.into_iter().all(|c| c.wait() == Ok(0)) && mine
 }
 
+/// İş parçacıkları: ortak sayaç (Mutex), üretici/tüketici (Condvar),
+/// join sonuçları, ayrık iş parçacıkları ve FPU'nun iş parçacıkları arasında
+/// korunması.
+fn thread_test() -> bool {
+    use larp::sync::{Condvar, Mutex};
+    use larp::thread;
+    use alloc::sync::Arc;
+    use alloc::collections::VecDeque;
+
+    // 1) 8 iş parçacığı × 20000 artış
+    let counter = Arc::new(Mutex::new(0u64));
+    let hs: Vec<_> = (0..8)
+        .map(|_| {
+            let c = counter.clone();
+            thread::spawn(move || {
+                for _ in 0..20000 {
+                    *c.lock() += 1;
+                }
+            })
+        })
+        .collect();
+    for h in hs {
+        h.join();
+    }
+    if *counter.lock() != 160000 {
+        println!("  sayaç: {}", *counter.lock());
+        return false;
+    }
+
+    // 2) join sonuçları + iş parçacığı başına FPU
+    let hs: Vec<_> = (0..6u64).map(|k| thread::spawn(move || (k, fpu_spin(k + 20)))).collect();
+    let mine = fpu_spin(3);
+    for (i, h) in hs.into_iter().enumerate() {
+        let (k, ok) = h.join();
+        if k != i as u64 || !ok {
+            println!("  iş parçacığı {i}: k={k} fpu={ok}");
+            return false;
+        }
+    }
+    if !mine {
+        return false;
+    }
+
+    // 3) üretici / tüketici
+    struct Q {
+        items: Mutex<(VecDeque<u32>, bool)>,
+        cv: Condvar,
+    }
+    let q = Arc::new(Q { items: Mutex::new((VecDeque::new(), false)), cv: Condvar::new() });
+    let consumers: Vec<_> = (0..3)
+        .map(|_| {
+            let q = q.clone();
+            thread::spawn(move || {
+                let mut sum = 0u64;
+                loop {
+                    let mut g = q.cv.wait_while(q.items.lock(), |(v, done)| v.is_empty() && !*done);
+                    match g.0.pop_front() {
+                        Some(x) => sum += x as u64,
+                        None => return sum,
+                    }
+                }
+            })
+        })
+        .collect();
+    for i in 1..=5000u32 {
+        q.items.lock().0.push_back(i);
+        q.cv.notify_one();
+    }
+    q.items.lock().1 = true;
+    q.cv.notify_all();
+    let total: u64 = consumers.into_iter().map(|h| h.join()).sum();
+    if total != 5000 * 5001 / 2 {
+        println!("  tüketici toplamı: {total}");
+        return false;
+    }
+
+    // 4) ayrık iş parçacıkları: tutamak bırakılır, iş yine de biter
+    let done = Arc::new(Mutex::new(0u32));
+    for _ in 0..16 {
+        let d = done.clone();
+        drop(thread::spawn(move || {
+            *d.lock() += 1;
+        }));
+    }
+    let t0 = time::monotonic_ns();
+    while *done.lock() != 16 {
+        if time::monotonic_ns() - t0 > 5_000_000_000 {
+            return false;
+        }
+        thread::yield_now();
+    }
+
+    // 5) çok sayıda kısa iş parçacığı (yığın ve çekirdek kaynakları geri verilmeli)
+    for _ in 0..10 {
+        let hs: Vec<_> = (0..20u32).map(|i| thread::spawn(move || i * 2)).collect();
+        let s: u32 = hs.into_iter().map(|h| h.join()).sum();
+        if s != 380 {
+            return false;
+        }
+    }
+
+    // 6) iş parçacıkları dönerken süreç çıkarsa hepsi temizlenmeli
+    let null = match File::open_with("/dev/null", larp::abi::open::WRITE) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    for _ in 0..5 {
+        match Command::new("/bin/stress").arg("--terk").fd(1, null.fd()).spawn() {
+            Ok(c) => {
+                if c.wait() != Ok(7) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+/// Öncelikler: işlemci sayısının iki katı kadar yüksek (nice -5) ve düşük
+/// (nice 19) öncelikli iş parçacığı aynı anda döner. Yüksek öncelikliler
+/// belirgin biçimde daha çok iş yapmalı, düşükler de hiç aç kalmamalı.
+fn priority_test() -> (bool, larp::String) {
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use larp::thread;
+    let n = thread::available_parallelism() * 2;
+    let stop = Arc::new(AtomicBool::new(false));
+    let go = Arc::new(AtomicBool::new(false));
+    let mut hs = Vec::new();
+    for i in 0..2 * n {
+        let (stop, go) = (stop.clone(), go.clone());
+        let nice = if i % 2 == 0 { -5 } else { 19 };
+        hs.push((nice, thread::spawn(move || {
+            let _ = thread::set_priority(0, nice);
+            while !go.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            let count = AtomicU64::new(0);
+            while !stop.load(Ordering::Relaxed) {
+                for _ in 0..1000 {
+                    core::hint::black_box(&count).fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            count.load(Ordering::Relaxed)
+        })));
+    }
+    // Ana iş parçacığı en yüksek öncelikte olmalı ki durdurmayı zamanında yapsın.
+    let _ = thread::set_priority(0, -20);
+    go.store(true, Ordering::Release);
+    time::sleep_ms(1500);
+    stop.store(true, Ordering::Release);
+    let (mut hi, mut lo, mut lo_min) = (0u64, 0u64, u64::MAX);
+    let mut counts = larp::String::new();
+    for (nice, h) in hs {
+        let c = h.join();
+        counts.push_str(&larp::format!(" {}:{}k", nice, c / 1000));
+        if nice < 0 {
+            hi += c;
+        } else {
+            lo += c;
+            lo_min = lo_min.min(c);
+        }
+    }
+    let _ = thread::set_priority(0, 0);
+    let ratio = hi as f64 / (lo.max(1)) as f64;
+    let ok = ratio > 4.0 && lo_min > 0;
+    (ok, if ok { larp::format!("yüksek/düşük = {ratio:.1}") } else { larp::format!("yüksek/düşük = {ratio:.1};{counts}") })
+}
+
+/// `stress --terk`: dönen iş parçacıkları bırakıp çıkar.
+fn abandon() -> i32 {
+    for _ in 0..4 {
+        drop(larp::thread::spawn(|| {
+            let mut x = 0u64;
+            loop {
+                x = core::hint::black_box(x + 1);
+            }
+        }));
+    }
+    let h = larp::thread::spawn(|| loop {
+        larp::thread::sleep_ms(5);
+    });
+    core::mem::forget(h);
+    time::sleep_ms(30);
+    7
+}
+
 /// Testleri çalıştıran alt süreç (`stress --isci`).
 fn worker(only: Option<&str>) -> i32 {
     let want = |name: &str| only.is_none_or(|o| o.split(',').any(|x| x == name));
     if want("fpu") {
         report("kayan nokta: 7 süreç aynı anda", fpu_test(), "");
+    }
+    if want("thread") {
+        let t = time::monotonic_ns();
+        report("iş parçacıkları (mutex, condvar, join, ayrık, terk)", thread_test(), &larp::format!("{} ms", (time::monotonic_ns() - t) / 1_000_000));
+    }
+    if want("oncelik") {
+        let (ok, d) = priority_test();
+        report("öncelikler (nice -5 / 19)", ok, &d);
     }
     if want("surec") {
         let t = time::monotonic_ns();
@@ -234,13 +432,16 @@ fn worker(only: Option<&str>) -> i32 {
 fn main() -> i32 {
     let args = cli::parse("rt");
     if args.help_requested() {
-        cli::usage("stress [-q] [-v] [-r TUR] [-t TESTLER]\n  Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek sızıntısı denetimi.\n  -q  yalnızca hataları ve özeti yaz\n  -v  her turdan sonra bellek durumunu yaz\n  -r  tur sayısı (varsayılan 1)\n  -t  yalnızca bu testler (virgülle): fpu,surec,boru,bellek,tcp,udp");
+        cli::usage("stress [-q] [-v] [-r TUR] [-t TESTLER]\n  Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek sızıntısı denetimi.\n  -q  yalnızca hataları ve özeti yaz\n  -v  her turdan sonra bellek durumunu yaz\n  -r  tur sayısı (varsayılan 1)\n  -t  yalnızca bu testler (virgülle): fpu,thread,oncelik,surec,boru,bellek,tcp,udp");
         return 0;
     }
     unsafe { QUIET = args.has('q') };
     if args.has_long("fpu") {
         let k = args.free.first().and_then(|s| s.parse().ok()).unwrap_or(1);
         return if fpu_spin(k) { 0 } else { 1 };
+    }
+    if args.has_long("terk") {
+        return abandon();
     }
     if args.has_long("isci") {
         return worker(args.value('t'));
@@ -250,6 +451,10 @@ fn main() -> i32 {
     // Isınma: ilk kullanımda ayrılan önbellekler ölçümü bozmasın.
     let _ = spawn_storm(4, 4);
     let _ = pipe_test();
+    let hs: Vec<_> = (0..32u32).map(|i| larp::thread::spawn(move || { time::sleep_ms(50); i })).collect();
+    hs.into_iter().for_each(|h| {
+        h.join();
+    });
     time::sleep_ms(200);
     let before = free_mem();
     for r in 0..rounds {

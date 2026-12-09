@@ -25,9 +25,11 @@ pub mod net;
 pub mod process;
 pub mod regex;
 pub mod sound;
+pub mod sync;
 pub mod sys;
 pub mod system;
 pub mod term;
+pub mod thread;
 pub mod time;
 pub mod tty;
 

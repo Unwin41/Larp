@@ -16,6 +16,7 @@ mod debug;
 mod drivers;
 mod elf;
 mod fs;
+mod futex;
 mod logger;
 mod mm;
 mod net;

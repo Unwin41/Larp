@@ -191,4 +191,5 @@ pub fn enable_features(f: &Features) {
     }
     // Kullanıcı programları için FPU/SSE/AVX
     super::fpu::init_cpu();
+    super::idle::init();
 }

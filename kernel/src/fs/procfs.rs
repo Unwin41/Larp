@@ -36,6 +36,7 @@ const FILES: &[(&str, Generator)] = &[
     ("aml", crate::acpi_rt::dump),
     ("pil", crate::acpi_rt::power_report),
     ("usb", crate::drivers::usb::describe),
+    ("zamanlayici", crate::task::sched_report),
 ];
 
 fn gen_acpi() -> String {
@@ -209,6 +210,7 @@ fn gen_cpuinfo() -> String {
     }
     let _ = writeln!(s, "TSC: {} MHz", crate::time::tsc_hz() / 1_000_000);
     let _ = writeln!(s, "kayan nokta: {}", crate::arch::fpu::describe());
+    let _ = writeln!(s, "boşta bekleme: {}", crate::arch::idle::describe());
     s
 }
 
@@ -229,17 +231,18 @@ fn gen_tasks() -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "{:>5} {:>5} {:<10} {:>4} {:>8}  AD",
-        "TID", "PID", "DURUM", "CPU", "SÜRE(ms)"
+        "{:>5} {:>5} {:<10} {:>4} {:>4} {:>8}  AD",
+        "TID", "PID", "DURUM", "CPU", "NICE", "SÜRE(ms)"
     );
     for t in crate::task::list_threads() {
         let _ = writeln!(
             s,
-            "{:>5} {:>5} {:<10} {:>4} {:>8}  {}",
+            "{:>5} {:>5} {:<10} {:>4} {:>4} {:>8}  {}",
             t.id,
             t.pid,
             t.state.name(),
             t.last_cpu,
+            t.nice,
             t.cpu_ticks * 1000 / crate::time::HZ,
             t.name
         );

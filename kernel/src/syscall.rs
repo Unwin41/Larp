@@ -87,6 +87,9 @@ extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
     if n == nr::EXIT {
         proc::exit_current(a[0] as i32 as i64);
     }
+    if n == nr::THREAD_EXIT {
+        proc::thread_exit(a[0] as i32 as i64, a[1], a[2], a[3] as usize);
+    }
     let result = match proc::current() {
         Some(p) => handle(&p, n, a.map(|x| x as usize)),
         None => Err(ENOSYS),
@@ -153,6 +156,21 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             }
         }
         nr::GETPID => Ok(p.pid as usize),
+        nr::GETTID => Ok(task::current().id as usize),
+        nr::SET_PRIORITY | nr::GET_PRIORITY => {
+            let threads = priority_targets(p, a[0], a[1] as u64)?;
+            if n == nr::GET_PRIORITY {
+                return Ok((threads.first().map_or(0, |t| t.nice()) as i64 + 20) as usize);
+            }
+            let nice = (a[2] as i64).clamp(-20, 19) as i8;
+            for t in &threads {
+                task::set_nice(t, nice);
+            }
+            Ok(0)
+        }
+        nr::THREAD_SPAWN => proc::thread_spawn(p, a[0] as u64, a[1] as u64, a[2] as u64, a[3] as u64),
+        nr::FUTEX_WAIT => crate::futex::wait(p, a[0] as u64, a[1] as u32, a[2] as u64),
+        nr::FUTEX_WAKE => Ok(crate::futex::wake(p.pid, a[0] as u64, a[1])),
         nr::GETPPID => Ok(p.ppid.load(Ordering::Relaxed) as usize),
         nr::CLOCK => match a[0] {
             larp_abi::clock::MONOTONIC => Ok(crate::time::uptime_ns() as usize),
@@ -460,5 +478,24 @@ fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
             }
             _ => task::sleep_ns(wait_ns.min(5_000_000)),
         }
+    }
+}
+
+/// Öncelik çağrılarının hedefi: süreç (tüm iş parçacıkları) ya da tek iş parçacığı.
+fn priority_targets(p: &Arc<Process>, kind: usize, id: u64) -> KResult<alloc::vec::Vec<Arc<task::Thread>>> {
+    match kind {
+        0 => {
+            let target = if id == 0 || id == p.pid { p.clone() } else { proc::get(id).ok_or(ESRCH)? };
+            let v = target.threads.lock().clone();
+            if v.is_empty() { Err(ESRCH) } else { Ok(v) }
+        }
+        1 => {
+            let t = if id == 0 { task::current() } else { task::find(id).ok_or(ESRCH)? };
+            if t.pid.load(Ordering::Relaxed) == 0 {
+                return Err(EPERM);
+            }
+            Ok(alloc::vec![t])
+        }
+        _ => Err(EINVAL),
     }
 }

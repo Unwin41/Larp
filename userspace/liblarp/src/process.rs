@@ -139,6 +139,18 @@ pub fn kill(pid: u64) -> Result<()> {
     sys::call(sys::nr::KILL, &[pid as usize]).map(|_| ())
 }
 
+/// Sürecin (tüm iş parçacıklarının) önceliğini ayarlar: -20 en yüksek, 19 en
+/// düşük. `pid` 0 ise kendisi. Yeni süreçler ve iş parçacıkları önceliği
+/// oluşturandan devralır.
+pub fn set_priority(pid: u64, nice: i32) -> Result<()> {
+    sys::call(sys::nr::SET_PRIORITY, &[0, pid as usize, nice as isize as usize]).map(|_| ())
+}
+
+/// Sürecin önceliği (`pid` 0 = kendisi)
+pub fn priority(pid: u64) -> Result<i32> {
+    sys::call(sys::nr::GET_PRIORITY, &[0, pid as usize]).map(|v| v as i32 - 20)
+}
+
 /// Çalışan süreçlerin listesi.
 pub fn list() -> Result<Vec<ProcInfo>> {
     let mut v = alloc::vec![ProcInfo::default(); 256];

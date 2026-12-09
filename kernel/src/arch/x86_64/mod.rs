@@ -3,6 +3,7 @@
 pub mod apic;
 pub mod cpu;
 pub mod fpu;
+pub mod idle;
 pub mod gdt;
 pub mod interrupts;
 pub mod pic;
