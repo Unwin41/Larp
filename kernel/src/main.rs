@@ -117,6 +117,7 @@ extern "C" fn kmain_stage2() -> ! {
     drivers::nvme::init();
     drivers::virtio::net::init();
     drivers::e1000::init();
+    drivers::rtl8168::init();
     drivers::usb::init();
     drivers::hda::init();
     fs::automount();

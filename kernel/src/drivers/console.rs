@@ -46,8 +46,10 @@ pub mod palette {
     ];
 }
 
-const FONT_HEIGHT: RasterHeight = RasterHeight::Size16;
-const LINE_SPACING: usize = 2;
+/// Yazı boyu: yüksek çözünürlüklü (≥ 2560 piksel genişlik) ekranlarda iki kat.
+fn font_for(width: usize) -> RasterHeight {
+    if width >= 2560 { RasterHeight::Size32 } else { RasterHeight::Size16 }
+}
 const TAB_WIDTH: usize = 4;
 /// Ekran kenarlarındaki boşluk (piksel).
 const PADDING: usize = 16;
@@ -106,6 +108,9 @@ pub struct Console {
     rows: usize,
     cell_w: usize,
     cell_h: usize,
+    /// Yazı boyu ve satır aralığı (ekran çözünürlüğüne göre)
+    font: RasterHeight,
+    line_spacing: usize,
     fg: Color,
     bg: Color,
     default_fg: Color,
@@ -131,8 +136,10 @@ pub struct Console {
 
 impl Console {
     pub fn new(fb: Framebuffer) -> Self {
-        let cell_w = get_raster_width(FontWeight::Regular, FONT_HEIGHT);
-        let cell_h = FONT_HEIGHT.val() + LINE_SPACING;
+        let font = font_for(fb.width);
+        let line_spacing = font.val() / 8;
+        let cell_w = get_raster_width(FontWeight::Regular, font);
+        let cell_h = font.val() + line_spacing;
         let mut c = Self {
             fb,
             top: PADDING,
@@ -142,6 +149,8 @@ impl Console {
             rows: 0,
             cell_w,
             cell_h,
+            font,
+            line_spacing,
             fg: palette::FOREGROUND,
             bg: palette::BACKGROUND,
             default_fg: palette::FOREGROUND,
@@ -331,15 +340,16 @@ impl Console {
         }
         let weight = if cell.attr & ATTR_BOLD != 0 { FontWeight::Bold } else { FontWeight::Regular };
         // Satır aralığını da arka planla doldur.
-        self.fb.fill_rect(x, y + FONT_HEIGHT.val(), self.cell_w, LINE_SPACING, bg);
+        let fh = self.font.val();
+        self.fb.fill_rect(x, y + fh, self.cell_w, self.line_spacing, bg);
         if cell.ch == ' ' {
-            self.fb.fill_rect(x, y, self.cell_w, FONT_HEIGHT.val(), bg);
+            self.fb.fill_rect(x, y, self.cell_w, fh, bg);
         } else {
-            let style = TextStyle { weight, size: FONT_HEIGHT, fg, bg };
+            let style = TextStyle { weight, size: self.font, fg, bg };
             Self::draw_glyph_cell(&mut self.fb, x, y, cell.ch, style, self.cell_h);
         }
         if cell.attr & ATTR_UNDERLINE != 0 {
-            self.fb.fill_rect(x, y + FONT_HEIGHT.val() - 1, self.cell_w, 1, fg);
+            self.fb.fill_rect(x, y + fh - 1, self.cell_w, self.line_spacing.max(1).min(2), fg);
         }
     }
 
