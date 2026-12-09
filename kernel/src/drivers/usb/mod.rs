@@ -1,6 +1,7 @@
 //! USB çekirdeği: tanımlayıcılar, aygıt soyutlaması ve sınıf sürücüleri.
 
 pub mod hid;
+pub mod hub;
 pub mod storage;
 pub mod xhci;
 
@@ -103,10 +104,62 @@ pub struct InterfaceInfo {
     pub endpoints: Vec<EndpointInfo>,
 }
 
+/// Aygıtın denetleyiciye giden yolu.
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    /// Kök port (1'den başlar)
+    pub root_port: u8,
+    /// xHCI yol dizgesi: her hub katmanı için 4 bit port numarası
+    pub route: u32,
+    /// Kök porta göre derinlik (0 = doğrudan kök portta)
+    pub depth: u8,
+    /// Düşük/tam hızlı aygıt yüksek hızlı bir hub arkasındaysa (hub yuvası, hub portu)
+    pub tt: Option<(u8, u8)>,
+}
+
+impl Route {
+    pub fn root(port: u8) -> Route {
+        Route { root_port: port, route: 0, depth: 0, tt: None }
+    }
+
+    /// Bu yoldaki hub'ın `port` numaralı portundaki aygıtın yolu.
+    pub fn child(&self, port: u8) -> Route {
+        Route {
+            root_port: self.root_port,
+            route: self.route | ((port.min(15) as u32) << (4 * self.depth as u32)),
+            depth: self.depth + 1,
+            tt: self.tt,
+        }
+    }
+
+    /// İnsan için yol: "3", "3.2", "3.2.4"
+    pub fn path(&self) -> String {
+        let mut s = alloc::format!("{}", self.root_port);
+        for i in 0..self.depth {
+            let p = (self.route >> (4 * i as u32)) & 0xF;
+            s.push_str(&alloc::format!(".{p}"));
+        }
+        s
+    }
+}
+
+/// Hub özellikleri (xHCI yuva bağlamına yazılır)
+#[derive(Clone, Copy, Debug)]
+pub struct HubInfo {
+    pub ports: u8,
+    pub think_time: u8,
+    pub mtt: bool,
+}
+
 pub struct UsbDevice {
     pub ctrl: Arc<xhci::Xhci>,
     pub slot: u8,
+    /// Kök port
     pub port: u8,
+    /// Okunur yol ("3.2")
+    pub path: String,
+    pub route: Route,
+    pub hub: IrqMutex<Option<HubInfo>>,
     /// 1 FS, 2 LS, 3 HS, 4+ SS
     pub speed: u8,
     /// Kontrol aktarımları için DMA sayfası
@@ -212,14 +265,30 @@ fn speed_name(s: u8) -> &'static str {
     }
 }
 
+/// Bağlı aygıtlar (/proc/usb): (denetleyici, yuva, satır)
+static DEVICES: IrqMutex<Vec<(usize, u8, String)>> = IrqMutex::new(Vec::new());
+
+/// /proc/usb
+pub fn describe() -> String {
+    let mut v: Vec<String> = DEVICES.lock().iter().map(|(_, _, l)| l.clone()).collect();
+    v.sort();
+    let mut s = String::new();
+    for l in v {
+        s.push_str(&l);
+        s.push('\n');
+    }
+    s
+}
+
 /// Yeni numaralandırılmış bir aygıtı uygun sınıf sürücüsüne bağlar.
 pub fn attach(dev: &Arc<UsbDevice>) {
     let d = *dev.desc.lock();
     let product = dev.string(d.product_str).unwrap_or_default();
     let maker = dev.string(d.manufacturer_str).unwrap_or_default();
+    let mut classes = String::new();
     info!(
         "USB          : port {} {:04x}:{:04x} {} {} ({})",
-        dev.port,
+        dev.path,
         d.vendor,
         d.product,
         maker,
@@ -233,13 +302,33 @@ pub fn attach(dev: &Arc<UsbDevice>) {
             return;
         }
     };
+    for iface in &ifaces {
+        classes.push_str(&alloc::format!(" {:02x}:{:02x}:{:02x}", iface.class, iface.subclass, iface.protocol));
+    }
+    DEVICES.lock().push((
+        Arc::as_ptr(&dev.ctrl) as usize,
+        dev.slot,
+        alloc::format!(
+            "{:<8} {:04x}:{:04x} sınıf {:02x}{} yuva {:<3} {:<10} {} {}",
+            dev.path, d.vendor, d.product, d.class, classes, dev.slot, speed_name(dev.speed), maker, product
+        ),
+    ));
     for iface in ifaces {
         match (iface.class, iface.subclass, iface.protocol) {
+            (9, _, _) => hub::attach(dev.clone(), &iface),
             (3, _, _) => hid::attach(dev.clone(), &iface),
             (8, 6, 0x50) => storage::attach(dev.clone(), &iface, &product),
             (c, s, p) => debug!("USB: desteklenmeyen arayüz sınıfı {c:02x}:{s:02x}:{p:02x}"),
         }
     }
+}
+
+/// Çıkarılan aygıtın yuvasını kapatır; sınıf sürücülerinin bekleyen
+/// aktarımları hata alıp kendiliğinden biter.
+pub fn detach(dev: &Arc<UsbDevice>) {
+    let key = Arc::as_ptr(&dev.ctrl) as usize;
+    DEVICES.lock().retain(|(c, s, _)| !(*c == key && *s == dev.slot));
+    dev.ctrl.disable_slot(dev.slot);
 }
 
 pub fn init() {

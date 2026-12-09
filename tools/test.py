@@ -57,7 +57,9 @@ class Vm:
             "-device", "e1000e,netdev=n0",
             "-audiodev", f"wav,id=snd0,path={self.wav}",
             "-device", "ich9-intel-hda", "-device", "hda-output,audiodev=snd0",
-            "-device", "qemu-xhci", "-device", "usb-kbd",
+            # Klavye ve fare bir hub arkasında (gerçek bilgisayarlardaki gibi).
+            "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
+            "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
         ]
         args += os.environ.get("LARP_QEMU_EXTRA", "").split()
         if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
@@ -223,6 +225,11 @@ def t_boot(vm):
     expect("panik" not in vm.text().lower(), "açılışta panik")
 
 
+def t_usb_hub(vm):
+    expect(vm.wait_for(r"USB fare\s+: port \d+\.2 hazır", 20), "hub arkasındaki fare bulunamadı")
+    expect(re.search(r"USB klavye\s+: port \d+\.1 hazır", vm.text()), "hub arkasındaki klavye bulunamadı")
+
+
 def t_systest(vm):
     ok_run(vm, "systest", 60, ["Tüm testler başarılı"])
 
@@ -339,6 +346,7 @@ def t_sound_file(vm):
 
 TESTS = [
     ("açılış", t_boot),
+    ("usb-hub", t_usb_hub),
     ("systest", t_systest),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),

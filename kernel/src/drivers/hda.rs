@@ -10,6 +10,11 @@
 //! ve yazanları uyandırır. Böylece arabellekte "çalınacak veri dışında her yer
 //! sessizlik"tir; birden çok süreç aynı anda yazarsa örnekler doymalı toplamayla
 //! karışır (basit bir mikser). Kullanıcı alanı `/dev/dsp`'ye yazar.
+//!
+//! Kulaklık algılama: hem hoparlör hem de varlık algılamalı kulaklık pini
+//! varsa `hda-jak` görevi kulaklık takılınca hoparlörü kapatır. HDMI/DP
+//! pinleri sayısal dönüştürücüleri etkinleştirilerek ek çıkış olarak kurulur.
+//! Codec dökümü /proc/codec'tedir (gerçek donanımdan geri bildirim için).
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -72,6 +77,10 @@ const SET_POWER_STATE: u32 = 0x705;
 const SET_CHANNEL_STREAM: u32 = 0x706;
 const SET_PIN_CTL: u32 = 0x707;
 const SET_EAPD: u32 = 0x70C;
+const SET_DIGI_CONVERT: u32 = 0x70D;
+const SET_CVT_CHANNELS: u32 = 0x72D;
+const GET_PIN_SENSE: u32 = 0xF09;
+const GET_SUBSYSTEM: u32 = 0xF20;
 const SET_FORMAT: u32 = 0x2; // 4 bit komut, 16 bit veri
 const SET_AMP: u32 = 0x3; // 4 bit komut, 16 bit veri
 
@@ -88,6 +97,54 @@ const W_OUTPUT: u32 = 0;
 const W_MIXER: u32 = 2;
 const W_SELECTOR: u32 = 3;
 const W_PIN: u32 = 4;
+
+/// Kulaklık algılama için izlenen pinler
+struct Jacks {
+    /// (codec, pin, normal pin denetimi)
+    speakers: Vec<(u8, u8, u32)>,
+    /// (codec, pin) — varlık algılamalı kulaklık pinleri
+    headphones: Vec<(u8, u8)>,
+    plugged: bool,
+}
+
+static JACKS: IrqMutex<Jacks> = IrqMutex::new(Jacks { speakers: Vec::new(), headphones: Vec::new(), plugged: false });
+/// /proc/codec
+static CODEC_DUMP: IrqMutex<String> = IrqMutex::new(String::new());
+
+fn widget_type(kind: u32) -> &'static str {
+    match kind {
+        0 => "çıkış (DAC)",
+        1 => "giriş (ADC)",
+        2 => "karıştırıcı",
+        3 => "seçici",
+        4 => "pin",
+        5 => "güç",
+        6 => "ses düzeyi düğmesi",
+        7 => "bip",
+        0xF => "üreticiye özel",
+        _ => "?",
+    }
+}
+
+fn pin_device(dev: u32) -> &'static str {
+    match dev {
+        0 => "hat çıkışı",
+        1 => "hoparlör",
+        2 => "kulaklık",
+        3 => "CD",
+        4 => "S/PDIF çıkış",
+        5 => "sayısal çıkış (HDMI/DP)",
+        6 => "modem hat",
+        7 => "modem el",
+        8 => "hat girişi",
+        9 => "AUX",
+        0xA => "mikrofon",
+        0xB => "telefon",
+        0xC => "S/PDIF giriş",
+        0xD => "sayısal giriş",
+        _ => "diğer",
+    }
+}
 
 /// 48 kHz, 16 bit, 2 kanal
 const FORMAT: u16 = 0x0011;
@@ -305,7 +362,10 @@ fn unmute(h: &Hda, cad: u8, w: &Widget, input_index: Option<usize>) {
 
 /// Codec'i yapılandırır; kurulan DAC'ları döner.
 fn setup_codec(h: &Hda, cad: u8) -> Vec<u8> {
+    use core::fmt::Write;
     let vendor = h.param(cad, 0, P_VENDOR);
+    let mut dump = String::new();
+    let _ = writeln!(dump, "Codec {cad}: üretici {:04x}:{:04x}, sürüm {:#x}", vendor >> 16, vendor & 0xFFFF, h.param(cad, 0, 0x02));
     let nc = h.param(cad, 0, P_NODE_COUNT);
     let (start, count) = (((nc >> 16) & 0xFF) as u8, (nc & 0xFF) as u8);
     let mut dacs = Vec::new();
@@ -315,6 +375,8 @@ fn setup_codec(h: &Hda, cad: u8) -> Vec<u8> {
         }
         let _ = h.verb(cad, fg, SET_POWER_STATE, 0);
         crate::time::busy_wait_ms(10);
+        let subsys = h.verb(cad, fg, GET_SUBSYSTEM, 0).unwrap_or(0);
+        let _ = writeln!(dump, "  ses işlev grubu {fg:#x}, alt sistem {subsys:08x}");
         let wc = h.param(cad, fg, P_NODE_COUNT);
         let (ws_start, ws_count) = (((wc >> 16) & 0xFF) as u8, (wc & 0xFF) as u8);
         let mut ws = BTreeMap::new();
@@ -322,33 +384,63 @@ fn setup_codec(h: &Hda, cad: u8) -> Vec<u8> {
             let caps = h.param(cad, nid, P_WIDGET_CAPS);
             let kind = (caps >> 20) & 0xF;
             let conns = if caps & (1 << 8) != 0 { connections(h, cad, nid) } else { Vec::new() };
+            let _ = write!(dump, "  {nid:#04x} {:<20} yetenek {caps:08x}", widget_type(kind));
+            if kind == W_PIN {
+                let cfg = h.verb(cad, nid, GET_CONFIG_DEFAULT, 0).unwrap_or(0);
+                let pc = h.param(cad, nid, P_PIN_CAPS);
+                let _ = write!(
+                    dump,
+                    " pin {pc:08x} yapılandırma {cfg:08x} ({}, {})",
+                    pin_device((cfg >> 20) & 0xF),
+                    ["jak", "yok", "dahili", "jak+dahili"][(cfg >> 30) as usize]
+                );
+            }
+            if !conns.is_empty() {
+                let _ = write!(dump, " ← {:x?}", conns);
+            }
+            dump.push('\n');
             ws.insert(nid, Widget { nid, kind, caps, conns });
         }
-        // Çıkış pinleri: bağlı olanlar, hoparlör/kulaklık/hat çıkışı önce.
-        let mut pins: Vec<(u32, u8)> = Vec::new();
-        for w in ws.values().filter(|w| w.kind == W_PIN) {
-            let pc = h.param(cad, w.nid, P_PIN_CAPS);
-            if pc & (1 << 4) == 0 {
-                continue; // çıkış yapamaz
+        // Çıkış pinleri: bağlı olanlar, hoparlör/kulaklık/hat çıkışı önce,
+        // sonra HDMI/DP. BIOS bütün pinleri "bağlantı yok" diye işaretlemişse
+        // (bazı kartlarda olur) yapılandırmaya bakılmadan çıkış pinleri denenir.
+        let collect = |ignore_config: bool| {
+            let mut pins: Vec<(u32, u8, u32)> = Vec::new();
+            for w in ws.values().filter(|w| w.kind == W_PIN) {
+                let pc = h.param(cad, w.nid, P_PIN_CAPS);
+                if pc & (1 << 4) == 0 {
+                    continue; // çıkış yapamaz
+                }
+                let cfg = h.verb(cad, w.nid, GET_CONFIG_DEFAULT, 0).unwrap_or(0);
+                let conn = cfg >> 30;
+                let dev = (cfg >> 20) & 0xF;
+                if conn == 1 && !ignore_config {
+                    continue; // fiziksel bağlantı yok
+                }
+                let digital = pc & ((1 << 7) | (1 << 24)) != 0; // HDMI ya da DP
+                let prio = match dev {
+                    _ if digital => 4,
+                    1 => 0, // hoparlör
+                    2 => 1, // kulaklık
+                    0 => 2, // hat çıkışı
+                    _ if ignore_config => 3,
+                    _ => 5,
+                };
+                if prio < 5 {
+                    pins.push((prio, w.nid, pc));
+                }
             }
-            let cfg = h.verb(cad, w.nid, GET_CONFIG_DEFAULT, 0).unwrap_or(0);
-            let conn = cfg >> 30;
-            let dev = (cfg >> 20) & 0xF;
-            if conn == 1 {
-                continue; // fiziksel bağlantı yok
-            }
-            let prio = match dev {
-                1 => 0, // hoparlör
-                2 => 1, // kulaklık
-                0 => 2, // hat çıkışı
-                _ => 5,
-            };
-            if prio < 5 {
-                pins.push((prio, w.nid));
+            pins.sort();
+            pins
+        };
+        let mut pins = collect(false);
+        if pins.is_empty() {
+            pins = collect(true);
+            if !pins.is_empty() {
+                warn!("HDA codec {cad}: pin yapılandırması boş, tüm çıkış pinleri deneniyor");
             }
         }
-        pins.sort();
-        for (_, pin) in pins {
+        for (prio, pin, pc) in pins {
             let mut path = Vec::new();
             let Some(dac) = find_path(&ws, pin, 0, &mut path) else { continue };
             // Yol boyunca bağlantıları seç ve sesi aç.
@@ -362,9 +454,19 @@ fn setup_codec(h: &Hda, cad: u8) -> Vec<u8> {
                 unmute(h, cad, w, input);
             }
             let pw = &ws[&pin];
-            let pc = h.param(cad, pin, P_PIN_CAPS);
-            let hp = if pc & (1 << 3) != 0 { 0x80 } else { 0 };
-            let _ = h.verb(cad, pin, SET_PIN_CTL, 0x40 | hp);
+            let hp = if pc & (1 << 3) != 0 && prio == 1 { 0x80 } else { 0 };
+            let ctl = 0x40 | hp;
+            let _ = h.verb(cad, pin, SET_PIN_CTL, ctl);
+            match prio {
+                0 => JACKS.lock().speakers.push((cad, pin, ctl)),
+                1 if pc & (1 << 2) != 0 => JACKS.lock().headphones.push((cad, pin)),
+                _ => {}
+            }
+            if prio == 4 {
+                // Sayısal (HDMI/DP) dönüştürücü: etkinleştir, 2 kanal.
+                let _ = h.verb(cad, dac, SET_DIGI_CONVERT, 0x01);
+                let _ = h.verb(cad, dac, SET_CVT_CHANNELS, 1);
+            }
             if pc & (1 << 16) != 0 {
                 let _ = h.verb(cad, pin, SET_EAPD, 0x02);
             }
@@ -382,6 +484,7 @@ fn setup_codec(h: &Hda, cad: u8) -> Vec<u8> {
     if !dacs.is_empty() {
         info!("HDA codec {cad}: {:04x}:{:04x}, {} çıkış", vendor >> 16, vendor & 0xFFFF, dacs.len());
     }
+    CODEC_DUMP.lock().push_str(&dump);
     dacs
 }
 
@@ -609,9 +712,51 @@ pub fn present() -> bool {
     DEV.get().is_some()
 }
 
+/// /proc/codec: codec'lerin bileşen dökümü.
+pub fn describe_codecs() -> String {
+    let d = CODEC_DUMP.lock().clone();
+    if d.is_empty() { String::from("codec yok\n") } else { d }
+}
+
+/// Kulaklık takılı mı? Takılıysa hoparlörler susturulur.
+fn jack_task() {
+    let h = DEV.get().unwrap();
+    loop {
+        crate::task::sleep_ms(500);
+        let (hps, spks, was) = {
+            let j = JACKS.lock();
+            (j.headphones.clone(), j.speakers.clone(), j.plugged)
+        };
+        let plugged = hps.iter().any(|&(cad, pin)| h.verb(cad, pin, GET_PIN_SENSE, 0).is_some_and(|v| v & (1 << 31) != 0));
+        if plugged == was {
+            continue;
+        }
+        JACKS.lock().plugged = plugged;
+        for &(cad, pin, ctl) in &spks {
+            let _ = h.verb(cad, pin, SET_PIN_CTL, if plugged { 0 } else { ctl });
+        }
+        info!("Ses: kulaklık {}", if plugged { "takıldı, hoparlör kapatıldı" } else { "çıkarıldı, hoparlör açıldı" });
+    }
+}
+
+/// Kulaklık takılı mı (/proc/sound için)
+fn headphones_plugged() -> Option<bool> {
+    let j = JACKS.lock();
+    if j.headphones.is_empty() { None } else { Some(j.plugged) }
+}
+
 pub fn describe() -> String {
     match DEV.get() {
-        Some(h) => alloc::format!("{} · 48 kHz 16 bit stereo · ses düzeyi %{}\n", h.name, VOLUME.load(Ordering::Relaxed)),
+        Some(h) => alloc::format!(
+            "{} · 48 kHz 16 bit stereo · ses düzeyi %{}{}\n",
+            h.name,
+            VOLUME.load(Ordering::Relaxed),
+            match headphones_plugged() {
+                Some(true) => " · kulaklık takılı",
+                Some(false) => " · kulaklık takılı değil",
+                None => "",
+            }
+        ),
         None => String::from("ses aygıtı yok\n"),
     }
 }
@@ -763,6 +908,12 @@ pub fn init() {
             DEV.call_once(|| h);
             crate::fs::devfs::register("dsp", Arc::new(Dsp { ino: alloc_inode_number() }));
             crate::task::spawn("hda", task);
+            {
+                let j = JACKS.lock();
+                if !j.headphones.is_empty() && !j.speakers.is_empty() {
+                    crate::task::spawn("hda-jak", jack_task);
+                }
+            }
             return;
         }
     }

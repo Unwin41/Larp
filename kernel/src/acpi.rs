@@ -4,7 +4,9 @@
 //! MCFG (PCIe yapılandırma alanı). AML yorumlayıcısı yoktur; kapatma için gereken
 //! `\_S5` değerleri DSDT'den basit bir tarama ile bulunur.
 
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt::Write;
 use core::ptr;
 
 use log::{debug, info, warn};
@@ -87,6 +89,8 @@ pub struct AcpiInfo {
     pub hpet_address: Option<u64>,
     pub ecam: Vec<EcamRegion>,
     pub fadt: Option<FadtInfo>,
+    /// Tüm tablolar (DSDT dahil): imza, fiziksel adres, içerik
+    pub tables: Vec<([u8; 4], u64, &'static [u8])>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -105,6 +109,8 @@ pub struct FadtInfo {
     pub reset_value: u8,
     /// `\_S5` (yumuşak kapatma) için SLP_TYP değerleri.
     pub s5: Option<(u16, u16)>,
+    /// DSDT'nin fiziksel adresi
+    pub dsdt: u64,
 }
 
 static INFO: Once<AcpiInfo> = Once::new();
@@ -218,6 +224,7 @@ pub fn init() {
         let Some(t) = map_table(phys) else { continue };
         let data = table_data(t);
         let sig = &data[0..4];
+        info.tables.push(([sig[0], sig[1], sig[2], sig[3]], phys, data));
         sigs.push_str(core::str::from_utf8(sig).unwrap_or("????"));
         sigs.push(' ');
         match sig {
@@ -238,7 +245,13 @@ pub fn init() {
                     o += 16;
                 }
             }
-            b"FACP" => info.fadt = Some(parse_fadt(data)),
+            b"FACP" => {
+                let f = parse_fadt(data);
+                if let Some(t) = map_table(f.dsdt) {
+                    info.tables.push((*b"DSDT", f.dsdt, table_data(t)));
+                }
+                info.fadt = Some(f);
+            }
             _ => {}
         }
     }
@@ -329,6 +342,7 @@ fn parse_fadt(d: &[u8]) -> FadtInfo {
     } else {
         get32(40) as u64
     };
+    f.dsdt = dsdt;
     if let Some(t) = map_table(dsdt) {
         f.s5 = find_s5(table_data(t));
     }
@@ -384,6 +398,47 @@ fn find_s5(dsdt: &[u8]) -> Option<(u16, u16)> {
 }
 
 /// ACPI GSI'sine karşılık gelen ISA IRQ eşlemesi (yoksa birebir).
+/// /proc/acpi: tablo listesi.
+pub fn describe() -> String {
+    let mut s = String::new();
+    let Some(info) = try_info() else { return s };
+    let oem = core::str::from_utf8(&info.oem).unwrap_or("?").trim();
+    let _ = writeln!(s, "ACPI {} ({oem})", if info.revision >= 2 { "2.0+" } else { "1.0" });
+    for (sig, phys, data) in &info.tables {
+        let h = unsafe { ptr::read_unaligned(data.as_ptr() as *const SdtHeader) };
+        let oem_id = h.oem_id;
+        let oem_table = h.oem_table_id;
+        let oem_rev = h.oem_revision;
+        let _ = writeln!(
+            s,
+            "{} {:#010x} {:6} bayt  sürüm {}  {} {} {:#x}",
+            core::str::from_utf8(sig).unwrap_or("????"),
+            phys,
+            data.len(),
+            h.revision,
+            core::str::from_utf8(&oem_id).unwrap_or("?").trim(),
+            core::str::from_utf8(&oem_table).unwrap_or("?").trim(),
+            oem_rev
+        );
+    }
+    if let Some(f) = &info.fadt {
+        let _ = writeln!(s, "SCI kesmesi: {}  _S5: {:?}  bayraklar: {:#x}", f.sci_interrupt, f.s5, f.flags);
+    }
+    s
+}
+
+/// /proc/acpi.bin: tabloların ham içeriği art arda (her biri kendi
+/// başlığındaki uzunlukla ayrılır; `acpidump -b` çıktısına dönüştürülebilir).
+pub fn raw_tables() -> Vec<u8> {
+    let mut v = Vec::new();
+    if let Some(info) = try_info() {
+        for (_, _, data) in &info.tables {
+            v.extend_from_slice(data);
+        }
+    }
+    v
+}
+
 pub fn isa_irq_to_gsi(irq: u8) -> (u32, u16) {
     match INFO
         .get()

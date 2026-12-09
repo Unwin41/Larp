@@ -12,6 +12,10 @@ use super::{DirEntry, FileType, Inode, KResult, alloc_inode_number};
 use crate::util::Bytes;
 
 type Generator = fn() -> String;
+type BinGenerator = fn() -> Vec<u8>;
+
+/// İkili içerikli dosyalar
+const BIN_FILES: &[(&str, BinGenerator)] = &[("acpi.bin", crate::acpi::raw_tables)];
 
 const FILES: &[(&str, Generator)] = &[
     ("version", gen_version),
@@ -27,6 +31,9 @@ const FILES: &[(&str, Generator)] = &[
     ("cache", gen_cache),
     ("net", crate::net::describe),
     ("sound", crate::drivers::hda::describe),
+    ("codec", crate::drivers::hda::describe_codecs),
+    ("acpi", crate::acpi::describe),
+    ("usb", crate::drivers::usb::describe),
 ];
 
 fn gen_cache() -> String {
@@ -45,7 +52,22 @@ pub struct ProcDir {
 pub struct ProcFile {
     ino: u64,
     name: &'static str,
-    generate: Generator,
+    generate: Gen,
+}
+
+#[derive(Clone, Copy)]
+enum Gen {
+    Text(Generator),
+    Bin(BinGenerator),
+}
+
+impl Gen {
+    fn bytes(self) -> Vec<u8> {
+        match self {
+            Gen::Text(f) => f().into_bytes(),
+            Gen::Bin(f) => f(),
+        }
+    }
 }
 
 pub fn new() -> Arc<ProcDir> {
@@ -53,13 +75,9 @@ pub fn new() -> Arc<ProcDir> {
         ino: alloc_inode_number(),
         files: FILES
             .iter()
-            .map(|&(name, generate)| {
-                Arc::new(ProcFile {
-                    ino: alloc_inode_number(),
-                    name,
-                    generate,
-                })
-            })
+            .map(|&(name, g)| (name, Gen::Text(g)))
+            .chain(BIN_FILES.iter().map(|&(name, g)| (name, Gen::Bin(g))))
+            .map(|(name, generate)| Arc::new(ProcFile { ino: alloc_inode_number(), name, generate }))
             .collect(),
     })
 }
@@ -107,7 +125,7 @@ impl Inode for ProcFile {
             inode: self.ino,
             mode: 0o444,
             nlink: 1,
-            size: (self.generate)().len() as u64,
+            size: self.generate.bytes().len() as u64,
             mtime: crate::time::now_unix(),
             ..Default::default()
         }
@@ -116,8 +134,8 @@ impl Inode for ProcFile {
         FileType::File
     }
     fn read_at(&self, offset: u64, buf: &mut [u8], _: bool) -> KResult<usize> {
-        let s = (self.generate)();
-        let b = s.as_bytes();
+        let s = self.generate.bytes();
+        let b = &s[..];
         let off = offset as usize;
         if off >= b.len() {
             return Ok(0);

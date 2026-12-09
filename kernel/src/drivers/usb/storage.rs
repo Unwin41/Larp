@@ -243,7 +243,7 @@ pub fn attach(dev: Arc<UsbDevice>, iface: &InterfaceInfo, product: &str) {
             crate::task::sleep_ms(100);
         }
         if !ready {
-            info!("USB depolama : port {} ortam yok", dev.port);
+            info!("USB depolama : port {} ortam yok", dev.path);
             return;
         }
         // READ CAPACITY(10)

@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicBool, Ordering, fence};
 use larp_abi::errno::*;
 use log::{debug, info, warn};
 
-use super::{DeviceDescriptor, EndpointInfo, SetupPacket, UsbDevice};
+use super::{Route, DeviceDescriptor, EndpointInfo, SetupPacket, UsbDevice};
 use crate::fs::KResult;
 use crate::mm::{self, frame};
 use crate::sync::{IrqMutex, Mutex, WaitQueue};
@@ -29,6 +29,7 @@ const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIGURE_EP: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
+const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_EV_TRANSFER: u32 = 32;
 const TRB_EV_COMMAND: u32 = 33;
 const TRB_EV_PORT: u32 = 34;
@@ -258,11 +259,26 @@ impl Xhci {
         Some(((sc >> 10) & 0xF) as u8)
     }
 
-    /// Bir porttaki aygıtı adresler ve aygıt tanımlayıcısını okur.
+    /// Kök porttaki aygıtı sıfırlar ve adresler.
     fn enumerate(self: &Arc<Self>, port: u8) -> KResult<Arc<UsbDevice>> {
         crate::task::sleep_ms(50);
         let speed = self.reset_port(port).ok_or(ENODEV)?;
         crate::task::sleep_ms(20);
+        self.address(Route::root(port), speed)
+    }
+
+    /// Yuvayı kapatır (aygıt çıkarıldı); halkaları bırakır.
+    pub fn disable_slot(&self, slot: u8) {
+        let _ = self.command([0, 0, 0, (TRB_DISABLE_SLOT << 10) | ((slot as u32) << 24)]);
+        self.rings.lock().retain(|&(s, _), _| s != slot);
+        self.input_ctx.lock().remove(&slot);
+        unsafe { write_volatile((mm::phys_to_virt(self.dcbaa) as *mut u64).add(slot as usize), 0) };
+    }
+
+    /// Sıfırlanmış bir aygıtı (kök portta ya da bir hub arkasında) adresler ve
+    /// aygıt tanımlayıcısını okur.
+    pub fn address(self: &Arc<Self>, route: Route, speed: u8) -> KResult<Arc<UsbDevice>> {
+        let port = route.root_port;
         let slot = self.command([0, 0, 0, TRB_ENABLE_SLOT << 10])?.value as u8;
 
         // Aygıt bağlamı ve girdi bağlamı
@@ -284,8 +300,13 @@ impl Xhci {
             let icc = self.ctx_ptr(in_ctx, 0);
             write_volatile(icc.add(1), 0b11); // A0 (yuva) + A1 (EP0)
             let sc = self.ctx_ptr(in_ctx, 1);
-            write_volatile(sc, (1 << 27) | ((speed as u32) << 20));
+            write_volatile(sc, (1 << 27) | ((speed as u32) << 20) | (route.route & 0xF_FFFF));
             write_volatile(sc.add(1), (port as u32) << 16);
+            // Yüksek hızlı hub arkasındaki düşük/tam hızlı aygıt: işlem
+            // çevirici (TT) hub'ın yuvası ve portu.
+            if let Some((hub_slot, hub_port)) = route.tt {
+                write_volatile(sc.add(2), hub_slot as u32 | ((hub_port as u32) << 8));
+            }
             let ep = self.ctx_ptr(in_ctx, 2);
             write_volatile(ep.add(1), (3 << 1) | (EP_CONTROL << 3) | (max_packet << 16));
             write_volatile(ep.add(2), ep0_phys as u32 | 1);
@@ -299,6 +320,9 @@ impl Xhci {
             ctrl: self.clone(),
             slot,
             port,
+            path: route.path(),
+            route,
+            hub: IrqMutex::new(None),
             speed,
             buf_phys: buf,
             lock: Mutex::new(()),
@@ -409,6 +433,14 @@ impl Xhci {
             let entries = ((read_volatile(sc) >> 27) & 0x1F).max(dci as u32);
             write_volatile(sc, (read_volatile(sc) & !(0x1F << 27)) | (entries << 27));
             write_volatile(sc.add(3), 0);
+            // Hub ise: Hub bayrağı, port sayısı, TT düşünme süresi.
+            if let Some(h) = *dev.hub.lock() {
+                write_volatile(sc, read_volatile(sc) | (1 << 26) | if h.mtt { 1 << 25 } else { 0 });
+                let d1 = read_volatile(sc.add(1)) & 0x00FF_FFFF;
+                write_volatile(sc.add(1), d1 | ((h.ports as u32) << 24));
+                let d2 = read_volatile(sc.add(2)) & !(3 << 16);
+                write_volatile(sc.add(2), d2 | ((h.think_time as u32 & 3) << 16));
+            }
             let epc = self.ctx_ptr(in_ctx, dci as usize + 1);
             write_volatile(epc, interval << 16);
             write_volatile(epc.add(1), (3 << 1) | (ep_type << 3) | (mps << 16));
@@ -469,8 +501,9 @@ fn hub_task(c: Arc<Xhci>) {
             let sc = c.op.r32(Xhci::portsc_off(port));
             let connected = sc & 1 != 0;
             if !connected {
-                if attached.remove(&port).is_some() {
+                if let Some(dev) = attached.remove(&port) {
                     info!("USB: port {port} aygıtı çıkarıldı");
+                    super::detach(&dev);
                 }
                 continue;
             }

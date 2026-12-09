@@ -130,10 +130,10 @@ pub fn attach(dev: Arc<UsbDevice>, iface: &InterfaceInfo) {
     };
     let iface = iface.clone();
     if iface.protocol == 1 {
-        info!("USB klavye   : port {} hazır", dev.port);
+        info!("USB klavye   : port {} hazır", dev.path);
         crate::task::spawn("usb-klavye", move || keyboard_task(dev, iface, dci, ep));
     } else {
-        info!("USB fare     : port {} hazır", dev.port);
+        info!("USB fare     : port {} hazır", dev.path);
         crate::task::spawn("usb-fare", move || mouse_task(dev, dci, ep));
     }
 }
@@ -174,7 +174,7 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
                 if super::xhci::Xhci::transfer_result(c, len).is_err() {
                     errors += 1;
                     if errors > 10 {
-                        info!("USB klavye   : port {} yanıt vermiyor, bırakıldı", dev.port);
+                        info!("USB klavye   : port {} yanıt vermiyor, bırakıldı", dev.path);
                         return;
                     }
                     crate::task::sleep_ms(10);
@@ -220,7 +220,7 @@ fn mouse_task(dev: Arc<UsbDevice>, dci: u8, ep: EndpointInfo) {
             Err(_) => {
                 errors += 1;
                 if errors > 10 {
-                    info!("USB fare     : port {} yanıt vermiyor, bırakıldı", dev.port);
+                    info!("USB fare     : port {} yanıt vermiyor, bırakıldı", dev.path);
                     return;
                 }
                 crate::task::sleep_ms(10);
