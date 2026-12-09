@@ -21,6 +21,7 @@ pub mod fb;
 pub mod fs;
 pub mod io;
 pub mod math;
+pub mod mem;
 pub mod net;
 pub mod process;
 pub mod regex;

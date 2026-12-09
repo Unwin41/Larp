@@ -23,6 +23,7 @@ mod net;
 mod panic;
 mod power;
 mod proc;
+mod shm;
 mod signal;
 mod smp;
 mod sync;

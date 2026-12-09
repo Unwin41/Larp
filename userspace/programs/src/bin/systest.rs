@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use larp::fs::{self, File};
+use larp::mem;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use larp::process::{self, Command, WaitStatus};
@@ -171,6 +172,7 @@ fn main() -> i32 {
 
     signal_tests();
     exec_tests();
+    mem_tests();
 
     let failed = unsafe { FAILED };
     if failed == 0 {
@@ -230,6 +232,28 @@ fn child_mode(what: &str) -> i32 {
             let e = Command::new("/bin/systest").arg("child").arg("env").env("B", "2").env("OLDPID", &me).exec();
             eprintln!("exec: {e}");
             3
+        }
+        "shm-child" => {
+            // fd 3: ebeveynin memfd'si; adlı nesne de açılır.
+            let f = File::from_fd(3);
+            let Ok(mut m) = mem::map_file(&f, 0, 8192, mem::PROT_RW, true) else { return 10 };
+            if m.as_slice()[0] != 0x5A {
+                return 11;
+            }
+            m.as_mut_slice()[4096] = 0xA5;
+            let Ok(n) = mem::shm_open("systest-shm", false) else { return 12 };
+            let Ok(mut m2) = mem::map_file(&n, 0, 4096, mem::PROT_RW, true) else { return 13 };
+            m2.as_mut_slice()[..5].copy_from_slice(b"selam");
+            0
+        }
+        "mprotect" => {
+            let Ok(mut m) = mem::map_anon(4096, mem::PROT_RW) else { return 10 };
+            m.as_mut_slice()[0] = 1;
+            if m.protect(mem::PROT_READ).is_err() {
+                return 11;
+            }
+            unsafe { core::ptr::write_volatile(m.as_ptr(), 2) };
+            12
         }
         "env" => {
             let ok = env::var("LARP_TEST").as_deref() == Some("merhaba")
@@ -402,4 +426,56 @@ fn exec_tests() {
     let e = Command::new("/bin/yok-boyle-program").exec();
     check("exec: olmayan dosya → ENOENT, süreç sürer", e.0 == larp::abi::errno::ENOENT);
     check("ortam: PATH devralındı", env::var("PATH").is_some());
+}
+
+// ───────────────────────────── Bellek eşleme ─────────────────────────────
+
+fn mem_tests() {
+    // memfd: ebeveyn yazar, alt süreç okur ve yanıt yazar.
+    let ok = (|| -> Option<bool> {
+        let f = mem::memfd("systest").ok()?;
+        f.set_len(8192).ok()?;
+        let mut m = mem::map_file(&f, 0, 8192, mem::PROT_RW, true).ok()?;
+        m.as_mut_slice()[0] = 0x5A;
+        let named = mem::shm_open("systest-shm", true).ok()?;
+        named.set_len(4096).ok()?;
+        let c = child("shm-child").fd(0, 0).fd(1, 1).fd(2, 2).fd(3, f.fd()).spawn().ok()?;
+        let code = c.wait().ok()?;
+        let m2 = mem::map_file(&named, 0, 4096, mem::PROT_READ, true).ok()?;
+        // Dosya okuma da aynı içeriği görür.
+        let mut b = [0u8; 1];
+        f.seek(4096, 0).ok()?;
+        f.read(&mut b).ok()?;
+        Some(code == 0 && m.as_slice()[4096] == 0xA5 && b[0] == 0xA5 && &m2.as_slice()[..5] == b"selam")
+    })();
+    check("paylaşılan bellek: memfd + adlı shm, iki süreç", ok == Some(true));
+    check("paylaşılan bellek: shm_unlink", mem::shm_unlink("systest-shm").is_ok() && mem::shm_open("systest-shm", false).is_err());
+
+    // Dosyanın özel eşlemesi
+    let _ = fs::write("/tmp/eslem.txt", b"merhaba mmap");
+    let ok = (|| -> Option<bool> {
+        let f = File::open("/tmp/eslem.txt").ok()?;
+        let mut m = mem::map_file(&f, 0, 4096, mem::PROT_RW, false).ok()?;
+        let same = &m.as_slice()[..12] == b"merhaba mmap" && m.as_slice()[12] == 0;
+        m.as_mut_slice()[0] = b'M';
+        let file_unchanged = fs::read("/tmp/eslem.txt").ok()? == b"merhaba mmap";
+        let shared_refused = mem::map_file(&f, 0, 4096, mem::PROT_READ, true).is_err();
+        Some(same && file_unchanged && shared_refused)
+    })();
+    let _ = fs::remove("/tmp/eslem.txt");
+    check("dosya eşleme: özel kopya, dosya değişmez", ok == Some(true));
+
+    let c = child("mprotect").spawn().unwrap();
+    check("mprotect: salt okunura yazma → SIGSEGV", c.wait().ok() == Some(139));
+
+    // Çalıştırılabilir bellek: makine kodu yaz, izinleri çevir, çağır.
+    let ok = (|| -> Option<bool> {
+        let mut m = mem::map_anon(4096, mem::PROT_RW).ok()?;
+        // mov eax, 42 ; ret
+        m.as_mut_slice()[..6].copy_from_slice(&[0xB8, 42, 0, 0, 0, 0xC3]);
+        m.protect(mem::PROT_READ | mem::PROT_EXEC).ok()?;
+        let f: extern "C" fn() -> u32 = unsafe { core::mem::transmute(m.as_ptr()) };
+        Some(f() == 42)
+    })();
+    check("mprotect: çalıştırılabilir bellek (JIT)", ok == Some(true));
 }

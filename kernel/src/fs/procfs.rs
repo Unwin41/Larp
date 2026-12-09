@@ -37,6 +37,7 @@ const FILES: &[(&str, Generator)] = &[
     ("pil", crate::acpi_rt::power_report),
     ("usb", crate::drivers::usb::describe),
     ("zamanlayici", crate::task::sched_report),
+    ("shm", crate::shm::report),
 ];
 
 fn gen_acpi() -> String {

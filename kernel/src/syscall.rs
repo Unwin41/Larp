@@ -177,6 +177,27 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         }
         nr::MMAP => proc::mmap(p, a[1], a[2]).map(|v| v as usize),
         nr::MUNMAP => proc::munmap(p, a[0] as u64, a[1]).map(|_| 0),
+        nr::MMAP_FILE => {
+            let f = p.get_fd(a[0])?;
+            proc::mmap_file(p, &f, a[1] as u64, a[2], a[3], a[4]).map(|v| v as usize)
+        }
+        nr::MPROTECT => proc::mprotect(p, a[0] as u64, a[1], a[2]).map(|_| 0),
+        nr::MEMFD_CREATE => {
+            let name = user_str(a[0] as u64, a[1])?;
+            let obj = crate::shm::ShmObject::new(name);
+            let path = alloc::format!("memfd:{name}");
+            let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
+            p.alloc_fd(f)
+        }
+        nr::SHM_OPEN => {
+            let name = user_str(a[0] as u64, a[1])?;
+            let fl = a[2];
+            let obj = crate::shm::open(name, fl & larp_abi::shm::CREATE != 0, fl & larp_abi::shm::EXCL != 0)?;
+            let path = alloc::format!("/dev/shm/{name}");
+            let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
+            p.alloc_fd(f)
+        }
+        nr::SHM_UNLINK => crate::shm::unlink(user_str(a[0] as u64, a[1])?).map(|_| 0),
         nr::SLEEP => {
             if task::sleep_ns_interruptible(a[0] as u64) {
                 Ok(0)

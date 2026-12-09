@@ -99,6 +99,16 @@ pub mod syscall {
     /// (&SpawnRequest) → dönmez: süreç görüntüsünü yeni programla değiştirir
     /// (pid, açık dosyalar, çalışma dizini, süreç grubu korunur)
     pub const EXEC: usize = 66;
+    /// (fd, konum, uzunluk, prot, map::*) → adres
+    pub const MMAP_FILE: usize = 67;
+    /// (adres, uzunluk, prot)
+    pub const MPROTECT: usize = 68;
+    /// (ad, ad_uzunluğu) → fd: adsız paylaşılan bellek dosyası
+    pub const MEMFD_CREATE: usize = 69;
+    /// (ad, ad_uzunluğu, shm::*) → fd: adlı paylaşılan bellek
+    pub const SHM_OPEN: usize = 70;
+    /// (ad, ad_uzunluğu)
+    pub const SHM_UNLINK: usize = 71;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -247,6 +257,7 @@ pub mod errno {
     pub const ECHILD: isize = 10;
     pub const EAGAIN: isize = 11;
     pub const ENOMEM: isize = 12;
+    pub const EACCES: isize = 13;
     pub const EFAULT: isize = 14;
     pub const EBUSY: isize = 16;
     pub const EEXIST: isize = 17;
@@ -280,6 +291,7 @@ pub mod errno {
     pub fn describe(e: isize) -> &'static str {
         match e.abs() {
             EPERM => "işlem izni yok",
+            EACCES => "erişim reddedildi",
             ENOENT => "böyle bir dosya ya da dizin yok",
             ESRCH => "böyle bir süreç yok",
             EINTR => "kesintiye uğradı",
@@ -346,6 +358,20 @@ pub mod prot {
     pub const READ: usize = 1;
     pub const WRITE: usize = 2;
     pub const EXEC: usize = 4;
+}
+
+/// `MMAP_FILE` bayrakları
+pub mod map {
+    /// Değişiklikler nesneyi eşleyen herkese görünür (yalnızca memfd/shm)
+    pub const SHARED: usize = 1;
+    /// Sürece özel kopya
+    pub const PRIVATE: usize = 2;
+}
+
+/// `SHM_OPEN` bayrakları
+pub mod shm {
+    pub const CREATE: usize = 1;
+    pub const EXCL: usize = 2;
 }
 
 /// Program başlatma (`SPAWN_EX`, `EXEC`)

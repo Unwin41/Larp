@@ -35,18 +35,22 @@ pub const MAX_FDS: usize = 256;
 pub enum RegionKind {
     /// Sıfırlanmış, ilk erişimde ayrılan bellek.
     Anonymous,
+    /// Paylaşılan bellek nesnesi (`Region::shm`); sayfalar ilk erişimde eşlenir.
+    Shared,
     /// Önceden eşlenmiş (ELF segmentleri).
     Mapped,
     /// Aygıt belleği (framebuffer).
     Device,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Region {
     pub start: u64,
     pub end: u64,
     pub flags: PageFlags,
     pub kind: RegionKind,
+    /// `Shared` bölgelerde nesne ve bölge başının nesnedeki sayfa konumu
+    pub shm: Option<(Arc<crate::shm::ShmObject>, u64)>,
 }
 
 pub struct AddressSpace {
@@ -70,9 +74,15 @@ impl AddressSpace {
         if self.pt.translate(page).is_some() {
             return true;
         }
-        let Some(r) = self.region_for(addr).copied() else {
+        let Some(r) = self.region_for(addr).cloned() else {
             return false;
         };
+        if r.kind == RegionKind::Shared {
+            let Some((obj, first)) = &r.shm else { return false };
+            let idx = first + (page - r.start) / PAGE_SIZE as u64;
+            let Ok(phys) = obj.frame_at(idx) else { return false };
+            return self.pt.map(page, phys, r.flags | PageFlags::USER | PageFlags::SHARED).is_ok();
+        }
         if r.kind != RegionKind::Anonymous {
             return false;
         }
@@ -214,8 +224,8 @@ pub fn validate_user(proc: &Process, ptr: u64, len: usize, write: bool) -> KResu
     let mut a = proc.aspace.lock();
     let mut page = ptr & !(PAGE_SIZE as u64 - 1);
     while page < end {
-        let region = a.region_for(page.max(ptr)).copied().ok_or(EFAULT)?;
-        if write && !region.flags.contains(PageFlags::WRITABLE) {
+        let writable = a.region_for(page.max(ptr)).map(|r| r.flags.contains(PageFlags::WRITABLE)).ok_or(EFAULT)?;
+        if write && !writable {
             return Err(EFAULT);
         }
         if !a.fault_in(page.max(ptr)) {
@@ -431,6 +441,7 @@ fn fill_image(
             end,
             flags,
             kind: RegionKind::Mapped,
+            shm: None,
         });
     }
 
@@ -442,6 +453,7 @@ fn fill_image(
         end: STACK_TOP,
         flags: stack_flags,
         kind: RegionKind::Anonymous,
+        shm: None,
     });
     let eager = 16u64;
     for i in 1..=eager {
@@ -1050,8 +1062,149 @@ pub fn mmap(p: &Process, len: usize, prot: usize) -> KResult<u64> {
         end: start + len,
         flags,
         kind: RegionKind::Anonymous,
+        shm: None,
     });
     Ok(start)
+}
+
+fn prot_flags(prot: usize) -> PageFlags {
+    let mut flags = PageFlags::USER;
+    if prot & larp_abi::prot::WRITE != 0 {
+        flags |= PageFlags::WRITABLE;
+    }
+    if prot & larp_abi::prot::EXEC == 0 {
+        flags |= PageFlags::NO_EXECUTE;
+    }
+    flags
+}
+
+/// Dosya eşleme. `MAP_SHARED`: paylaşılan bellek nesneleri (memfd/shm) için;
+/// yazılanlar nesneyi eşleyen herkese görünür. `MAP_PRIVATE`: dosya içeriği
+/// sürecin kendi sayfalarına kopyalanır (sonraki yazmalar dosyayı etkilemez).
+pub fn mmap_file(p: &Process, file: &Arc<File>, offset: u64, len: usize, prot: usize, flags: usize) -> KResult<u64> {
+    use larp_abi::map;
+    if len == 0 || len > 1 << 34 || offset % PAGE_SIZE as u64 != 0 {
+        return Err(EINVAL);
+    }
+    if file.flags & larp_abi::open::READ == 0 {
+        return Err(EACCES);
+    }
+    let len = (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    let pflags = prot_flags(prot);
+    match flags & (map::SHARED | map::PRIVATE) {
+        map::SHARED => {
+            let Some(shm) = file.inode.as_any().downcast_ref::<crate::shm::ShmInode>() else {
+                return Err(ENODEV);
+            };
+            if prot & larp_abi::prot::WRITE != 0 && file.flags & larp_abi::open::WRITE == 0 {
+                return Err(EACCES);
+            }
+            let obj = shm.0.clone();
+            let mut a = p.aspace.lock();
+            let start = a.mmap_next;
+            a.mmap_next += len + PAGE_SIZE as u64;
+            a.regions.push(Region {
+                start,
+                end: start + len,
+                flags: pflags,
+                kind: RegionKind::Shared,
+                shm: Some((obj, offset / PAGE_SIZE as u64)),
+            });
+            Ok(start)
+        }
+        map::PRIVATE => {
+            // Önce yazılabilir anonim bölge; içerik kopyalanınca izinler daraltılır.
+            let start = mmap(p, len as usize, larp_abi::prot::READ | larp_abi::prot::WRITE)?;
+            let mut buf = alloc::vec![0u8; PAGE_SIZE];
+            let mut off = 0u64;
+            while off < len {
+                let n = match file.inode.read_at(offset + off, &mut buf, false) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        let _ = munmap(p, start, len as usize);
+                        return Err(e);
+                    }
+                };
+                if n == 0 {
+                    break;
+                }
+                if let Err(e) = user_slice_mut(start + off, n).map(|d| d.copy_from_slice(&buf[..n])) {
+                    let _ = munmap(p, start, len as usize);
+                    return Err(e);
+                }
+                off += PAGE_SIZE as u64;
+            }
+            if pflags.contains(PageFlags::WRITABLE) && pflags.contains(PageFlags::NO_EXECUTE) {
+                return Ok(start);
+            }
+            mprotect(p, start, len as usize, prot)?;
+            Ok(start)
+        }
+        _ => Err(EINVAL),
+    }
+}
+
+/// Sayfa izinlerini değiştirir (bölgeler gerekirse bölünür).
+pub fn mprotect(p: &Process, addr: u64, len: usize, prot: usize) -> KResult<()> {
+    if addr % PAGE_SIZE as u64 != 0 || len == 0 {
+        return Err(EINVAL);
+    }
+    let end = addr.checked_add((len as u64).next_multiple_of(PAGE_SIZE as u64)).ok_or(EINVAL)?;
+    if end > USER_END {
+        return Err(ENOMEM);
+    }
+    let newf = prot_flags(prot);
+    let mut a = p.aspace.lock();
+    // Aralığın tamamı eşlenmiş bölgelerde olmalı; aygıt belleği değiştirilemez.
+    let mut covered = 0u64;
+    for r in &a.regions {
+        let s = r.start.max(addr);
+        let e = r.end.min(end);
+        if s < e {
+            if r.kind == RegionKind::Device {
+                return Err(EACCES);
+            }
+            covered += e - s;
+        }
+    }
+    if covered != end - addr {
+        return Err(ENOMEM);
+    }
+    let mut out = Vec::new();
+    for r in core::mem::take(&mut a.regions) {
+        if r.end <= addr || r.start >= end {
+            out.push(r);
+            continue;
+        }
+        let shift = |r: &Region, at: u64| r.shm.as_ref().map(|(o, f)| (o.clone(), f + (at - r.start) / PAGE_SIZE as u64));
+        if r.start < addr {
+            out.push(Region { end: addr, ..r.clone() });
+        }
+        let ms = r.start.max(addr);
+        let me = r.end.min(end);
+        out.push(Region { start: ms, end: me, flags: newf, kind: r.kind, shm: shift(&r, ms) });
+        if r.end > end {
+            out.push(Region { start: end, shm: shift(&r, end), ..r });
+        }
+    }
+    a.regions = out;
+    let mut page = addr;
+    while page < end {
+        if let Some((_, old)) = a.pt.translate(page) {
+            let keep = old.0 & (PageFlags::SHARED.0 | PageFlags::DEVICE.0);
+            a.pt.protect(page, PageFlags(newf.0 | keep | PageFlags::PRESENT.0));
+        }
+        page += PAGE_SIZE as u64;
+    }
+    drop(a);
+    // Diğer işlemcilerdeki eski (daha geniş) izinli TLB girdileri de gitsin.
+    crate::arch::without_interrupts(|| unsafe {
+        crate::arch::cpu::write_cr3(crate::arch::cpu::read_cr3());
+    });
+    if p.threads.lock().len() > 1 {
+        crate::smp::tlb_shootdown();
+    }
+    Ok(())
 }
 
 pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
@@ -1065,7 +1218,7 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
     while page < end {
         if let Some((phys, flags)) = a.pt.translate(page) {
             a.pt.unmap(page);
-            if !flags.contains(PageFlags::DEVICE) {
+            if !flags.contains(PageFlags::DEVICE) && !flags.contains(PageFlags::SHARED) {
                 frames.push(phys & !(PAGE_SIZE as u64 - 1));
             }
         }
@@ -1080,10 +1233,12 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
             continue;
         }
         if r.start < addr {
-            new.push(Region { end: addr, ..r });
+            new.push(Region { end: addr, ..r.clone() });
         }
         if r.end > end {
-            new.push(Region { start: end, ..r });
+            // Paylaşılan bölgede kalan kısmın nesnedeki konumu kayar.
+            let shm = r.shm.as_ref().map(|(o, first)| (o.clone(), first + (end - r.start) / PAGE_SIZE as u64));
+            new.push(Region { start: end, shm, ..r });
         }
     }
     a.regions = new;
@@ -1121,6 +1276,7 @@ pub fn map_device(p: &Process, phys: u64, len: usize) -> KResult<u64> {
         end: start + len,
         flags,
         kind: RegionKind::Device,
+        shm: None,
     });
     Ok(start)
 }
