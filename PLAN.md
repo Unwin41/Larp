@@ -33,7 +33,7 @@ Larp/
 │   │   ├── fs/            # VFS, dosya sistemleri
 │   │   └── ...
 │   └── linker.ld
-├── userspace/         # (ileride) libc benzeri kütüphane + programlar
+├── userspace/         # liblarp kütüphanesi + programlar (lsh, edit, masa...)
 ├── limine.conf        # Bootloader menüsü
 ├── Makefile           # build / iso / run
 └── PLAN.md
@@ -138,14 +138,24 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Çizim katmanı: kenar yumuşatmalı şekiller, ikonlar, Noto Sans Mono yazı tipi (16/24 px)
 - [x] Uygulamalar: Terminal (VT100 öykünücüsü, geri kaydırma), Dosyalar, Sistem İzleyici (grafikler, süreç sonlandırma), Hesap Makinesi, Larp Hakkında
 
-### Aşama 12 — Ağ, ses ve son dokunuşlar
+### Aşama 12 — Ağ, ses ve son dokunuşlar ✅
 - [x] Ağ yığını: Ethernet, ARP (önbellek + bekleyen paket kuyruğu), IPv4, ICMP (yankı), UDP, TCP (tam durum makinesi, yeniden gönderim, hızlı yeniden gönderim, pencere yönetimi, TIME_WAIT), yerel döngü (127.0.0.1)
 - [x] DHCP istemcisi (açılışta otomatik adres), DNS çözücü (önbellekli)
 - [x] Soket sistem çağrıları (`socket`, `bind`, `connect`, `listen`, `accept`, `sendto`, `recvfrom`, `shutdown`), `poll` ile birlikte kullanılabilir; `/proc/net`
 - [x] Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP indirici), `nc` (netcat), `httpd` (dosya sunucusu, dizin listeleme), `netstat`
 - [x] Ses: Intel HDA sürücüsü (CORB/RIRB, codec keşfi ve çıkış yolu kurma, 48 kHz 16 bit stereo DMA akışı, çok süreçli karıştırma), `/dev/dsp`; `play` (WAV, her örnekleme hızı), `beep`, `volume`; masaüstünde açılış/kapanış sesi ve ses düzeyi simgesi
 - [x] Güç yönetimi (ACPI kapatma/yeniden başlatma)
-- [ ] Gerçek donanım uyumluluk notları, README ve son cilalar
+- [x] Gerçek donanım notları ve donanım destek tablosu (README), sürüm 1.0.0, optimize derlemenin 4 çekirdek / 2 GiB / USB / ağ / ses ile sınanması
+- [x] Son cilalar: `larpfetch` ve "Larp Hakkında"da ağ/ses bilgisi, `calc`'ta trigonometri, `make run`'da ağ ve ses aygıtları
+
+**Tüm aşamalar tamamlandı — Larp 1.0.** 🎉
+
+### İleride yapılabilecekler
+- ext2 ya da kendi kalıcı kök dosya sistemimiz (şu an kök ramfs, kalıcı veri FAT32'de)
+- Daha fazla ağ kartı (Realtek RTL8111/8168, Intel I219), IPv6, TLS (https)
+- USB EHCI/OHCI, USB ses, HDMI ses
+- Ekran kartı sürücüleri (çözünürlük değiştirme, hızlandırma)
+- Daha çok uygulama: resim görüntüleyici, metin editörünün grafik sürümü, basit bir web tarayıcısı
 
 ## Geliştirme
 

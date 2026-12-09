@@ -40,6 +40,15 @@ impl About {
             l.push(("Süreçler".into(), alloc::format!("{} süreç, {} iş parçacığı", si.process_count, si.thread_count)));
             l.push(("Açık kalma".into(), uptime));
         }
+        let net = match larp::net::interface(0) {
+            Ok(n) if n.ip != [0; 4] => alloc::format!("eth0 {}", larp::net::fmt_ip(&n.ip)),
+            Ok(_) => String::from("eth0 (adres yok)"),
+            Err(_) => String::from("ağ kartı yok"),
+        };
+        self.lines.push(("Ağ".into(), net));
+        let sound = larp::fs::read_to_string("/proc/sound").unwrap_or_default();
+        let sound = sound.split(" · ").next().unwrap_or("").trim();
+        self.lines.push(("Ses".into(), String::from(if sound.is_empty() { "yok" } else { sound })));
         self.dirty = true;
     }
 }
@@ -54,11 +63,11 @@ impl App for About {
     }
 
     fn initial_size(&self) -> (i32, i32) {
-        (520, 340)
+        (540, 380)
     }
 
     fn min_size(&self) -> (i32, i32) {
-        (420, 300)
+        (440, 340)
     }
 
     fn resize(&mut self, w: i32, h: i32) {
