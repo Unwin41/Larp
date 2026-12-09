@@ -1,0 +1,1363 @@
+//! masa — Larp masaüstü ortamı.
+//!
+//! Ekranı ve giriş aygıtlarını devralır; pencereleri, üst paneli, başlat
+//! menüsünü ve masaüstü simgelerini çizer. Her pencere kendi piksel tamponuna
+//! çizen bir uygulamadır; birleştirici yalnızca değişen (hasarlı) bölgeleri
+//! arka tamponda katman katman yeniden oluşturup ekrana kopyalar.
+//!
+//! Kısayollar: Ctrl+Alt+T terminal, Alt+Tab pencere değiştir, Alt+F4 kapat,
+//! Super menü, Ctrl+Alt+Backspace oturumu kapat.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod apps;
+mod gfx;
+mod icons;
+mod theme;
+mod vt;
+
+#[path = "../../../../../kernel/src/drivers/glyphs.rs"]
+#[allow(dead_code)]
+mod glyphs;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::UnsafeCell;
+
+use apps::{Action, App, AppKind, Ctx, KeyEv, MouseEv, MouseKind, key};
+use gfx::{Canvas, Font, Rect, mix};
+use icons::Icon;
+use larp::abi::{InputEvent, POLL_HUP, POLL_IN, PollFd};
+use larp::fb::{Framebuffer, INPUT_KEY, INPUT_MOUSE, Input};
+use larp::{eprintln, process};
+use theme::*;
+
+larp::main!(main);
+
+// ───────────────────────────── Süreç toplama ─────────────────────────────
+
+struct Global<T>(UnsafeCell<T>);
+// Süreç tek iş parçacıklıdır.
+unsafe impl<T> Sync for Global<T> {}
+
+static REAP: Global<Vec<u64>> = Global(UnsafeCell::new(Vec::new()));
+
+/// Kapatılan pencerelerin süreçleri bittiğinde toplanır (zombi kalmasın).
+pub fn reap_later(pid: u64) {
+    unsafe { (*REAP.0.get()).push(pid) };
+}
+
+fn reap() {
+    let list = unsafe { &mut *REAP.0.get() };
+    list.retain(|&pid| matches!(process::try_wait(pid), Ok(None)));
+}
+
+// ───────────────────────────── Sabit içerik ─────────────────────────────
+
+#[derive(Clone, Copy)]
+enum Launch {
+    App(AppKind),
+    Readme,
+}
+
+const DESK_ICONS: [(Icon, &str, Launch); 6] = [
+    (Icon::Terminal, "Terminal", Launch::App(AppKind::Terminal)),
+    (Icon::Folder, "Dosyalar", Launch::App(AppKind::Files)),
+    (Icon::Monitor, "Sistem İzleyici", Launch::App(AppKind::Monitor)),
+    (Icon::Calculator, "Hesap Makinesi", Launch::App(AppKind::Calculator)),
+    (Icon::TextFile, "BENİOKU", Launch::Readme),
+    (Icon::About, "Larp Hakkında", Launch::App(AppKind::About)),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quit {
+    Logout,
+    Reboot,
+    Shutdown,
+}
+
+#[derive(Clone, Copy)]
+enum MenuItem {
+    Launch(Icon, &'static str, AppKind),
+    Sep,
+    Quit(Icon, &'static str, Quit),
+}
+
+const MENU: [MenuItem; 9] = [
+    MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
+    MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
+    MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
+    MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
+    MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
+    MenuItem::Sep,
+    MenuItem::Quit(Icon::Logout, "Oturumu kapat", Quit::Logout),
+    MenuItem::Quit(Icon::Reboot, "Yeniden başlat", Quit::Reboot),
+    MenuItem::Quit(Icon::Power, "Bilgisayarı kapat", Quit::Shutdown),
+];
+const MENU_ITEM_H: i32 = 36;
+const MENU_SEP_H: i32 = 11;
+const MENU_W: i32 = 236;
+
+const CURSOR: [&[u8; 12]; 19] = [
+    b"X           ",
+    b"XX          ",
+    b"X.X         ",
+    b"X..X        ",
+    b"X...X       ",
+    b"X....X      ",
+    b"X.....X     ",
+    b"X......X    ",
+    b"X.......X   ",
+    b"X........X  ",
+    b"X.........X ",
+    b"X......XXXXX",
+    b"X...X..X    ",
+    b"X..XX..X    ",
+    b"X.X  X..X   ",
+    b"XX   X..X   ",
+    b"X     X..X  ",
+    b"      X..X  ",
+    b"       XX   ",
+];
+
+// ───────────────────────────── Pencereler ─────────────────────────────
+
+struct Window {
+    id: u32,
+    rect: Rect,
+    app: Box<dyn App>,
+    canvas: Canvas,
+    minimized: bool,
+    /// Büyütülmüşse eski konum
+    restore: Option<Rect>,
+    full: bool,
+    title: String,
+}
+
+impl Window {
+    fn client(&self) -> Rect {
+        Rect::new(
+            self.rect.x + BORDER_W,
+            self.rect.y + TITLE_H,
+            self.rect.w - 2 * BORDER_W,
+            self.rect.h - TITLE_H - BORDER_W,
+        )
+    }
+
+    /// Gölge dahil kapladığı alan.
+    fn outer(&self) -> Rect {
+        let r = self.rect;
+        Rect::new(r.x - SHADOW, r.y - SHADOW + SHADOW_DY, r.w + 2 * SHADOW, r.h + 2 * SHADOW).union(&r)
+    }
+
+    fn title_bar(&self) -> Rect {
+        Rect::new(self.rect.x, self.rect.y, self.rect.w, TITLE_H)
+    }
+
+    /// Kapat, büyüt, küçült düğmelerinin merkezleri.
+    fn button_center(&self, k: usize) -> (i32, i32) {
+        (self.rect.right() - 22 - k as i32 * 24, self.rect.y + TITLE_H / 2)
+    }
+
+    fn button_at(&self, x: i32, y: i32) -> Option<usize> {
+        (0..3).find(|&k| {
+            let (cx, cy) = self.button_center(k);
+            (x - cx).abs() <= 10 && (y - cy).abs() <= 10
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hit {
+    Menu(Option<usize>),
+    MenuButton,
+    Task(u32),
+    Panel,
+    Icon(usize),
+    Desktop,
+    Title(u32),
+    Button(u32, usize),
+    Edge(u32, u8),
+    Client(u32),
+}
+
+const EDGE_L: u8 = 1;
+const EDGE_R: u8 = 2;
+const EDGE_B: u8 = 4;
+const EDGE_T: u8 = 8;
+
+enum Drag {
+    Move { id: u32, ox: i32, oy: i32 },
+    Resize { id: u32, edges: u8, start: Rect, mx: i32, my: i32 },
+    App { id: u32 },
+    Button { id: u32, which: usize },
+}
+
+struct Desk {
+    fb: Framebuffer,
+    sw: i32,
+    sh: i32,
+    back: Canvas,
+    wall: Canvas,
+    wins: Vec<Window>,
+    next_id: u32,
+    focused: Option<u32>,
+    damage: Vec<Rect>,
+    mx: i32,
+    my: i32,
+    buttons: u8,
+    drag: Option<Drag>,
+    hover_btn: Option<u32>,
+    menu: bool,
+    menu_hover: Option<usize>,
+    icon_sel: Option<usize>,
+    last_click: (u64, i32, i32),
+    clock: String,
+    date: String,
+    stats: String,
+    cpu_prev: (u64, u64),
+    quit: Option<Quit>,
+    super_down: bool,
+}
+
+impl Desk {
+    fn new(fb: Framebuffer) -> Desk {
+        let (sw, sh) = (fb.width() as i32, fb.height() as i32);
+        let mut d = Desk {
+            fb,
+            sw,
+            sh,
+            back: Canvas::new(sw, sh, 0),
+            wall: make_wallpaper(sw, sh),
+            wins: Vec::new(),
+            next_id: 1,
+            focused: None,
+            damage: Vec::new(),
+            mx: sw / 2,
+            my: sh / 2,
+            buttons: 0,
+            drag: None,
+            hover_btn: None,
+            menu: false,
+            menu_hover: None,
+            icon_sel: None,
+            last_click: (0, 0, 0),
+            clock: String::new(),
+            date: String::new(),
+            stats: String::new(),
+            cpu_prev: (0, 0),
+            quit: None,
+            super_down: false,
+        };
+        d.update_status();
+        d.damage_all();
+        d
+    }
+
+    fn screen(&self) -> Rect {
+        Rect::new(0, 0, self.sw, self.sh)
+    }
+
+    fn damage(&mut self, r: Rect) {
+        let r = r.intersect(&self.screen());
+        if !r.is_empty() {
+            self.damage.push(r);
+        }
+    }
+
+    fn damage_all(&mut self) {
+        self.damage(self.screen());
+    }
+
+    fn panel_rect(&self) -> Rect {
+        Rect::new(0, 0, self.sw, PANEL_H)
+    }
+
+    fn index(&self, id: u32) -> Option<usize> {
+        self.wins.iter().position(|w| w.id == id)
+    }
+
+    // ───────────────────────── Pencere işlemleri ─────────────────────────
+
+    fn open(&mut self, kind: AppKind) {
+        let app = apps::create(kind, self.sw, self.sh);
+        self.add_window(app);
+    }
+
+    fn run(&mut self, cmd: String, title: String, hold: bool) {
+        let app = Box::new(apps::terminal::Terminal::new(Some(cmd), title, hold));
+        self.add_window(app);
+    }
+
+    fn add_window(&mut self, mut app: Box<dyn App>) {
+        let (cw, ch) = app.initial_size();
+        let w = (cw + 2 * BORDER_W).min(self.sw - 20);
+        let h = (ch + TITLE_H + BORDER_W).min(self.sh - PANEL_H - 20);
+        let n = (self.next_id as i32 - 1) % 8;
+        let mut x = (self.sw - w) / 2 - 3 * 28 + n * 28;
+        let mut y = PANEL_H + (self.sh - PANEL_H - h) / 2 - 3 * 26 + n * 26;
+        x = x.clamp(10, (self.sw - w - 10).max(10));
+        y = y.clamp(PANEL_H + 10, (self.sh - h - 10).max(PANEL_H + 10));
+        let rect = Rect::new(x, y, w, h);
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut win = Window {
+            id,
+            rect,
+            canvas: Canvas::new(1, 1, WIN_BG),
+            minimized: false,
+            restore: None,
+            full: true,
+            title: app.title(),
+            app: {
+                app.resize(1, 1);
+                app
+            },
+        };
+        let c = win.client();
+        win.canvas.resize(c.w, c.h, WIN_BG);
+        win.app.resize(c.w, c.h);
+        self.damage(win.outer());
+        self.wins.push(win);
+        self.update_focus();
+        self.damage(self.panel_rect());
+    }
+
+    fn close(&mut self, id: u32) {
+        if let Some(i) = self.index(id) {
+            let w = self.wins.remove(i);
+            self.damage(w.outer());
+            if let Some(Drag::App { id: d } | Drag::Move { id: d, .. } | Drag::Resize { id: d, .. } | Drag::Button { id: d, .. }) =
+                self.drag.as_ref()
+                && *d == id
+            {
+                self.drag = None;
+            }
+            drop(w);
+            self.update_focus();
+            self.damage(self.panel_rect());
+        }
+    }
+
+    /// Pencereyi en üste taşır ve görünür yapar.
+    fn raise(&mut self, id: u32) {
+        if let Some(i) = self.index(id) {
+            let mut w = self.wins.remove(i);
+            if w.minimized {
+                w.minimized = false;
+                w.full = true;
+            }
+            self.damage(w.outer());
+            self.wins.push(w);
+            self.update_focus();
+        }
+    }
+
+    fn minimize(&mut self, id: u32) {
+        if let Some(i) = self.index(id) {
+            self.wins[i].minimized = true;
+            let o = self.wins[i].outer();
+            self.damage(o);
+            self.update_focus();
+            self.damage(self.panel_rect());
+        }
+    }
+
+    fn toggle_maximize(&mut self, id: u32) {
+        let Some(i) = self.index(id) else { return };
+        let target = match self.wins[i].restore.take() {
+            Some(r) => r,
+            None => {
+                self.wins[i].restore = Some(self.wins[i].rect);
+                Rect::new(0, PANEL_H, self.sw, self.sh - PANEL_H)
+            }
+        };
+        self.set_rect(i, target);
+    }
+
+    fn set_rect(&mut self, i: usize, r: Rect) {
+        let old = self.wins[i].outer();
+        self.damage(old);
+        let w = &mut self.wins[i];
+        let size_changed = r.w != w.rect.w || r.h != w.rect.h;
+        w.rect = r;
+        if size_changed {
+            let c = w.client();
+            w.canvas.resize(c.w, c.h, WIN_BG);
+            w.app.resize(c.w, c.h);
+            w.full = true;
+        }
+        let o = self.wins[i].outer();
+        self.damage(o);
+    }
+
+    /// Odak en üstteki görünür penceredir; değiştiyse ilgili pencereleri bilgilendir.
+    fn update_focus(&mut self) {
+        let top = self.wins.iter().rev().find(|w| !w.minimized).map(|w| w.id);
+        if top == self.focused {
+            return;
+        }
+        for id in [self.focused, top].into_iter().flatten() {
+            if let Some(i) = self.index(id) {
+                let on = Some(id) == top;
+                self.wins[i].app.focus_changed(on);
+                let tb = self.wins[i].title_bar();
+                self.damage(tb);
+                let o = self.wins[i].rect;
+                self.damage(o);
+            }
+        }
+        self.focused = top;
+        self.damage(self.panel_rect());
+    }
+
+    fn cycle(&mut self) {
+        if self.wins.is_empty() {
+            return;
+        }
+        // En alttaki pencereyi öne getir: sırayla hepsi dolaşılır.
+        let id = self.wins[0].id;
+        self.raise(id);
+    }
+
+    fn launch(&mut self, l: Launch) {
+        match l {
+            Launch::App(k) => self.open(k),
+            Launch::Readme => self.run(String::from("edit /home/larp/BENIOKU.txt"), String::from("BENİOKU — edit"), false),
+        }
+    }
+
+    fn handle_actions(&mut self, id: Option<u32>, ctx: Ctx) {
+        for a in ctx.actions {
+            match a {
+                Action::Open(k) => self.open(k),
+                Action::Run { cmd, title, hold } => self.run(cmd, title, hold),
+                Action::Close => {
+                    if let Some(id) = id {
+                        self.close(id);
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── Yerleşim ─────────────────────────
+
+    fn menu_button_rect(&self) -> Rect {
+        Rect::new(6, 3, 86, PANEL_H - 6)
+    }
+
+    fn task_rects(&self) -> Vec<(u32, Rect)> {
+        let start = 104;
+        let end = self.sw - 360;
+        let n = self.wins.len() as i32;
+        if n == 0 {
+            return Vec::new();
+        }
+        let w = ((end - start) / n).min(190).max(40);
+        // Görev çubuğunda açılış sırası (kimliğe göre)
+        let mut ids: Vec<u32> = self.wins.iter().map(|w| w.id).collect();
+        ids.sort();
+        ids.iter().enumerate().map(|(i, &id)| (id, Rect::new(start + i as i32 * (w + 4), 3, w, PANEL_H - 6))).collect()
+    }
+
+    fn menu_rect(&self) -> Rect {
+        let h: i32 = MENU.iter().map(|m| if matches!(m, MenuItem::Sep) { MENU_SEP_H } else { MENU_ITEM_H }).sum();
+        Rect::new(6, PANEL_H + 6, MENU_W, h + 12)
+    }
+
+    fn menu_item_rects(&self) -> Vec<Rect> {
+        let m = self.menu_rect();
+        let mut y = m.y + 6;
+        MENU.iter()
+            .map(|it| {
+                let h = if matches!(it, MenuItem::Sep) { MENU_SEP_H } else { MENU_ITEM_H };
+                let r = Rect::new(m.x + 6, y, m.w - 12, h);
+                y += h;
+                r
+            })
+            .collect()
+    }
+
+    fn icon_rect(&self, i: usize) -> Rect {
+        icon_cell(i, self.sh)
+    }
+
+    fn hit(&self, x: i32, y: i32) -> Hit {
+        if self.menu {
+            let m = self.menu_rect();
+            if m.contains(x, y) {
+                let idx = self.menu_item_rects().iter().position(|r| r.contains(x, y));
+                let idx = idx.filter(|&i| !matches!(MENU[i], MenuItem::Sep));
+                return Hit::Menu(idx);
+            }
+        }
+        if y < PANEL_H {
+            if self.menu_button_rect().contains(x, y) {
+                return Hit::MenuButton;
+            }
+            for (id, r) in self.task_rects() {
+                if r.contains(x, y) {
+                    return Hit::Task(id);
+                }
+            }
+            return Hit::Panel;
+        }
+        for w in self.wins.iter().rev() {
+            if w.minimized {
+                continue;
+            }
+            let r = w.rect;
+            let grab = Rect::new(r.x - GRIP, r.y - 2, r.w + 2 * GRIP, r.h + GRIP + 2);
+            if !grab.contains(x, y) {
+                continue;
+            }
+            if w.restore.is_none() {
+                let mut e = 0;
+                if x < r.x + 3 {
+                    e |= EDGE_L;
+                }
+                if x >= r.right() - 3 {
+                    e |= EDGE_R;
+                }
+                if y >= r.bottom() - 3 {
+                    e |= EDGE_B;
+                }
+                if y < r.y + 3 {
+                    e |= EDGE_T;
+                }
+                // Köşelerde iki yönü birden yakala
+                if e & (EDGE_L | EDGE_R) != 0 && y >= r.bottom() - 14 {
+                    e |= EDGE_B;
+                }
+                if e & EDGE_B != 0 && x < r.x + 14 {
+                    e |= EDGE_L;
+                }
+                if e & EDGE_B != 0 && x >= r.right() - 14 {
+                    e |= EDGE_R;
+                }
+                if e != 0 {
+                    return Hit::Edge(w.id, e);
+                }
+            }
+            if !r.contains(x, y) {
+                continue;
+            }
+            if y < r.y + TITLE_H {
+                if let Some(b) = w.button_at(x, y) {
+                    return Hit::Button(w.id, b);
+                }
+                return Hit::Title(w.id);
+            }
+            return Hit::Client(w.id);
+        }
+        for i in 0..DESK_ICONS.len() {
+            if self.icon_rect(i).contains(x, y) {
+                return Hit::Icon(i);
+            }
+        }
+        Hit::Desktop
+    }
+
+    // ───────────────────────── Giriş ─────────────────────────
+
+    fn send_mouse(&mut self, id: u32, kind: MouseKind, button: u8, double: bool) {
+        let Some(i) = self.index(id) else { return };
+        let c = self.wins[i].client();
+        let ev = MouseEv { x: self.mx - c.x, y: self.my - c.y, kind, button, double };
+        let mut ctx = Ctx::default();
+        self.wins[i].app.mouse(&ev, &mut ctx);
+        self.handle_actions(Some(id), ctx);
+    }
+
+    fn mouse(&mut self, ev: &InputEvent, now: u64) {
+        if ev.dx != 0 || ev.dy != 0 {
+            let accel = |d: i32| if d.abs() > 6 { d * 2 } else { d };
+            let old = cursor_rect(self.mx, self.my);
+            self.mx = (self.mx + accel(ev.dx)).clamp(0, self.sw - 1);
+            self.my = (self.my + accel(ev.dy)).clamp(0, self.sh - 1);
+            self.damage(old);
+            self.damage(cursor_rect(self.mx, self.my));
+            self.on_move();
+        }
+        if ev.wheel != 0 {
+            if let Hit::Client(id) = self.hit(self.mx, self.my) {
+                self.send_mouse(id, MouseKind::Wheel(ev.wheel), 0, false);
+            }
+        }
+        let changed = ev.buttons ^ self.buttons;
+        self.buttons = ev.buttons;
+        for bit in [1u8, 2, 4] {
+            if changed & bit != 0 {
+                if ev.buttons & bit != 0 {
+                    self.on_down(bit, now);
+                } else {
+                    self.on_up(bit);
+                }
+            }
+        }
+    }
+
+    fn on_move(&mut self) {
+        let (mx, my) = (self.mx, self.my);
+        match self.drag {
+            Some(Drag::Move { id, ox, oy }) => {
+                if let Some(i) = self.index(id) {
+                    let r = self.wins[i].rect;
+                    let nx = (mx - ox).clamp(-r.w + 80, self.sw - 80);
+                    let ny = (my - oy).clamp(PANEL_H, self.sh - 40);
+                    if nx != r.x || ny != r.y {
+                        self.set_rect(i, Rect::new(nx, ny, r.w, r.h));
+                    }
+                }
+                return;
+            }
+            Some(Drag::Resize { id, edges, start, mx: sx, my: sy }) => {
+                if let Some(i) = self.index(id) {
+                    let (minw, minh) = self.wins[i].app.min_size();
+                    let (minw, minh) = (minw + 2 * BORDER_W, minh + TITLE_H + BORDER_W);
+                    let (dx, dy) = (mx - sx, my - sy);
+                    let mut r = start;
+                    if edges & EDGE_R != 0 {
+                        r.w = (start.w + dx).max(minw);
+                    }
+                    if edges & EDGE_B != 0 {
+                        r.h = (start.h + dy).max(minh);
+                    }
+                    if edges & EDGE_L != 0 {
+                        let w = (start.w - dx).max(minw);
+                        r.x = start.right() - w;
+                        r.w = w;
+                    }
+                    if edges & EDGE_T != 0 {
+                        let h = (start.h - dy).max(minh);
+                        r.y = (start.bottom() - h).max(PANEL_H);
+                        r.h = start.bottom() - r.y;
+                    }
+                    if r != self.wins[i].rect {
+                        self.set_rect(i, r);
+                    }
+                }
+                return;
+            }
+            Some(Drag::App { id }) => {
+                self.send_mouse(id, MouseKind::Move, 0, false);
+                return;
+            }
+            Some(Drag::Button { .. }) => return,
+            None => {}
+        }
+        let hit = self.hit(mx, my);
+        // Başlık düğmeleri üzerinde vurgulama
+        let hb = match hit {
+            Hit::Button(id, _) => Some(id),
+            _ => None,
+        };
+        if hb != self.hover_btn {
+            for id in [self.hover_btn, hb].into_iter().flatten() {
+                if let Some(i) = self.index(id) {
+                    let tb = self.wins[i].title_bar();
+                    self.damage(tb);
+                }
+            }
+            self.hover_btn = hb;
+        }
+        if self.menu {
+            let mh = match hit {
+                Hit::Menu(i) => i,
+                _ => None,
+            };
+            if mh != self.menu_hover {
+                self.menu_hover = mh;
+                let m = self.menu_rect();
+                self.damage(m);
+            }
+        }
+        if let Hit::Client(id) = hit {
+            self.send_mouse(id, MouseKind::Move, 0, false);
+        }
+    }
+
+    fn set_menu(&mut self, open: bool) {
+        if self.menu != open {
+            self.menu = open;
+            self.menu_hover = None;
+            let m = self.menu_rect().inset(-SHADOW);
+            self.damage(m);
+            let b = self.menu_button_rect();
+            self.damage(b);
+        }
+    }
+
+    fn activate_menu(&mut self, i: usize) {
+        self.set_menu(false);
+        match MENU[i] {
+            MenuItem::Launch(_, _, k) => self.open(k),
+            MenuItem::Quit(_, _, q) => self.quit = Some(q),
+            MenuItem::Sep => {}
+        }
+    }
+
+    fn on_down(&mut self, bit: u8, now: u64) {
+        let (mx, my) = (self.mx, self.my);
+        let double = bit == 1
+            && now.saturating_sub(self.last_click.0) < 400
+            && (mx - self.last_click.1).abs() < 6
+            && (my - self.last_click.2).abs() < 6;
+        if bit == 1 {
+            self.last_click = if double { (0, 0, 0) } else { (now, mx, my) };
+        }
+        let hit = self.hit(mx, my);
+        if self.menu {
+            match hit {
+                Hit::Menu(Some(i)) if bit == 1 => self.activate_menu(i),
+                Hit::Menu(_) => {}
+                _ => self.set_menu(false),
+            }
+            return;
+        }
+        if self.icon_sel.is_some() && !matches!(hit, Hit::Icon(_)) {
+            let r = self.icon_rect(self.icon_sel.unwrap());
+            self.icon_sel = None;
+            self.damage(r);
+        }
+        match hit {
+            Hit::MenuButton => self.set_menu(true),
+            Hit::Task(id) => {
+                if let Some(i) = self.index(id) {
+                    if self.focused == Some(id) && !self.wins[i].minimized {
+                        self.minimize(id);
+                    } else {
+                        self.raise(id);
+                    }
+                }
+            }
+            Hit::Icon(i) => {
+                if let Some(old) = self.icon_sel {
+                    let r = self.icon_rect(old);
+                    self.damage(r);
+                }
+                self.icon_sel = Some(i);
+                let r = self.icon_rect(i);
+                self.damage(r);
+                if double {
+                    self.launch(DESK_ICONS[i].2);
+                }
+            }
+            Hit::Title(id) => {
+                self.raise(id);
+                if double {
+                    self.toggle_maximize(id);
+                } else if bit == 1
+                    && let Some(i) = self.index(id)
+                {
+                    let r = self.wins[i].rect;
+                    if self.wins[i].restore.is_some() {
+                        // Büyütülmüş pencereyi sürüklemek eski boyutuna döndürür.
+                        let old = self.wins[i].restore.take().unwrap();
+                        let nx = (mx - old.w * (mx - r.x) / r.w.max(1)).max(0);
+                        self.set_rect(i, Rect::new(nx, r.y, old.w, old.h));
+                    }
+                    let r = self.wins[i].rect;
+                    self.drag = Some(Drag::Move { id, ox: mx - r.x, oy: my - r.y });
+                }
+            }
+            Hit::Button(id, which) => {
+                self.raise(id);
+                self.drag = Some(Drag::Button { id, which });
+            }
+            Hit::Edge(id, edges) => {
+                self.raise(id);
+                if let Some(i) = self.index(id) {
+                    self.drag = Some(Drag::Resize { id, edges, start: self.wins[i].rect, mx, my });
+                }
+            }
+            Hit::Client(id) => {
+                self.raise(id);
+                self.drag = Some(Drag::App { id });
+                self.send_mouse(id, MouseKind::Down, bit, double);
+            }
+            Hit::Menu(_) | Hit::Panel | Hit::Desktop => {}
+        }
+    }
+
+    fn on_up(&mut self, bit: u8) {
+        match self.drag.take() {
+            Some(Drag::Button { id, which }) => {
+                if self.hit(self.mx, self.my) == Hit::Button(id, which) {
+                    match which {
+                        0 => self.close(id),
+                        1 => self.toggle_maximize(id),
+                        _ => self.minimize(id),
+                    }
+                }
+            }
+            Some(Drag::App { id }) => self.send_mouse(id, MouseKind::Up, bit, false),
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, ev: KeyEv) {
+        if ev.code == key::LSUPER || ev.code == key::RSUPER {
+            if ev.pressed {
+                self.super_down = true;
+            } else if self.super_down {
+                self.super_down = false;
+                let open = !self.menu;
+                self.set_menu(open);
+            }
+            return;
+        }
+        if ev.pressed {
+            self.super_down = false;
+            if ev.alt() && ev.code == key::TAB {
+                self.cycle();
+                return;
+            }
+            if ev.alt() && ev.code == key::F4 {
+                if let Some(id) = self.focused {
+                    self.close(id);
+                }
+                return;
+            }
+            if ev.ctrl() && ev.alt() && ev.code == key::T {
+                self.open(AppKind::Terminal);
+                return;
+            }
+            if ev.ctrl() && ev.alt() && ev.code == key::BACKSPACE {
+                self.quit = Some(Quit::Logout);
+                return;
+            }
+            if self.menu {
+                let items: Vec<usize> = (0..MENU.len()).filter(|&i| !matches!(MENU[i], MenuItem::Sep)).collect();
+                let pos = self.menu_hover.and_then(|h| items.iter().position(|&i| i == h));
+                match ev.code {
+                    key::ESC => self.set_menu(false),
+                    key::DOWN => {
+                        self.menu_hover = Some(items[pos.map_or(0, |p| (p + 1) % items.len())]);
+                        let m = self.menu_rect();
+                        self.damage(m);
+                    }
+                    key::UP => {
+                        self.menu_hover = Some(items[pos.map_or(items.len() - 1, |p| (p + items.len() - 1) % items.len())]);
+                        let m = self.menu_rect();
+                        self.damage(m);
+                    }
+                    key::ENTER | key::KP_ENTER => {
+                        if let Some(h) = self.menu_hover {
+                            self.activate_menu(h);
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+        }
+        if let Some(id) = self.focused
+            && let Some(i) = self.index(id)
+        {
+            let mut ctx = Ctx::default();
+            self.wins[i].app.key(&ev, &mut ctx);
+            self.handle_actions(Some(id), ctx);
+        }
+    }
+
+    // ───────────────────────── Zamanlı işler ─────────────────────────
+
+    fn update_status(&mut self) {
+        let t = larp::time::DateTime::now();
+        let clock = alloc::format!("{:02}:{:02}", t.hour, t.minute);
+        let date = alloc::format!("{} {} {}", t.day, &t.month_name()[..3.min(t.month_name().len())], short_day(t.weekday_name()));
+        let mut stats = String::new();
+        if let Ok(si) = larp::system::info() {
+            let (b, tt) = (si.cpu_busy_ticks, si.cpu_total_ticks);
+            let cpu = if self.cpu_prev.1 != 0 && tt > self.cpu_prev.1 {
+                (b - self.cpu_prev.0) * 100 / (tt - self.cpu_prev.1)
+            } else {
+                0
+            };
+            self.cpu_prev = (b, tt);
+            let mem = if si.total_memory > 0 { (si.total_memory - si.free_memory) * 100 / si.total_memory } else { 0 };
+            stats = alloc::format!("İşlemci %{}   Bellek %{}", cpu.min(100), mem);
+        }
+        if clock != self.clock || date != self.date || stats != self.stats {
+            self.clock = clock;
+            self.date = date;
+            self.stats = stats;
+            let r = Rect::new(self.sw - 360, 0, 360, PANEL_H);
+            self.damage(r);
+        }
+    }
+
+    fn tick(&mut self) {
+        self.update_status();
+        reap();
+        let ids: Vec<u32> = self.wins.iter().map(|w| w.id).collect();
+        for id in ids {
+            if let Some(i) = self.index(id) {
+                let mut ctx = Ctx::default();
+                self.wins[i].app.tick(&mut ctx);
+                self.handle_actions(Some(id), ctx);
+            }
+        }
+    }
+
+    /// Uygulamaların çizimlerini toplar, başlık değişikliklerini izler.
+    fn paint_apps(&mut self) {
+        let focused = self.focused;
+        let mut dmg = Vec::new();
+        let mut panel = false;
+        for w in self.wins.iter_mut() {
+            let t = w.app.title();
+            if t != w.title {
+                w.title = t;
+                dmg.push(w.title_bar());
+                panel = true;
+            }
+            if w.minimized {
+                continue;
+            }
+            let full = core::mem::take(&mut w.full);
+            w.canvas.reset_clip();
+            if let Some(d) = w.app.paint(&mut w.canvas, focused == Some(w.id), full) {
+                let c = w.client();
+                dmg.push(d.offset(c.x, c.y).intersect(&c));
+            }
+        }
+        for d in dmg {
+            self.damage(d);
+        }
+        if panel {
+            self.damage(self.panel_rect());
+        }
+    }
+
+    // ───────────────────────── Birleştirme ─────────────────────────
+
+    fn present(&mut self) {
+        if self.damage.is_empty() {
+            return;
+        }
+        let mut rects: Vec<Rect> = Vec::new();
+        for mut d in core::mem::take(&mut self.damage) {
+            loop {
+                let pos = rects.iter().position(|r| {
+                    let u = r.union(&d);
+                    r.intersects(&d) || u.area() <= r.area() + d.area() + 4096
+                });
+                match pos {
+                    Some(p) => {
+                        d = d.union(&rects.swap_remove(p));
+                    }
+                    None => break,
+                }
+            }
+            rects.push(d);
+        }
+        if rects.len() > 8 {
+            let u = rects.iter().fold(Rect::default(), |a, r| a.union(r));
+            rects = alloc::vec![u];
+        }
+        for r in rects {
+            self.compose(r);
+        }
+    }
+
+    fn compose(&mut self, r: Rect) {
+        let r = r.intersect(&self.screen());
+        if r.is_empty() {
+            return;
+        }
+        let c = &mut self.back;
+        c.set_clip(r);
+        c.blit(&self.wall, r.x, r.y, r);
+        if let Some(i) = self.icon_sel {
+            let ir = icon_cell(i, self.sh);
+            c.round_rect_alpha(ir, 10, WHITE, 36);
+            c.round_rect_alpha(ir.inset(1), 9, ACCENT, 40);
+        }
+        let focused = self.focused;
+        for w in &self.wins {
+            if w.minimized || !w.outer().intersects(&r) {
+                continue;
+            }
+            draw_window(c, w, focused == Some(w.id), self.hover_btn == Some(w.id));
+        }
+        if self.panel_rect().intersects(&r) {
+            self.draw_panel();
+        }
+        if self.menu && self.menu_rect().inset(-SHADOW).intersects(&r) {
+            self.draw_menu();
+        }
+        draw_cursor(&mut self.back, self.mx, self.my);
+        self.fb.blit(&self.back.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
+    }
+
+    fn draw_panel(&mut self) {
+        let tasks = self.task_rects();
+        let c = &mut self.back;
+        let p = Rect::new(0, 0, self.sw, PANEL_H);
+        c.blend(p, PANEL_BG, PANEL_ALPHA);
+        c.hline(0, PANEL_H - 1, self.sw, 0x272b40);
+        // Menü düğmesi
+        let mb = Rect::new(6, 3, 86, PANEL_H - 6);
+        if self.menu {
+            c.round_rect(mb, 6, SELECTION);
+        }
+        icons::logo(c, mb.x + 10, mb.y + 4, 4);
+        c.text(mb.x + 30, mb.y + 4, "Larp", WHITE, Font::Bold);
+        c.text(mb.x + 68, mb.y + 4, "▼", MUTED, Font::Regular);
+        // Görev düğmeleri
+        for (id, r) in tasks {
+            let Some(w) = self.wins.iter().find(|w| w.id == id) else { continue };
+            let focused = self.focused == Some(id);
+            let bg = if focused { 0x2a3150 } else { 0x1a1d2c };
+            c.round_rect(r, 6, bg);
+            if focused {
+                c.fill(Rect::new(r.x + 8, r.bottom() - 2, r.w - 16, 2), ACCENT);
+            }
+            icons::draw(c, w.app.icon(), r.x + 6, r.y + 3, 20);
+            let color = if w.minimized { MUTED } else { TEXT };
+            c.text_fit(r.x + 30, r.y + 5, &w.title, color, Font::Regular, r.w - 36);
+        }
+        // Sağ: durum ve saat
+        let cw = Font::Bold.width(&self.clock);
+        let x_clock = self.sw - 12 - cw;
+        c.text(x_clock, 8, &self.clock, WHITE, Font::Bold);
+        let dw = Font::Regular.width(&self.date);
+        c.text(x_clock - 12 - dw, 8, &self.date, TEXT_DIM, Font::Regular);
+        let sw_ = Font::Regular.width(&self.stats);
+        c.text(x_clock - 12 - dw - 20 - sw_, 8, &self.stats, MUTED, Font::Regular);
+    }
+
+    fn draw_menu(&mut self) {
+        let m = self.menu_rect();
+        let items = self.menu_item_rects();
+        let c = &mut self.back;
+        shadow(c, m, 8);
+        c.round_rect(m, 10, 0x30354f);
+        c.round_rect(m.inset(1), 9, 0x191b28);
+        for (i, (it, r)) in MENU.iter().zip(items.iter()).enumerate() {
+            match *it {
+                MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, 0x2c3049),
+                MenuItem::Launch(icon, label, _) | MenuItem::Quit(icon, label, _) => {
+                    if self.menu_hover == Some(i) {
+                        c.round_rect(*r, 6, SELECTION);
+                    }
+                    icons::draw(c, icon, r.x + 8, r.y + 6, 24);
+                    c.text(r.x + 42, r.y + 10, label, TEXT, Font::Regular);
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────────── Çizim yardımcıları ─────────────────────────────
+
+fn short_day(name: &str) -> &str {
+    let end = name.char_indices().nth(3).map(|(i, _)| i).unwrap_or(name.len());
+    &name[..end]
+}
+
+fn cursor_rect(x: i32, y: i32) -> Rect {
+    Rect::new(x, y, 12, 19)
+}
+
+fn draw_cursor(c: &mut Canvas, x: i32, y: i32) {
+    for (dy, row) in CURSOR.iter().enumerate() {
+        for (dx, &p) in row.iter().enumerate() {
+            let color = match p {
+                b'X' => 0x101018,
+                b'.' => WHITE,
+                _ => continue,
+            };
+            let (px, py) = (x + dx as i32, y + dy as i32);
+            if c.clip.contains(px, py) {
+                let i = (py * c.w + px) as usize;
+                c.px[i] = color;
+            }
+        }
+    }
+}
+
+/// Dikdörtgenin altına yumuşak gölge.
+fn shadow(c: &mut Canvas, r: Rect, radius: i32) {
+    let s = r.offset(0, SHADOW_DY);
+    let area = Rect::new(s.x - SHADOW, s.y - SHADOW, s.w + 2 * SHADOW, s.h + 2 * SHADOW).intersect(&c.clip);
+    if area.is_empty() {
+        return;
+    }
+    let sh = SHADOW;
+    for y in area.y..area.bottom() {
+        let inside_rows = y >= r.y + radius && y < r.bottom() - radius;
+        let mut x = area.x;
+        while x < area.right() {
+            if inside_rows && x >= r.x && x < r.right() {
+                x = r.right();
+                continue;
+            }
+            let dx = (s.x - x).max(x - (s.right() - 1)).max(0);
+            let dy = (s.y - y).max(y - (s.bottom() - 1)).max(0);
+            let d = if dx == 0 {
+                dy
+            } else if dy == 0 {
+                dx
+            } else {
+                let (a, b) = (dx.max(dy), dx.min(dy));
+                a + b * 3 / 8
+            };
+            if d < sh {
+                let t = (sh - d) as u32;
+                let a = 80 * t * t / (sh * sh) as u32;
+                let i = (y * c.w + x) as usize;
+                if !(r.contains(x, y) && !in_corner(r, x, y, radius)) {
+                    c.px[i] = mix(c.px[i], BLACK, a);
+                }
+            }
+            x += 1;
+        }
+    }
+}
+
+/// (x, y) yuvarlak köşenin dışında mı?
+fn in_corner(r: Rect, x: i32, y: i32, rad: i32) -> bool {
+    let cx = if x < r.x + rad {
+        r.x + rad
+    } else if x >= r.right() - rad {
+        r.right() - rad - 1
+    } else {
+        return false;
+    };
+    let cy = if y < r.y + rad {
+        r.y + rad
+    } else if y >= r.bottom() - rad {
+        r.bottom() - rad - 1
+    } else {
+        return false;
+    };
+    let (dx, dy) = (x - cx, y - cy);
+    dx * dx + dy * dy > rad * rad
+}
+
+fn draw_window(c: &mut Canvas, w: &Window, focused: bool, hover: bool) {
+    let r = w.rect;
+    shadow(c, r, RADIUS);
+    c.round_rect(r, RADIUS, if focused { BORDER_ACTIVE } else { BORDER });
+    let inner = r.inset(1);
+    let saved = c.clip;
+    // Başlık çubuğu
+    c.clip = saved.intersect(&Rect::new(r.x, r.y, r.w, TITLE_H));
+    if !c.clip.is_empty() {
+        c.round_rect(inner, RADIUS - 1, if focused { TITLE_ACTIVE } else { TITLE_INACTIVE });
+        c.hline(inner.x, r.y + TITLE_H - 1, inner.w, if focused { 0x1a1d2e } else { 0x181a28 });
+        icons::draw(c, w.app.icon(), r.x + 10, r.y + (TITLE_H - 20) / 2, 20);
+        let tc = if focused { TEXT } else { MUTED };
+        c.text_fit(r.x + 38, r.y + (TITLE_H - 16) / 2, &w.title, tc, Font::Bold, r.w - 38 - 90);
+        let colors = [RED, GREEN, YELLOW];
+        for k in 0..3 {
+            let (cx, cy) = w.button_center(k);
+            let col = if focused || hover { colors[k] } else { 0x3b4261 };
+            c.circle(cx, cy, 7, col);
+            if hover {
+                let d = 0x3a1d26;
+                match k {
+                    0 => {
+                        c.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, d);
+                        c.line(cx + 3, cy - 3, cx - 3, cy + 3, 1, d);
+                    }
+                    1 => {
+                        c.outline(Rect::new(cx - 3, cy - 3, 7, 7), 0x1e3a1a);
+                    }
+                    _ => c.fill(Rect::new(cx - 3, cy, 7, 1), 0x4a3412),
+                }
+            }
+        }
+    }
+    // Gövde: içerik, alt köşeleri yuvarlatılarak
+    let cl = w.client();
+    c.clip = saved.intersect(&cl);
+    if !c.clip.is_empty() {
+        let rad = RADIUS - 1;
+        let straight = Rect::new(cl.x, cl.y, cl.w, cl.h - rad);
+        c.blit(&w.canvas, 0, 0, straight);
+        for y in (cl.bottom() - rad).max(cl.y)..cl.bottom() {
+            let ins = gfx::corner_inset(cl.bottom() - 1 - y, rad);
+            c.blit(&w.canvas, ins, y - cl.y, Rect::new(cl.x + ins, y, cl.w - 2 * ins, 1));
+        }
+    }
+    c.clip = saved;
+}
+
+/// Masaüstü simgesinin hücresi (sol sütun, yukarıdan aşağı).
+fn icon_cell(i: usize, sh: i32) -> Rect {
+    let per_col = ((sh - PANEL_H - 20) / 96).max(1) as usize;
+    let col = (i / per_col) as i32;
+    // Etiketler 16 karaktere sığsın diye hücre geniş tutulur.
+    let row = (i % per_col) as i32;
+    Rect::new(10 + col * 118, PANEL_H + 18 + row * 96, 112, 88)
+}
+
+/// Duvar kâğıdı: çapraz renk geçişi ve yumuşak ışık halkaları; simgeler üstüne işlenir.
+fn make_wallpaper(w: i32, h: i32) -> Canvas {
+    let mut c = Canvas::new(w, h, DESK_A);
+    let glows = [
+        (w * 4 / 5, h / 5, h * 3 / 4, ACCENT_2, 60u32),
+        (w / 6, h * 9 / 10, h * 2 / 3, 0x1f6f8b, 55),
+        (w / 2, h / 2, h / 2, 0x3d59a1, 22),
+    ];
+    let span = (w * 2 + h * 3) as i64;
+    for y in 0..h {
+        for x in 0..w {
+            let t = ((x * 2 + y * 3) as i64 * 255 / span) as u32;
+            let mut col = if t < 128 { mix(DESK_A, DESK_C, t * 2) } else { mix(DESK_C, DESK_B, (t - 128) * 2) };
+            for &(gx, gy, gr, gc, ga) in &glows {
+                let (dx, dy) = ((x - gx) as i64, (y - gy) as i64);
+                let d2 = dx * dx + dy * dy;
+                let r2 = gr as i64 * gr as i64;
+                if d2 < r2 {
+                    let f = ((r2 - d2) * 256 / r2) as u32; // 0..256
+                    let a = ga * f * f / 65536;
+                    col = mix(col, gc, a);
+                }
+            }
+            c.px[(y * w + x) as usize] = col;
+        }
+    }
+    // Sağ altta silik logo ve yazı
+    let lx = w - 200;
+    let ly = h - 190;
+    let mut tmp = Canvas::new(120, 120, 0);
+    icons::logo(&mut tmp, 0, 0, 28);
+    for yy in 0..120 {
+        for xx in 0..120 {
+            let v = tmp.px[(yy * 120 + xx) as usize];
+            if v != 0 {
+                let (px, py) = (lx + xx, ly + yy);
+                if px >= 0 && py >= 0 && px < w && py < h {
+                    let i = (py * w + px) as usize;
+                    c.px[i] = mix(c.px[i], v, 40);
+                }
+            }
+        }
+    }
+    let t = "larp";
+    let tw = Font::LargeBold.width(t);
+    let saved: Vec<u32> = c.px.clone();
+    c.text(lx + 60 - tw / 2 + 10, ly + 126, t, WHITE, Font::LargeBold);
+    // Yazıyı da silikleştir
+    for (p, o) in c.px.iter_mut().zip(saved.iter()) {
+        if *p != *o {
+            *p = mix(*o, *p, 60);
+        }
+    }
+    for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {
+        let cell = icon_cell(i, h);
+        icons::draw(&mut c, *icon, cell.x + (cell.w - 48) / 2, cell.y + 6, 48);
+        icons::label(&mut c, Rect::new(cell.x, cell.y + 58, cell.w, 22), label, WHITE);
+    }
+    c
+}
+
+// ───────────────────────────── Ana döngü ─────────────────────────────
+
+fn main() -> i32 {
+    let fb = match Framebuffer::open() {
+        Ok(fb) => fb,
+        Err(e) => {
+            eprintln!("masa: ekran açılamadı: {}", e.describe());
+            return 1;
+        }
+    };
+    if fb.info.bpp < 24 {
+        eprintln!("masa: desteklenmeyen ekran biçimi ({} bit)", fb.info.bpp);
+        return 1;
+    }
+    let input = match Input::grab() {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("masa: klavye/fare devralınamadı: {} (masaüstü zaten açık mı?)", e.describe());
+            return 1;
+        }
+    };
+    let _ = larp::env::set_current_dir("/home/larp");
+    let _ = larp::tty::set_console_active(false);
+
+    let mut desk = Desk::new(fb);
+    desk.present();
+
+    let mut events = [InputEvent::default(); 64];
+    let mut last_tick = larp::time::uptime_ms();
+    while desk.quit.is_none() {
+        // Beklenecek tanımlayıcılar: giriş aygıtı + uygulamalarınki
+        let mut fds: Vec<PollFd> = alloc::vec![PollFd { fd: input.fd() as i32, events: POLL_IN, revents: 0 }];
+        let mut owners: Vec<u32> = Vec::new();
+        for w in &desk.wins {
+            if let Some(fd) = w.app.poll_fd() {
+                fds.push(PollFd { fd: fd as i32, events: POLL_IN, revents: 0 });
+                owners.push(w.id);
+            }
+        }
+        let now = larp::time::uptime_ms();
+        let timeout = 1000u64.saturating_sub(now - last_tick).max(1);
+        larp::io::poll(&mut fds, Some(timeout));
+
+        if fds[0].revents & POLL_IN != 0
+            && let Ok(n) = input.read(&mut events)
+        {
+            let now = larp::time::uptime_ms();
+            for ev in &events[..n] {
+                match ev.kind {
+                    INPUT_MOUSE => desk.mouse(ev, now),
+                    INPUT_KEY => desk.key(KeyEv {
+                        code: ev.code,
+                        ch: char::from_u32(ev.ch).filter(|&c| c != '\0'),
+                        mods: ev.mods,
+                        pressed: ev.pressed != 0,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        for (pf, id) in fds[1..].iter().zip(owners) {
+            if pf.revents & (POLL_IN | POLL_HUP) != 0
+                && let Some(i) = desk.index(id)
+            {
+                let mut ctx = Ctx::default();
+                desk.wins[i].app.readable(&mut ctx);
+                desk.handle_actions(Some(id), ctx);
+            }
+        }
+        let now = larp::time::uptime_ms();
+        if now - last_tick >= 1000 {
+            last_tick = now;
+            desk.tick();
+        }
+        desk.paint_apps();
+        desk.present();
+    }
+
+    // Çıkış: pencereleri kapat (kabuklar sonlanır), konsolu geri getir.
+    let quit = desk.quit.unwrap();
+    while let Some(w) = desk.wins.pop() {
+        drop(w);
+    }
+    drop(input);
+    let _ = larp::tty::set_console_active(true);
+    match quit {
+        Quit::Logout => {}
+        Quit::Reboot => {
+            larp::fs::sync();
+            let _ = larp::system::reboot();
+        }
+        Quit::Shutdown => {
+            larp::fs::sync();
+            let _ = larp::system::shutdown();
+        }
+    }
+    larp::print!("\x1b[2J\x1b[H");
+    0
+}

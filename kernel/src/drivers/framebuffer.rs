@@ -61,6 +61,8 @@ pub struct Framebuffer {
     base: *mut u8,
     /// RAM'deki gölge kopya: VRAM'den okumak çok yavaş olduğundan kaydırma burada yapılır.
     shadow: Option<&'static mut [u8]>,
+    /// Ekran başka birine (grafik arayüz) verildiyse çizimler yalnızca gölgeye gider.
+    hidden: bool,
     pub width: usize,
     pub height: usize,
     pub pitch: usize,
@@ -80,6 +82,7 @@ impl Framebuffer {
         Some(Self {
             base: fb.address() as *mut u8,
             shadow: None,
+            hidden: false,
             width: fb.width as usize,
             height: fb.height as usize,
             pitch: fb.pitch as usize,
@@ -122,6 +125,11 @@ impl Framebuffer {
         (self.base, self.pitch * self.height)
     }
 
+    /// Gizliyken VRAM'e yazılmaz (gölge tampon varsa içerik orada güncel kalır).
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden && self.shadow.is_some();
+    }
+
     pub fn has_shadow(&self) -> bool {
         self.shadow.is_some()
     }
@@ -137,6 +145,9 @@ impl Framebuffer {
                     false,
                 )
             };
+        }
+        if self.hidden {
+            return;
         }
         unsafe {
             Self::store(
@@ -224,6 +235,9 @@ impl Framebuffer {
                 Some(sh) => {
                     // RAM içinde kaydır, sonra sonucu VRAM'e yaz (VRAM'den okuma yok).
                     ptr::copy(sh.as_ptr().add(src), sh.as_mut_ptr().add(dst), len);
+                    if self.hidden {
+                        return;
+                    }
                     ptr::copy_nonoverlapping(sh.as_ptr().add(dst), self.base.add(dst), len);
                 }
                 None => ptr::copy(self.base.add(src), self.base.add(dst), len),

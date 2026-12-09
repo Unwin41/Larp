@@ -214,3 +214,10 @@ impl Iterator for Lines {
         }
     }
 }
+
+/// Birden çok tanımlayıcıyı bekler; hazır olanların sayısını döner.
+/// `timeout_ms` = None: süresiz.
+pub fn poll(fds: &mut [larp_abi::PollFd], timeout_ms: Option<u64>) -> usize {
+    let t = timeout_ms.map(|t| t as usize).unwrap_or(usize::MAX);
+    sys::call(sys::nr::POLL, &[fds.as_mut_ptr() as usize, fds.len(), t]).unwrap_or(0)
+}

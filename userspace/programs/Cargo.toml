@@ -6,3 +6,18 @@ description = "Larp'ın temel kullanıcı programları"
 
 [dependencies]
 liblarp = { path = "../liblarp" }
+
+# Grafik arayüz (masa) yazı tipi
+[dependencies.noto-sans-mono-bitmap]
+version = "0.4"
+default-features = false
+features = [
+    "regular",
+    "bold",
+    "size_16",
+    "size_24",
+    "unicode-basic-latin",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+]

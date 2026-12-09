@@ -46,6 +46,8 @@ pub mod syscall {
     pub const SYNC: usize = 36;
     /// statfs(yol_ptr, yol_len, *StatFs)
     pub const STATFS: usize = 37;
+    /// Sözde terminal aç: a0 = *[u32; 2] (ana, uç)
+    pub const OPENPTY: usize = 38;
     pub const SOCKET: usize = 40;
     pub const CONNECT: usize = 41;
     pub const BIND: usize = 42;
@@ -182,10 +184,51 @@ pub mod ioctl {
     pub const KBD_GET_LAYOUT: usize = 0x4B02;
     /// Konsolu (metin) duraklat/devam ettir: grafik arayüz ekranı devralırken.
     pub const CONSOLE_SET_ACTIVE: usize = 0x4301;
+    /// Sözde terminalin boyutunu ayarla (ana uçta; arg: (sütun << 16) | satır).
+    pub const TTY_SET_SIZE: usize = 0x5405;
+    /// /dev/input: klavyeyi devral (1) ya da bırak (0).
+    pub const INPUT_GRAB: usize = 0x4901;
 
     pub const TTY_MODE_ECHO: usize = 1 << 0;
     pub const TTY_MODE_CANONICAL: usize = 1 << 1;
     pub const TTY_MODE_SIGNALS: usize = 1 << 2;
+}
+
+/// /dev/input olay türleri
+pub const INPUT_KEY: u8 = 1;
+pub const INPUT_MOUSE: u8 = 2;
+
+/// Değiştirici tuş bitleri (`InputEvent::mods`)
+pub mod input_mods {
+    pub const SHIFT: u8 = 1;
+    pub const CTRL: u8 = 2;
+    pub const ALT: u8 = 4;
+    pub const ALTGR: u8 = 8;
+    pub const CAPS: u8 = 16;
+    pub const SUPER: u8 = 32;
+}
+
+/// /dev/input'tan okunan olay.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InputEvent {
+    /// `INPUT_KEY` ya da `INPUT_MOUSE`
+    pub kind: u8,
+    /// Tuş basıldı mı
+    pub pressed: u8,
+    /// Fare düğmeleri (bit0 sol, bit1 sağ, bit2 orta)
+    pub buttons: u8,
+    /// `input_mods` bitleri
+    pub mods: u8,
+    /// Tuş kodu: PS/2 set-1 tarama kodu, E0 önekliler için `0x100 |` kod
+    pub code: u16,
+    pub _pad: u16,
+    /// Tuşun ürettiği karakter (Unicode), yoksa 0
+    pub ch: u32,
+    pub dx: i32,
+    /// Aşağı doğru pozitif
+    pub dy: i32,
+    pub wheel: i32,
 }
 
 pub mod power {
@@ -341,27 +384,6 @@ pub struct FbInfo {
     pub blue_shift: u8,
     pub _pad: u8,
 }
-
-/// `/dev/input` kayıtları (16 bayt).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct InputEvent {
-    /// 1 = klavye, 2 = fare
-    pub kind: u8,
-    /// klavye: basıldı mı; fare: düğmeler
-    pub value: u8,
-    /// klavye: tuş kodu
-    pub code: u16,
-    /// klavye: karakter (yoksa 0); fare: dx
-    pub a: i32,
-    /// fare: dy
-    pub b: i32,
-    /// fare: tekerlek; klavye: değiştirici bitleri
-    pub c: i32,
-}
-
-pub const INPUT_KEY: u8 = 1;
-pub const INPUT_MOUSE: u8 = 2;
 
 /// Ağ soket türleri.
 pub mod net {

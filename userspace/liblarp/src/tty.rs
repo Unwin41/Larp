@@ -53,3 +53,21 @@ pub fn keyboard_layout() -> Result<usize> {
 pub fn clear() {
     crate::print!("\x1b[2J\x1b[H");
 }
+
+/// Yeni bir sözde terminal çifti açar: (ana uç, uç). Uç, alt süreçlere
+/// standart giriş/çıkış olarak verilir; ana uç terminal öykünücüsünde kalır.
+pub fn openpty() -> Result<(crate::fs::File, crate::fs::File)> {
+    let mut fds = [0u32; 2];
+    sys::call(sys::nr::OPENPTY, &[fds.as_mut_ptr() as usize])?;
+    Ok((crate::fs::File::from_fd(fds[0] as usize), crate::fs::File::from_fd(fds[1] as usize)))
+}
+
+/// Sözde terminalin boyutunu ayarlar (ana uç üzerinden).
+pub fn set_size(master_fd: usize, cols: usize, rows: usize) -> Result<()> {
+    sys::ioctl(master_fd, ioctl::TTY_SET_SIZE, (cols << 16) | rows).map(|_| ())
+}
+
+/// Metin konsolunu ekrana çizdirir ya da (grafik arayüz için) gizler.
+pub fn set_console_active(active: bool) -> Result<()> {
+    sys::ioctl(io::STDIN, ioctl::CONSOLE_SET_ACTIVE, active as usize).map(|_| ())
+}

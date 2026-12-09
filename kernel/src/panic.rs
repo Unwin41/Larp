@@ -55,6 +55,7 @@ pub fn crash(title: &str, details: impl FnOnce(&mut dyn Write)) -> ! {
             serial::SERIAL.force_unlock();
         }
         console::force_unlock();
+        console::with(|c| c.framebuffer().set_hidden(false));
     }
 
     let mut guard = console::CONSOLE.lock();

@@ -1,0 +1,98 @@
+//! "Larp Hakkında" penceresi.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::{App, Ctx, human};
+use crate::gfx::{Canvas, Font, Rect};
+use crate::icons::{self, Icon};
+use crate::theme::*;
+
+pub struct About {
+    lines: Vec<(String, String)>,
+    screen: (i32, i32),
+    w: i32,
+    h: i32,
+    dirty: bool,
+}
+
+impl About {
+    pub fn new(sw: i32, sh: i32) -> About {
+        let mut a = About { lines: Vec::new(), screen: (sw, sh), w: 0, h: 0, dirty: true };
+        a.refresh();
+        a
+    }
+
+    fn refresh(&mut self) {
+        self.lines.clear();
+        if let Ok(si) = larp::system::info() {
+            let up = si.uptime_ns / 1_000_000_000;
+            let uptime = if up >= 3600 {
+                alloc::format!("{} sa {} dk", up / 3600, (up % 3600) / 60)
+            } else {
+                alloc::format!("{} dk {} sn", up / 60, up % 60)
+            };
+            let l = &mut self.lines;
+            l.push(("Sürüm".into(), alloc::format!("Larp {}", larp::system::cstr(&si.kernel_version))));
+            l.push(("İşlemci".into(), alloc::format!("{} ({} çekirdek)", larp::system::cstr(&si.cpu_brand), si.cpu_count)));
+            l.push(("Bellek".into(), alloc::format!("{} / {}", human(si.total_memory - si.free_memory), human(si.total_memory))));
+            l.push(("Ekran".into(), alloc::format!("{} × {}", self.screen.0, self.screen.1)));
+            l.push(("Süreçler".into(), alloc::format!("{} süreç, {} iş parçacığı", si.process_count, si.thread_count)));
+            l.push(("Açık kalma".into(), uptime));
+        }
+        self.dirty = true;
+    }
+}
+
+impl App for About {
+    fn title(&self) -> String {
+        String::from("Larp Hakkında")
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::About
+    }
+
+    fn initial_size(&self) -> (i32, i32) {
+        (520, 340)
+    }
+
+    fn min_size(&self) -> (i32, i32) {
+        (420, 300)
+    }
+
+    fn resize(&mut self, w: i32, h: i32) {
+        self.w = w;
+        self.h = h;
+        self.dirty = true;
+    }
+
+    fn tick(&mut self, _ctx: &mut Ctx) {
+        self.refresh();
+    }
+
+    fn paint(&mut self, c: &mut Canvas, _focused: bool, full: bool) -> Option<Rect> {
+        if !self.dirty && !full {
+            return None;
+        }
+        self.dirty = false;
+        c.fill(c.bounds(), WIN_BG);
+        // Sol: logo bandı
+        c.gradient_v(Rect::new(0, 0, 150, self.h), 0x1f2440, 0x241c3d);
+        icons::logo(c, 39, 40, 24);
+        c.text_center(Rect::new(0, 150, 150, 30), "Larp", WHITE, Font::LargeBold);
+        c.text_center(Rect::new(0, 178, 150, 20), "x86_64", MUTED, Font::Regular);
+
+        let x = 172;
+        c.text(x, 24, "Larp İşletim Sistemi", WHITE, Font::LargeBold);
+        c.text(x, 54, "Rust ile sıfırdan yazılmış bir PC işletim sistemi", TEXT_DIM, Font::Regular);
+        let mut y = 92;
+        for (k, v) in &self.lines {
+            c.text(x, y, k, MUTED, Font::Regular);
+            c.text_fit(x + 96, y, v, TEXT, Font::Regular, self.w - x - 96 - 12);
+            y += 24;
+        }
+        c.text(x, self.h - 30, "Çekirdek, sürücüler, kabuk ve masaüstü: Larp", MUTED, Font::Regular);
+        Some(c.bounds())
+    }
+}

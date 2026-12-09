@@ -17,6 +17,7 @@ extern crate alloc;
 pub mod allocator;
 pub mod cli;
 pub mod env;
+pub mod fb;
 pub mod fs;
 pub mod io;
 pub mod process;

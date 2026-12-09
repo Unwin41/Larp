@@ -288,12 +288,15 @@ fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {
         "{name}: {what}{extra} (RIP {:#x}) — süreç sonlandırıldı",
         frame.rip
     );
-    crate::drivers::tty::output("\x1b[1;31m");
-    crate::drivers::tty::output(&name);
-    crate::drivers::tty::output(": ");
-    crate::drivers::tty::output(what);
-    crate::drivers::tty::output(" — bellek hatası, süreç sonlandırıldı\x1b[0m\n");
     interrupts::enable();
+    // İleti sürecin hata çıkışına gider (grafik terminalde de görünsün).
+    let msg = alloc::format!("\x1b[1;31m{name}: {what} — bellek hatası, süreç sonlandırıldı\x1b[0m\n");
+    match current().and_then(|p| p.get_fd(2).ok()) {
+        Some(f) => {
+            let _ = f.write(msg.as_bytes());
+        }
+        None => crate::drivers::tty::output(&msg),
+    }
     exit_current(139);
 }
 
@@ -522,6 +525,7 @@ pub fn exit_current(code: i64) -> ! {
     // Dosyaları kapat (borular karşı tarafa EOF bildirir).
     let fds = core::mem::take(&mut *p.fds.lock());
     drop(fds);
+    crate::drivers::input::on_process_exit(p.pid);
 
     // Adres alanını bırak: önce kernel tablolarına geç.
     unsafe { crate::arch::cpu::write_cr3(mm::paging::KERNEL_PML4.load(Ordering::Relaxed)) };
@@ -605,6 +609,11 @@ pub fn wait(parent: &Arc<Process>, pid: u64, nonblock: bool) -> KResult<(u64, i6
 }
 
 /// Bir süreci sonlandırma isteği (kesme bağlamından çağrılabilir).
+/// Süreç var ve henüz sonlanmamış mı.
+pub fn is_alive(pid: u64) -> bool {
+    PROCS.lock().get(&pid).is_some_and(|p| p.state() != ProcState::Zombie)
+}
+
 pub fn kill(pid: u64) -> bool {
     let Some(p) = PROCS.lock().get(&pid).cloned() else {
         return false;

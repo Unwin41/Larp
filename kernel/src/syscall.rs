@@ -191,6 +191,18 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             };
             proc::write_user(a[0] as u64, &[rfd as u32, wfd as u32]).map(|_| 0)
         }
+        nr::OPENPTY => {
+            let (m, sl) = crate::drivers::pty::open();
+            let mfd = p.alloc_fd(m)?;
+            let sfd = match p.alloc_fd(sl) {
+                Ok(fd) => fd,
+                Err(e) => {
+                    let _ = p.close_fd(mfd);
+                    return Err(e);
+                }
+            };
+            proc::write_user(a[0] as u64, &[mfd as u32, sfd as u32]).map(|_| 0)
+        }
         nr::CHDIR => {
             let path = path_arg(p, a[0], a[1])?;
             if fs::resolve(&path)?.kind() != fs::FileType::Directory {
