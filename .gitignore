@@ -5,3 +5,4 @@
 /userspace/target
 /tools/hosttest/target
 /tools/hosttest/Cargo.lock
+__pycache__/
