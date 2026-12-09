@@ -125,7 +125,7 @@ extern "C" fn kmain_stage2() -> ! {
     scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 12: ağ)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Larp {VERSION})\x1b[0m");
     match proc::start_init() {
         Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
         Err(e) => {

@@ -620,6 +620,11 @@ pub fn describe() -> String {
 
 fn init_controller(dev: &crate::drivers::pci::Device) -> Option<Hda> {
     dev.enable();
+    if dev.vendor == 0x8086 {
+        // TCSEL: trafik sınıfı 0 (bazı Intel yonga setlerinde ses takılmasını önler).
+        let v = crate::drivers::pci::read8(dev.addr, 0x44);
+        crate::drivers::pci::write8(dev.addr, 0x44, v & !0x07);
+    }
     let (base, _) = dev.map_bar(0)?;
     let regs = Mmio(base as u64);
 
