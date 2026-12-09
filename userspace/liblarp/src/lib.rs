@@ -20,6 +20,7 @@ pub mod env;
 pub mod fb;
 pub mod fs;
 pub mod io;
+pub mod net;
 pub mod process;
 pub mod regex;
 pub mod sys;

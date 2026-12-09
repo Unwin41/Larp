@@ -46,6 +46,10 @@ fn main() -> i32 {
     info.push(field("Bellek", format!("{} / {}", Bytes(used), Bytes(si.total_memory))));
     info.push(field("Diskler", format!("{disks}")));
     info.push(field("Süreçler", format!("{shell_procs}")));
+    if let Ok(n) = larp::net::interface(0) {
+        let addr = if n.ip != [0; 4] { larp::net::fmt_ip(&n.ip) } else { String::from("adres yok") };
+        info.push(field("Ağ", format!("eth0 {addr}")));
+    }
     let mut palette = String::new();
     for c in 0..8 {
         palette.push_str(&format!("\x1b[4{c}m   "));
@@ -56,7 +60,7 @@ fn main() -> i32 {
     println!();
     for i in 0..info.len().max(LOGO.len()) {
         let logo = LOGO.get(i).copied().unwrap_or("                   ");
-        let t = (i * 255 / LOGO.len().max(1)) as u32;
+        let t = (i * 255 / LOGO.len().max(1)).min(255) as u32;
         // Mavi → mor geçiş
         let (r, g, b) = (122 + (187 - 122) * t / 255, 162 - (162 - 154) * t / 255, 247);
         println!("\x1b[38;2;{r};{g};{b}m{logo}\x1b[0m  {}", info.get(i).map(String::as_str).unwrap_or(""));

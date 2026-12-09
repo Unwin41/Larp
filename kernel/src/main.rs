@@ -119,15 +119,12 @@ extern "C" fn kmain_stage2() -> ! {
     drivers::e1000::init();
     drivers::usb::init();
     fs::automount();
-    // Geçici sürücü sınaması: QEMU kullanıcı ağı ağ geçidine ARP isteği.
-    for iface in net::interfaces() {
-        let _ = net::send_arp_request(&iface, [10, 0, 2, 15], [10, 0, 2, 2]);
-    }
+    net::init();
     proc::init();
     scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 11: grafik arayüz)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 12: ağ)\x1b[0m");
     match proc::start_init() {
         Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
         Err(e) => {

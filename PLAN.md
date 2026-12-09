@@ -138,11 +138,14 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Çizim katmanı: kenar yumuşatmalı şekiller, ikonlar, Noto Sans Mono yazı tipi (16/24 px)
 - [x] Uygulamalar: Terminal (VT100 öykünücüsü, geri kaydırma), Dosyalar, Sistem İzleyici (grafikler, süreç sonlandırma), Hesap Makinesi, Larp Hakkında
 
-### Aşama 12+ — İleri seviye
-- [ ] Ağ: e1000/virtio-net, Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS
+### Aşama 12 — Ağ, ses ve son dokunuşlar
+- [x] Ağ yığını: Ethernet, ARP (önbellek + bekleyen paket kuyruğu), IPv4, ICMP (yankı), UDP, TCP (tam durum makinesi, yeniden gönderim, hızlı yeniden gönderim, pencere yönetimi, TIME_WAIT), yerel döngü (127.0.0.1)
+- [x] DHCP istemcisi (açılışta otomatik adres), DNS çözücü (önbellekli)
+- [x] Soket sistem çağrıları (`socket`, `bind`, `connect`, `listen`, `accept`, `sendto`, `recvfrom`, `shutdown`), `poll` ile birlikte kullanılabilir; `/proc/net`
+- [x] Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP indirici), `nc` (netcat), `httpd` (dosya sunucusu, dizin listeleme), `netstat`
 - [ ] Ses (Intel HDA)
-- [ ] Güç yönetimi (ACPI kapatma/yeniden başlatma)
-- [ ] Gerçek donanım uyumluluk testleri
+- [x] Güç yönetimi (ACPI kapatma/yeniden başlatma)
+- [ ] Gerçek donanım uyumluluk notları, README ve son cilalar
 
 ## Geliştirme
 

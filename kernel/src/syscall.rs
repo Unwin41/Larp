@@ -416,7 +416,7 @@ fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
         fds.push(proc::read_user(a[0] as u64 + (i * size) as u64)?);
     }
     let files: Vec<Option<Arc<fs::File>>> =
-        fds.iter().map(|f| p.get_fd(f.fd as usize).ok()).collect();
+        fds.iter().map(|f| if f.fd < 0 { None } else { p.get_fd(f.fd as usize).ok() }).collect();
     let deadline = if a[2] == usize::MAX {
         u64::MAX
     } else {
@@ -428,6 +428,7 @@ fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
         for (pf, f) in fds.iter_mut().zip(files.iter()) {
             pf.revents = match f {
                 Some(f) => f.inode.poll() & (pf.events | larp_abi::POLL_HUP),
+                None if pf.fd < 0 => 0,
                 None => larp_abi::POLL_HUP,
             };
             if pf.revents != 0 {

@@ -1,0 +1,166 @@
+//! UDP: datagram soketleri.
+
+use alloc::collections::VecDeque;
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU16, Ordering};
+
+use larp_abi::errno::*;
+
+use super::{Interface, Ip, ip, transport_checksum};
+use crate::fs::KResult;
+use crate::sync::{IrqMutex, WaitQueue};
+
+const MAX_QUEUE: usize = 128;
+
+pub struct UdpSock {
+    pub port: AtomicU16,
+    pub queue: IrqMutex<VecDeque<(Ip, u16, Vec<u8>)>>,
+    pub wq: Arc<WaitQueue>,
+    /// `connect` ile verilen varsayılan hedef
+    pub remote: IrqMutex<Option<(Ip, u16)>>,
+}
+
+static SOCKS: IrqMutex<Vec<Weak<UdpSock>>> = IrqMutex::new(Vec::new());
+static NEXT_PORT: AtomicU16 = AtomicU16::new(49152);
+
+fn in_use(l: &[Weak<UdpSock>], port: u16) -> bool {
+    l.iter().filter_map(|w| w.upgrade()).any(|s| s.port.load(Ordering::Relaxed) == port)
+}
+
+fn ephemeral(l: &[Weak<UdpSock>]) -> u16 {
+    loop {
+        let p = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+        let p = if p < 49152 { NEXT_PORT.store(49153, Ordering::Relaxed); 49152 } else { p };
+        if !in_use(l, p) {
+            return p;
+        }
+    }
+}
+
+impl UdpSock {
+    /// Bir porta bağlı soket açar (0: geçici port).
+    pub fn bind(port: u16, wq: Arc<WaitQueue>) -> KResult<Arc<UdpSock>> {
+        let mut l = SOCKS.lock();
+        l.retain(|w| w.strong_count() > 0);
+        let port = if port == 0 {
+            ephemeral(&l)
+        } else if in_use(&l, port) {
+            return Err(EADDRINUSE);
+        } else {
+            port
+        };
+        let s = Arc::new(UdpSock {
+            port: AtomicU16::new(port),
+            queue: IrqMutex::new(VecDeque::new()),
+            wq,
+            remote: IrqMutex::new(None),
+        });
+        l.push(Arc::downgrade(&s));
+        Ok(s)
+    }
+
+    /// Portu değiştirir (`bind` sistem çağrısı).
+    pub fn rebind(&self, port: u16) -> KResult<()> {
+        let l = SOCKS.lock();
+        if port != 0 && in_use(&l, port) {
+            return Err(EADDRINUSE);
+        }
+        let p = if port == 0 { ephemeral(&l) } else { port };
+        self.port.store(p, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn send_to(&self, dst: Ip, dport: u16, data: &[u8]) -> KResult<usize> {
+        send(self.port.load(Ordering::Relaxed), dst, dport, data)?;
+        Ok(data.len())
+    }
+
+    /// Bir datagram bekler. `timeout_ms` = None: süresiz.
+    pub fn recv(&self, nonblock: bool, timeout_ms: Option<u64>) -> KResult<(Ip, u16, Vec<u8>)> {
+        let mut got = None;
+        let mut cond = || {
+            got = self.queue.lock().pop_front();
+            got.is_some() || nonblock
+        };
+        let ok = match timeout_ms {
+            Some(t) => self.wq.wait_until_timeout(&mut cond, t * 1_000_000),
+            None => self.wq.wait_until(&mut cond),
+        };
+        if let Some(g) = got {
+            return Ok(g);
+        }
+        if nonblock {
+            return Err(EAGAIN);
+        }
+        if timeout_ms.is_some() && !crate::task::current().killed.load(Ordering::Relaxed) {
+            return Err(ETIMEDOUT);
+        }
+        let _ = ok;
+        Err(EINTR)
+    }
+}
+
+/// UDP datagramı gönderir.
+pub fn send(sport: u16, dst: Ip, dport: u16, data: &[u8]) -> KResult<()> {
+    let src = ip::source_for(dst).ok_or(ENETUNREACH)?;
+    let seg = segment(src, dst, sport, dport, data);
+    ip::send(dst, ip::UDP, &seg)
+}
+
+pub fn segment(src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> Vec<u8> {
+    let len = 8 + data.len();
+    let mut s = Vec::with_capacity(len);
+    s.extend_from_slice(&sport.to_be_bytes());
+    s.extend_from_slice(&dport.to_be_bytes());
+    s.extend_from_slice(&(len as u16).to_be_bytes());
+    s.extend_from_slice(&[0, 0]);
+    s.extend_from_slice(data);
+    let mut c = transport_checksum(src, dst, ip::UDP, &s);
+    if c == 0 {
+        c = 0xFFFF;
+    }
+    s[6..8].copy_from_slice(&c.to_be_bytes());
+    s
+}
+
+/// Belirli bir arayüzden, kaynak adres verilerek gönderir (DHCP için).
+pub fn send_raw(iface: &Arc<Interface>, src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> KResult<()> {
+    let seg = segment(src, dst, sport, dport, data);
+    ip::send_raw(iface, src, dst, ip::UDP, &seg)
+}
+
+pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) {
+    if p.len() < 8 {
+        return;
+    }
+    let sport = u16::from_be_bytes([p[0], p[1]]);
+    let dport = u16::from_be_bytes([p[2], p[3]]);
+    let len = u16::from_be_bytes([p[4], p[5]]) as usize;
+    if len < 8 || len > p.len() {
+        return;
+    }
+    let csum = u16::from_be_bytes([p[6], p[7]]);
+    if csum != 0 && transport_checksum(src, dst, ip::UDP, &p[..len]) != 0 {
+        return;
+    }
+    let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.port.load(Ordering::Relaxed) == dport);
+    match sock {
+        Some(s) => {
+            let mut q = s.queue.lock();
+            if q.len() < MAX_QUEUE {
+                q.push_back((src, sport, p[8..len].to_vec()));
+            }
+            drop(q);
+            s.wq.wake_all();
+        }
+        None => {
+            // Kapalı port: ICMP "port ulaşılamaz" göndermek yerine sessizce at.
+        }
+    }
+}
+
+/// Bağlı UDP portları (netstat için).
+pub fn ports() -> Vec<u16> {
+    SOCKS.lock().iter().filter_map(|w| w.upgrade()).map(|s| s.port.load(Ordering::Relaxed)).filter(|&p| p != 0).collect()
+}

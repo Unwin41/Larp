@@ -10,12 +10,21 @@ Bazı komutlar:
   grep -n desen dosya          arama (düzenli ifade)
   ps, top, kill, free, df      sistem
   lsblk, lspci, dmesg          donanım
+  ifconfig, ping, host         ağ (adres DHCP ile otomatik alınır)
+  fetch http://adres/yol       HTTP ile indir (-o dosya)
+  nc, httpd, netstat           TCP: bağlantı, dosya sunucusu, bağlantı listesi
   larpfetch, date, calc        diğer
   masa                         grafik masaüstü
   shutdown, reboot             güç
 
 Kabuk özellikleri: a | b, a > dosya, a >> dosya, a 2>&1, a && b, a || b, a &
 Değişkenler: AD=değer ve $AD. Örnek betik: lsh ornek.sh
+
+Ağ örnekleri:
+  ping 10.0.2.2                ağ geçidine ping (QEMU)
+  httpd -p 8080 /home/larp &   bu dizini web'den sun
+  fetch http://127.0.0.1:8080/BENIOKU.txt
+  nc -l 9000 &   sonra   echo merhaba | nc 127.0.0.1 9000
 
 Masaüstü (masa) kısayolları:
   Ctrl+Alt+T          yeni terminal
