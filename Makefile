@@ -13,6 +13,10 @@ QEMU      ?= qemu-system-x86_64
 MEMORY    ?= 512M
 CPUS      ?= 2
 QEMUFLAGS ?=
+# Ses arka ucu: pa (PulseAudio/PipeWire), alsa, coreaudio (macOS), dsound (Windows), none
+AUDIO     ?= $(if $(filter Darwin,$(shell uname -s)),coreaudio,pa)
+# Konuk 80. portu (httpd) ana makinenin bu portuna yönlendirilir.
+HTTP_PORT ?= 8080
 
 # OVMF (UEFI firmware) yolları; dağıtıma göre değişebilir.
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/qemu/edk2-x86_64-code.fd))
@@ -40,7 +44,10 @@ INITRD_ROOT := $(BUILD)/initrd_root
 DISK      ?= $(BUILD)/disk.img
 DISK_FLAGS := -drive file=$(DISK),format=raw,if=virtio
 
-QEMU_COMMON := -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown $(QEMUFLAGS)
+NET_FLAGS   := -netdev user,id=n0,hostfwd=tcp::$(HTTP_PORT)-:80 -device e1000e,netdev=n0
+AUDIO_FLAGS = -audiodev $(AUDIO),id=snd0 -device ich9-intel-hda -device hda-output,audiodev=snd0
+QEMU_COMMON = -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown \
+	$(NET_FLAGS) $(AUDIO_FLAGS) $(QEMUFLAGS)
 
 .PHONY: all kernel userspace initrd disk iso run run-bios run-headless release clean distclean FORCE
 
@@ -109,6 +116,7 @@ run: iso $(BUILD)/ovmf_vars.fd $(DISK)
 run-bios: iso $(DISK)
 	$(QEMU) $(QEMU_COMMON) $(DISK_FLAGS) -cdrom $(ISO)
 
+run-headless: AUDIO = none
 run-headless: iso $(BUILD)/ovmf_vars.fd $(DISK)
 	$(QEMU) $(QEMU_COMMON) $(DISK_FLAGS) -display none \
 		-drive if=pflash,unit=0,format=raw,file=$(OVMF_CODE),readonly=on \

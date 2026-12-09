@@ -143,7 +143,7 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] DHCP istemcisi (açılışta otomatik adres), DNS çözücü (önbellekli)
 - [x] Soket sistem çağrıları (`socket`, `bind`, `connect`, `listen`, `accept`, `sendto`, `recvfrom`, `shutdown`), `poll` ile birlikte kullanılabilir; `/proc/net`
 - [x] Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP indirici), `nc` (netcat), `httpd` (dosya sunucusu, dizin listeleme), `netstat`
-- [ ] Ses (Intel HDA)
+- [x] Ses: Intel HDA sürücüsü (CORB/RIRB, codec keşfi ve çıkış yolu kurma, 48 kHz 16 bit stereo DMA akışı, çok süreçli karıştırma), `/dev/dsp`; `play` (WAV, her örnekleme hızı), `beep`, `volume`; masaüstünde açılış/kapanış sesi ve ses düzeyi simgesi
 - [x] Güç yönetimi (ACPI kapatma/yeniden başlatma)
 - [ ] Gerçek donanım uyumluluk notları, README ve son cilalar
 

@@ -56,6 +56,61 @@ fn reap() {
     list.retain(|&pid| matches!(process::try_wait(pid), Ok(None)));
 }
 
+/// Sistem sesi çalar (arka planda); `wait` ise bitmesini bekler.
+fn sound(name: &str, wait: bool) {
+    if !larp::fs::exists("/dev/dsp") {
+        return;
+    }
+    let path = alloc::format!("/usr/share/sounds/{name}.wav");
+    if let Ok(c) = process::Command::new("/bin/play").args(["-q", path.as_str()]).spawn() {
+        if wait {
+            let _ = c.wait();
+        } else {
+            reap_later(c.pid);
+        }
+    }
+}
+
+/// Panelin sağındaki durum alanının genişliği
+const STATUS_W: i32 = 440;
+
+fn vol_rect_at(right: i32) -> Rect {
+    Rect::new(right - 20 - 64, 4, 64, PANEL_H - 8)
+}
+
+/// Hoparlör simgesi ve ses düzeyi.
+fn draw_speaker(c: &mut Canvas, r: Rect, vol: u32, muted: bool) {
+    let x = r.x + 4;
+    let cy = r.y + r.h / 2;
+    let col = if vol == 0 { MUTED } else { TEXT };
+    c.fill(Rect::new(x, cy - 3, 4, 7), col);
+    for i in 0..6 {
+        c.fill(Rect::new(x + 4 + i, cy - 3 - i, 1, 7 + 2 * i), col);
+    }
+    if vol == 0 || muted {
+        c.line(x + 13, cy - 4, x + 20, cy + 3, 2, 0xe05d5d);
+        c.line(x + 20, cy - 4, x + 13, cy + 3, 2, 0xe05d5d);
+    } else {
+        let waves = if vol > 66 { 3 } else if vol > 33 { 2 } else { 1 };
+        for k in 0..waves {
+            let rad = 5.0 + 4.0 * k as f64;
+            let mut prev: Option<(i32, i32)> = None;
+            for s in 0..=8 {
+                let a = -0.8 + 1.6 * s as f64 / 8.0;
+                // Çeyrek piksel koordinatlar (kenar yumuşatmalı çizgi)
+                let px = (x + 10) * 4 + 2 + (rad * 4.0 * larp::math::cos(a)) as i32;
+                let py = cy * 4 + 2 + (rad * 4.0 * larp::math::sin(a)) as i32;
+                if let Some((qx, qy)) = prev {
+                    c.line_q(qx, qy, px, py, 6, col);
+                }
+                prev = Some((px, py));
+            }
+        }
+    }
+    let t = alloc::format!("%{vol}");
+    c.text(x + 29, r.y + 4, &t, if vol == 0 { MUTED } else { TEXT_DIM }, Font::Regular);
+}
+
 // ───────────────────────────── Sabit içerik ─────────────────────────────
 
 #[derive(Clone, Copy)]
@@ -177,6 +232,7 @@ enum Hit {
     MenuButton,
     Task(u32),
     Panel,
+    Volume,
     Icon(usize),
     Desktop,
     Title(u32),
@@ -222,6 +278,10 @@ struct Desk {
     cpu_prev: (u64, u64),
     quit: Option<Quit>,
     super_down: bool,
+    dsp: Option<larp::sound::Dsp>,
+    vol: u32,
+    /// Sessize alınmadan önceki düzey
+    unmute_to: Option<u32>,
 }
 
 impl Desk {
@@ -252,7 +312,12 @@ impl Desk {
             cpu_prev: (0, 0),
             quit: None,
             super_down: false,
+            dsp: None,
+            vol: 0,
+            unmute_to: None,
         };
+        d.dsp = larp::sound::Dsp::open().ok();
+        d.vol = d.dsp.as_ref().map(|s| s.volume()).unwrap_or(0);
         d.update_status();
         d.damage_all();
         d
@@ -453,7 +518,7 @@ impl Desk {
 
     fn task_rects(&self) -> Vec<(u32, Rect)> {
         let start = 104;
-        let end = self.sw - 360;
+        let end = self.sw - STATUS_W;
         let n = self.wins.len() as i32;
         if n == 0 {
             return Vec::new();
@@ -504,6 +569,9 @@ impl Desk {
                 if r.contains(x, y) {
                     return Hit::Task(id);
                 }
+            }
+            if self.dsp.is_some() && self.vol_rect().contains(x, y) {
+                return Hit::Volume;
             }
             return Hit::Panel;
         }
@@ -585,8 +653,11 @@ impl Desk {
             self.on_move();
         }
         if ev.wheel != 0 {
-            if let Hit::Client(id) = self.hit(self.mx, self.my) {
-                self.send_mouse(id, MouseKind::Wheel(ev.wheel), 0, false);
+            match self.hit(self.mx, self.my) {
+                Hit::Client(id) => self.send_mouse(id, MouseKind::Wheel(ev.wheel), 0, false),
+                // Tekerlek yukarı (negatif) sesi açar.
+                Hit::Volume => self.set_volume(self.vol as i32 - ev.wheel as i32 * 5),
+                _ => {}
             }
         }
         let changed = ev.buttons ^ self.buttons;
@@ -781,7 +852,8 @@ impl Desk {
                 self.drag = Some(Drag::App { id });
                 self.send_mouse(id, MouseKind::Down, bit, double);
             }
-            Hit::Menu(_) | Hit::Panel | Hit::Desktop => {}
+            Hit::Volume if bit == 1 => self.toggle_mute(),
+            Hit::Menu(_) | Hit::Panel | Hit::Volume | Hit::Desktop => {}
         }
     }
 
@@ -888,8 +960,19 @@ impl Desk {
             self.clock = clock;
             self.date = date;
             self.stats = stats;
-            let r = Rect::new(self.sw - 360, 0, 360, PANEL_H);
+            let r = Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H);
             self.damage(r);
+        }
+        // Ses düzeyi başka bir programla (`volume`) değişmiş olabilir.
+        if let Some(d) = &self.dsp {
+            let v = d.volume();
+            if v != self.vol {
+                self.vol = v;
+                if v > 0 {
+                    self.unmute_to = None;
+                }
+                self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
+            }
         }
     }
 
@@ -1031,7 +1114,41 @@ impl Desk {
         let dw = Font::Regular.width(&self.date);
         c.text(x_clock - 12 - dw, 8, &self.date, TEXT_DIM, Font::Regular);
         let sw_ = Font::Regular.width(&self.stats);
-        c.text(x_clock - 12 - dw - 20 - sw_, 8, &self.stats, MUTED, Font::Regular);
+        let mut x_stats = x_clock - 12 - dw - 20 - sw_;
+        if self.dsp.is_some() {
+            let vr = vol_rect_at(x_clock - 12 - dw);
+            draw_speaker(c, vr, self.vol, self.unmute_to.is_some());
+            x_stats = vr.x - 14 - sw_;
+        }
+        c.text(x_stats, 8, &self.stats, MUTED, Font::Regular);
+    }
+
+    fn vol_rect(&self) -> Rect {
+        let cw = Font::Bold.width(&self.clock);
+        let dw = Font::Regular.width(&self.date);
+        vol_rect_at(self.sw - 12 - cw - 12 - dw)
+    }
+
+    fn set_volume(&mut self, v: i32) {
+        let v = v.clamp(0, 100) as u32;
+        if let Some(d) = &self.dsp {
+            let _ = d.set_volume(v);
+        }
+        self.vol = v;
+        self.unmute_to = None;
+        self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
+    }
+
+    fn toggle_mute(&mut self) {
+        match self.unmute_to.take() {
+            Some(v) => self.set_volume(v as i32),
+            None => {
+                let old = self.vol.max(10);
+                self.set_volume(0);
+                self.unmute_to = Some(old);
+                self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
+            }
+        }
     }
 
     fn draw_menu(&mut self) {
@@ -1287,6 +1404,7 @@ fn main() -> i32 {
     let _ = larp::tty::set_console_active(false);
 
     let mut desk = Desk::new(fb);
+    sound("acilis", false);
     desk.present();
 
     let mut events = [InputEvent::default(); 64];
@@ -1342,6 +1460,7 @@ fn main() -> i32 {
 
     // Çıkış: pencereleri kapat (kabuklar sonlanır), konsolu geri getir.
     let quit = desk.quit.unwrap();
+    sound("kapanis", true);
     while let Some(w) = desk.wins.pop() {
         drop(w);
     }

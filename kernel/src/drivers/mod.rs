@@ -5,6 +5,7 @@ pub mod console;
 pub mod e1000;
 pub mod fbdev;
 pub mod framebuffer;
+pub mod hda;
 pub mod glyphs;
 pub mod input;
 pub mod keyboard;

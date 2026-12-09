@@ -188,6 +188,13 @@ pub mod ioctl {
     pub const TTY_SET_SIZE: usize = 0x5405;
     /// /dev/input: klavyeyi devral (1) ya da bırak (0).
     pub const INPUT_GRAB: usize = 0x4901;
+    /// /dev/dsp: ses düzeyi (0-100) ayarla / oku.
+    pub const SOUND_SET_VOLUME: usize = 0x5301;
+    pub const SOUND_GET_VOLUME: usize = 0x5302;
+    /// /dev/dsp: bu sürecin yazdığı ses çalınana dek bekle.
+    pub const SOUND_DRAIN: usize = 0x5303;
+    /// /dev/dsp: çalınmayı bekleyen veri (bayt).
+    pub const SOUND_PENDING: usize = 0x5304;
 
     pub const TTY_MODE_ECHO: usize = 1 << 0;
     pub const TTY_MODE_CANONICAL: usize = 1 << 1;

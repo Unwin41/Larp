@@ -26,6 +26,7 @@ const FILES: &[(&str, Generator)] = &[
     ("disks", crate::block::describe),
     ("cache", gen_cache),
     ("net", crate::net::describe),
+    ("sound", crate::drivers::hda::describe),
 ];
 
 fn gen_cache() -> String {
