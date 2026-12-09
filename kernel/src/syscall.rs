@@ -1,0 +1,460 @@
+//! Sistem çağrıları: `syscall` komutu girişi ve çağrı işleyicileri.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::arch::global_asm;
+use core::sync::atomic::Ordering;
+
+use larp_abi::{errno::*, syscall as nr};
+
+use crate::arch::cpu::{self, msr};
+use crate::arch::gdt;
+use crate::arch::interrupts::TrapFrame;
+use crate::fs::{self, KResult};
+use crate::proc::{self, Process, user_slice, user_slice_mut, user_str};
+use crate::task;
+
+global_asm!(
+    r#"
+.section .text
+.global syscall_entry
+syscall_entry:
+    swapgs
+    mov gs:[8], rsp
+    mov rsp, gs:[16]
+    // TrapFrame ile aynı düzende kaydet: ss, rsp, rflags, cs, rip, hata kodu, vektör
+    push 0x1b
+    push qword ptr gs:[8]
+    push r11
+    push 0x23
+    push rcx
+    push 0
+    push 0x80
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, rsp
+    cld
+    sti
+    call syscall_dispatch
+    cli
+    jmp isr_return
+"#
+);
+
+unsafe extern "C" {
+    fn syscall_entry();
+}
+
+/// Bu CPU için `syscall` MSR'lerini ayarlar.
+pub fn init_cpu() {
+    unsafe {
+        // STAR[47:32] = kernel CS, STAR[63:48] = kullanıcı tabanı (sysret: +16 = CS, +8 = SS)
+        let star = ((gdt::KERNEL_CS as u64) << 32) | (((gdt::USER_DS as u64 - 8) & !3) << 48);
+        cpu::wrmsr(msr::IA32_STAR, star);
+        cpu::wrmsr(
+            msr::IA32_LSTAR,
+            syscall_entry as unsafe extern "C" fn() as usize as u64,
+        );
+        // Girişte temizlenecek bayraklar: TF, IF, DF, AC
+        cpu::wrmsr(msr::IA32_FMASK, (1 << 8) | (1 << 9) | (1 << 10) | (1 << 18));
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
+    let (n, a) = (
+        frame.rax as usize,
+        [
+            frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9,
+        ],
+    );
+    let result = match proc::current() {
+        Some(p) => handle(&p, n, a.map(|x| x as usize)),
+        None => Err(ENOSYS),
+    };
+    frame.rax = match result {
+        Ok(v) => v as u64,
+        Err(e) => (-e) as u64,
+    };
+    // Dönüşte bekleyen sonlandırma / görev değişimi.
+    crate::arch::interrupts::disable();
+    proc::check_killed(frame);
+    let cpu = crate::smp::percpu();
+    if cpu.need_resched.load(Ordering::Relaxed) && cpu.preempt_count.load(Ordering::Relaxed) == 0 {
+        task::schedule();
+    }
+}
+
+fn path_arg(p: &Process, ptr: usize, len: usize) -> KResult<String> {
+    let s = user_str(ptr as u64, len)?;
+    if s.is_empty() {
+        return Err(ENOENT);
+    }
+    Ok(fs::normalize(&p.cwd.lock(), s))
+}
+
+fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
+    match n {
+        nr::EXIT => proc::exit_current(a[0] as i32 as i64),
+        nr::WRITE => {
+            let f = p.get_fd(a[0])?;
+            let buf = user_slice(a[1] as u64, a[2])?;
+            f.write(buf)
+        }
+        nr::READ => {
+            let f = p.get_fd(a[0])?;
+            let buf = user_slice_mut(a[1] as u64, a[2])?;
+            f.read(buf)
+        }
+        nr::OPEN => {
+            let path = path_arg(p, a[0], a[1])?;
+            let mut flags = a[2];
+            if flags & (larp_abi::open::READ | larp_abi::open::WRITE) == 0 {
+                flags |= larp_abi::open::READ;
+            }
+            let f = fs::open_path(&path, flags)?;
+            p.alloc_fd(f)
+        }
+        nr::CLOSE => p.close_fd(a[0]).map(|_| 0),
+        nr::SPAWN => sys_spawn(p, a),
+        nr::WAIT => {
+            let (pid, code) = proc::wait(p, a[0] as u64, a[2] != 0)?;
+            if a[1] != 0 {
+                proc::write_user(a[1] as u64, &code)?;
+            }
+            Ok(pid as usize)
+        }
+        nr::MMAP => proc::mmap(p, a[1], a[2]).map(|v| v as usize),
+        nr::MUNMAP => proc::munmap(p, a[0] as u64, a[1]).map(|_| 0),
+        nr::SLEEP => {
+            task::sleep_ns(a[0] as u64);
+            if task::current().killed.load(Ordering::Relaxed) {
+                Err(EINTR)
+            } else {
+                Ok(0)
+            }
+        }
+        nr::GETPID => Ok(p.pid as usize),
+        nr::GETPPID => Ok(p.ppid.load(Ordering::Relaxed) as usize),
+        nr::CLOCK => match a[0] {
+            larp_abi::clock::MONOTONIC => Ok(crate::time::uptime_ns() as usize),
+            larp_abi::clock::REALTIME => Ok(crate::time::now_unix() as usize),
+            _ => Err(EINVAL),
+        },
+        nr::YIELD => {
+            task::yield_now();
+            Ok(0)
+        }
+        nr::STAT => {
+            let path = path_arg(p, a[0], a[1])?;
+            let st = fs::resolve(&path)?.stat();
+            proc::write_user(a[2] as u64, &st).map(|_| 0)
+        }
+        nr::FSTAT => {
+            let st = p.get_fd(a[0])?.inode.stat();
+            proc::write_user(a[1] as u64, &st).map(|_| 0)
+        }
+        nr::READDIR => sys_readdir(p, a),
+        nr::SEEK => p.get_fd(a[0])?.seek(a[1] as i64, a[2]).map(|v| v as usize),
+        nr::DUP2 => {
+            let f = p.get_fd(a[0])?;
+            if a[0] != a[1] {
+                p.set_fd(a[1], f)?;
+            }
+            Ok(a[1])
+        }
+        nr::PIPE => {
+            let (r, w) = fs::pipe::new();
+            let rf = fs::File::new(r, String::from("pipe:[r]"), larp_abi::open::READ);
+            let wf = fs::File::new(w, String::from("pipe:[w]"), larp_abi::open::WRITE);
+            let rfd = p.alloc_fd(rf)?;
+            let wfd = match p.alloc_fd(wf) {
+                Ok(fd) => fd,
+                Err(e) => {
+                    let _ = p.close_fd(rfd);
+                    return Err(e);
+                }
+            };
+            proc::write_user(a[0] as u64, &[rfd as u32, wfd as u32]).map(|_| 0)
+        }
+        nr::OPENPTY => {
+            let (m, sl) = crate::drivers::pty::open();
+            let mfd = p.alloc_fd(m)?;
+            let sfd = match p.alloc_fd(sl) {
+                Ok(fd) => fd,
+                Err(e) => {
+                    let _ = p.close_fd(mfd);
+                    return Err(e);
+                }
+            };
+            proc::write_user(a[0] as u64, &[mfd as u32, sfd as u32]).map(|_| 0)
+        }
+        nr::CHDIR => {
+            let path = path_arg(p, a[0], a[1])?;
+            if fs::resolve(&path)?.kind() != fs::FileType::Directory {
+                return Err(ENOTDIR);
+            }
+            *p.cwd.lock() = path;
+            Ok(0)
+        }
+        nr::GETCWD => {
+            let cwd = p.cwd.lock().clone();
+            if cwd.len() > a[1] {
+                return Err(ERANGE);
+            }
+            user_slice_mut(a[0] as u64, cwd.len())?.copy_from_slice(cwd.as_bytes());
+            Ok(cwd.len())
+        }
+        nr::MKDIR => fs::mkdir(&path_arg(p, a[0], a[1])?).map(|_| 0),
+        nr::UNLINK => fs::unlink(&path_arg(p, a[0], a[1])?).map(|_| 0),
+        nr::RENAME => {
+            let from = path_arg(p, a[0], a[1])?;
+            let to = path_arg(p, a[2], a[3])?;
+            fs::rename(&from, &to).map(|_| 0)
+        }
+        nr::TRUNCATE => {
+            let f = p.get_fd(a[0])?;
+            f.inode.truncate(a[1] as u64).map(|_| 0)
+        }
+        nr::KILL => {
+            if proc::kill(a[0] as u64) {
+                Ok(0)
+            } else {
+                Err(ESRCH)
+            }
+        }
+        nr::IOCTL => p.get_fd(a[0])?.inode.ioctl(a[1], a[2]),
+        nr::SYSINFO => sys_sysinfo(a[0] as u64),
+        nr::PROCLIST => sys_proclist(a[0] as u64, a[1]),
+        nr::POWER => crate::power::request(a[0]),
+        nr::MOUNT => {
+            let dev = user_str(a[0] as u64, a[1])?;
+            let target = path_arg(p, a[2], a[3])?;
+            fs::mount_device(dev, &target).map(|_| 0)
+        }
+        nr::UMOUNT => fs::unmount(&path_arg(p, a[0], a[1])?).map(|_| 0),
+        nr::SYNC => {
+            fs::sync_all();
+            Ok(0)
+        }
+        nr::STATFS => {
+            let path = path_arg(p, a[0], a[1])?;
+            fs::resolve(&path)?;
+            let m = fs::mount_of(&path).ok_or(ENOENT)?;
+            let mut st = larp_abi::StatFs::default();
+            if let Some((t, f)) = m.usage {
+                st.total = t;
+                st.free = f;
+            }
+            let copy = |dst: &mut [u8], src: &str| {
+                let n = src.len().min(dst.len());
+                dst[..n].copy_from_slice(&src.as_bytes()[..n]);
+            };
+            copy(&mut st.fs_name, m.fs_name);
+            copy(&mut st.source, &m.source);
+            copy(&mut st.mount_point, &m.path);
+            proc::write_user(a[2] as u64, &st).map(|_| 0)
+        }
+        nr::POLL => sys_poll(p, a),
+        nr::FB_INFO => crate::drivers::fbdev::info(a[0] as u64),
+        nr::FB_MAP => crate::drivers::fbdev::map(p),
+        n if (nr::SOCKET..=nr::SHUTDOWN).contains(&n) => crate::net::syscall(p, n, a),
+        _ => Err(ENOSYS),
+    }
+}
+
+fn sys_spawn(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
+    // a0/a1: yol; a2/a3: argümanlar (NUL ile ayrılmış); a4/a5: fd eşleme dizisi [(alt, üst) u32 çiftleri]
+    let path = path_arg(p, a[0], a[1])?;
+    let args_buf = user_slice(a[2] as u64, a[3])?;
+    let args_str = core::str::from_utf8(args_buf).map_err(|_| EINVAL)?;
+    let args: Vec<&str> = if args_str.is_empty() {
+        Vec::new()
+    } else {
+        args_str.split('\0').collect()
+    };
+    let mut fd_map = Vec::new();
+    if a[5] > 0 {
+        if a[5] > 64 {
+            return Err(EINVAL);
+        }
+        let pairs = user_slice(a[4] as u64, a[5] * 8)?;
+        for c in pairs.chunks(8) {
+            let child = u32::from_le_bytes(c[0..4].try_into().unwrap()) as usize;
+            let parent = u32::from_le_bytes(c[4..8].try_into().unwrap()) as usize;
+            fd_map.push((child, p.get_fd(parent)?));
+        }
+    }
+    let mut argv: Vec<&str> = Vec::with_capacity(args.len() + 1);
+    if args.is_empty() {
+        argv.push(path.as_str());
+    } else {
+        argv.extend(args);
+    }
+    proc::spawn(&path, &argv, fd_map, Some(p)).map(|pid| pid as usize)
+}
+
+fn sys_readdir(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
+    // Dizindeki girdileri dosya konumundan itibaren arabelleğe yazar; konum = girdi indeksi.
+    let f = p.get_fd(a[0])?;
+    let entries = f.inode.readdir()?;
+    let out = user_slice_mut(a[1] as u64, a[2])?;
+    let mut idx = f.offset() as usize;
+    let mut written = 0;
+    let hdr = core::mem::size_of::<larp_abi::DirEntryHeader>();
+    while idx < entries.len() {
+        let e = &entries[idx];
+        let name = e.name.as_bytes();
+        let rec = (hdr + name.len()).next_multiple_of(8);
+        if written + rec > out.len() {
+            break;
+        }
+        let h = larp_abi::DirEntryHeader {
+            rec_len: rec as u16,
+            name_len: name.len() as u16,
+            kind: e.kind as u8,
+            _pad: [0; 3],
+            inode: e.inode,
+        };
+        let hb = unsafe { core::slice::from_raw_parts(&h as *const _ as *const u8, hdr) };
+        out[written..written + hdr].copy_from_slice(hb);
+        out[written + hdr..written + hdr + name.len()].copy_from_slice(name);
+        written += rec;
+        idx += 1;
+    }
+    if written == 0 && idx < entries.len() {
+        return Err(EINVAL);
+    }
+    f.set_offset(idx as u64);
+    Ok(written)
+}
+
+fn sys_sysinfo(ptr: u64) -> KResult<usize> {
+    let st = crate::mm::frame::stats();
+    let mut info = larp_abi::SysInfo {
+        uptime_ns: crate::time::uptime_ns(),
+        total_memory: st.total_bytes,
+        free_memory: st.free_bytes,
+        heap_used: crate::mm::heap::used_bytes() as u64,
+        cpu_count: crate::smp::cpu_count() as u32,
+        process_count: proc::all().len() as u32,
+        thread_count: task::thread_count() as u32,
+        ..Default::default()
+    };
+    for i in 0..crate::smp::cpu_count() {
+        if let Some(c) = crate::smp::cpu(i) {
+            let t = c.ticks.load(Ordering::Relaxed);
+            info.cpu_total_ticks += t;
+            info.cpu_busy_ticks += t.saturating_sub(c.idle_ticks.load(Ordering::Relaxed));
+        }
+    }
+    let v = crate::VERSION.as_bytes();
+    info.kernel_version[..v.len().min(16)].copy_from_slice(&v[..v.len().min(16)]);
+    let mut b = [0u8; 48];
+    let brand = cpu::brand(&mut b).as_bytes();
+    info.cpu_brand[..brand.len()].copy_from_slice(brand);
+    proc::write_user(ptr, &info).map(|_| 0)
+}
+
+fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
+    let procs = proc::all();
+    let n = procs.len().min(max);
+    let size = core::mem::size_of::<larp_abi::ProcInfo>();
+    let out = user_slice_mut(ptr, n * size)?;
+    for (i, p) in procs.iter().take(n).enumerate() {
+        let threads = p.threads.lock().clone();
+        let mut info = larp_abi::ProcInfo {
+            pid: p.pid as u32,
+            ppid: p.ppid.load(Ordering::Relaxed) as u32,
+            threads: threads
+                .iter()
+                .filter(|t| t.state() != task::State::Dead)
+                .count() as u32,
+            state: p.state() as u8,
+            // Milisaniye cinsinden işlemci süresi
+            cpu_ticks: threads
+                .iter()
+                .map(|t| t.cpu_ticks.load(Ordering::Relaxed))
+                .sum::<u64>()
+                * 1000
+                / crate::time::HZ,
+            memory: p.memory_usage(),
+            ..Default::default()
+        };
+        let name = p.name.as_bytes();
+        let l = name.len().min(31);
+        info.name[..l].copy_from_slice(&name[..l]);
+        let b = unsafe { core::slice::from_raw_parts(&info as *const _ as *const u8, size) };
+        out[i * size..(i + 1) * size].copy_from_slice(b);
+    }
+    Ok(n)
+}
+
+fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
+    // a0: PollFd dizisi, a1: adet, a2: zaman aşımı (ms, usize::MAX = sonsuz)
+    let count = a[1];
+    if count > 64 {
+        return Err(EINVAL);
+    }
+    let size = core::mem::size_of::<larp_abi::PollFd>();
+    let mut fds: Vec<larp_abi::PollFd> = Vec::with_capacity(count);
+    for i in 0..count {
+        fds.push(proc::read_user(a[0] as u64 + (i * size) as u64)?);
+    }
+    let files: Vec<Option<Arc<fs::File>>> =
+        fds.iter().map(|f| if f.fd < 0 { None } else { p.get_fd(f.fd as usize).ok() }).collect();
+    let deadline = if a[2] == usize::MAX {
+        u64::MAX
+    } else {
+        crate::time::uptime_ns() + a[2] as u64 * 1_000_000
+    };
+
+    loop {
+        let mut ready = 0;
+        for (pf, f) in fds.iter_mut().zip(files.iter()) {
+            pf.revents = match f {
+                Some(f) => f.inode.poll() & (pf.events | larp_abi::POLL_HUP),
+                None if pf.fd < 0 => 0,
+                None => larp_abi::POLL_HUP,
+            };
+            if pf.revents != 0 {
+                ready += 1;
+            }
+        }
+        let now = crate::time::uptime_ns();
+        if ready > 0 || now >= deadline || task::current().killed.load(Ordering::Relaxed) {
+            for (i, pf) in fds.iter().enumerate() {
+                proc::write_user(a[0] as u64 + (i * size) as u64, pf)?;
+            }
+            return Ok(ready);
+        }
+        // İlk kuyruğu olan dosyada (veya kısa bir süre) bekle, sonra yeniden yokla.
+        let wait_ns = (deadline - now).min(10_000_000);
+        match files
+            .iter()
+            .flatten()
+            .find_map(|f| f.inode.wait_queue().map(|_| f.clone()))
+        {
+            Some(f) if files.iter().flatten().count() == 1 => {
+                let wq = f.inode.wait_queue().unwrap();
+                let ev = fds[0].events | larp_abi::POLL_HUP;
+                wq.wait_until_timeout(|| f.inode.poll() & ev != 0, wait_ns);
+            }
+            _ => task::sleep_ns(wait_ns.min(5_000_000)),
+        }
+    }
+}

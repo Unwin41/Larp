@@ -1,0 +1,12 @@
+[package]
+name = "liblarp"
+version = "0.1.0"
+edition = "2024"
+description = "Larp kullanıcı programları için standart kütüphane"
+
+[lib]
+name = "larp"
+path = "src/lib.rs"
+
+[dependencies]
+larp-abi = { path = "../../abi" }

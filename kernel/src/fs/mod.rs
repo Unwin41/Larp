@@ -1,0 +1,509 @@
+//! Sanal dosya sistemi (VFS).
+//!
+//! Her dosya sistemi nesnesi [`Inode`] arayüzünü uygular. Bağlama (mount) tablosu
+//! yol öneklerini dosya sistemi köklerine eşler; yol çözümleme en uzun eşleşen
+//! bağlama noktasından başlar ve bileşen bileşen `lookup` yapar.
+
+pub mod devfs;
+pub mod fat;
+pub mod pipe;
+pub mod procfs;
+pub mod ramfs;
+pub mod tar;
+
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+pub use larp_abi::FileType;
+use larp_abi::{Stat, errno::*, open};
+
+use crate::sync::{Mutex, WaitQueue};
+
+/// Kernel hata kodu (pozitif errno).
+pub type Errno = isize;
+pub type KResult<T> = Result<T, Errno>;
+
+static NEXT_INODE: AtomicU64 = AtomicU64::new(1);
+
+pub fn alloc_inode_number() -> u64 {
+    NEXT_INODE.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: FileType,
+    pub inode: u64,
+}
+
+/// Dosya sistemi nesnesi (dosya, dizin, aygıt, boru...).
+pub trait Inode: Send + Sync + Any {
+    fn stat(&self) -> Stat;
+
+    fn kind(&self) -> FileType {
+        FileType::from_u8(self.stat().kind).unwrap_or(FileType::File)
+    }
+
+    fn read_at(&self, _offset: u64, _buf: &mut [u8], _nonblock: bool) -> KResult<usize> {
+        Err(if self.kind() == FileType::Directory {
+            EISDIR
+        } else {
+            EINVAL
+        })
+    }
+
+    fn write_at(&self, _offset: u64, _buf: &[u8]) -> KResult<usize> {
+        Err(if self.kind() == FileType::Directory {
+            EISDIR
+        } else {
+            EINVAL
+        })
+    }
+
+    fn truncate(&self, _size: u64) -> KResult<()> {
+        Err(EINVAL)
+    }
+
+    fn lookup(&self, _name: &str) -> KResult<Arc<dyn Inode>> {
+        Err(ENOTDIR)
+    }
+
+    fn create(&self, _name: &str, _kind: FileType) -> KResult<Arc<dyn Inode>> {
+        Err(ENOTDIR)
+    }
+
+    fn unlink(&self, _name: &str) -> KResult<()> {
+        Err(ENOTDIR)
+    }
+
+    /// Bu dizindeki `old_name`'i `new_dir` içinde `new_name` olarak taşır (aynı dosya sistemi).
+    fn rename(&self, _old_name: &str, _new_dir: &Arc<dyn Inode>, _new_name: &str) -> KResult<()> {
+        Err(EXDEV)
+    }
+
+    fn readdir(&self) -> KResult<Vec<DirEntry>> {
+        Err(ENOTDIR)
+    }
+
+    fn ioctl(&self, _cmd: usize, _arg: usize) -> KResult<usize> {
+        Err(ENOTTY)
+    }
+
+    /// Hazır olan olaylar (POLL_IN / POLL_OUT / POLL_HUP).
+    fn poll(&self) -> u16 {
+        larp_abi::POLL_IN | larp_abi::POLL_OUT
+    }
+
+    /// `poll` ile beklemek için olay kuyruğu.
+    fn wait_queue(&self) -> Option<&WaitQueue> {
+        None
+    }
+
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    /// Bu inode'u gösteren son açık dosya kapandığında çağrılır.
+    fn on_close(&self) {}
+
+    /// Belleğe eşlenebilen aygıtlar için fiziksel adres ve boyut (framebuffer).
+    fn mmap_phys(&self) -> Option<(u64, usize)> {
+        None
+    }
+
+    /// Dosya sistemi kimliği (taşıma işlemlerinde aynı dosya sistemi denetimi).
+    fn fs_id(&self) -> usize {
+        0
+    }
+
+    /// Dosya sisteminin (toplam, boş) bayt miktarı (yalnızca kök inode'lar).
+    fn fs_usage(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn Any;
+}
+
+// ───────────────────────────── Bağlama tablosu ─────────────────────────────
+
+struct Mount {
+    path: String,
+    root: Arc<dyn Inode>,
+    fs_name: &'static str,
+    source: String,
+}
+
+/// Bağlama tablosu girdisi (dışarıya verilen biçim).
+#[derive(Clone)]
+pub struct MountInfo {
+    pub path: String,
+    pub fs_name: &'static str,
+    pub source: String,
+    /// (toplam, boş) bayt
+    pub usage: Option<(u64, u64)>,
+}
+
+static MOUNTS: spin::RwLock<Vec<Mount>> = spin::RwLock::new(Vec::new());
+
+pub fn mount(path: &str, root: Arc<dyn Inode>, fs_name: &'static str) {
+    mount_from(path, root, fs_name, fs_name);
+}
+
+pub fn mount_from(path: &str, root: Arc<dyn Inode>, fs_name: &'static str, source: &str) {
+    let path = normalize("/", path);
+    let mut m = MOUNTS.write();
+    m.retain(|x| x.path != path);
+    m.push(Mount {
+        path,
+        root,
+        fs_name,
+        source: source.to_string(),
+    });
+    // En uzun önek önce gelsin.
+    m.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
+}
+
+pub fn mounts() -> Vec<MountInfo> {
+    MOUNTS
+        .read()
+        .iter()
+        .map(|m| MountInfo {
+            path: m.path.clone(),
+            fs_name: m.fs_name,
+            source: m.source.clone(),
+            usage: m.root.fs_usage(),
+        })
+        .collect()
+}
+
+/// Bir bağlama noktasını kaldırır (önce önbellek diske yazılır).
+pub fn unmount(path: &str) -> KResult<()> {
+    let path = normalize("/", path);
+    if path == "/" || path == "/dev" || path == "/proc" {
+        return Err(EBUSY);
+    }
+    {
+        let m = MOUNTS.read();
+        if !m.iter().any(|x| x.path == path) {
+            return Err(EINVAL);
+        }
+        if m.iter()
+            .any(|x| x.path != path && x.path.starts_with(&(path.clone() + "/")))
+        {
+            return Err(EBUSY);
+        }
+    }
+    sync_all();
+    MOUNTS.write().retain(|x| x.path != path);
+    Ok(())
+}
+
+/// Bir yolun bağlı olduğu dosya sisteminin bilgisi.
+pub fn mount_of(path: &str) -> Option<MountInfo> {
+    let path = normalize("/", path);
+    mounts()
+        .into_iter()
+        .find(|m| path == m.path || m.path == "/" || path.starts_with(&(m.path.clone() + "/")))
+}
+
+/// Bir blok aygıtındaki dosya sistemini tanıyıp `target`'a bağlar.
+pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
+    let disk = crate::block::find(dev_name.trim_start_matches("/dev/")).ok_or(ENODEV)?;
+    let target = normalize("/", target);
+    if resolve(&target)?.kind() != FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    if mounts().iter().any(|m| m.source == disk.name) {
+        return Err(EBUSY);
+    }
+    let root = fat::mount(disk.clone())?;
+    mount_from(&target, root, "fat32", &disk.name);
+    Ok("fat32")
+}
+
+/// Bölümlerdeki dosya sistemlerini /mnt/<ad> altına otomatik bağlar.
+pub fn automount() {
+    automount_where(|_| true);
+}
+
+/// Yalnızca verilen fiziksel aygıtın bölümlerini bağlar (sonradan takılan diskler).
+pub fn automount_device(dev_id: usize) {
+    automount_where(|d| d.dev_id == dev_id);
+}
+
+static AUTOMOUNT_LOCK: Mutex<()> = Mutex::new(());
+
+fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
+    let _g = AUTOMOUNT_LOCK.lock();
+    let all = crate::block::disks();
+    for d in all.iter().filter(|d| filter(d)) {
+        let candidate = match &d.partition {
+            Some(p) => p.may_be_fat(),
+            // Bölüm tablosu olmayan disk: doğrudan dosya sistemi olabilir.
+            None => !all.iter().any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
+        };
+        if !candidate || mounts().iter().any(|m| m.source == d.name) {
+            continue;
+        }
+        let target = alloc::format!("/mnt/{}", d.name);
+        let _ = mkdir(&target);
+        match mount_device(&d.name, &target) {
+            Ok(_) => log::info!("Bağlandı     : /dev/{} → {target}", d.name),
+            Err(_) => {
+                let _ = unlink(&target);
+            }
+        }
+    }
+}
+
+/// Göreli/mutlak yolu `cwd`'ye göre normalleştirir (`.` ve `..` çözülür).
+pub fn normalize(cwd: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let full_iter = if path.starts_with('/') {
+        "".split('/')
+    } else {
+        cwd.split('/')
+    };
+    for p in full_iter.chain(path.split('/')) {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    let mut s = String::from("/");
+    s.push_str(&parts.join("/"));
+    s
+}
+
+/// Mutlak, normalleştirilmiş bir yolu çözümler.
+pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
+    let (mut node, rest) = {
+        let m = MOUNTS.read();
+        let mnt = m
+            .iter()
+            .find(|mt| {
+                path == mt.path || mt.path == "/" || path.starts_with(&(mt.path.clone() + "/"))
+            })
+            .ok_or(ENOENT)?;
+        let rest = if mnt.path == "/" {
+            &path[1..]
+        } else {
+            path[mnt.path.len()..].trim_start_matches('/')
+        };
+        (mnt.root.clone(), rest.to_string())
+    };
+    for comp in rest.split('/').filter(|c| !c.is_empty()) {
+        if comp.len() > 255 {
+            return Err(ENAMETOOLONG);
+        }
+        node = node.lookup(comp)?;
+    }
+    Ok(node)
+}
+
+/// Yolun üst dizinini ve son bileşenini döner.
+pub fn resolve_parent(path: &str) -> KResult<(Arc<dyn Inode>, String)> {
+    let path = path.trim_end_matches('/');
+    let idx = path.rfind('/').ok_or(EINVAL)?;
+    let (dir, name) = (&path[..idx], &path[idx + 1..]);
+    if name.is_empty() {
+        return Err(EINVAL);
+    }
+    let parent = resolve(if dir.is_empty() { "/" } else { dir })?;
+    if parent.kind() != FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    Ok((parent, name.to_string()))
+}
+
+// ───────────────────────────── Açık dosya ─────────────────────────────
+
+/// Açık dosya tanımı: inode + konum + bayraklar. Süreçler arasında paylaşılabilir.
+pub struct File {
+    pub inode: Arc<dyn Inode>,
+    pub path: String,
+    pub flags: usize,
+    offset: Mutex<u64>,
+}
+
+impl File {
+    pub fn new(inode: Arc<dyn Inode>, path: String, flags: usize) -> Arc<File> {
+        Arc::new(File {
+            inode,
+            path,
+            flags,
+            offset: Mutex::new(0),
+        })
+    }
+
+    pub fn read(&self, buf: &mut [u8]) -> KResult<usize> {
+        if self.flags & open::READ == 0 {
+            return Err(EBADF);
+        }
+        let nonblock = self.flags & open::NONBLOCK != 0;
+        if !self.inode.is_seekable() {
+            return self.inode.read_at(0, buf, nonblock);
+        }
+        let mut off = self.offset.lock();
+        let n = self.inode.read_at(*off, buf, nonblock)?;
+        *off += n as u64;
+        Ok(n)
+    }
+
+    pub fn write(&self, buf: &[u8]) -> KResult<usize> {
+        if self.flags & open::WRITE == 0 {
+            return Err(EBADF);
+        }
+        if !self.inode.is_seekable() {
+            return self.inode.write_at(0, buf);
+        }
+        let mut off = self.offset.lock();
+        if self.flags & open::APPEND != 0 {
+            *off = self.inode.stat().size;
+        }
+        let n = self.inode.write_at(*off, buf)?;
+        *off += n as u64;
+        Ok(n)
+    }
+
+    pub fn seek(&self, offset: i64, whence: usize) -> KResult<u64> {
+        if !self.inode.is_seekable() {
+            return Err(ESPIPE);
+        }
+        let mut off = self.offset.lock();
+        let base = match whence {
+            larp_abi::seek::SET => 0,
+            larp_abi::seek::CUR => *off as i64,
+            larp_abi::seek::END => self.inode.stat().size as i64,
+            _ => return Err(EINVAL),
+        };
+        let new = base.checked_add(offset).filter(|&v| v >= 0).ok_or(EINVAL)?;
+        *off = new as u64;
+        Ok(*off)
+    }
+
+    pub fn offset(&self) -> u64 {
+        *self.offset.lock()
+    }
+
+    pub fn set_offset(&self, v: u64) {
+        *self.offset.lock() = v;
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        self.inode.on_close();
+    }
+}
+
+/// Bir yolu açar (gerekirse oluşturur).
+pub fn open_path(path: &str, flags: usize) -> KResult<Arc<File>> {
+    let inode = match resolve(path) {
+        Ok(i) => {
+            if flags & open::CREATE != 0 && flags & open::EXCLUSIVE != 0 {
+                return Err(EEXIST);
+            }
+            i
+        }
+        Err(ENOENT) if flags & open::CREATE != 0 => {
+            let (parent, name) = resolve_parent(path)?;
+            parent.create(&name, FileType::File)?
+        }
+        Err(e) => return Err(e),
+    };
+    if flags & open::DIRECTORY != 0 && inode.kind() != FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    if inode.kind() == FileType::Directory && flags & open::WRITE != 0 {
+        return Err(EISDIR);
+    }
+    if flags & open::TRUNCATE != 0 && flags & open::WRITE != 0 && inode.kind() == FileType::File {
+        inode.truncate(0)?;
+    }
+    Ok(File::new(inode, path.to_string(), flags))
+}
+
+/// Bir dosyanın tüm içeriğini okur (kernel içi kullanım).
+pub fn read_all(path: &str) -> KResult<Vec<u8>> {
+    let inode = resolve(path)?;
+    let size = inode.stat().size as usize;
+    let mut buf = alloc::vec![0u8; size];
+    let mut done = 0;
+    while done < size {
+        let n = inode.read_at(done as u64, &mut buf[done..], false)?;
+        if n == 0 {
+            break;
+        }
+        done += n;
+    }
+    buf.truncate(done);
+    Ok(buf)
+}
+
+pub fn mkdir(path: &str) -> KResult<()> {
+    if resolve(path).is_ok() {
+        return Err(EEXIST);
+    }
+    let (parent, name) = resolve_parent(path)?;
+    parent.create(&name, FileType::Directory).map(|_| ())
+}
+
+pub fn unlink(path: &str) -> KResult<()> {
+    if MOUNTS.read().iter().any(|m| m.path == path) {
+        return Err(EBUSY);
+    }
+    let (parent, name) = resolve_parent(path)?;
+    parent.unlink(&name)
+}
+
+pub fn rename(old: &str, new: &str) -> KResult<()> {
+    let (op, oname) = resolve_parent(old)?;
+    let (np, nname) = resolve_parent(new)?;
+    if op.fs_id() != np.fs_id() {
+        return Err(EXDEV);
+    }
+    op.rename(&oname, &np, &nname)
+}
+
+/// Kök dosya sistemini kurar: ramfs + initramfs içeriği, /dev, /proc, /tmp.
+pub fn init() {
+    let root = ramfs::RamFs::new_root();
+    mount("/", root.clone(), "ramfs");
+    let mut loaded = 0;
+    if let Some(modules) = crate::boot::MODULES.response() {
+        for m in modules.modules() {
+            let data: &'static [u8] = m.data();
+            if m.path().ends_with(".tar") {
+                loaded += tar::unpack(data, &root);
+            }
+        }
+    }
+    for d in ["/dev", "/proc", "/tmp", "/mnt", "/home"] {
+        let _ = mkdir(d);
+    }
+    mount("/dev", devfs::init(), "devfs");
+    mount("/proc", procfs::new(), "procfs");
+    mount("/tmp", ramfs::RamFs::new_root(), "tmpfs");
+    log::info!("VFS          : kök ramfs, initramfs'ten {loaded} dosya");
+}
+
+/// Bütün dosya sistemlerinin önbelleklerini diske yazar.
+pub fn sync_all() {
+    for f in SYNC_HOOKS.lock().iter() {
+        f();
+    }
+}
+
+static SYNC_HOOKS: crate::sync::IrqMutex<Vec<fn()>> = crate::sync::IrqMutex::new(Vec::new());
+
+/// `sync_all` sırasında çağrılacak bir işlev kaydeder (ör. blok önbelleği).
+pub fn register_sync_hook(f: fn()) {
+    SYNC_HOOKS.lock().push(f);
+}

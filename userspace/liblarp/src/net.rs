@@ -1,0 +1,196 @@
+//! Ağ: TCP/UDP/ICMP soketleri, ad çözümleme, arayüz bilgisi.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub use larp_abi::net::{NetInfo, SockAddr};
+use larp_abi::net::{SOCK_ICMP, SOCK_TCP, SOCK_UDP};
+
+use crate::fs::File;
+use crate::{Result, sys};
+
+pub type Ip = [u8; 4];
+
+pub fn fmt_ip(ip: &Ip) -> String {
+    alloc::format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+}
+
+pub fn fmt_mac(m: &[u8; 6]) -> String {
+    alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+pub fn parse_ip(s: &str) -> Option<Ip> {
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for part in s.split('.') {
+        if n == 4 || part.is_empty() {
+            return None;
+        }
+        out[n] = part.parse().ok()?;
+        n += 1;
+    }
+    (n == 4).then_some(out)
+}
+
+/// Ana makine adını IPv4 adresine çözümler (DNS).
+pub fn resolve(name: &str) -> Result<Ip> {
+    let mut ip = [0u8; 4];
+    sys::call(sys::nr::RESOLVE, &[name.as_ptr() as usize, name.len(), ip.as_mut_ptr() as usize])?;
+    Ok(ip)
+}
+
+/// Ad çözümleme hatasının açıklaması.
+pub fn resolve_error(e: crate::Error) -> &'static str {
+    use larp_abi::errno::*;
+    match e.code() {
+        ENOENT => "böyle bir ana makine yok",
+        ETIMEDOUT => "DNS sunucusu yanıt vermedi",
+        ENETUNREACH => "ağ bağlantısı yok",
+        _ => e.describe(),
+    }
+}
+
+/// `n`. ağ arayüzünün bilgisi.
+pub fn interface(n: usize) -> Result<NetInfo> {
+    let mut info = NetInfo::default();
+    sys::call(sys::nr::NETINFO, &[n, &mut info as *mut _ as usize])?;
+    Ok(info)
+}
+
+fn socket(kind: usize) -> Result<File> {
+    sys::call(sys::nr::SOCKET, &[kind]).map(File::from_fd)
+}
+
+fn addr(ip: Ip, port: u16) -> SockAddr {
+    SockAddr { ip, port, _pad: 0 }
+}
+
+/// TCP bağlantısı.
+pub struct TcpStream {
+    file: File,
+}
+
+impl TcpStream {
+    /// `host` bir ad ya da a.b.c.d olabilir.
+    pub fn connect(host: &str, port: u16) -> Result<TcpStream> {
+        let ip = resolve(host)?;
+        Self::connect_ip(ip, port)
+    }
+
+    pub fn connect_ip(ip: Ip, port: u16) -> Result<TcpStream> {
+        let file = socket(SOCK_TCP)?;
+        let a = addr(ip, port);
+        sys::call(sys::nr::CONNECT, &[file.fd(), &a as *const _ as usize])?;
+        Ok(TcpStream { file })
+    }
+
+    pub fn fd(&self) -> usize {
+        self.file.fd()
+    }
+
+    pub fn read(&self, buf: &mut [u8]) -> Result<usize> {
+        self.file.read(buf)
+    }
+
+    pub fn write_all(&self, buf: &[u8]) -> Result<()> {
+        self.file.write_all(buf)
+    }
+
+    pub fn read_to_end(&self) -> Result<Vec<u8>> {
+        self.file.read_to_end()
+    }
+
+    /// Gönderme yönünü kapatır (karşı taraf dosya sonu görür).
+    pub fn shutdown(&self) -> Result<()> {
+        sys::call(sys::nr::SHUTDOWN, &[self.file.fd()]).map(|_| ())
+    }
+}
+
+/// Dinleyen TCP soketi.
+pub struct TcpListener {
+    file: File,
+}
+
+impl TcpListener {
+    pub fn bind(port: u16) -> Result<TcpListener> {
+        let file = socket(SOCK_TCP)?;
+        let a = addr([0; 4], port);
+        sys::call(sys::nr::BIND, &[file.fd(), &a as *const _ as usize])?;
+        sys::call(sys::nr::LISTEN, &[file.fd(), 16])?;
+        Ok(TcpListener { file })
+    }
+
+    pub fn fd(&self) -> usize {
+        self.file.fd()
+    }
+
+    /// Bir bağlantı bekler; (bağlantı, uzak adres).
+    pub fn accept(&self) -> Result<(TcpStream, SockAddr)> {
+        let mut a = SockAddr::default();
+        let fd = sys::call(sys::nr::ACCEPT, &[self.file.fd(), &mut a as *mut _ as usize])?;
+        Ok((TcpStream { file: File::from_fd(fd) }, a))
+    }
+}
+
+/// UDP soketi.
+pub struct UdpSocket {
+    file: File,
+}
+
+impl UdpSocket {
+    /// `port` = 0: geçici port.
+    pub fn bind(port: u16) -> Result<UdpSocket> {
+        let file = socket(SOCK_UDP)?;
+        if port != 0 {
+            let a = addr([0; 4], port);
+            sys::call(sys::nr::BIND, &[file.fd(), &a as *const _ as usize])?;
+        }
+        Ok(UdpSocket { file })
+    }
+
+    pub fn fd(&self) -> usize {
+        self.file.fd()
+    }
+
+    pub fn send_to(&self, data: &[u8], ip: Ip, port: u16) -> Result<usize> {
+        let a = addr(ip, port);
+        sys::call(sys::nr::SENDTO, &[self.file.fd(), data.as_ptr() as usize, data.len(), &a as *const _ as usize])
+    }
+
+    /// Datagram bekler (`timeout_ms` = None: süresiz).
+    pub fn recv_from(&self, buf: &mut [u8], timeout_ms: Option<u64>) -> Result<(usize, SockAddr)> {
+        let mut a = SockAddr::default();
+        let t = timeout_ms.map(|t| t.max(1) as usize).unwrap_or(usize::MAX);
+        let n = sys::call(
+            sys::nr::RECVFROM,
+            &[self.file.fd(), buf.as_mut_ptr() as usize, buf.len(), &mut a as *mut _ as usize, t],
+        )?;
+        Ok((n, a))
+    }
+}
+
+/// ICMP yankı soketi (ping).
+pub struct IcmpSocket {
+    file: File,
+}
+
+impl IcmpSocket {
+    pub fn new() -> Result<IcmpSocket> {
+        Ok(IcmpSocket { file: socket(SOCK_ICMP)? })
+    }
+
+    /// ICMP iletisi gönderir (kimlik ve sağlama toplamını çekirdek doldurur).
+    pub fn send(&self, ip: Ip, msg: &[u8]) -> Result<usize> {
+        let a = addr(ip, 0);
+        sys::call(sys::nr::SENDTO, &[self.file.fd(), msg.as_ptr() as usize, msg.len(), &a as *const _ as usize])
+    }
+
+    pub fn recv(&self, buf: &mut [u8], timeout_ms: u64) -> Result<(usize, Ip)> {
+        let mut a = SockAddr::default();
+        let n = sys::call(
+            sys::nr::RECVFROM,
+            &[self.file.fd(), buf.as_mut_ptr() as usize, buf.len(), &mut a as *mut _ as usize, timeout_ms.max(1) as usize],
+        )?;
+        Ok((n, a.ip))
+    }
+}

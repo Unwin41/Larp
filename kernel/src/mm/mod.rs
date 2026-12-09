@@ -1,0 +1,320 @@
+//! Bellek yönetimi.
+//!
+//! Sanal adres düzeni (üst yarı):
+//!
+//! | Aralık | Kullanım |
+//! |---|---|
+//! | `0xffff_8000_0000_0000` | HHDM: tüm fiziksel RAM'in doğrudan eşlemesi |
+//! | `0xffff_c000_0000_0000` | MMIO / fiziksel pencereler (`map_physical`) |
+//! | `0xffff_d000_0000_0000` | Kernel yığınları (koruma sayfalı) |
+//! | `0xffff_ffff_8000_0000` | Kernel imajı |
+
+pub mod frame;
+pub mod heap;
+pub mod paging;
+
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use log::{debug, info};
+use spin::Mutex;
+
+use crate::boot;
+use crate::util::Bytes;
+use paging::{CacheMode, PageFlags, PageTable};
+
+pub const PAGE_SIZE: usize = 4096;
+const HUGE_PAGE: u64 = 2 * 1024 * 1024;
+
+pub const MMIO_BASE: u64 = 0xffff_c000_0000_0000;
+pub const MMIO_END: u64 = 0xffff_d000_0000_0000;
+pub const KSTACK_BASE: u64 = 0xffff_d000_0000_0000;
+pub const KSTACK_END: u64 = 0xffff_e000_0000_0000;
+
+static HHDM_OFFSET: AtomicU64 = AtomicU64::new(0);
+static KERNEL_PHYS_BASE: AtomicU64 = AtomicU64::new(0);
+static KERNEL_VIRT_BASE: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub fn hhdm() -> u64 {
+    HHDM_OFFSET.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn phys_to_virt(phys: u64) -> u64 {
+    phys + hhdm()
+}
+
+/// HHDM veya kernel imajı içindeki bir sanal adresi fiziksel adrese çevirir.
+#[inline]
+pub fn virt_to_phys(virt: u64) -> u64 {
+    let kv = KERNEL_VIRT_BASE.load(Ordering::Relaxed);
+    if virt >= kv && kv != 0 {
+        virt - kv + KERNEL_PHYS_BASE.load(Ordering::Relaxed)
+    } else {
+        virt - hhdm()
+    }
+}
+
+unsafe extern "C" {
+    static __kernel_start: u8;
+    static __text_start: u8;
+    static __text_end: u8;
+    static __rodata_start: u8;
+    static __rodata_end: u8;
+    static __data_start: u8;
+    static __kernel_end: u8;
+}
+
+fn sym(s: *const u8) -> u64 {
+    s as u64
+}
+
+const MAX_REGIONS: usize = 256;
+
+/// Bellek yöneticisini başlatır ve kernel'in kendi sayfa tablolarına geçer.
+pub fn init() {
+    let hhdm = boot::HHDM.response().expect("HHDM yanıtı yok").offset;
+    HHDM_OFFSET.store(hhdm, Ordering::Relaxed);
+    let exe = boot::EXECUTABLE_ADDRESS
+        .response()
+        .expect("Kernel adres yanıtı yok");
+    KERNEL_PHYS_BASE.store(exe.physical_base, Ordering::Relaxed);
+    KERNEL_VIRT_BASE.store(exe.virtual_base, Ordering::Relaxed);
+
+    let memmap = boot::MEMMAP.response().expect("Bellek haritası yok");
+    let mut regions = [(0u64, 0u64); MAX_REGIONS];
+    let mut n = 0;
+    let mut highest = 0;
+    for e in memmap.entries() {
+        if e.type_ == limine::memmap::MEMMAP_USABLE && n < MAX_REGIONS {
+            regions[n] = (e.base, e.length);
+            n += 1;
+        }
+        if matches!(
+            e.type_,
+            limine::memmap::MEMMAP_USABLE
+                | limine::memmap::MEMMAP_BOOTLOADER_RECLAIMABLE
+                | limine::memmap::MEMMAP_EXECUTABLE_AND_MODULES
+                | limine::memmap::MEMMAP_ACPI_RECLAIMABLE
+        ) {
+            highest = highest.max(e.base + e.length);
+        }
+    }
+    frame::init(&mut regions[..n], highest);
+
+    paging::init_pat();
+    build_kernel_page_tables();
+
+    let s = frame::stats();
+    info!(
+        "Bellek       : {} boş / {} toplam",
+        Bytes(s.free_bytes),
+        Bytes(s.total_bytes)
+    );
+}
+
+fn build_kernel_page_tables() {
+    let pml4 = frame::alloc_zeroed().expect("PML4 için bellek yok");
+    let mut pt = PageTable::from_phys(pml4);
+
+    // Üst yarının tüm PDPT'lerini önceden oluştur (tüm adres alanlarında paylaşılır).
+    unsafe {
+        let entries = phys_to_virt(pml4) as *mut u64;
+        for i in 256..512 {
+            let pdpt = frame::alloc_zeroed().expect("PDPT için bellek yok");
+            *entries.add(i) = pdpt | PageFlags::PRESENT.0 | PageFlags::WRITABLE.0;
+        }
+    }
+
+    let global = if crate::arch::cpu::features().global_pages {
+        PageFlags::GLOBAL
+    } else {
+        PageFlags::empty()
+    };
+    let rw_nx = PageFlags::WRITABLE | PageFlags::NO_EXECUTE | global;
+
+    // 1) HHDM: RAM ve ACPI bölgeleri (2 MiB sayfalarla), framebuffer write-combining.
+    let memmap = boot::MEMMAP.response().unwrap();
+    let mut mapped_2m = 0usize;
+    let mut map_range = |pt: &mut PageTable, base: u64, len: u64, flags: PageFlags| {
+        let start = base & !(HUGE_PAGE - 1);
+        let end = (base + len).next_multiple_of(HUGE_PAGE);
+        let mut p = start;
+        while p < end {
+            if pt.map_2m(phys_to_virt(p), p, flags).is_ok() {
+                mapped_2m += 1;
+            }
+            p += HUGE_PAGE;
+        }
+    };
+    for e in memmap.entries() {
+        if e.type_ == limine::memmap::MEMMAP_FRAMEBUFFER {
+            map_range(
+                &mut pt,
+                e.base,
+                e.length,
+                rw_nx | paging::cache_flags(CacheMode::WriteCombining),
+            );
+        }
+    }
+    for e in memmap.entries() {
+        use limine::memmap::*;
+        if matches!(
+            e.type_,
+            MEMMAP_USABLE
+                | MEMMAP_BOOTLOADER_RECLAIMABLE
+                | MEMMAP_EXECUTABLE_AND_MODULES
+                | MEMMAP_ACPI_RECLAIMABLE
+                | MEMMAP_ACPI_NVS
+        ) {
+            map_range(&mut pt, e.base, e.length, rw_nx);
+        }
+    }
+    debug!(
+        "HHDM: {} adet 2 MiB sayfa ({})",
+        mapped_2m,
+        Bytes(mapped_2m as u64 * HUGE_PAGE)
+    );
+
+    // 2) Kernel imajı: bölüm başına doğru izinler (W^X).
+    let (kstart, text_s, text_e, ro_s, ro_e, data_s, kend) = (
+        sym(&raw const __kernel_start),
+        sym(&raw const __text_start),
+        sym(&raw const __text_end),
+        sym(&raw const __rodata_start),
+        sym(&raw const __rodata_end),
+        sym(&raw const __data_start),
+        sym(&raw const __kernel_end),
+    );
+    let map_kernel = |pt: &mut PageTable, start: u64, end: u64, flags: PageFlags| {
+        let mut v = paging::page_align_down(start);
+        while v < paging::page_align_up(end) {
+            pt.map(v, virt_to_phys(v), flags | global)
+                .expect("kernel eşlemesi başarısız");
+            v += PAGE_SIZE as u64;
+        }
+    };
+    map_kernel(
+        &mut pt,
+        kstart,
+        text_s,
+        PageFlags::WRITABLE | PageFlags::NO_EXECUTE,
+    ); // limine istekleri
+    map_kernel(&mut pt, text_s, text_e, PageFlags::empty()); // kod: R-X
+    map_kernel(&mut pt, ro_s, ro_e, PageFlags::NO_EXECUTE); // salt okunur: R--
+    map_kernel(
+        &mut pt,
+        data_s,
+        kend,
+        PageFlags::WRITABLE | PageFlags::NO_EXECUTE,
+    ); // veri: RW-
+
+    paging::KERNEL_PML4.store(pml4, Ordering::Release);
+    unsafe { pt.activate() };
+    debug!("Kernel sayfa tabloları etkin (CR3={:#x})", pml4);
+}
+
+// ───────────────────────── MMIO / fiziksel pencereler ─────────────────────────
+
+static MMIO_NEXT: Mutex<u64> = Mutex::new(MMIO_BASE);
+
+/// Fiziksel bir aralığı kernel sanal adres alanına eşler (MMIO, ACPI tabloları vb.).
+pub fn map_physical(phys: u64, size: usize, cache: CacheMode) -> *mut u8 {
+    let start = paging::page_align_down(phys);
+    let end = paging::page_align_up(phys + size as u64);
+    let pages = (end - start) / PAGE_SIZE as u64;
+    let virt = crate::arch::without_interrupts(|| {
+        let mut next = MMIO_NEXT.lock();
+        let v = *next;
+        *next += (pages + 1) * PAGE_SIZE as u64; // arada bir boş sayfa bırak
+        assert!(*next <= MMIO_END, "MMIO adres alanı doldu");
+        v
+    });
+    let flags = PageFlags::WRITABLE | PageFlags::NO_EXECUTE | paging::cache_flags(cache);
+    paging::with_kernel(|pt| {
+        for i in 0..pages {
+            let off = i * PAGE_SIZE as u64;
+            pt.map(virt + off, start + off, flags)
+                .expect("MMIO eşlemesi başarısız");
+        }
+    });
+    (virt + (phys - start)) as *mut u8
+}
+
+/// MMIO yazmaçları için önbelleksiz eşleme.
+pub fn map_mmio(phys: u64, size: usize) -> *mut u8 {
+    map_physical(phys, size, CacheMode::Uncached)
+}
+
+// ───────────────────────── Kernel yığınları ─────────────────────────
+
+static KSTACK_NEXT: Mutex<u64> = Mutex::new(KSTACK_BASE);
+static KSTACK_FREE: Mutex<alloc::vec::Vec<(u64, usize)>> = Mutex::new(alloc::vec::Vec::new());
+
+/// Altında eşlenmemiş bir koruma sayfası olan kernel yığını ayırır; yığının tepesini döner.
+pub fn alloc_kernel_stack(size: usize) -> Option<u64> {
+    let pages = size.div_ceil(PAGE_SIZE);
+    // Önce aynı boyutta serbest bırakılmış bir yığını yeniden kullan.
+    let reused = crate::arch::without_interrupts(|| {
+        let mut free = KSTACK_FREE.lock();
+        free.iter()
+            .position(|&(_, p)| p == pages)
+            .map(|i| free.swap_remove(i).0)
+    });
+    if let Some(top) = reused {
+        return Some(top);
+    }
+    let base = crate::arch::without_interrupts(|| {
+        let mut next = KSTACK_NEXT.lock();
+        let b = *next + PAGE_SIZE as u64; // koruma sayfası
+        *next = b + (pages * PAGE_SIZE) as u64;
+        b
+    });
+    paging::with_kernel(|pt| {
+        for i in 0..pages {
+            let phys = frame::alloc()?;
+            pt.map(
+                base + (i * PAGE_SIZE) as u64,
+                phys,
+                PageFlags::WRITABLE | PageFlags::NO_EXECUTE,
+            )
+            .ok()?;
+        }
+        Some(())
+    })?;
+    Some(base + (pages * PAGE_SIZE) as u64)
+}
+
+/// Bir kernel yığınını yeniden kullanılmak üzere geri verir.
+pub fn free_kernel_stack(top: u64, size: usize) {
+    let pages = size.div_ceil(PAGE_SIZE);
+    crate::arch::without_interrupts(|| KSTACK_FREE.lock().push((top, pages)));
+}
+
+/// Bootloader'ın kullandığı belleği geri kazanır.
+///
+/// # Güvenlik
+/// Limine yanıtlarına (bellek haritası dışında) artık erişilmemeli ve
+/// bootloader yığını kullanılmıyor olmalıdır.
+pub unsafe fn reclaim_bootloader_memory() -> u64 {
+    let memmap = boot::MEMMAP.response().unwrap();
+    // Bellek haritasının kendisi de bu bölgelerde: önce kopyala.
+    let mut regions = [(0u64, 0u64); MAX_REGIONS];
+    let mut n = 0;
+    for e in memmap.entries() {
+        if e.type_ == limine::memmap::MEMMAP_BOOTLOADER_RECLAIMABLE && n < MAX_REGIONS {
+            regions[n] = (e.base, e.length);
+            n += 1;
+        }
+    }
+    let mut total = 0;
+    for &(base, len) in &regions[..n] {
+        frame::add_region(base, len);
+        total += len;
+    }
+    total
+}
+
+/// Kernel yığını ayırma sırasında kullanılan geçici tür.
+pub type PhysAddr = u64;
+pub type VirtAddr = u64;

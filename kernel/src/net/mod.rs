@@ -1,0 +1,265 @@
+//! Ağ yığını: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP istemcisi ve DNS çözücü.
+//!
+//! Sürücüler [`NetDevice`] uygular ve [`register`] ile bir [`Interface`] alır.
+//! Gelen çerçeveler sürücünün alma görevinden [`Interface::receive`] ile verilir;
+//! zamanlayıcıya bağlı işler (TCP yeniden gönderimi, ARP zaman aşımı) `net`
+//! çekirdek görevinde yürür. Kullanıcı programları soket sistem çağrılarıyla
+//! ([`socket::syscall`]) erişir.
+
+pub mod arp;
+pub mod dhcp;
+pub mod dns;
+pub mod icmp;
+pub mod ip;
+pub mod socket;
+pub mod tcp;
+pub mod udp;
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use log::info;
+
+use crate::fs::KResult;
+use crate::sync::IrqMutex;
+
+pub use socket::syscall;
+
+pub type Mac = [u8; 6];
+pub type Ip = [u8; 4];
+
+pub const BROADCAST_MAC: Mac = [0xFF; 6];
+pub const BROADCAST_IP: Ip = [255; 4];
+
+/// Ağ kartı sürücüsünün arayüzü.
+pub trait NetDevice: Send + Sync {
+    fn mac(&self) -> Mac;
+    /// Bir Ethernet çerçevesi gönderir (FCS hariç).
+    fn transmit(&self, frame: &[u8]) -> KResult<()>;
+    fn link_up(&self) -> bool {
+        true
+    }
+    fn driver(&self) -> &'static str;
+}
+
+/// Arayüzün IPv4 ayarları (DHCP ile doldurulur).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IpConfig {
+    pub ip: Ip,
+    pub mask: Ip,
+    pub gateway: Ip,
+    pub dns: Ip,
+}
+
+impl IpConfig {
+    pub fn configured(&self) -> bool {
+        self.ip != [0; 4]
+    }
+
+    /// Hedef aynı yerel ağda mı?
+    pub fn on_link(&self, dst: Ip) -> bool {
+        (0..4).all(|i| dst[i] & self.mask[i] == self.ip[i] & self.mask[i])
+    }
+
+    pub fn broadcast(&self) -> Ip {
+        core::array::from_fn(|i| self.ip[i] | !self.mask[i])
+    }
+}
+
+pub struct Interface {
+    pub name: String,
+    pub dev: Arc<dyn NetDevice>,
+    pub config: IrqMutex<IpConfig>,
+    pub rx_packets: AtomicU64,
+    pub tx_packets: AtomicU64,
+    pub rx_bytes: AtomicU64,
+    pub tx_bytes: AtomicU64,
+}
+
+impl Interface {
+    pub fn mac(&self) -> Mac {
+        self.dev.mac()
+    }
+
+    pub fn config(&self) -> IpConfig {
+        *self.config.lock()
+    }
+
+    pub fn send(&self, frame: &[u8]) -> KResult<()> {
+        self.tx_packets.fetch_add(1, Ordering::Relaxed);
+        self.tx_bytes.fetch_add(frame.len() as u64, Ordering::Relaxed);
+        self.dev.transmit(frame)
+    }
+
+    /// Ethernet çerçevesi kurup gönderir (en az 60 bayta doldurulur).
+    pub fn send_eth(&self, dst: Mac, ethertype: u16, payload: &[u8]) -> KResult<()> {
+        let mut f = Vec::with_capacity((14 + payload.len()).max(60));
+        f.extend_from_slice(&dst);
+        f.extend_from_slice(&self.mac());
+        f.extend_from_slice(&ethertype.to_be_bytes());
+        f.extend_from_slice(payload);
+        if f.len() < 60 {
+            f.resize(60, 0);
+        }
+        self.send(&f)
+    }
+
+    /// Sürücüden gelen çerçeve (görev bağlamında çağrılır).
+    pub fn receive(self: &Arc<Self>, frame: &[u8]) {
+        self.rx_packets.fetch_add(1, Ordering::Relaxed);
+        self.rx_bytes.fetch_add(frame.len() as u64, Ordering::Relaxed);
+        if frame.len() < 14 {
+            return;
+        }
+        let src: Mac = frame[6..12].try_into().unwrap();
+        match u16::from_be_bytes([frame[12], frame[13]]) {
+            0x0806 => arp::handle(self, &frame[14..]),
+            0x0800 => ip::handle(self, &frame[14..], src),
+            _ => {}
+        }
+    }
+}
+
+static IFACES: IrqMutex<Vec<Arc<Interface>>> = IrqMutex::new(Vec::new());
+
+pub fn interfaces() -> Vec<Arc<Interface>> {
+    IFACES.lock().clone()
+}
+
+pub fn register(dev: Arc<dyn NetDevice>) -> Arc<Interface> {
+    let mut list = IFACES.lock();
+    let name = alloc::format!("eth{}", list.len());
+    let m = dev.mac();
+    info!(
+        "Ağ arayüzü   : {name} ({}) MAC {}, bağlantı {}",
+        dev.driver(),
+        fmt_mac(&m),
+        if dev.link_up() { "var" } else { "yok" }
+    );
+    let iface = Arc::new(Interface {
+        name,
+        dev,
+        config: IrqMutex::new(IpConfig::default()),
+        rx_packets: AtomicU64::new(0),
+        tx_packets: AtomicU64::new(0),
+        rx_bytes: AtomicU64::new(0),
+        tx_bytes: AtomicU64::new(0),
+    });
+    list.push(iface.clone());
+    iface
+}
+
+/// Hedefe giden yol: (arayüz, sonraki durak, kaynak adres).
+pub fn route(dst: Ip) -> Option<(Arc<Interface>, Ip, Ip)> {
+    let list = interfaces();
+    // Önce doğrudan bağlı ağlar
+    for i in &list {
+        let c = i.config();
+        if c.configured() && (c.on_link(dst) || dst == BROADCAST_IP || dst == c.broadcast()) {
+            return Some((i.clone(), dst, c.ip));
+        }
+    }
+    // Sonra varsayılan ağ geçidi
+    for i in &list {
+        let c = i.config();
+        if c.configured() && c.gateway != [0; 4] {
+            return Some((i.clone(), c.gateway, c.ip));
+        }
+    }
+    None
+}
+
+/// Bu adres bizim mi?
+pub fn is_local(ip: Ip) -> bool {
+    interfaces().iter().any(|i| i.config().ip == ip)
+}
+
+pub fn fmt_ip(ip: &Ip) -> String {
+    alloc::format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+}
+
+pub fn fmt_mac(m: &Mac) -> String {
+    alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+/// "a.b.c.d" biçimindeki adresi çözümler.
+pub fn parse_ip(s: &str) -> Option<Ip> {
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for part in s.split('.') {
+        if n == 4 || part.is_empty() || part.len() > 3 {
+            return None;
+        }
+        out[n] = part.parse().ok()?;
+        n += 1;
+    }
+    (n == 4).then_some(out)
+}
+
+/// İnternet sağlama toplamı için 16 bitlik toplam (katlanmamış).
+pub fn sum16(data: &[u8], mut acc: u32) -> u32 {
+    let mut chunks = data.chunks_exact(2);
+    for c in &mut chunks {
+        acc += u16::from_be_bytes([c[0], c[1]]) as u32;
+    }
+    if let [b] = chunks.remainder() {
+        acc += (*b as u32) << 8;
+    }
+    acc
+}
+
+pub fn fold(mut acc: u32) -> u16 {
+    while acc >> 16 != 0 {
+        acc = (acc & 0xFFFF) + (acc >> 16);
+    }
+    !(acc as u16)
+}
+
+pub fn checksum(data: &[u8]) -> u16 {
+    fold(sum16(data, 0))
+}
+
+/// TCP/UDP sözde başlığıyla sağlama toplamı.
+pub fn transport_checksum(src: Ip, dst: Ip, proto: u8, segment: &[u8]) -> u16 {
+    let mut acc = sum16(&src, 0);
+    acc = sum16(&dst, acc);
+    acc += proto as u32;
+    acc += segment.len() as u32;
+    fold(sum16(segment, acc))
+}
+
+/// Ağ yığınını başlatır: zamanlayıcı görevi ve DHCP.
+pub fn init() {
+    let list = interfaces();
+    crate::task::spawn("lo", ip::loopback_task);
+    crate::task::spawn("net", || {
+        loop {
+            crate::task::sleep_ns(50_000_000);
+            let now = crate::time::uptime_ms();
+            tcp::tick(now);
+            arp::tick(now);
+        }
+    });
+    for iface in list {
+        crate::task::spawn("dhcp", move || dhcp::run(iface));
+    }
+}
+
+/// /proc/net: arayüzler, TCP bağlantıları, UDP portları.
+pub fn describe() -> String {
+    use core::fmt::Write;
+    let mut s = String::new();
+    for iface in interfaces().iter() {
+        let c = *iface.config.lock();
+        let _ = writeln!(s, "{} {} {} {}", iface.name, fmt_mac(&iface.mac()), fmt_ip(&c.ip), fmt_ip(&c.mask));
+    }
+    for (l, r, st) in tcp::list() {
+        let _ = writeln!(s, "tcp {}:{} {}:{} {}", fmt_ip(&l.0), l.1, fmt_ip(&r.0), r.1, st.name());
+    }
+    for p in udp::ports() {
+        let _ = writeln!(s, "udp 0.0.0.0:{} 0.0.0.0:0 -", p);
+    }
+    s
+}

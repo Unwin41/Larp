@@ -1,0 +1,8 @@
+[package]
+name = "larp-abi"
+version = "0.1.0"
+edition = "2024"
+description = "Larp kernel ile kullanıcı programları arasındaki ortak arayüz (sistem çağrıları, hata kodları, yapılar)"
+
+[lib]
+path = "src/lib.rs"

@@ -1,0 +1,31 @@
+[package]
+name = "kernel"
+version = "0.1.0"
+edition = "2024"
+description = "Larp işletim sistemi çekirdeği"
+
+[[bin]]
+name = "kernel"
+test = false
+bench = false
+
+[dependencies]
+larp-abi = { path = "../abi" }
+limine = "0.6"
+spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once", "lazylock", "rwlock"] }
+log = "0.4"
+x86_64 = { version = "0.15", default-features = false, features = ["instructions"] }
+
+[dependencies.noto-sans-mono-bitmap]
+version = "0.4"
+default-features = false
+features = [
+    "regular",
+    "bold",
+    "size_16",
+    "size_32",
+    "unicode-basic-latin",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+]
