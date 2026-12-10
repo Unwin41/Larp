@@ -19,20 +19,10 @@ struct Filter {
     max_depth: usize,
 }
 
-fn glob(p: &[char], s: &[char]) -> bool {
-    match (p.first(), s.first()) {
-        (None, None) => true,
-        (Some('*'), _) => glob(&p[1..], s) || (!s.is_empty() && glob(p, &s[1..])),
-        (Some('?'), Some(_)) => glob(&p[1..], &s[1..]),
-        (Some(a), Some(b)) if a == b => glob(&p[1..], &s[1..]),
-        _ => false,
-    }
-}
-
 fn visit(path: &str, name: &str, kind: FileType, depth: usize, f: &Filter) {
     let name_ok = f.name.as_ref().is_none_or(|p| {
         let n: Vec<char> = if f.iname { name.to_lowercase().chars().collect() } else { name.chars().collect() };
-        glob(p, &n)
+        larp::glob::glob_match(p, &n)
     });
     if name_ok && f.kind.is_none_or(|k| k == kind) {
         println!("{path}");

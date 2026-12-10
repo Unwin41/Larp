@@ -171,6 +171,7 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/limine-bios.sys $(INITRD_ROOT)/usr/share/larp/
 	@cp $(LIMINE)/LICENSE $(INITRD_ROOT)/usr/share/larp/LIMINE-LISANS
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
+	@ln -sf gzip $(INITRD_ROOT)/bin/gunzip && ln -sf gzip $(INITRD_ROOT)/bin/zcat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
 	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)

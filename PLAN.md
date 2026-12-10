@@ -236,8 +236,8 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [ ] Takas (swap) bölümü ve dosyası — **L**
 
 ### Aşama 18 — Kabuk ve araçlar
-- [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**
-- [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
+- [x] lsh betik dili: `if/elif/else`, `for`/`for ((;;))`, `while`/`until`, işlevler (`local`, `return`), `$(...)`, `case`, aritmetik `$((...))`, `${a##desen}` gibi parametre işlemleri, heredoc, `read`, `printf`, `test`/`[`, `set -e/-x/-u` — **L** ✅ (betik testi bash çıktısıyla karşılaştırılır)
+- [x] Yeni araçlar: `tar` (ustar, gzip'li, uzun adlar), `gzip`/`gunzip`/`zcat` (kendi DEFLATE sıkıştırıcı/açıcımız, `liblarp::deflate`), `diff` (Myers, `-u`, `-r`), `sed` (adresler, `s///`, tutma alanı, dallar, `-i`), `xargs`, `cut`, `tr`, `env`, `watch`, `time`; düzenli ifadeler geri başvuru ve BRE/ERE destekli — **L** ✅ (araçlar testi GNU çıktısıyla karşılaştırılır)
 - [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
 - [ ] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S**
 

@@ -35,6 +35,9 @@ def free_port():
     return p
 
 
+BETIK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "betik")
+
+
 def make_ext2(work):
     """mke2fs ile içi dolu bir ext2 görüntüsü (1 KiB blok: çift dolaylı bloklar sınansın)."""
     if not shutil.which("mke2fs"):
@@ -56,6 +59,9 @@ def make_ext2(work):
     os.makedirs(os.path.join(src, "kalabalik"), exist_ok=True)
     for i in range(3000):
         open(os.path.join(src, "kalabalik", f"dosya-{i:04}"), "w").close()
+    # Kabuk betiği testi (beklenen çıktı bash ile üretildi)
+    shutil.copy(os.path.join(BETIK_DIR, "betik.sh"), os.path.join(src, "betik.sh"))
+    shutil.copy(os.path.join(BETIK_DIR, "araclar.sh"), os.path.join(src, "araclar.sh"))
     os.symlink("belgeler/alt/derin.txt", os.path.join(src, "kisa-bag"))
     os.symlink("belgeler/" + "u" * 70 + "/../alt/derin.txt", os.path.join(src, "uzun-bag"))
     os.makedirs(os.path.join(src, "belgeler", "u" * 70), exist_ok=True)
@@ -66,7 +72,7 @@ def make_ext2(work):
                 os.lchown(os.path.join(d, n), 1000, 1000)
     img = os.path.join(work, "ext2.img")
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
-                    "-d", src, img, "80M"], check=True, stdout=subprocess.DEVNULL)
+                    "-d", src, img, "160M"], check=True, stdout=subprocess.DEVNULL)
     return img
 
 
@@ -96,8 +102,9 @@ class Vm:
             if self.ext2:
                 disks += ["-drive", f"file={self.ext2},format=raw,if=virtio"]
             disks += ["-drive", f"file={self.install},format=raw,if=virtio"]
-            disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
-                      "-device", "usb-storage,bus=ehci.0,drive=usbst"]
+            if not os.environ.get("LARP_EHCI_YOK"):
+                disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
+                          "-device", "usb-storage,bus=ehci.0,drive=usbst"]
         args = [
             "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
@@ -644,6 +651,42 @@ def t_users(vm):
     expect(rc == 0, f"parola geri alınamadı:\n{out}")
 
 
+def compare_script(vm, name, timeout=90):
+    """Betiği Larp'ta çalıştırır; çıktı, bash'te üretilen beklenen çıktıyla aynı olmalı."""
+    expect(vm.ext2 is not None, "mke2fs yok")
+    with open(os.path.join(BETIK_DIR, name + ".beklenen")) as f:
+        want = f.read().rstrip("\n").split("\n")
+    out = ok_run(vm, f"lsh /mnt/vdb/{name}.sh 2>&1", timeout)
+    # Seri çıktıya karışan çekirdek günlük satırlarını ayıkla
+    out = re.sub(r"(?:DEBUG|BİLGİ) +\S+ +[^\n]*\n", "", out)
+    got = [l.rstrip("\r") for l in out.split("\n")]
+    while got and got[-1].strip() == "":
+        got.pop()
+    for i, (g, w) in enumerate(zip(got, want)):
+        expect(g == w, f"{name} çıktısı {i + 1}. satırda farklı:\n  beklenen: {w!r}\n  gelen   : {g!r}")
+    expect(len(got) == len(want), f"{name} çıktısı {len(got)} satır, beklenen {len(want)}:\n" + "\n".join(got[-5:]))
+
+
+def t_tools(vm):
+    """sed, diff, tr, cut, xargs, gzip, tar: GNU araçlarıyla aynı çıktı."""
+    compare_script(vm, "araclar", 120)
+
+
+def t_script(vm):
+    """lsh betik dili: çıktı, aynı betiğin bash'teki çıktısıyla aynı olmalı."""
+    compare_script(vm, "betik")
+    # Etkileşimli kabukta çok satırlı komut (devam istemi)
+    vm.type("if true\r")
+    time.sleep(0.3)
+    vm.type("then echo çok-satır\r")
+    time.sleep(0.3)
+    ok_run(vm, "fi", contains=["çok-satır"])
+    # Boru hattının sonundaki döngü kabukta çalışır; borunun sonu görülmeli
+    ok_run(vm, "s=0; seq 1 2000 | while read n; do s=$((s + n)); done; echo toplam=$s", 60, ["toplam=2001000"])
+    ok_run(vm, "{ sleep 1; echo arka-bitti; } & wait", 30, ["arka-bitti"])
+    ok_run(vm, "f() { echo \"iç: $1\"; }; f bir | cat", contains=["iç: bir"])
+
+
 def t_calc(vm):
     ok_run(vm, "echo '2^10+sqrt(16)' | calc", contains=["1028"])
 
@@ -766,8 +809,11 @@ def t_kernel_log(vm):
 def t_commands(vm):
     """LARP_KOMUTLAR ortam değişkenindeki komutları çalıştırıp çıktılarını yazar (hata ayıklama)."""
     for cmd in os.environ.get("LARP_KOMUTLAR", "").split(";;"):
-        if cmd.strip():
-            rc, out = vm.run(cmd.strip(), 120)
+        if cmd.strip().startswith("su "):
+            rc, out = run_with_password(vm, cmd.strip(), ["larp"], 300)
+            print(f"    $ {cmd.strip()}  → {rc}\n" + "\n".join("      " + l for l in out.splitlines()))
+        elif cmd.strip():
+            rc, out = vm.run(cmd.strip(), 300)
             print(f"    $ {cmd.strip()}  → {rc}\n" + "\n".join("      " + l for l in out.splitlines()))
 
 
@@ -790,6 +836,8 @@ TESTS = [
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
+    ("betik", t_script),
+    ("araçlar", t_tools),
     ("calc", t_calc),
     ("ağ", t_net),
     ("tcp-döngü", t_tcp_loopback),
