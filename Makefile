@@ -53,7 +53,7 @@ LIBC_CFLAGS = --target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-p
 	-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 C_DIR     := $(USER_DIR)/c
 C_BINS    := $(basename $(notdir $(wildcard $(C_DIR)/*.c)))
-PORT_NAMES := lua luac tcc
+PORT_NAMES := lua luac tcc limine
 PORT_BINS  = $(addprefix $(BUILD)/ports/bin/,$(PORT_NAMES))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
@@ -117,6 +117,11 @@ $(PORTS_OUT)/bin/luac: $(LUA_OBJS) $(PORTS_OUT)/lua/luac.o $(LIBC_A)
 	@mkdir -p $(PORTS_OUT)/bin
 	tools/larp-cc -o $@ $(PORTS_OUT)/lua/luac.o $(LUA_OBJS)
 
+# Limine'nin kurulum aracı (kur, BIOS önyükleme kodunu diske yazar)
+$(PORTS_OUT)/bin/limine: $(LIMINE)/BOOTX64.EFI $(LIBC_A)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc -O2 -std=c99 -w -o $@ $(LIMINE)/limine.c
+
 # TinyCC: Larp üzerinde C derleyicisi (tek kaynak dosyası olarak derlenir)
 TCC_DIR  := $(USER_DIR)/ports/tcc
 TCC_LIB_SRC := libtcc1.c va_list.c builtin.c stdatomic.c dsohandle.c alloca.S alloca-bt.S atomic.S
@@ -148,9 +153,9 @@ $(PORTS_OUT)/tcc/crti.o $(PORTS_OUT)/tcc/crtn.o: $(TCC_DIR)/larp/empty.c
 	@tools/larp-cc -O2 -c -o $@ $<
 
 # initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
-initrd: userspace cprogs
+initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@rm -rf $(INITRD_ROOT)
-	@mkdir -p $(INITRD_ROOT)/bin $(INITRD_ROOT)/usr/lib
+	@mkdir -p $(INITRD_ROOT)/bin $(INITRD_ROOT)/usr/lib $(INITRD_ROOT)/usr/share/larp
 	@cp -r base/. $(INITRD_ROOT)/
 	@for b in $(USER_BINS); do cp $(USER_OUT)/$$b $(INITRD_ROOT)/bin/$$b; done
 	@for b in $(C_BINS); do cp $(LIBC_OUT)/bin/$$b $(INITRD_ROOT)/bin/$$b; done
@@ -162,10 +167,14 @@ initrd: userspace cprogs
 	@mkdir -p $(INITRD_ROOT)/usr/lib/tcc
 	@cp -r $(TCC_DIR)/include $(INITRD_ROOT)/usr/lib/tcc/include
 	@cp $(PORTS_OUT)/tcc/libtcc1.a $(TCC_RUNMAIN) $(INITRD_ROOT)/usr/lib/tcc/
+	@# Kurulum (kur) için önyükleyici dosyaları
+	@cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/limine-bios.sys $(INITRD_ROOT)/usr/share/larp/
+	@cp $(LIMINE)/LICENSE $(INITRD_ROOT)/usr/share/larp/LIMINE-LISANS
+	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
 	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
-	@chmod 0755 $(INITRD_ROOT)/bin/*
+	@find $(INITRD_ROOT)/bin -type f -exec chmod 0755 {} +
 	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd
 	@chmod 0700 $(INITRD_ROOT)/root
 	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow

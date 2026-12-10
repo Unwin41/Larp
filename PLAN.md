@@ -229,9 +229,9 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 
 ### Aşama 17 — Kalıcı sistem ve kurulum
 - [x] ext2 okuma/yazma (izinler, sembolik bağlar) — **L** ✅ (`kernel/src/fs/ext2.rs`: 1/2/4 KiB blok, üç düzey dolaylı blok, seyrek dosya, hızlı/bloklu sembolik bağ, sabit bağ, yetim inode, setgid dizin, htree dizinleri doğrusal; bilinmeyen ro_compat → salt okunur; temiz kapanış işareti. VFS: sembolik bağ izleme, `ln`, `readlink`, `lstat`; test: mke2fs görüntüsü + fstest + ana makinede e2fsck)
-- [ ] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M**
-- [ ] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L**
-- [ ] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M**
+- [x] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M** ✅ (`root=PARTUUID=…|LABEL=…|vda3` ile ext2 kök; bulunamazsa initrd ile devam; kapanışta temiz işaret)
+- [x] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L** ✅ (EFI 64 MiB + BIOS önyükleme 1 MiB + ext2 kök; çekirdek `/proc/cekirdek`'ten, Larp için derlenmiş `limine bios-install`; test: kurulu diskten UEFI ve BIOS ile açılış, kalıcılık, e2fsck)
+- [x] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M** ✅ (GPT oluştur/ekle/sil, çekirdeğe yeniden okutma; `mkfs -t ext2|fat`; ortak kod `liblarp::disk`)
 - [ ] Sayfa önbelleği (dosya içerikleri için), takas (swap) dosyası — **L**
 
 ### Aşama 18 — Kabuk ve araçlar

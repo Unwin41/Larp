@@ -670,6 +670,74 @@ pub fn init() {
     log::info!("VFS          : kök ramfs, initramfs'ten {loaded} dosya");
 }
 
+static ROOT_SPEC: spin::Once<&'static str> = spin::Once::new();
+
+/// `root=` seçeneği: kök dosya sistemi diskteki bir ext2 bölümü olacak.
+/// (Yığın hazır olmadan çağrılır: `boot::cmdline` içindeki dilim saklanır.)
+pub fn set_root_spec(spec: &'static str) {
+    ROOT_SPEC.call_once(|| spec);
+}
+
+/// `root=` biçimine uyan diski bulur: `PARTUUID=…`, `LABEL=…` ya da aygıt adı.
+fn find_root_disk(spec: &str) -> Option<Arc<crate::block::Disk>> {
+    let disks = crate::block::disks();
+    if let Some(u) = spec.strip_prefix("PARTUUID=") {
+        return disks
+            .into_iter()
+            .find(|d| d.partition.as_ref().is_some_and(|p| p.partuuid.eq_ignore_ascii_case(u)));
+    }
+    if let Some(label) = spec.strip_prefix("LABEL=") {
+        return disks.into_iter().find(|d| {
+            let mut sb = [0u8; 16];
+            ext2::probe(d)
+                && d.read_exact(1024 + 120, &mut sb).is_ok()
+                && core::str::from_utf8(&sb).is_ok_and(|s| s.trim_end_matches('\0') == label)
+        });
+    }
+    let name = spec.trim_start_matches("/dev/");
+    disks.into_iter().find(|d| d.name == name)
+}
+
+/// Komut satırında `root=` varsa o ext2 bölümünü "/" olarak bağlar.
+/// Bulunamazsa (ya da /bin/init yoksa) initrd kökü kullanılmaya devam eder.
+pub fn mount_root_from_cmdline() {
+    let Some(&spec) = ROOT_SPEC.get() else { return };
+    // USB diskler biraz sonra görünebilir: 10 saniyeye kadar bekle.
+    let mut disk = None;
+    for _ in 0..100 {
+        disk = find_root_disk(spec);
+        if disk.is_some() {
+            break;
+        }
+        crate::task::sleep_ms(100);
+    }
+    let Some(disk) = disk else {
+        log::error!("Kök dosya sistemi bulunamadı: root={spec}");
+        crate::println!("\x1b[1;31mKök bulunamadı (root={spec}); bellekteki sistemle devam ediliyor.\x1b[0m");
+        return;
+    };
+    let root = match ext2::mount(disk.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            log::error!("Kök {} bağlanamadı: {}", disk.name, larp_abi::errno::describe(e));
+            return;
+        }
+    };
+    if root.lookup("bin").and_then(|b| b.lookup("init")).is_err() {
+        log::error!("Kök {} üzerinde /bin/init yok; bellekteki sistem kullanılıyor", disk.name);
+        root.on_unmount();
+        return;
+    }
+    for d in ["dev", "proc", "tmp", "mnt", "home"] {
+        if root.lookup(d).is_err() {
+            let _ = root.create(d, FileType::Directory);
+        }
+    }
+    // Eski (initrd) kök bırakılır; /dev, /proc, /tmp bağlamaları yerinde kalır.
+    mount_from("/", root, "ext2", &disk.name);
+    log::info!("Kök         : /dev/{} (ext2)", disk.name);
+}
+
 /// Bütün dosya sistemlerinin önbelleklerini diske yazar.
 pub fn sync_all() {
     // Kancalar diske yazar (uyur): kilit tutulurken çağrılmamalı.

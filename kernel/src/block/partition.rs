@@ -18,6 +18,21 @@ pub struct PartInfo {
     pub start: u64,
     pub size: u64,
     pub kind: PartKind,
+    /// Bölüm numarası (GPT girdi sırası; MBR'de 1-4 birincil, 5+ mantıksal)
+    pub index: usize,
+    /// Linux biçiminde PARTUUID (GPT benzersiz GUID'i ya da MBR "imza-numara")
+    pub partuuid: String,
+}
+
+/// GUID'i (disk üzerindeki karışık-endian biçimden) metne çevirir.
+pub fn guid_string(g: &[u8]) -> String {
+    alloc::format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        u32::from_le_bytes([g[0], g[1], g[2], g[3]]),
+        u16::from_le_bytes([g[4], g[5]]),
+        u16::from_le_bytes([g[6], g[7]]),
+        g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]
+    )
 }
 
 const GUID_EFI_SYSTEM: [u8; 16] = guid(
@@ -121,6 +136,7 @@ pub fn scan(disk: &Disk) -> Vec<PartInfo> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let sig = le32(&mbr, 440);
     for i in 0..4 {
         let e = &mbr[446 + i * 16..446 + i * 16 + 16];
         let kind = e[4];
@@ -130,7 +146,7 @@ pub fn scan(disk: &Disk) -> Vec<PartInfo> {
             continue;
         }
         if matches!(kind, 0x05 | 0x0F | 0x85) {
-            scan_extended(disk, ss, lba, &mut out);
+            scan_extended(disk, ss, lba, sig, &mut out);
             continue;
         }
         if (lba + count) * ss <= disk.size {
@@ -138,6 +154,8 @@ pub fn scan(disk: &Disk) -> Vec<PartInfo> {
                 start: lba * ss,
                 size: count * ss,
                 kind: PartKind::Mbr(kind),
+                index: i + 1,
+                partuuid: alloc::format!("{sig:08x}-{:02x}", i + 1),
             });
         }
     }
@@ -145,8 +163,9 @@ pub fn scan(disk: &Disk) -> Vec<PartInfo> {
 }
 
 /// Genişletilmiş bölüm içindeki mantıksal bölümler (EBR zinciri).
-fn scan_extended(disk: &Disk, ss: u64, ext_start: u64, out: &mut Vec<PartInfo>) {
+fn scan_extended(disk: &Disk, ss: u64, ext_start: u64, sig: u32, out: &mut Vec<PartInfo>) {
     let mut ebr_lba = ext_start;
+    let mut index = 5;
     for _ in 0..64 {
         let mut ebr = [0u8; 512];
         if disk.read_exact(ebr_lba * ss, &mut ebr).is_err() || ebr[510] != 0x55 || ebr[511] != 0xAA
@@ -160,7 +179,10 @@ fn scan_extended(disk: &Disk, ss: u64, ext_start: u64, out: &mut Vec<PartInfo>) 
                 start: start * ss,
                 size: le32(e, 12) as u64 * ss,
                 kind: PartKind::Mbr(e[4]),
+                index,
+                partuuid: alloc::format!("{sig:08x}-{index:02x}"),
             });
+            index += 1;
         }
         let next = &ebr[462..478];
         if next[4] == 0 || le32(next, 8) == 0 {
@@ -207,6 +229,8 @@ fn scan_gpt(disk: &Disk, ss: u64) -> Option<Vec<PartInfo>> {
             start: first * ss,
             size: (last - first + 1) * ss,
             kind: PartKind::Gpt(tguid, name),
+            index: i + 1,
+            partuuid: guid_string(&e[16..32]),
         });
     }
     Some(out)

@@ -126,6 +126,7 @@ extern "C" fn kmain_stage2() -> ! {
     drivers::rtl8168::init();
     drivers::usb::init();
     drivers::hda::init();
+    fs::mount_root_from_cmdline();
     fs::automount();
     net::init();
     proc::init();
@@ -262,18 +263,20 @@ fn load_kernel_symbols() {
         let image: &'static [u8] = file.data();
         let n = unsafe { debug::symbols::init_from_elf(image) };
         debug!("Kernel sembolleri yüklendi: {n}");
-        apply_cmdline(file.cmdline());
+        boot::save_boot_info();
+        apply_cmdline(boot::cmdline());
     }
 }
 
 /// Çekirdek komut satırı (limine.conf `cmdline:`) seçenekleri.
-fn apply_cmdline(cmdline: &str) {
+fn apply_cmdline(cmdline: &'static str) {
     if !cmdline.is_empty() {
         info!("Komut satırı : {cmdline}");
     }
     for opt in cmdline.split_ascii_whitespace() {
         match opt {
             "aslr=0" | "norandmaps" => proc::ASLR.store(false, core::sync::atomic::Ordering::Relaxed),
+            o if o.starts_with("root=") => fs::set_root_spec(&o[5..]),
             _ => {}
         }
     }

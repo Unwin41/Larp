@@ -139,8 +139,8 @@ fn add_partitions(whole: &Arc<Disk>) {
     } else {
         ""
     };
-    for (i, p) in parts.into_iter().enumerate() {
-        let pname = alloc::format!("{name}{sep}{}", i + 1);
+    for p in parts {
+        let pname = alloc::format!("{name}{sep}{}", p.index);
         info!("  bölüm {pname}: {} {}", Bytes(p.size), p.kind_name());
         add(Arc::new(Disk {
             name: pname,

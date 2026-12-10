@@ -98,3 +98,36 @@ pub fn memmap_type_name(kind: u64) -> &'static str {
         _ => "diğer",
     }
 }
+
+static KERNEL_FILE: spin::Once<&'static [u8]> = spin::Once::new();
+static CMDLINE: spin::Once<([u8; 1024], usize)> = spin::Once::new();
+
+/// Yanıt yapıları önyükleyici belleğindedir ve sonradan geri kazanılır:
+/// gereken bilgiler erkenden (yığın ayırmadan) saklanır.
+pub fn save_boot_info() {
+    if let Some(r) = EXECUTABLE_FILE.response() {
+        let f = r.executable_file();
+        // Dosyanın kendisi EXECUTABLE_AND_MODULES belleğinde: hiç geri alınmaz.
+        let data: &'static [u8] = f.data();
+        KERNEL_FILE.call_once(|| data);
+        let c = f.cmdline().as_bytes();
+        let mut buf = [0u8; 1024];
+        // UTF-8 sınırında kes.
+        let mut n = c.len().min(buf.len());
+        while n > 0 && n < c.len() && (c[n] & 0xC0) == 0x80 {
+            n -= 1;
+        }
+        buf[..n].copy_from_slice(&c[..n]);
+        CMDLINE.call_once(|| (buf, n));
+    }
+}
+
+/// Önyükleyicinin yüklediği çekirdek dosyası (kurulum aracı diske kopyalar).
+pub fn kernel_file() -> &'static [u8] {
+    KERNEL_FILE.get().copied().unwrap_or(&[])
+}
+
+/// Çekirdek komut satırı (limine.conf `cmdline:`).
+pub fn cmdline() -> &'static str {
+    CMDLINE.get().map(|(b, n)| core::str::from_utf8(&b[..*n]).unwrap_or("")).unwrap_or("")
+}

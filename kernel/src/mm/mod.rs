@@ -355,10 +355,28 @@ pub unsafe fn reclaim_bootloader_memory() -> u64 {
             n += 1;
         }
     }
+    // Çekirdek dosyası (sembol tablosu, /proc/cekirdek) bu bölgelerde
+    // olabilir: o sayfalar geri verilmez.
+    let kf = boot::kernel_file();
+    let keep = if kf.is_empty() {
+        (0, 0)
+    } else {
+        let start = virt_to_phys(kf.as_ptr() as u64) & !0xFFF;
+        let end = (virt_to_phys(kf.as_ptr() as u64) + kf.len() as u64 + 0xFFF) & !0xFFF;
+        (start, end)
+    };
     let mut total = 0;
     for &(base, len) in &regions[..n] {
-        frame::add_region(base, len);
-        total += len;
+        let end = base + len;
+        // [base, end) eksi [keep.0, keep.1)
+        let parts = [(base, end.min(keep.0)), (base.max(keep.1), end)];
+        let overlaps = keep.0 < end && base < keep.1;
+        for (s, e) in if overlaps { parts.to_vec() } else { alloc::vec![(base, end)] } {
+            if e > s {
+                frame::add_region(s, e - s);
+                total += e - s;
+            }
+        }
     }
     total
 }

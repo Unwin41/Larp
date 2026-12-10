@@ -13,9 +13,13 @@ use crate::util::Bytes;
 
 type Generator = fn() -> String;
 type BinGenerator = fn() -> Vec<u8>;
+type StaticGenerator = fn() -> &'static [u8];
 
 /// İkili içerikli dosyalar
 const BIN_FILES: &[(&str, BinGenerator)] = &[("acpi.bin", crate::acpi::raw_tables)];
+
+/// Bellekte sabit duran içerik (kopyalanmadan okunur)
+const STATIC_FILES: &[(&str, StaticGenerator)] = &[("cekirdek", crate::boot::kernel_file)];
 
 const FILES: &[(&str, Generator)] = &[
     ("version", gen_version),
@@ -38,7 +42,14 @@ const FILES: &[(&str, Generator)] = &[
     ("usb", crate::drivers::usb::describe),
     ("zamanlayici", crate::task::sched_report),
     ("shm", crate::shm::report),
+    ("cmdline", gen_cmdline),
 ];
+
+fn gen_cmdline() -> String {
+    let mut s = String::from(crate::boot::cmdline());
+    s.push('\n');
+    s
+}
 
 fn gen_acpi() -> String {
     crate::acpi::describe() + &crate::acpi_rt::summary()
@@ -67,13 +78,31 @@ pub struct ProcFile {
 enum Gen {
     Text(Generator),
     Bin(BinGenerator),
+    Static(StaticGenerator),
+}
+
+/// Üretilen ya da sabit içerik
+enum Content {
+    Owned(Vec<u8>),
+    Static(&'static [u8]),
+}
+
+impl core::ops::Deref for Content {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Content::Owned(v) => v,
+            Content::Static(s) => s,
+        }
+    }
 }
 
 impl Gen {
-    fn bytes(self) -> Vec<u8> {
+    fn bytes(self) -> Content {
         match self {
-            Gen::Text(f) => f().into_bytes(),
-            Gen::Bin(f) => f(),
+            Gen::Text(f) => Content::Owned(f().into_bytes()),
+            Gen::Bin(f) => Content::Owned(f()),
+            Gen::Static(f) => Content::Static(f()),
         }
     }
 }
@@ -85,6 +114,7 @@ pub fn new() -> Arc<ProcDir> {
             .iter()
             .map(|&(name, g)| (name, Gen::Text(g)))
             .chain(BIN_FILES.iter().map(|&(name, g)| (name, Gen::Bin(g))))
+            .chain(STATIC_FILES.iter().map(|&(name, g)| (name, Gen::Static(g))))
             .map(|(name, generate)| Arc::new(ProcFile { ino: alloc_inode_number(), name, generate }))
             .collect(),
     })

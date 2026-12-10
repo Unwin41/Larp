@@ -68,7 +68,7 @@ def make_ext2(work):
 
 
 class Vm:
-    def __init__(self, iso, work, bios=False, smp=2, mem="1G"):
+    def __init__(self, iso, work, bios=False, smp=2, mem="1G", boot_disk=None):
         self.work = work
         self.serial_path = os.path.join(work, "serial.sock")
         self.qmp_path = os.path.join(work, "qmp.sock")
@@ -76,19 +76,32 @@ class Vm:
         self.disk = os.path.join(work, "disk.img")
         self.http_port = free_port()
         self.stick = os.path.join(work, "usb.img")
-        for img in (self.disk, self.stick):
-            subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), img, "160"], check=True,
-                           stdout=subprocess.DEVNULL)
-        self.ext2 = make_ext2(work)
+        self.install = os.path.join(work, "kur.img")
+        if boot_disk:
+            # Kurulu diskten açılış: yalnızca o disk.
+            self.ext2 = None
+            disks = ["-drive", f"file={boot_disk},format=raw,if=virtio"]
+        else:
+            for img in (self.disk, self.stick):
+                subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), img, "160"], check=True,
+                               stdout=subprocess.DEVNULL)
+            self.ext2 = make_ext2(work)
+            # Kurulum hedefi: boş 400 MiB (seyrek dosya)
+            with open(self.install, "wb") as f:
+                f.truncate(400 * 1024 * 1024)
+            disks = ["-cdrom", iso, "-drive", f"file={self.disk},format=raw,if=virtio"]
+            if self.ext2:
+                disks += ["-drive", f"file={self.ext2},format=raw,if=virtio"]
+            disks += ["-drive", f"file={self.install},format=raw,if=virtio"]
+            disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
+                      "-device", "usb-storage,bus=ehci.0,drive=usbst"]
         args = [
             "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
             "-chardev", f"socket,id=s0,path={self.serial_path},server=on,wait=off",
             "-serial", "chardev:s0",
             "-qmp", f"unix:{self.qmp_path},server,nowait",
-            "-cdrom", iso,
-            "-drive", f"file={self.disk},format=raw,if=virtio",
-            *(["-drive", f"file={self.ext2},format=raw,if=virtio"] if self.ext2 else []),
+            *disks,
             "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.http_port}-:80",
             "-device", "e1000e,netdev=n0",
             "-audiodev", f"wav,id=snd0,path={self.wav}",
@@ -96,9 +109,6 @@ class Vm:
             # Klavye ve fare bir hub arkasında (gerçek bilgisayarlardaki gibi).
             "-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
             "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
-            # Yüksek hızlı USB bellek ayrı bir EHCI denetleyicisinde.
-            "-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
-            "-device", "usb-storage,bus=ehci.0,drive=usbst",
         ]
         args += os.environ.get("LARP_QEMU_EXTRA", "").split()
         if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
@@ -400,6 +410,115 @@ def t_ext2(vm):
     expect(rc != 0, "silinen dizin yeniden bağlamada görünüyor")
 
 
+def gpt_parts(img):
+    """Görüntüdeki GPT bölümleri: [(numara, başlangıç baytı, boyut)]."""
+    import struct
+    with open(img, "rb") as f:
+        f.seek(512)
+        h = f.read(92)
+        lba, n, esz = struct.unpack_from("<QII", h, 72)
+        f.seek(lba * 512)
+        t = f.read(n * esz)
+    out = []
+    for i in range(n):
+        e = t[i * esz:(i + 1) * esz]
+        if e[:16] != bytes(16):
+            first, last = struct.unpack_from("<QQ", e, 32)
+            out.append((i + 1, first * 512, (last - first + 1) * 512))
+    return out
+
+
+def extract(img, start, size, out):
+    with open(img, "rb") as f, open(out, "wb") as o:
+        f.seek(start)
+        left = size
+        while left:
+            b = f.read(min(left, 1 << 22))
+            if not b:
+                break
+            o.write(b)
+            left -= len(b)
+
+
+def boot_installed(img, work, bios=False):
+    os.makedirs(work, exist_ok=True)
+    vm = Vm(None, work, bios=bios, boot_disk=img)
+    if not vm.wait_for(r"larp@larp", 120):
+        vm.proc.kill()
+        raise Fail("kurulu diskten açılmadı:\n" + vm.text()[-2000:])
+    time.sleep(1)
+    return vm
+
+
+def t_partitions(vm):
+    """bolum (GPT) ve mkfs (FAT32, ext2): ana makinede e2fsck/mtools ile doğrulanır."""
+    ok_run(vm, "bolum", contains=["vdc", "400 MiB"])
+    rc, out = run_with_password(vm, "su -c 'bolum vdc gpt -f && bolum vdc ekle 100M veri && "
+                                    "bolum vdc ekle kalan linux deneme && bolum vdc'", ["larp"], 60)
+    expect(rc == 0 and "vdc1" in out and "vdc2" in out and "deneme" in out, "bolum başarısız:\n" + out)
+    rc, out = run_with_password(vm, "su -c 'mkfs.fat -L LARPFAT vdc1 && mkfs.ext2 -L deneme vdc2 && "
+                                    "mkdir -p /mnt/f /mnt/e && mount vdc1 /mnt/f && mount vdc2 /mnt/e && "
+                                    "chmod 1777 /mnt/e && echo fat-dosyasi > /mnt/f/OKU.TXT'", ["larp"], 120)
+    expect(rc == 0 and "FAT32" in out and "ext2" in out, "mkfs başarısız:\n" + out)
+    ok_run(vm, "df /mnt/e /mnt/f", contains=["ext2", "fat32"])
+    ok_run(vm, "fstest /mnt/e", 120, ["Tüm dosya sistemi testleri başarılı"])
+    ok_run(vm, "mkdir /mnt/e/d && seq 1 50000 > /mnt/e/d/sayilar && ln -s d/sayilar /mnt/e/bag")
+    rc, out = run_with_password(vm, "su -c 'umount /mnt/f && umount /mnt/e'", ["larp"], 60)
+    expect(rc == 0, "umount başarısız:\n" + out)
+    parts = gpt_parts(vm.install)
+    expect([p[0] for p in parts] == [1, 2], f"GPT bölümleri yanlış: {parts}")
+    expect(parts[0][2] == 100 * 1024 * 1024, "100M bölüm boyutu yanlış")
+    tmp = os.path.join(vm.work, "bolum2.img")
+    extract(vm.install, parts[1][1], parts[1][2], tmp)
+    rc, out = fsck(tmp)
+    expect(rc == 0, "mkfs.ext2 + yazma sonrası e2fsck hata buldu:\n" + out)
+    os.remove(tmp)
+    r = subprocess.run(["mtype", "-i", f"{vm.install}@@{parts[0][1]}", "::OKU.TXT"], capture_output=True, text=True)
+    expect("fat-dosyasi" in r.stdout, "mtools FAT32 bölümünü okuyamadı: " + r.stdout + r.stderr)
+
+
+def t_install(vm):
+    """kur: diske kurulum, kurulu diskten UEFI ve BIOS ile açılış, kalıcılık."""
+    rc, out = run_with_password(vm, "su -c 'echo evet | kur vdc'", ["larp"], 300)
+    expect(rc == 0 and "Kurulum tamamlandı" in out, "kur başarısız:\n" + out)
+    bios = "UEFI ya da BIOS" in out
+    expect(bios, "BIOS önyükleme kodu kurulamadı:\n" + out)
+    img = os.path.join(vm.work, "kurulu.img")
+    subprocess.run(["cp", "--sparse=always", vm.install, img], check=True)
+    parts = gpt_parts(img)
+    root = os.path.join(vm.work, "kok.img")
+    expect([p[0] for p in parts] == [1, 2, 3], f"kurulum bölümleri: {parts}")
+    parts = [parts[0], parts[2]]
+    extract(img, parts[1][1], parts[1][2], root)
+    rc, out = fsck(root)
+    expect(rc == 0, "kurulu kökte e2fsck hata buldu:\n" + out)
+    r = subprocess.run(["mdir", "-i", f"{img}@@{parts[0][1]}", "::/boot"], capture_output=True, text=True)
+    expect("larp-kernel" in r.stdout or "LARP-K~1" in r.stdout, "ESP'de çekirdek yok: " + r.stdout + r.stderr)
+    # 1. açılış (UEFI): kök diskten, bir dosya yaz, kapat
+    vm2 = boot_installed(img, os.path.join(vm.work, "kurulu1"))
+    try:
+        ok_run(vm2, "df /", contains=["ext2"])
+        ok_run(vm2, "cat /etc/kurulum", contains=["PARTUUID="])
+        ok_run(vm2, "echo kalici-veri > /home/larp/kalici.txt && sync")
+        vm2.type("shutdown\r")
+        vm2.proc.wait(30)
+    finally:
+        vm2.stop(5)
+    # 2. açılış (BIOS varsa onunla): dosya duruyor mu?
+    vm3 = boot_installed(img, os.path.join(vm.work, "kurulu2"), bios=bios)
+    try:
+        ok_run(vm3, "cat /home/larp/kalici.txt", contains=["kalici-veri"])
+        vm3.type("shutdown\r")
+        vm3.proc.wait(30)
+    finally:
+        vm3.stop(5)
+    extract(img, parts[1][1], parts[1][2], root)
+    rc, out = fsck(root)
+    expect(rc == 0, "iki açılıştan sonra e2fsck hata buldu:\n" + out)
+    expect("clean" in out or "temiz" in out or rc == 0, out)
+    os.remove(root)
+
+
 def t_shell(vm):
     ok_run(vm, "echo merhaba dünya | wc -w", contains=["2"])
     ok_run(vm, "seq 1 100 | sort -n | tail -1", contains=["100"])
@@ -634,7 +753,16 @@ def t_kernel_log(vm):
         expect(pat not in text, f"çekirdek günlüğünde '{pat}' var")
 
 
+def t_commands(vm):
+    """LARP_KOMUTLAR ortam değişkenindeki komutları çalıştırıp çıktılarını yazar (hata ayıklama)."""
+    for cmd in os.environ.get("LARP_KOMUTLAR", "").split(";;"):
+        if cmd.strip():
+            rc, out = vm.run(cmd.strip(), 120)
+            print(f"    $ {cmd.strip()}  → {rc}\n" + "\n".join("      " + l for l in out.splitlines()))
+
+
 TESTS = [
+    ("komutlar", t_commands),
     ("açılış", t_boot),
     ("usb-hub", t_usb_hub),
     ("ehci", t_ehci),
@@ -647,6 +775,8 @@ TESTS = [
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("ext2", t_ext2),
+    ("bölümler", t_partitions),
+    ("kurulum", t_install),
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
