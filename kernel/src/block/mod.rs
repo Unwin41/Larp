@@ -126,8 +126,14 @@ pub fn register(name: &str, dev: Arc<dyn BlockDevice>) -> usize {
     });
     info!("Disk         : {name} {} {}", Bytes(size), dev.model());
     add(whole.clone());
+    add_partitions(&whole);
+    dev_id
+}
 
-    let parts = partition::scan(&whole);
+/// Diskin bölüm tablosunu okuyup bölümleri ekler.
+fn add_partitions(whole: &Arc<Disk>) {
+    let (name, dev_id, dev) = (&whole.name, whole.dev_id, &whole.dev);
+    let parts = partition::scan(whole);
     let sep = if name.ends_with(|c: char| c.is_ascii_digit()) {
         "p"
     } else {
@@ -146,7 +152,35 @@ pub fn register(name: &str, dev: Arc<dyn BlockDevice>) -> usize {
             ino: crate::fs::alloc_inode_number(),
         }));
     }
-    dev_id
+}
+
+/// Bölüm tablosu değiştikten sonra (`bolum`) bölümleri yeniden okur.
+/// Aygıtın bir bölümü bağlıysa EBUSY.
+pub fn rescan(name: &str) -> KResult<usize> {
+    let whole = find(name).filter(|d| d.partition.is_none()).ok_or(ENODEV)?;
+    let mounted = crate::fs::mounts();
+    let parts: Vec<Arc<Disk>> = disks()
+        .into_iter()
+        .filter(|d| d.dev_id == whole.dev_id && d.partition.is_some())
+        .collect();
+    if parts.iter().any(|p| mounted.iter().any(|m| m.source == p.name)) {
+        return Err(EBUSY);
+    }
+    cache::flush_device(whole.dev_id)?;
+    let _ = whole.dev.flush();
+    // Eski bölümlerin önbellek blokları aynı aygıt kimliğini kullanır;
+    // yazıldıkları için tutarlıdır, yeniden okumada sorun çıkarmaz.
+    for p in &parts {
+        crate::fs::devfs::unregister(&p.name);
+    }
+    DISKS
+        .lock()
+        .retain(|d| !(d.dev_id == whole.dev_id && d.partition.is_some()));
+    add_partitions(&whole);
+    Ok(disks()
+        .iter()
+        .filter(|d| d.dev_id == whole.dev_id && d.partition.is_some())
+        .count())
 }
 
 fn add(d: Arc<Disk>) {

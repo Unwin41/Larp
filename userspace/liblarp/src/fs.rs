@@ -284,3 +284,126 @@ pub fn statfs(path: &str) -> Result<larp_abi::StatFs> {
     )?;
     Ok(st)
 }
+
+/// Son bileşen sembolik bağsa bağın kendi bilgisi.
+pub fn symlink_metadata(path: &str) -> Result<Stat> {
+    let mut st = Stat::default();
+    sys::call(
+        sys::nr::LSTAT,
+        &[path.as_ptr() as usize, path.len(), &mut st as *mut _ as usize],
+    )?;
+    Ok(st)
+}
+
+/// `link` yolunda `target`'ı gösteren sembolik bağ oluşturur.
+pub fn symlink(target: &str, link: &str) -> Result<()> {
+    sys::call(
+        sys::nr::SYMLINK,
+        &[target.as_ptr() as usize, target.len(), link.as_ptr() as usize, link.len()],
+    )
+    .map(|_| ())
+}
+
+/// Sembolik bağın hedefini okur.
+pub fn read_link(path: &str) -> Result<String> {
+    let mut buf = alloc::vec![0u8; 4096];
+    let n = sys::call(
+        sys::nr::READLINK,
+        &[path.as_ptr() as usize, path.len(), buf.as_mut_ptr() as usize, buf.len()],
+    )?;
+    buf.truncate(n);
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Sabit bağ: `new` aynı dosyayı gösterir.
+pub fn hard_link(old: &str, new: &str) -> Result<()> {
+    sys::call(
+        sys::nr::LINK,
+        &[old.as_ptr() as usize, old.len(), new.as_ptr() as usize, new.len()],
+    )
+    .map(|_| ())
+}
+
+/// Zaman damgalarını ayarlar (Unix saniye; `None` = şimdi).
+pub fn set_times(path: &str, atime: Option<u64>, mtime: Option<u64>) -> Result<()> {
+    sys::call(
+        sys::nr::UTIMES,
+        &[
+            path.as_ptr() as usize,
+            path.len(),
+            atime.unwrap_or(u64::MAX) as usize,
+            mtime.unwrap_or(u64::MAX) as usize,
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Diskin bölüm tablosunu yeniden okutur; bölüm sayısını döner.
+pub fn rescan_partitions(disk: &str) -> Result<usize> {
+    sys::call(sys::nr::RESCAN, &[disk.as_ptr() as usize, disk.len()])
+}
+
+/// Gerçek dizin mi (sembolik bağ izlenmez)? Özyinelemeli araçlar bağların
+/// gösterdiği dizinlere inmemek için bunu kullanır.
+pub fn is_real_dir(path: &str) -> bool {
+    symlink_metadata(path)
+        .map(|s| s.kind == FileType::Directory as u8)
+        .unwrap_or(false)
+}
+
+pub fn is_symlink(path: &str) -> bool {
+    symlink_metadata(path)
+        .map(|s| s.kind == FileType::Symlink as u8)
+        .unwrap_or(false)
+}
+
+/// Yolu mutlak hale getirir ve bütün sembolik bağları çözer (`readlink -f`).
+pub fn canonicalize(path: &str) -> Result<String> {
+    let cwd = crate::env::current_dir().unwrap_or_else(|_| String::from("/"));
+    let mut pending: Vec<String> = Vec::new();
+    let start = if path.starts_with('/') { String::from(path) } else { join(&cwd, path) };
+    for c in start.split('/').rev().filter(|c| !c.is_empty()) {
+        pending.push(String::from(c));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut hops = 0;
+    while let Some(c) = pending.pop() {
+        match c.as_str() {
+            "." => continue,
+            ".." => {
+                parts.pop();
+                continue;
+            }
+            _ => {}
+        }
+        let mut cur = String::new();
+        for p in &parts {
+            cur.push('/');
+            cur.push_str(p);
+        }
+        cur.push('/');
+        cur.push_str(&c);
+        let st = symlink_metadata(&cur)?;
+        if st.kind == FileType::Symlink as u8 {
+            hops += 1;
+            if hops > 40 {
+                return Err(Error(larp_abi::errno::ELOOP));
+            }
+            let target = read_link(&cur)?;
+            if target.starts_with('/') {
+                parts.clear();
+            }
+            for t in target.split('/').rev().filter(|t| !t.is_empty()) {
+                pending.push(String::from(t));
+            }
+        } else {
+            parts.push(c);
+        }
+    }
+    let mut out = String::new();
+    for p in &parts {
+        out.push('/');
+        out.push_str(p);
+    }
+    Ok(if out.is_empty() { String::from("/") } else { out })
+}

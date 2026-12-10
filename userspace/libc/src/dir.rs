@@ -33,6 +33,7 @@ fn dt(kind: u8) -> u8 {
         Some(FileType::BlockDevice) => 6,
         Some(FileType::Pipe) => 1,
         Some(FileType::Socket) => 12,
+        Some(FileType::Symlink) => 10,
         None => 0,
     }
 }

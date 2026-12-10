@@ -28,6 +28,8 @@ pub struct RamInode {
     mtime: AtomicU64,
     ctime: u64,
     mode: AtomicU32,
+    /// Sabit bağ sayısı (dosyalar için)
+    links: AtomicU32,
     uid: AtomicU32,
     gid: AtomicU32,
 }
@@ -56,7 +58,12 @@ impl RamInode {
             }),
             mtime: AtomicU64::new(now),
             ctime: now,
-            mode: AtomicU32::new(if kind == FileType::Directory { 0o755 } else { 0o644 }),
+            mode: AtomicU32::new(match kind {
+                FileType::Directory => 0o755,
+                FileType::Symlink => 0o777,
+                _ => 0o644,
+            }),
+            links: AtomicU32::new(1),
             uid: AtomicU32::new(c.euid),
             gid: AtomicU32::new(c.egid),
         })
@@ -97,7 +104,7 @@ impl RamInode {
 impl Inode for RamInode {
     fn stat(&self) -> Stat {
         let (size, nlink) = match &*self.data.lock() {
-            Data::File(v) => (v.len() as u64, 1),
+            Data::File(v) => (v.len() as u64, self.links.load(Ordering::Relaxed)),
             Data::Dir(m) => (m.len() as u64, 2),
         };
         let resident = match &*self.data.lock() {
@@ -124,6 +131,9 @@ impl Inode for RamInode {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8], _nb: bool) -> KResult<usize> {
+        if self.kind == FileType::Symlink {
+            return Err(EINVAL);
+        }
         match &*self.data.lock() {
             Data::File(v) => Ok(v.read_at(offset as usize, buf)),
             Data::Dir(_) => Err(EISDIR),
@@ -200,9 +210,72 @@ impl Inode for RamInode {
                 return Err(ENOTEMPTY);
             }
         }
-        map.remove(name);
+        let node = map.remove(name).unwrap();
+        node.links.fetch_sub(1, Ordering::Relaxed);
         drop(d);
         self.touch();
+        Ok(())
+    }
+
+    fn readlink(&self) -> KResult<String> {
+        if self.kind != FileType::Symlink {
+            return Err(EINVAL);
+        }
+        let Data::File(v) = &*self.data.lock() else {
+            return Err(EINVAL);
+        };
+        let mut buf = alloc::vec![0u8; v.len()];
+        v.read_at(0, &mut buf);
+        String::from_utf8(buf).map_err(|_| EINVAL)
+    }
+
+    fn symlink(&self, name: &str, target: &str) -> KResult<()> {
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return Err(EINVAL);
+        }
+        let mut d = self.data.lock();
+        let Data::Dir(map) = &mut *d else {
+            return Err(ENOTDIR);
+        };
+        if map.contains_key(name) {
+            return Err(EEXIST);
+        }
+        let node = RamInode::new(FileType::Symlink, self.fs_id);
+        node.set_contents(target.as_bytes());
+        map.insert(String::from(name), node);
+        drop(d);
+        self.touch();
+        Ok(())
+    }
+
+    fn link(&self, name: &str, inode: &Arc<dyn Inode>) -> KResult<()> {
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return Err(EINVAL);
+        }
+        // Arc<dyn Inode> → Arc<RamInode>: aynı dosya sistemi denetlendi.
+        if inode.as_any().downcast_ref::<RamInode>().is_none() {
+            return Err(EXDEV);
+        }
+        let raw = Arc::into_raw(inode.clone()) as *const RamInode;
+        let node = unsafe { Arc::from_raw(raw) };
+        let mut d = self.data.lock();
+        let Data::Dir(map) = &mut *d else {
+            return Err(ENOTDIR);
+        };
+        if map.contains_key(name) {
+            return Err(EEXIST);
+        }
+        node.links.fetch_add(1, Ordering::Relaxed);
+        map.insert(String::from(name), node);
+        drop(d);
+        self.touch();
+        Ok(())
+    }
+
+    fn set_times(&self, _atime: Option<u64>, mtime: Option<u64>) -> KResult<()> {
+        if let Some(m) = mtime {
+            self.mtime.store(m, Ordering::Relaxed);
+        }
         Ok(())
     }
 

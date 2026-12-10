@@ -120,6 +120,18 @@ pub mod syscall {
     pub const CHMOD: usize = 76;
     /// (yol, uzunluk, uid, gid): yalnızca kök; `u32::MAX` = değiştirme
     pub const CHOWN: usize = 77;
+    /// (hedef, uzunluk, bağ yolu, uzunluk): sembolik bağ oluşturur
+    pub const SYMLINK: usize = 78;
+    /// (yol, uzunluk, tampon, boyut) → hedefin uzunluğu
+    pub const READLINK: usize = 79;
+    /// (yol, uzunluk, *Stat): son bileşen bağsa bağın kendisi
+    pub const LSTAT: usize = 80;
+    /// (eski, uzunluk, yeni, uzunluk): sabit bağ
+    pub const LINK: usize = 81;
+    /// (yol, uzunluk, erişim, değişiklik): zaman damgaları (Unix sn; u64::MAX = şimdi)
+    pub const UTIMES: usize = 82;
+    /// (aygıt adı, uzunluk): bölüm tablosunu yeniden okur
+    pub const RESCAN: usize = 83;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -511,6 +523,7 @@ pub enum FileType {
     BlockDevice = 4,
     Pipe = 5,
     Socket = 6,
+    Symlink = 7,
 }
 
 impl FileType {
@@ -522,6 +535,7 @@ impl FileType {
             4 => FileType::BlockDevice,
             5 => FileType::Pipe,
             6 => FileType::Socket,
+            7 => FileType::Symlink,
             _ => return None,
         })
     }

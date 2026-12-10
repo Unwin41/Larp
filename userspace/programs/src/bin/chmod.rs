@@ -81,8 +81,12 @@ fn change(path: &str, spec: &str, recursive: bool, status: &mut i32) {
             return;
         }
     }
-    if recursive && is_dir {
+    if recursive && is_dir && fs::is_real_dir(path) {
         for e in fs::read_dir(path).unwrap_or_default() {
+            // Bağların gösterdiği dosyalar değiştirilmez.
+            if e.kind == larp::abi::FileType::Symlink {
+                continue;
+            }
             change(&fs::join(path, &e.name), spec, true, status);
         }
     }

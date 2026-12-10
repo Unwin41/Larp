@@ -17,6 +17,7 @@ struct timezone {
 
 __BEGIN_DECLS
 int gettimeofday(struct timeval *__restrict tv, void *__restrict tz);
+int utimes(const char *path, const struct timeval times[2]);
 __END_DECLS
 
 #define timerisset(t) ((t)->tv_sec || (t)->tv_usec)

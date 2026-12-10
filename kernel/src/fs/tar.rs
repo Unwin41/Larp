@@ -83,6 +83,13 @@ pub fn unpack(data: &[u8], root: &Arc<RamInode>) -> usize {
                             count += 1;
                         }
                     }
+                    b'2' => {
+                        let target = cstr(&h[157..257]);
+                        if let Ok(l) = dir.create_child(last, FileType::Symlink) {
+                            l.set_contents(target.as_bytes());
+                            let _ = l.set_attr(None, Some(uid), Some(gid));
+                        }
+                    }
                     _ => {}
                 }
             }

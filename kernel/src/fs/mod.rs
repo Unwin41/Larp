@@ -128,6 +128,26 @@ pub trait Inode: Send + Sync + Any {
         None
     }
 
+    /// Sembolik bağın hedefi.
+    fn readlink(&self) -> KResult<String> {
+        Err(EINVAL)
+    }
+
+    /// Bu dizinde `target`'ı gösteren `name` sembolik bağını oluşturur.
+    fn symlink(&self, _name: &str, _target: &str) -> KResult<()> {
+        Err(EPERM)
+    }
+
+    /// Bu dizinde aynı dosya sistemindeki `inode` için `name` sabit bağını oluşturur.
+    fn link(&self, _name: &str, _inode: &Arc<dyn Inode>) -> KResult<()> {
+        Err(EPERM)
+    }
+
+    /// Erişim/değişiklik zamanını ayarlar (Unix saniye).
+    fn set_times(&self, _atime: Option<u64>, _mtime: Option<u64>) -> KResult<()> {
+        Ok(())
+    }
+
     /// Sahip/kip değiştirme (`chmod`, `chown`). İzin denetimini çağıran yapar.
     fn set_attr(&self, _mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>) -> KResult<()> {
         Err(EPERM)
@@ -297,9 +317,21 @@ fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
     }
 }
 
-/// Mutlak, normalleştirilmiş bir yolu çözümler.
+/// Sembolik bağ izleme sınırı (döngüler ELOOP ile biter).
+const MAX_SYMLINKS: usize = 40;
+
+/// Mutlak, normalleştirilmiş bir yolu çözümler; sembolik bağlar izlenir.
 pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
-    let (mut node, rest) = {
+    resolve_ex(path, true, 0)
+}
+
+/// Son bileşen sembolik bağsa bağın kendisini döner (`lstat`, `readlink`).
+pub fn resolve_nofollow(path: &str) -> KResult<Arc<dyn Inode>> {
+    resolve_ex(path, false, 0)
+}
+
+fn resolve_ex(path: &str, follow_last: bool, depth: usize) -> KResult<Arc<dyn Inode>> {
+    let (mut node, mount_path, rest) = {
         let m = MOUNTS.read();
         let mnt = m
             .iter()
@@ -312,19 +344,72 @@ pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
         } else {
             path[mnt.path.len()..].trim_start_matches('/')
         };
-        (mnt.root.clone(), rest.to_string())
+        (mnt.root.clone(), mnt.path.clone(), rest.to_string())
     };
     let creds = current_creds();
-    for comp in rest.split('/').filter(|c| !c.is_empty()) {
+    let comps: Vec<&str> = rest.split('/').filter(|c| !c.is_empty()).collect();
+    let mut cur = if mount_path == "/" { String::new() } else { mount_path };
+    for (i, comp) in comps.iter().enumerate() {
         if comp.len() > 255 {
             return Err(ENAMETOOLONG);
         }
-        if !creds.is_root() && node.kind() == FileType::Directory {
+        if node.kind() != FileType::Directory {
+            return Err(ENOTDIR);
+        }
+        if !creds.is_root() {
             check_access_as(&creds, &node, larp_abi::mode::X)?;
         }
         node = node.lookup(comp)?;
+        let last = i + 1 == comps.len();
+        if node.kind() == FileType::Symlink && (!last || follow_last) {
+            if depth >= MAX_SYMLINKS {
+                return Err(ELOOP);
+            }
+            let target = node.readlink()?;
+            // Göreli hedef, bağın bulunduğu dizine göredir.
+            let base = if cur.is_empty() { String::from("/") } else { cur.clone() };
+            let mut next = normalize(&base, &target);
+            for c in &comps[i + 1..] {
+                if !next.ends_with('/') {
+                    next.push('/');
+                }
+                next.push_str(c);
+            }
+            let next = normalize("/", &next);
+            return resolve_ex(&next, follow_last, depth + 1);
+        }
+        cur.push('/');
+        cur.push_str(comp);
     }
     Ok(node)
+}
+
+/// Bir yolu sembolik bağları izleyerek gerçek (kanonik) yola çevirir.
+pub fn realpath(path: &str) -> KResult<String> {
+    realpath_ex(path, 0)
+}
+
+fn realpath_ex(path: &str, depth: usize) -> KResult<String> {
+    let comps: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    let mut cur = String::new();
+    for (i, comp) in comps.iter().enumerate() {
+        let candidate = alloc::format!("{cur}/{comp}");
+        let node = resolve_nofollow(&candidate)?;
+        if node.kind() == FileType::Symlink {
+            if depth >= MAX_SYMLINKS {
+                return Err(ELOOP);
+            }
+            let base = if cur.is_empty() { String::from("/") } else { cur.clone() };
+            let mut next = normalize(&base, &node.readlink()?);
+            for c in &comps[i + 1..] {
+                next.push('/');
+                next.push_str(c);
+            }
+            return realpath_ex(&normalize("/", &next), depth + 1);
+        }
+        cur = candidate;
+    }
+    Ok(if cur.is_empty() { String::from("/") } else { cur })
 }
 
 /// Yolun üst dizinini ve son bileşenini döner.
@@ -477,7 +562,7 @@ pub fn read_all(path: &str) -> KResult<Vec<u8>> {
 }
 
 pub fn mkdir(path: &str) -> KResult<()> {
-    if resolve(path).is_ok() {
+    if resolve_nofollow(path).is_ok() {
         return Err(EEXIST);
     }
     let (parent, name) = resolve_parent(path)?;
@@ -493,6 +578,34 @@ pub fn unlink(path: &str) -> KResult<()> {
     check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
     check_sticky(&parent, &name)?;
     parent.unlink(&name)
+}
+
+pub fn symlink(target: &str, linkpath: &str) -> KResult<()> {
+    if target.is_empty() || target.len() > 4095 {
+        return Err(EINVAL);
+    }
+    if resolve_nofollow(linkpath).is_ok() {
+        return Err(EEXIST);
+    }
+    let (parent, name) = resolve_parent(linkpath)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    parent.symlink(&name, target)
+}
+
+pub fn link(old: &str, new: &str) -> KResult<()> {
+    let inode = resolve_nofollow(old)?;
+    if inode.kind() == FileType::Directory {
+        return Err(EPERM);
+    }
+    if resolve_nofollow(new).is_ok() {
+        return Err(EEXIST);
+    }
+    let (parent, name) = resolve_parent(new)?;
+    if parent.fs_id() != inode.fs_id() {
+        return Err(EXDEV);
+    }
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    parent.link(&name, &inode)
 }
 
 pub fn rename(old: &str, new: &str) -> KResult<()> {

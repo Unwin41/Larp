@@ -297,6 +297,21 @@ def t_tcc(vm):
     ok_run(vm, "tcc -run /usr/share/c/tcctest.c | grep -c TAMAM", 60, ["1"])
 
 
+def t_links(vm):
+    """Sembolik ve sabit bağlar, readlink, lstat, döngü tespiti."""
+    ok_run(vm, "mkdir -p /tmp/bg/a && echo icerik > /tmp/bg/a/f.txt && ln -s a /tmp/bg/b && cat /tmp/bg/b/f.txt",
+           contains=["icerik"])
+    ok_run(vm, "readlink /tmp/bg/b", contains=["a"])
+    ok_run(vm, "ln -s /tmp/bg/b/f.txt /tmp/bg/m && readlink -f /tmp/bg/m", contains=["/tmp/bg/a/f.txt"])
+    ok_run(vm, "ls -l /tmp/bg", contains=["b -> a", "m -> /tmp/bg/b/f.txt"])
+    ok_run(vm, "stat /tmp/bg/m", contains=["sembolik bağ -> /tmp/bg/b/f.txt"])
+    ok_run(vm, "ln /tmp/bg/a/f.txt /tmp/bg/sabit && echo ek >> /tmp/bg/sabit && cat /tmp/bg/a/f.txt && stat /tmp/bg/sabit",
+           contains=["ek", "Bağ: 2"])
+    ok_run(vm, "ln -s dongu1 /tmp/bg/dongu2 && ln -s dongu2 /tmp/bg/dongu1 ; cat /tmp/bg/dongu1 ; echo durum=$?",
+           contains=["durum=1"])
+    ok_run(vm, "rm /tmp/bg/b && ls /tmp/bg/a", contains=["f.txt"])
+
+
 def t_fstest_ram(vm):
     ok_run(vm, "fstest /tmp", 60, ["Tüm dosya sistemi testleri başarılı"])
 
@@ -550,6 +565,7 @@ TESTS = [
     ("libc", t_ctest),
     ("lua", t_lua),
     ("tcc", t_tcc),
+    ("bağlar", t_links),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),

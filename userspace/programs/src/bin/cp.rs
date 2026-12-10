@@ -30,6 +30,14 @@ fn copy_file(src: &str, dst: &str) -> larp::Result<u64> {
 }
 
 fn copy(src: &str, dst: &str, recursive: bool, verbose: bool) -> larp::Result<()> {
+    // -r ile bağlar bağ olarak kopyalanır (izlenmez).
+    if recursive && fs::is_symlink(src) {
+        fs::symlink(&fs::read_link(src)?, dst)?;
+        if verbose {
+            println!("{src} → {dst} (bağ)");
+        }
+        return Ok(());
+    }
     if fs::is_dir(src) {
         if !recursive {
             return Err(larp::Error(larp::abi::errno::EISDIR));

@@ -316,6 +316,7 @@ fn type_bits(kind: u8) -> u32 {
         Some(FileType::BlockDevice) => 0o060000,
         Some(FileType::Pipe) => 0o010000,
         Some(FileType::Socket) => 0o140000,
+        Some(FileType::Symlink) => 0o120000,
         None => 0,
     }
 }
@@ -350,7 +351,10 @@ pub unsafe extern "C" fn stat(p: *const c_char, out: *mut CStat) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lstat(p: *const c_char, out: *mut CStat) -> c_int {
-    unsafe { stat(p, out) }
+    let path = tryc!(unsafe { path(p) }, -1);
+    let st = tryc!(larp::fs::symlink_metadata(path).map_err(lerr), -1);
+    fill_stat(&st, out);
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -469,18 +473,55 @@ pub unsafe extern "C" fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn link(_a: *const c_char, _b: *const c_char) -> c_int {
-    fail(EPERM, -1)
+pub unsafe extern "C" fn link(a: *const c_char, b: *const c_char) -> c_int {
+    let a = tryc!(unsafe { path(a) }, -1);
+    let b = tryc!(unsafe { path(b) }, -1);
+    ret_int(larp::fs::hard_link(a, b))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn symlink(_a: *const c_char, _b: *const c_char) -> c_int {
-    fail(EPERM, -1)
+pub unsafe extern "C" fn symlink(target: *const c_char, linkpath: *const c_char) -> c_int {
+    // Hedef olduğu gibi saklanır (göreli olabilir, var olması gerekmez).
+    let t = tryc!(unsafe { crate::util::cstr(target) }, -1);
+    let l = tryc!(unsafe { path(linkpath) }, -1);
+    ret_int(larp::fs::symlink(t, l))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn readlink(_p: *const c_char, _buf: *mut c_char, _n: usize) -> isize {
-    fail(EINVAL, -1)
+pub unsafe extern "C" fn readlink(p: *const c_char, buf: *mut c_char, n: usize) -> isize {
+    let path = tryc!(unsafe { path(p) }, -1);
+    let t = tryc!(larp::fs::read_link(path).map_err(lerr), -1);
+    let k = t.len().min(n);
+    unsafe { core::ptr::copy_nonoverlapping(t.as_ptr(), buf as *mut u8, k) };
+    k as isize
+}
+
+#[repr(C)]
+pub struct Utimbuf {
+    actime: i64,
+    modtime: i64,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utime(p: *const c_char, t: *const Utimbuf) -> c_int {
+    let path = tryc!(unsafe { path(p) }, -1);
+    let (a, m) = if t.is_null() {
+        (None, None)
+    } else {
+        unsafe { (Some((*t).actime as u64), Some((*t).modtime as u64)) }
+    };
+    ret_int(larp::fs::set_times(path, a, m))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utimes(p: *const c_char, tv: *const [i64; 2]) -> c_int {
+    let path = tryc!(unsafe { path(p) }, -1);
+    let (a, m) = if tv.is_null() {
+        (None, None)
+    } else {
+        unsafe { (Some((*tv)[0] as u64), Some((*tv.add(1))[0] as u64)) }
+    };
+    ret_int(larp::fs::set_times(path, a, m))
 }
 
 #[unsafe(no_mangle)]
@@ -515,10 +556,7 @@ pub extern "C" fn mkfifo(_p: *const c_char, _mode: c_uint) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn realpath(p: *const c_char, out: *mut c_char) -> *mut c_char {
     let path = tryc!(unsafe { path(p) }, core::ptr::null_mut());
-    let abs = absolute(path);
-    if !larp::fs::exists(&abs) {
-        return fail(ENOENT, core::ptr::null_mut());
-    }
+    let abs = tryc!(larp::fs::canonicalize(&absolute(path)).map_err(lerr), core::ptr::null_mut());
     if abs.len() >= 4096 {
         return fail(ENAMETOOLONG, core::ptr::null_mut());
     }

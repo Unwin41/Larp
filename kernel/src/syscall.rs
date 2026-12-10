@@ -242,6 +242,51 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             let st = fs::resolve(&path)?.stat();
             proc::write_user(a[2] as u64, &st).map(|_| 0)
         }
+        nr::LSTAT => {
+            let path = path_arg(p, a[0], a[1])?;
+            let st = fs::resolve_nofollow(&path)?.stat();
+            proc::write_user(a[2] as u64, &st).map(|_| 0)
+        }
+        nr::SYMLINK => {
+            let target = user_string(a[0] as u64, a[1])?;
+            let link = path_arg(p, a[2], a[3])?;
+            fs::symlink(&target, &link).map(|_| 0)
+        }
+        nr::READLINK => {
+            let path = path_arg(p, a[0], a[1])?;
+            let target = fs::resolve_nofollow(&path)?.readlink()?;
+            let n = target.len().min(a[3]);
+            copy_to_user(a[2] as u64, &target.as_bytes()[..n])?;
+            Ok(n)
+        }
+        nr::LINK => {
+            let old = path_arg(p, a[0], a[1])?;
+            let new = path_arg(p, a[2], a[3])?;
+            fs::link(&old, &new).map(|_| 0)
+        }
+        nr::UTIMES => {
+            let path = path_arg(p, a[0], a[1])?;
+            let inode = fs::resolve(&path)?;
+            let st = inode.stat();
+            let c = *p.creds.lock();
+            let now = crate::time::now_unix();
+            let pick = |v: usize| if v as u64 == u64::MAX { Some(now) } else { Some(v as u64) };
+            // Şimdiki zamanı yazma izni olan herkes koyabilir; belirli zamanı sahibi.
+            if !c.is_root() && c.euid != st.uid {
+                if a[2] as u64 != u64::MAX || a[3] as u64 != u64::MAX {
+                    return Err(EPERM);
+                }
+                fs::check_access(&inode, larp_abi::mode::W)?;
+            }
+            inode.set_times(pick(a[2]), pick(a[3])).map(|_| 0)
+        }
+        nr::RESCAN => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let dev = user_string(a[0] as u64, a[1])?;
+            crate::block::rescan(dev.trim_start_matches("/dev/"))
+        }
         nr::FSTAT => {
             let st = p.get_fd(a[0])?.inode.stat();
             proc::write_user(a[1] as u64, &st).map(|_| 0)

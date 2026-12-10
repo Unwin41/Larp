@@ -19,8 +19,12 @@ fn change(path: &str, uid: Option<u32>, gid: Option<u32>, recursive: bool, statu
         *status = 1;
         return;
     }
-    if recursive && fs::is_dir(path) {
+    if recursive && fs::is_real_dir(path) {
         for e in fs::read_dir(path).unwrap_or_default() {
+            // Bağların gösterdiği dosyalar değiştirilmez.
+            if e.kind == larp::abi::FileType::Symlink {
+                continue;
+            }
             change(&fs::join(path, &e.name), uid, gid, true, status);
         }
     }
