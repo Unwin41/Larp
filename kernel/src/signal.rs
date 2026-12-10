@@ -304,7 +304,7 @@ fn setup_frame(p: &Process, t: &Thread, f: &mut TrapFrame, sig: u32, addr: u64, 
     if proc::validate_user(p, frame_addr, (sp - frame_addr) as usize, true).is_err() {
         return false;
     }
-    if !fpu.is_empty() && proc::user_slice_mut(fpu_addr, fpu.len()).map(|d| d.copy_from_slice(&fpu)).is_err() {
+    if !fpu.is_empty() && proc::copy_to_user(fpu_addr, &fpu).is_err() {
         return false;
     }
     if proc::write_user(frame_addr, &sf).is_err() {
@@ -487,7 +487,7 @@ pub fn sigreturn(f: &mut TrapFrame) {
             if sf.fpu_len as usize != crate::arch::fpu::area_size() || sf.fpu % 64 != 0 {
                 return Err(EFAULT);
             }
-            Some(proc::user_slice(sf.fpu, sf.fpu_len as usize)?.to_vec())
+            Some(proc::user_bytes(sf.fpu, sf.fpu_len as usize)?)
         } else {
             None
         };

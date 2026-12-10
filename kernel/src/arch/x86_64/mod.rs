@@ -9,6 +9,7 @@ pub mod interrupts;
 pub mod pic;
 pub mod port;
 pub mod stack;
+pub mod uaccess;
 
 /// Önyükleme işlemcisinde (BSP) temel CPU yapılarını kurar.
 pub fn init_bsp() {

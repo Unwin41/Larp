@@ -12,7 +12,7 @@ use crate::arch::cpu::{self, msr};
 use crate::arch::gdt;
 use crate::arch::interrupts::TrapFrame;
 use crate::fs::{self, KResult};
-use crate::proc::{self, Process, user_slice, user_slice_mut, user_str};
+use crate::proc::{self, Process, copy_to_user, user_bytes, user_string};
 use crate::task;
 
 global_asm!(
@@ -117,25 +117,17 @@ extern "C" fn syscall_dispatch(frame: &mut TrapFrame) {
 }
 
 fn path_arg(p: &Process, ptr: usize, len: usize) -> KResult<String> {
-    let s = user_str(ptr as u64, len)?;
+    let s = user_string(ptr as u64, len)?;
     if s.is_empty() {
         return Err(ENOENT);
     }
-    Ok(fs::normalize(&p.cwd.lock(), s))
+    Ok(fs::normalize(&p.cwd.lock(), &s))
 }
 
 fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
     match n {
-        nr::WRITE => {
-            let f = p.get_fd(a[0])?;
-            let buf = user_slice(a[1] as u64, a[2])?;
-            f.write(buf)
-        }
-        nr::READ => {
-            let f = p.get_fd(a[0])?;
-            let buf = user_slice_mut(a[1] as u64, a[2])?;
-            f.read(buf)
-        }
+        nr::WRITE => sys_write(p, a[0], a[1] as u64, a[2]),
+        nr::READ => sys_read(p, a[0], a[1] as u64, a[2]),
         nr::OPEN => {
             let path = path_arg(p, a[0], a[1])?;
             let mut flags = a[2];
@@ -183,21 +175,21 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         }
         nr::MPROTECT => proc::mprotect(p, a[0] as u64, a[1], a[2]).map(|_| 0),
         nr::MEMFD_CREATE => {
-            let name = user_str(a[0] as u64, a[1])?;
-            let obj = crate::shm::ShmObject::new(name);
+            let name = user_string(a[0] as u64, a[1])?;
+            let obj = crate::shm::ShmObject::new(&name);
             let path = alloc::format!("memfd:{name}");
             let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
             p.alloc_fd(f)
         }
         nr::SHM_OPEN => {
-            let name = user_str(a[0] as u64, a[1])?;
+            let name = user_string(a[0] as u64, a[1])?;
             let fl = a[2];
-            let obj = crate::shm::open(name, fl & larp_abi::shm::CREATE != 0, fl & larp_abi::shm::EXCL != 0)?;
+            let obj = crate::shm::open(&name, fl & larp_abi::shm::CREATE != 0, fl & larp_abi::shm::EXCL != 0)?;
             let path = alloc::format!("/dev/shm/{name}");
             let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
             p.alloc_fd(f)
         }
-        nr::SHM_UNLINK => crate::shm::unlink(user_str(a[0] as u64, a[1])?).map(|_| 0),
+        nr::SHM_UNLINK => crate::shm::unlink(&user_string(a[0] as u64, a[1])?).map(|_| 0),
         nr::SLEEP => {
             if task::sleep_ns_interruptible(a[0] as u64) {
                 Ok(0)
@@ -303,7 +295,7 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             if cwd.len() > a[1] {
                 return Err(ERANGE);
             }
-            user_slice_mut(a[0] as u64, cwd.len())?.copy_from_slice(cwd.as_bytes());
+            copy_to_user(a[0] as u64, cwd.as_bytes())?;
             Ok(cwd.len())
         }
         nr::MKDIR => fs::mkdir(&path_arg(p, a[0], a[1])?).map(|_| 0),
@@ -404,7 +396,7 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             if a[1] > larp_abi::NGROUPS {
                 return Err(EINVAL);
             }
-            let raw = user_slice(a[0] as u64, a[1] * 4)?;
+            let raw = user_bytes(a[0] as u64, a[1] * 4)?;
             let mut c = p.creds.lock();
             c.groups = [0; larp_abi::NGROUPS];
             for (i, ch) in raw.chunks(4).enumerate() {
@@ -441,7 +433,8 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             inode.set_attr(Some(mode), uid, gid).map(|_| 0)
         }
         nr::MOUNT => {
-            let dev = user_str(a[0] as u64, a[1])?;
+            let dev = user_string(a[0] as u64, a[1])?;
+            let dev = dev.as_str();
             let target = path_arg(p, a[2], a[3])?;
             fs::mount_device(dev, &target).map(|_| 0)
         }
@@ -497,7 +490,7 @@ impl SpawnArgs {
             if len as usize > 128 * 1024 {
                 return Err(E2BIG);
             }
-            let s = user_str(ptr, len as usize)?;
+            let s = String::from_utf8(user_bytes(ptr, len as usize)?).map_err(|_| EINVAL)?;
             Ok(s.split('\0').map(String::from).collect())
         };
         let args = split(r.args, r.args_len)?;
@@ -507,7 +500,7 @@ impl SpawnArgs {
             if r.fd_count > 64 {
                 return Err(EINVAL);
             }
-            let pairs = user_slice(r.fds, r.fd_count as usize * 8)?;
+            let pairs = user_bytes(r.fds, r.fd_count as usize * 8)?;
             for c in pairs.chunks(8) {
                 let child = u32::from_le_bytes(c[0..4].try_into().unwrap()) as usize;
                 let parent = u32::from_le_bytes(c[4..8].try_into().unwrap()) as usize;
@@ -537,8 +530,11 @@ fn sys_exec(p: &Arc<Process>, frame: &mut TrapFrame, req: usize) -> KResult<usiz
 fn sys_spawn(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
     // a0/a1: yol; a2/a3: argümanlar (NUL ile ayrılmış); a4/a5: fd eşleme dizisi [(alt, üst) u32 çiftleri]
     let path = path_arg(p, a[0], a[1])?;
-    let args_buf = user_slice(a[2] as u64, a[3])?;
-    let args_str = core::str::from_utf8(args_buf).map_err(|_| EINVAL)?;
+    if a[3] > 128 * 1024 {
+        return Err(E2BIG);
+    }
+    let args_buf = user_bytes(a[2] as u64, a[3])?;
+    let args_str = core::str::from_utf8(&args_buf).map_err(|_| EINVAL)?;
     let args: Vec<&str> = if args_str.is_empty() {
         Vec::new()
     } else {
@@ -549,7 +545,7 @@ fn sys_spawn(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
         if a[5] > 64 {
             return Err(EINVAL);
         }
-        let pairs = user_slice(a[4] as u64, a[5] * 8)?;
+        let pairs = user_bytes(a[4] as u64, a[5] * 8)?;
         for c in pairs.chunks(8) {
             let child = u32::from_le_bytes(c[0..4].try_into().unwrap()) as usize;
             let parent = u32::from_le_bytes(c[4..8].try_into().unwrap()) as usize;
@@ -569,7 +565,7 @@ fn sys_readdir(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
     // Dizindeki girdileri dosya konumundan itibaren arabelleğe yazar; konum = girdi indeksi.
     let f = p.get_fd(a[0])?;
     let entries = f.inode.readdir()?;
-    let out = user_slice_mut(a[1] as u64, a[2])?;
+    let mut out = alloc::vec![0u8; a[2].min(1 << 20)];
     let mut idx = f.offset() as usize;
     let mut written = 0;
     let hdr = core::mem::size_of::<larp_abi::DirEntryHeader>();
@@ -596,6 +592,7 @@ fn sys_readdir(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
     if written == 0 && idx < entries.len() {
         return Err(EINVAL);
     }
+    copy_to_user(a[1] as u64, &out[..written])?;
     f.set_offset(idx as u64);
     Ok(written)
 }
@@ -631,7 +628,7 @@ fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
     let procs = proc::all();
     let n = procs.len().min(max);
     let size = core::mem::size_of::<larp_abi::ProcInfo>();
-    let out = user_slice_mut(ptr, n * size)?;
+    let mut out = alloc::vec![0u8; n * size];
     for (i, p) in procs.iter().take(n).enumerate() {
         let threads = p.threads.lock().clone();
         let mut info = larp_abi::ProcInfo {
@@ -661,7 +658,57 @@ fn sys_proclist(ptr: u64, max: usize) -> KResult<usize> {
         let b = unsafe { core::slice::from_raw_parts(&info as *const _ as *const u8, size) };
         out[i * size..(i + 1) * size].copy_from_slice(b);
     }
+    copy_to_user(ptr, &out)?;
     Ok(n)
+}
+
+/// Okuma/yazma kernel arabelleği üzerinden yapılır (kullanıcı belleğine
+/// yalnızca kopya ile dokunulur). Büyük istekler parçalanır; boru, terminal
+/// gibi aranamaz dosyalarda yalnızca bir parça (kısa okuma doğal).
+const IO_CHUNK: usize = 256 * 1024;
+
+fn sys_read(p: &Arc<Process>, fd: usize, ptr: u64, len: usize) -> KResult<usize> {
+    let f = p.get_fd(fd)?;
+    if len == 0 {
+        return f.read(&mut []);
+    }
+    proc::validate_user(p, ptr, len.min(IO_CHUNK), true)?;
+    let mut buf = alloc::vec![0u8; len.min(IO_CHUNK)];
+    let mut total = 0;
+    while total < len {
+        let want = (len - total).min(IO_CHUNK);
+        let n = match f.read(&mut buf[..want]) {
+            Ok(n) => n,
+            Err(e) if total == 0 => return Err(e),
+            Err(_) => break,
+        };
+        copy_to_user(ptr + total as u64, &buf[..n])?;
+        total += n;
+        if n < want || !f.inode.is_seekable() {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+fn sys_write(p: &Arc<Process>, fd: usize, ptr: u64, len: usize) -> KResult<usize> {
+    let f = p.get_fd(fd)?;
+    let mut buf = alloc::vec![0u8; len.min(IO_CHUNK)];
+    let mut total = 0;
+    loop {
+        let want = (len - total).min(IO_CHUNK);
+        proc::copy_from_user(ptr + total as u64, &mut buf[..want])?;
+        let n = match f.write(&buf[..want]) {
+            Ok(n) => n,
+            Err(e) if total == 0 => return Err(e),
+            Err(_) => break,
+        };
+        total += n;
+        if n < want || total >= len {
+            break;
+        }
+    }
+    Ok(total)
 }
 
 fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {

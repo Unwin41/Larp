@@ -238,46 +238,71 @@ pub fn validate_user(proc: &Process, ptr: u64, len: usize, write: bool) -> KResu
     Ok(())
 }
 
-/// Kullanıcı belleğinden okunabilir dilim.
-pub fn user_slice<'a>(ptr: u64, len: usize) -> KResult<&'a [u8]> {
-    let p = current().ok_or(EFAULT)?;
-    validate_user(&p, ptr, len, false)?;
-    if len == 0 {
-        return Ok(&[]);
+/// Kullanıcı belleğinden kernel arabelleğine kopyalar.
+pub fn copy_from_user(src: u64, dst: &mut [u8]) -> KResult<()> {
+    if dst.is_empty() {
+        return Ok(());
     }
-    Ok(unsafe { core::slice::from_raw_parts(ptr as *const u8, len) })
+    let p = current().ok_or(EFAULT)?;
+    validate_user(&p, src, dst.len(), false)?;
+    drop(p);
+    // Doğrulamadan sonra bellek başka iş parçacığınca bırakılmış olabilir:
+    // o durumda kopya hata düzeltmesiyle EFAULT döner.
+    if unsafe { crate::arch::uaccess::copy_user(dst.as_mut_ptr(), src as *const u8, dst.len()) } {
+        Ok(())
+    } else {
+        Err(EFAULT)
+    }
 }
 
-/// Kullanıcı belleğine yazılabilir dilim.
-pub fn user_slice_mut<'a>(ptr: u64, len: usize) -> KResult<&'a mut [u8]> {
-    let p = current().ok_or(EFAULT)?;
-    validate_user(&p, ptr, len, true)?;
-    if len == 0 {
-        return Ok(&mut []);
+/// Kernel arabelleğini kullanıcı belleğine kopyalar.
+pub fn copy_to_user(dst: u64, src: &[u8]) -> KResult<()> {
+    if src.is_empty() {
+        return Ok(());
     }
-    Ok(unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len) })
+    let p = current().ok_or(EFAULT)?;
+    validate_user(&p, dst, src.len(), true)?;
+    drop(p);
+    if unsafe { crate::arch::uaccess::copy_user(dst as *mut u8, src.as_ptr(), src.len()) } {
+        Ok(())
+    } else {
+        Err(EFAULT)
+    }
 }
 
-pub fn user_str<'a>(ptr: u64, len: usize) -> KResult<&'a str> {
+/// Kullanıcı belleğinden `len` baytlık kopya
+pub fn user_bytes(ptr: u64, len: usize) -> KResult<Vec<u8>> {
+    if len > 1 << 30 {
+        return Err(EINVAL);
+    }
+    let mut v = alloc::vec![0u8; len];
+    copy_from_user(ptr, &mut v)?;
+    Ok(v)
+}
+
+/// Kullanıcı belleğindeki UTF-8 dizginin kopyası (en çok 4096 bayt)
+pub fn user_string(ptr: u64, len: usize) -> KResult<String> {
     if len > 4096 {
         return Err(ENAMETOOLONG);
     }
-    core::str::from_utf8(user_slice(ptr, len)?).map_err(|_| EINVAL)
+    String::from_utf8(user_bytes(ptr, len)?).map_err(|_| EINVAL)
 }
 
 /// Bir yapıyı kullanıcı belleğine yazar.
 pub fn write_user<T: Copy>(ptr: u64, v: &T) -> KResult<()> {
-    let out = user_slice_mut(ptr, core::mem::size_of::<T>())?;
     let bytes = unsafe {
         core::slice::from_raw_parts(v as *const T as *const u8, core::mem::size_of::<T>())
     };
-    out.copy_from_slice(bytes);
-    Ok(())
+    copy_to_user(ptr, bytes)
 }
 
+/// Kullanıcı belleğinden bir yapı okur. `T` her bit örüntüsü geçerli olan
+/// düz bir veri yapısı olmalı (tamsayı alanları).
 pub fn read_user<T: Copy>(ptr: u64) -> KResult<T> {
-    let b = user_slice(ptr, core::mem::size_of::<T>())?;
-    Ok(unsafe { core::ptr::read_unaligned(b.as_ptr() as *const T) })
+    let mut v = core::mem::MaybeUninit::<T>::uninit();
+    let bytes = unsafe { core::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, core::mem::size_of::<T>()) };
+    copy_from_user(ptr, bytes)?;
+    Ok(unsafe { v.assume_init() })
 }
 
 /// Kullanıcı sayfa hatası işleyicisi: talep üzerine sayfalama.
@@ -1159,7 +1184,7 @@ pub fn mmap_file(p: &Process, file: &Arc<File>, offset: u64, len: usize, prot: u
                 if n == 0 {
                     break;
                 }
-                if let Err(e) = user_slice_mut(start + off, n).map(|d| d.copy_from_slice(&buf[..n])) {
+                if let Err(e) = copy_to_user(start + off, &buf[..n]) {
                     let _ = munmap(p, start, len as usize);
                     return Err(e);
                 }

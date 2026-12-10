@@ -195,6 +195,7 @@ fn main() -> i32 {
     signal_tests();
     exec_tests();
     mem_tests();
+    uaccess_tests();
 
     let failed = unsafe { FAILED };
     if failed == 0 {
@@ -500,4 +501,38 @@ fn mem_tests() {
         Some(f() == 42)
     })();
     check("mprotect: çalıştırılabilir bellek (JIT)", ok == Some(true));
+}
+
+// ───────────────────────── Kernel'e verilen işaretçiler ─────────────────────────
+
+fn uaccess_tests() {
+    use larp::sys;
+    let efault = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(larp::abi::errno::EFAULT);
+    let devnull = File::open_with("/dev/null", larp::abi::open::WRITE).unwrap();
+    check("işaretçi: eşlenmemiş adres → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0xdead_0000, 16])));
+    check(
+        "işaretçi: çekirdek adresi → EFAULT",
+        efault(sys::call(sys::nr::READ, &[0, 0xffff_8000_0010_0000, 16])),
+    );
+    check("işaretçi: taşan uzunluk → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0x7fff_ffff_f000, usize::MAX / 2])));
+    // Bir iş parçacığı yazarken diğeri arabelleği bırakır: çekirdek çökmemeli.
+    let mut ok = true;
+    for _ in 0..20 {
+        let Ok(m) = mem::map_anon(1 << 20, mem::PROT_RW) else { ok = false; break };
+        let (ptr, len) = m.leak();
+        let addr = ptr as usize;
+        let t = larp::thread::spawn(move || {
+            time::sleep_ms(1);
+            let _ = sys::munmap(addr, len);
+        });
+        for _ in 0..50 {
+            match sys::call(sys::nr::WRITE, &[devnull.fd(), addr, len]) {
+                Ok(_) => {}
+                Err(e) if e.0 == larp::abi::errno::EFAULT => break,
+                Err(_) => ok = false,
+            }
+        }
+        let _ = t.join();
+    }
+    check("işaretçi: yazma sırasında munmap (yarış) çökertmez", ok);
 }

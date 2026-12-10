@@ -164,6 +164,7 @@ const CR0_WP: u64 = 1 << 16;
 const CR4_PGE: u64 = 1 << 7;
 const CR4_UMIP: u64 = 1 << 11;
 const CR4_SMEP: u64 = 1 << 20;
+const CR4_SMAP: u64 = 1 << 21;
 const EFER_NXE: u64 = 1 << 11;
 const EFER_SCE: u64 = 1 << 0;
 
@@ -186,6 +187,11 @@ pub fn enable_features(f: &Features) {
         }
         if f.umip {
             cr4 |= CR4_UMIP;
+        }
+        if f.smap {
+            // Kernel kullanıcı belleğine yalnızca uaccess::copy_user ile erişir.
+            cr4 |= CR4_SMAP;
+            super::uaccess::enable_smap();
         }
         write_cr4(cr4);
     }

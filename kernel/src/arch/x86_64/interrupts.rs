@@ -21,6 +21,13 @@ global_asm!(
 .global isr_common
 .global isr_return
 isr_common:
+    // SMAP: kesilen kod AC'yi açık bırakmış olabilir (kullanıcı belleği
+    // kopyası ya da kullanıcı programının kendisi); kernel kapalı çalışır.
+    // Kesilen kodun RFLAGS'i çerçevede saklı, iretq ile geri gelir.
+    cmp byte ptr [rip + LARP_SMAP], 0
+    je .Lno_smap
+    clac
+.Lno_smap:
     // Kullanıcı modundan geldiysek GS tabanını kernel'inkiyle değiştir.
     test qword ptr [rsp + 24], 3
     jz .Lentry_from_kernel
@@ -423,6 +430,10 @@ fn handle_exception(frame: &mut TrapFrame) {
             if hook(frame, addr) {
                 return;
             }
+        }
+        // Kullanıcı belleği kopyasında çözülemeyen hata: çağıran EFAULT alır.
+        if !frame.from_user() && super::uaccess::fixup(&mut frame.rip) {
+            return;
         }
     }
 
