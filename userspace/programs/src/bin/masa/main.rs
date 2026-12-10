@@ -981,7 +981,7 @@ impl Desk {
                 0
             };
             self.cpu_prev = (b, tt);
-            let mem = if si.total_memory > 0 { (si.total_memory - si.free_memory) * 100 / si.total_memory } else { 0 };
+            let mem = if si.total_memory > 0 { si.total_memory.saturating_sub(si.free_memory + si.cache_memory) * 100 / si.total_memory } else { 0 };
             stats = alloc::format!("İşlemci %{}   Bellek %{}", cpu.min(100), mem);
         }
         // Pil (ACPI): 20 saniyede bir okunur.

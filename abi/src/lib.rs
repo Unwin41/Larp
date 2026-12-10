@@ -645,6 +645,8 @@ pub struct SysInfo {
     pub cpu_total_ticks: u64,
     pub kernel_version: [u8; 16],
     pub cpu_brand: [u8; 48],
+    /// Dosya sayfa önbelleğinin kapladığı bellek (gerektiğinde bırakılır)
+    pub cache_memory: u64,
 }
 
 impl Default for SysInfo {

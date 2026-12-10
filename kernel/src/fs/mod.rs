@@ -9,6 +9,7 @@ pub mod ext2;
 pub mod fat;
 pub mod fatname;
 pub mod paged;
+pub mod pagecache;
 pub mod path;
 pub mod pipe;
 pub mod procfs;

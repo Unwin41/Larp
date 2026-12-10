@@ -215,6 +215,11 @@ fn gen_meminfo() -> String {
     let _ = writeln!(s, "Kullanılan:  {}", Bytes(st.total_bytes - st.free_bytes));
     let _ = writeln!(
         s,
+        "Dosya önbelleği: {}",
+        Bytes((super::pagecache::cached_pages() * super::pagecache::PAGE) as u64)
+    );
+    let _ = writeln!(
+        s,
         "Kernel heap: {}",
         Bytes(crate::mm::heap::used_bytes() as u64)
     );

@@ -30,7 +30,8 @@ fn report(name: &str, ok: bool, detail: &str) {
 }
 
 fn free_mem() -> u64 {
-    system::info().map(|s| s.free_memory).unwrap_or(0)
+    // Dosya önbelleği istenince bırakılır: boş sayılır.
+    system::info().map(|s| s.free_memory + s.cache_memory).unwrap_or(0)
 }
 
 /// Kısa ömürlü süreçleri dalgalar halinde başlatır.

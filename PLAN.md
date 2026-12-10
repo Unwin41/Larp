@@ -232,7 +232,8 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M** ✅ (`root=PARTUUID=…|LABEL=…|vda3` ile ext2 kök; bulunamazsa initrd ile devam; kapanışta temiz işaret)
 - [x] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L** ✅ (EFI 64 MiB + BIOS önyükleme 1 MiB + ext2 kök; çekirdek `/proc/cekirdek`'ten, Larp için derlenmiş `limine bios-install`; test: kurulu diskten UEFI ve BIOS ile açılış, kalıcılık, e2fsck)
 - [x] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M** ✅ (GPT oluştur/ekle/sil, çekirdeğe yeniden okutma; `mkfs -t ext2|fat`; ortak kod `liblarp::disk`)
-- [ ] Sayfa önbelleği (dosya içerikleri için), takas (swap) dosyası — **L**
+- [x] Sayfa önbelleği: ext2 dosya içerikleri 4 KiB sayfalarda; ardışık okumada 128 KiB önden okuma, birleştirilmiş büyük G/Ç, gecikmeli yazma (`kpaged`, 5 sn / `sync` / ayırma), belleğin yarısıyla sınırlı, bellek azalınca LRU ile küçülme (sayfa hatası ve sistem çağrısı yolunda da), `free`'de "önbellek" sütunu
+- [ ] Takas (swap) bölümü ve dosyası — **L**
 
 ### Aşama 18 — Kabuk ve araçlar
 - [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**

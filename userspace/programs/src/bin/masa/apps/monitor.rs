@@ -60,7 +60,7 @@ impl Monitor {
             }
             self.prev = (busy, total);
             self.total_mem = si.total_memory;
-            self.used_mem = si.total_memory.saturating_sub(si.free_memory);
+            self.used_mem = si.total_memory.saturating_sub(si.free_memory + si.cache_memory);
             let pct = if si.total_memory > 0 { (self.used_mem * 100 / si.total_memory) as u32 } else { 0 };
             push(&mut self.mem, pct);
         }

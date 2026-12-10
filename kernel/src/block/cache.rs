@@ -169,3 +169,65 @@ pub fn stats() -> (usize, usize, u64, u64) {
     let dirty = c.blocks.values().filter(|e| e.dirty).count();
     (c.blocks.len(), dirty, c.hits, c.misses)
 }
+
+/// Önbelleği atlayarak (dosya sayfa önbelleği için) aygıttan okur. `offset`
+/// ve uzunluk sektör hizalı olmalı. Önbellekte bulunan (ör. ham aygıt
+/// üzerinden yazılmış) bloklar okunan verinin üzerine bindirilir.
+pub fn read_direct(disk: &Disk, offset: u64, buf: &mut [u8]) -> KResult<()> {
+    let ss = disk.dev.sector_size() as u64;
+    if offset % ss != 0 || buf.len() as u64 % ss != 0 || offset + buf.len() as u64 > disk.size {
+        return Err(EINVAL);
+    }
+    let abs = disk.start + offset;
+    const CHUNK: usize = 64 * 1024;
+    for (i, part) in buf.chunks_mut(CHUNK).enumerate() {
+        disk.dev.read_sectors((abs + (i * CHUNK) as u64) / ss, part)?;
+    }
+    let c = CACHE.lock();
+    let first = abs / BLOCK as u64;
+    let last = (abs + buf.len() as u64 - 1) / BLOCK as u64;
+    for ((_, block), e) in c.blocks.range((disk.dev_id, first)..=(disk.dev_id, last)) {
+        let bstart = block * BLOCK as u64;
+        let s = bstart.max(abs);
+        let end = (bstart + e.valid as u64).min(abs + buf.len() as u64);
+        if s < end {
+            buf[(s - abs) as usize..(end - abs) as usize]
+                .copy_from_slice(&e.data[(s - bstart) as usize..(end - bstart) as usize]);
+        }
+    }
+    Ok(())
+}
+
+/// Önbelleği atlayarak aygıta yazar; önbellekteki kopyalar güncellenir.
+pub fn write_direct(disk: &Disk, offset: u64, buf: &[u8]) -> KResult<()> {
+    if disk.dev.read_only() {
+        return Err(EROFS);
+    }
+    let ss = disk.dev.sector_size() as u64;
+    if offset % ss != 0 || buf.len() as u64 % ss != 0 || offset + buf.len() as u64 > disk.size {
+        return Err(EINVAL);
+    }
+    let abs = disk.start + offset;
+    // Önbellekteki kopyalar önce güncellenir: aynı blok (ör. serbest bırakılmış
+    // eski bir dolaylı blok) kirli bekliyorsa sonraki boşaltma bu veriyi yazar,
+    // eski içerik diske dönmez.
+    {
+        let mut c = CACHE.lock();
+    let first = abs / BLOCK as u64;
+    let last = (abs + buf.len() as u64 - 1) / BLOCK as u64;
+    for ((_, block), e) in c.blocks.range_mut((disk.dev_id, first)..=(disk.dev_id, last)) {
+        let bstart = *block * BLOCK as u64;
+        let s = bstart.max(abs);
+        let end = (bstart + e.valid as u64).min(abs + buf.len() as u64);
+        if s < end {
+            e.data[(s - bstart) as usize..(end - bstart) as usize]
+                .copy_from_slice(&buf[(s - abs) as usize..(end - abs) as usize]);
+        }
+    }
+    }
+    const CHUNK: usize = 64 * 1024;
+    for (i, part) in buf.chunks(CHUNK).enumerate() {
+        disk.dev.write_sectors((abs + (i * CHUNK) as u64) / ss, part)?;
+    }
+    Ok(())
+}

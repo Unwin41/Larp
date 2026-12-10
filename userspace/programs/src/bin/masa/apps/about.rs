@@ -35,7 +35,7 @@ impl About {
             let l = &mut self.lines;
             l.push(("Sürüm".into(), alloc::format!("Larp {}", larp::system::cstr(&si.kernel_version))));
             l.push(("İşlemci".into(), alloc::format!("{} ({} çekirdek)", larp::system::cstr(&si.cpu_brand), si.cpu_count)));
-            l.push(("Bellek".into(), alloc::format!("{} / {}", human(si.total_memory - si.free_memory), human(si.total_memory))));
+            l.push(("Bellek".into(), alloc::format!("{} / {}", human(si.total_memory.saturating_sub(si.free_memory + si.cache_memory)), human(si.total_memory))));
             l.push(("Ekran".into(), alloc::format!("{} × {}", self.screen.0, self.screen.1)));
             l.push(("Süreçler".into(), alloc::format!("{} süreç, {} iş parçacığı", si.process_count, si.thread_count)));
             l.push(("Açık kalma".into(), uptime));

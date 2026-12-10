@@ -22,15 +22,20 @@ fn main() -> i32 {
         Ok(s) => s,
         Err(e) => cli::fail(e),
     };
-    let used = si.total_memory - si.free_memory;
+    let used = si.total_memory - si.free_memory - si.cache_memory.min(si.total_memory - si.free_memory);
     let frac = used as f64 / si.total_memory.max(1) as f64;
-    println!("\x1b[1m{:<12} {:>12} {:>12} {:>12}\x1b[0m", "", "toplam", "kullanılan", "boş");
     println!(
-        "{:<12} {:>12} {:>12} {:>12}",
+        "\x1b[1m{:<12} {:>12} {:>12} {:>12} {:>12} {:>14}\x1b[0m",
+        "", "toplam", "kullanılan", "önbellek", "boş", "kullanılabilir"
+    );
+    println!(
+        "{:<12} {:>12} {:>12} {:>12} {:>12} {:>14}",
         "Bellek:",
         larp::format!("{}", Bytes(si.total_memory)),
         larp::format!("{}", Bytes(used)),
-        larp::format!("{}", Bytes(si.free_memory))
+        larp::format!("{}", Bytes(si.cache_memory)),
+        larp::format!("{}", Bytes(si.free_memory)),
+        larp::format!("{}", Bytes(si.free_memory + si.cache_memory))
     );
     println!("{:<12} {:>12}", "Çekirdek yığın:", larp::format!("{}", Bytes(si.heap_used)));
     let color = if frac > 0.85 { "31" } else if frac > 0.6 { "33" } else { "32" };

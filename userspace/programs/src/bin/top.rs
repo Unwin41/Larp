@@ -44,7 +44,7 @@ fn main() -> i32 {
         let total = si.cpu_total_ticks.saturating_sub(prev_sys.1).max(1);
         prev_sys = (si.cpu_busy_ticks, si.cpu_total_ticks);
         let load = busy as f64 / total as f64;
-        let used = si.total_memory - si.free_memory;
+        let used = si.total_memory.saturating_sub(si.free_memory + si.cache_memory);
         let mem = used as f64 / si.total_memory.max(1) as f64;
 
         let mut out: Vec<String> = Vec::new();

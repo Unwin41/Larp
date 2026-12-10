@@ -13,7 +13,10 @@
 //!
 //! Kilitler: `op` (ad alanı değişiklikleri: oluştur/sil/taşı/bağla) →
 //! inode kilidi (`st`) → `alloc` (bit eşlemleri ve sayaçlar) → `inodes`
-//! (önbellek). Disk erişimleri ortak blok önbelleğinden geçer.
+//! (önbellek) ve `cached`. Üst veri (bit eşlemleri, inode tablosu, dizinler,
+//! dolaylı bloklar) ortak blok önbelleğinden geçer; normal dosyaların
+//! içeriği inode'un sayfa önbelleğinde ([`super::pagecache`]) tutulur ve
+//! arka planda, `sync`'te ya da ayırırken diske yazılır.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -26,7 +29,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use larp_abi::{Stat, errno::*};
 use log::{info, warn};
 
+use super::pagecache::{self, Pages};
 use super::{DirEntry, FileType, Inode, KResult};
+use crate::block::cache;
 use crate::block::Disk;
 use crate::sync::Mutex;
 
@@ -61,7 +66,14 @@ const FAST_SYMLINK_MAX: usize = 60;
 
 static NEXT_FS_ID: AtomicUsize = AtomicUsize::new(3000);
 
-/// Bağlı ext2 dosya sistemleri (`sync` kancası için).
+/// Sayfa boyutu (bayt)
+const PG: u64 = pagecache::PAGE as u64;
+/// Ardışık okumada önden okunan sayfa sayısı (128 KiB)
+const READAHEAD: u64 = 32;
+/// Tek G/Ç isteğinde en çok bu kadar bayt (256 KiB)
+const MAX_IO: u64 = 256 * 1024;
+
+/// Bağlı ext2 dosya sistemleri (`sync` ve sayfa önbelleği kancaları için).
 static MOUNTED: Mutex<Vec<Weak<Ext2Fs>>> = Mutex::new(Vec::new());
 
 fn r16(b: &[u8], o: usize) -> u16 {
@@ -177,6 +189,8 @@ pub struct Ext2Fs {
     pub label: String,
     alloc: Mutex<Alloc>,
     inodes: Mutex<BTreeMap<u32, Weak<Ext2Inode>>>,
+    /// Önbellekte sayfası olan inode'lar (sayfalar bırakılana kadar canlı)
+    cached: Mutex<BTreeMap<u32, Arc<Ext2Inode>>>,
     op: Mutex<()>,
 }
 
@@ -275,7 +289,7 @@ impl Ext2Fs {
         let node = Arc::new(Ext2Inode {
             fs: self.clone(),
             ino,
-            st: Mutex::new(IState { raw, orphan: false }),
+            st: Mutex::new(IState::new(raw)),
         });
         map.retain(|_, w| w.strong_count() > 0);
         map.insert(ino, Arc::downgrade(&node));
@@ -460,10 +474,83 @@ impl Ext2Fs {
     }
 }
 
-/// Bütün ext2 dosya sistemlerinin süperbloklarını yazar.
+fn mounted() -> Vec<Arc<Ext2Fs>> {
+    MOUNTED.lock().iter().filter_map(Weak::upgrade).collect()
+}
+
+impl Ext2Fs {
+    fn cached_inodes(&self) -> Vec<Arc<Ext2Inode>> {
+        self.cached.lock().values().cloned().collect()
+    }
+
+    /// Bu dosya sisteminin bütün kirli sayfalarını yazar.
+    fn writeback(&self) {
+        if self.read_only {
+            return;
+        }
+        for node in self.cached_inodes() {
+            let mut st = node.st.lock();
+            if let Err(e) = node.writeback_locked(&mut st) {
+                warn!("ext2 {}: inode {} yazılamadı ({e})", self.disk.name, node.ino);
+            }
+        }
+    }
+
+    /// Sayfaları yazar ve önbellekten çıkarır (ayırma).
+    fn drop_pages(&self) {
+        self.writeback();
+        let list: Vec<Arc<Ext2Inode>> = core::mem::take(&mut *self.cached.lock()).into_values().collect();
+        for node in &list {
+            let mut st = node.st.lock();
+            st.in_cache = false;
+            st.pages.clear();
+        }
+        drop(list);
+    }
+}
+
+/// Sayfa önbelleği kancası: kirli sayfaları yazar.
+fn writeback_hook() {
+    for fs in mounted() {
+        fs.writeback();
+    }
+}
+
+/// Sayfa önbelleği kancası: en uzun süredir kullanılmayan inode'ların
+/// sayfalarını bırakır. Meşgul inode'lar atlanır (kilitlenme olmaz).
+fn shrink_hook(n: usize) -> usize {
+    let mut nodes: Vec<(u64, Arc<Ext2Inode>)> = Vec::new();
+    for fs in mounted() {
+        for node in fs.cached_inodes() {
+            let last = match node.st.try_lock() {
+                Some(st) => st.pages.last_use(),
+                None => continue,
+            };
+            nodes.push((last, node));
+        }
+    }
+    nodes.sort_unstable_by_key(|(t, _)| *t);
+    let mut freed = 0;
+    for (_, node) in nodes {
+        if freed >= n {
+            break;
+        }
+        let Some(mut st) = node.st.try_lock() else { continue };
+        freed += node.shrink_locked(&mut st, n - freed);
+        if st.pages.is_empty() && st.in_cache {
+            st.in_cache = false;
+            let removed = node.fs.cached.lock().remove(&node.ino);
+            drop(st);
+            drop(removed);
+        }
+    }
+    freed
+}
+
+/// Bütün ext2 dosya sistemlerinin sayfalarını ve süperbloklarını yazar.
 fn sync_hook() {
-    let list: Vec<Arc<Ext2Fs>> = MOUNTED.lock().iter().filter_map(Weak::upgrade).collect();
-    for fs in list {
+    for fs in mounted() {
+        fs.writeback();
         if let Err(e) = fs.write_super(None) {
             warn!("ext2 {}: süperblok yazılamadı ({e})", fs.disk.name);
         }
@@ -476,9 +563,24 @@ struct IState {
     raw: Vec<u8>,
     /// Bütün bağları silindi; son başvuru bırakılınca alanı serbest kalır.
     orphan: bool,
+    /// Dosya içeriği sayfaları (yalnızca normal dosyalar)
+    pages: Pages,
+    /// `Ext2Fs::cached` içinde mi
+    in_cache: bool,
+    /// Ardışık okuma beklenen sonraki sayfa
+    ra_next: u64,
 }
 
 impl IState {
+    fn new(raw: Vec<u8>) -> Self {
+        IState {
+            raw,
+            orphan: false,
+            pages: Pages::new(),
+            in_cache: false,
+            ra_next: 0,
+        }
+    }
     fn mode(&self) -> u16 {
         r16(&self.raw, 0)
     }
@@ -588,13 +690,18 @@ impl Ext2Inode {
         };
         // Yeni blokları önceki bloğun yanına yerleştirmeye çalış.
         let goal = if fblock > 0 && fblock <= NDIR { st.ptr(fblock as usize - 1) + 1 } else { self.goal() };
+        // Normal dosyaların veri blokları sayfa önbelleğinden bütün olarak
+        // yazılır; sıfırlanmaları gerekmez (dolaylı bloklar her zaman sıfırlanır).
+        let zero_leaf = st.kind() != FileType::File;
         let mut cur = st.ptr(root_idx);
         if cur == 0 {
             if !create {
                 return Ok(0);
             }
             cur = fs.alloc_block(goal)?;
-            fs.zero_block(cur)?;
+            if zero_leaf || !path.is_empty() {
+                fs.zero_block(cur)?;
+            }
             st.set_ptr(root_idx, cur);
             st.add_blocks512(bs512);
         }
@@ -610,7 +717,9 @@ impl Ext2Inode {
                     return Ok(0);
                 }
                 next = fs.alloc_block(cur + 1)?;
-                fs.zero_block(next)?;
+                if zero_leaf || !path.is_empty() {
+                    fs.zero_block(next)?;
+                }
                 fs.disk.write_all(off, &next.to_le_bytes())?;
                 st.add_blocks512(bs512);
             }
@@ -693,28 +802,193 @@ impl Ext2Inode {
         Ok(false)
     }
 
+    // ─────────────── Sayfa önbelleği ───────────────
+
+    /// Bir sayfadaki dosya blokları: (ilk, sayı).
+    fn page_blocks(&self, idx: u64) -> (u64, u64) {
+        let per = PG / self.fs.bs as u64;
+        (idx * per, per)
+    }
+
+    /// Inode'u dosya sisteminin önbellek listesine ekler (sayfaları
+    /// bırakılana kadar inode bellekte kalır).
+    fn track(&self, st: &mut IState) {
+        if st.in_cache || st.orphan {
+            return;
+        }
+        let me = self.fs.inodes.lock().get(&self.ino).and_then(Weak::upgrade);
+        if let Some(me) = me {
+            self.fs.cached.lock().insert(self.ino, me);
+            st.in_cache = true;
+        }
+    }
+
+    /// Önbelleğe boş sayfa ekler; bellek yetmezse önce önbelleği küçültür.
+    fn alloc_page(&self, st: &mut IState, idx: u64) -> KResult<()> {
+        if pagecache::below_reserve() {
+            // Yedeğe dokunmadan önce başka dosyaların eski sayfalarını bırak
+            // (bu inode kilitli olduğundan atlanır: az önce eklenen sayfalar kalır).
+            pagecache::shrink(64);
+        }
+        if st.pages.insert_zeroed(idx).is_none() {
+            pagecache::shrink(256);
+            if st.pages.insert_zeroed(idx).is_none() {
+                return Err(ENOMEM);
+            }
+        }
+        self.track(st);
+        Ok(())
+    }
+
+    /// `[first, last]` aralığındaki eksik sayfaları diskten doldurur. Ardışık
+    /// disk blokları tek istekte okunur.
+    fn fill_pages(&self, st: &mut IState, first: u64, last: u64) -> KResult<()> {
+        let mut missing = Vec::new();
+        for idx in first..=last {
+            if !st.pages.contains(idx) {
+                if let Err(e) = self.alloc_page(st, idx) {
+                    if missing.is_empty() || idx <= first {
+                        return Err(e);
+                    }
+                    break; // önden okuma bellek yetmeyince kısalır
+                }
+                missing.push(idx);
+            }
+        }
+        let r = self.fill_missing(st, &missing);
+        if r.is_err() {
+            for idx in missing {
+                st.pages.remove(idx);
+            }
+        }
+        r
+    }
+
+    fn fill_missing(&self, st: &mut IState, missing: &[u64]) -> KResult<()> {
+        let bs = self.fs.bs as u64;
+        let nblocks = st.size().div_ceil(bs);
+        let max_run = MAX_IO / bs;
+        // (ilk disk bloğu, ilk dosya bloğu, blok sayısı)
+        let mut runs: Vec<(u32, u64, u64)> = Vec::new();
+        for &idx in missing {
+            let (fb0, per) = self.page_blocks(idx);
+            for fb in fb0..(fb0 + per).min(nblocks) {
+                let phys = self.bmap(st, fb, false)?;
+                if phys == 0 {
+                    continue;
+                }
+                self.fs.check_block(phys)?;
+                if let Some(r) = runs.last_mut() {
+                    if r.0 as u64 + r.2 == phys as u64 && r.1 + r.2 == fb && r.2 < max_run {
+                        r.2 += 1;
+                        continue;
+                    }
+                }
+                runs.push((phys, fb, 1));
+            }
+        }
+        let mut buf = Vec::new();
+        for (phys, fb, cnt) in runs {
+            buf.resize((cnt * bs) as usize, 0);
+            cache::read_direct(&self.fs.disk, phys as u64 * bs, &mut buf)?;
+            for k in 0..cnt {
+                let pos = (fb + k) * bs;
+                let off = (pos % PG) as usize;
+                let page = st.pages.peek_mut(pos / PG).ok_or(EIO)?;
+                page.data_mut()[off..off + bs as usize]
+                    .copy_from_slice(&buf[(k * bs) as usize..((k + 1) * bs) as usize]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Kirli sayfaları diske yazar. Ardışık sayfaların ardışık blokları tek
+    /// istekte yazılır.
+    fn writeback_locked(&self, st: &mut IState) -> KResult<()> {
+        let dirty = st.pages.dirty_indices();
+        if dirty.is_empty() || self.fs.read_only {
+            return Ok(());
+        }
+        let bs = self.fs.bs as u64;
+        let nblocks = st.size().div_ceil(bs);
+        let max_run = MAX_IO / bs;
+        let mut runs: Vec<(u32, u64, u64)> = Vec::new();
+        runs.try_reserve(dirty.len()).map_err(|_| ENOMEM)?;
+        for &idx in &dirty {
+            let (fb0, per) = self.page_blocks(idx);
+            for fb in fb0..(fb0 + per).min(nblocks) {
+                let phys = self.bmap(st, fb, false)?;
+                if phys == 0 {
+                    continue;
+                }
+                self.fs.check_block(phys)?;
+                if let Some(r) = runs.last_mut() {
+                    if r.0 as u64 + r.2 == phys as u64 && r.1 + r.2 == fb && r.2 < max_run {
+                        r.2 += 1;
+                        continue;
+                    }
+                }
+                runs.push((phys, fb, 1));
+            }
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        for (phys, fb, cnt) in runs {
+            // Bellek tükenmişken (küçültme sırasında) panik yerine hata dön.
+            let need = (cnt * bs) as usize;
+            if need > buf.len() {
+                buf.try_reserve_exact(need - buf.len()).map_err(|_| ENOMEM)?;
+            }
+            buf.resize(need, 0);
+            for k in 0..cnt {
+                let pos = (fb + k) * bs;
+                let off = (pos % PG) as usize;
+                let page = st.pages.peek(pos / PG).ok_or(EIO)?;
+                buf[(k * bs) as usize..((k + 1) * bs) as usize].copy_from_slice(&page.data()[off..off + bs as usize]);
+            }
+            cache::write_direct(&self.fs.disk, phys as u64 * bs, &buf)?;
+        }
+        for idx in dirty {
+            if let Some(p) = st.pages.peek_mut(idx) {
+                p.dirty = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// En eski `n` sayfayı (kirliyse önce yazarak) bırakır.
+    fn shrink_locked(&self, st: &mut IState, n: usize) -> usize {
+        if st.pages.has_dirty() {
+            if let Err(e) = self.writeback_locked(st) {
+                warn!("ext2 {}: inode {} yazılamadı ({e})", self.fs.disk.name, self.ino);
+            }
+        }
+        st.pages.drop_clean(n)
+    }
+
     fn read_data(&self, st: &mut IState, offset: u64, buf: &mut [u8]) -> KResult<usize> {
         let size = st.size();
-        if offset >= size {
+        if offset >= size || buf.is_empty() {
             return Ok(0);
         }
         let n = buf.len().min((size - offset) as usize);
-        let bs = self.fs.bs as u64;
+        let first = offset / PG;
+        let last = (offset + n as u64 - 1) / PG;
+        if (first..=last).any(|i| !st.pages.contains(i)) {
+            // Ardışık okumada sonraki sayfalar da tek seferde okunur.
+            let mut fill_last = last;
+            if first == st.ra_next || first == 0 {
+                fill_last = (last + READAHEAD).min((size - 1) / PG);
+            }
+            self.fill_pages(st, first, fill_last)?;
+        }
+        st.ra_next = last + 1;
         let mut done = 0;
         while done < n {
             let pos = offset + done as u64;
-            let fb = pos / bs;
-            let within = (pos % bs) as usize;
-            let chunk = (bs as usize - within).min(n - done);
-            let phys = self.bmap(st, fb, false)?;
-            if phys == 0 {
-                buf[done..done + chunk].fill(0);
-            } else {
-                self.fs.check_block(phys)?;
-                self.fs
-                    .disk
-                    .read_exact(phys as u64 * bs + within as u64, &mut buf[done..done + chunk])?;
-            }
+            let within = (pos % PG) as usize;
+            let chunk = (PG as usize - within).min(n - done);
+            let page = st.pages.get(pos / PG).ok_or(EIO)?;
+            buf[done..done + chunk].copy_from_slice(&page.data()[within..within + chunk]);
             done += chunk;
         }
         Ok(n)
@@ -727,28 +1001,45 @@ impl Ext2Inode {
         if end > limit {
             return Err(EFBIG);
         }
+        let old_size = st.size();
         let mut done = 0;
         let mut result = Ok(());
         while done < buf.len() {
             let pos = offset + done as u64;
-            let fb = pos / bs;
-            let within = (pos % bs) as usize;
-            let chunk = (bs as usize - within).min(buf.len() - done);
-            let phys = match self.bmap(st, fb, true) {
-                Ok(p) => p,
-                Err(e) => {
+            let idx = pos / PG;
+            let within = (pos % PG) as usize;
+            let chunk = (PG as usize - within).min(buf.len() - done);
+            // Sayfa, bloklar ayrılmadan önce doldurulur: yeni ayrılan (henüz
+            // yazılmamış) blokların eski içeriği okunmasın.
+            if !st.pages.contains(idx) {
+                let whole = within == 0 && chunk == PG as usize;
+                let r = if !whole && idx * PG < old_size {
+                    self.fill_pages(st, idx, idx)
+                } else {
+                    self.alloc_page(st, idx)
+                };
+                if let Err(e) = r {
                     result = Err(e);
                     break;
                 }
-            };
-            if let Err(e) = self
-                .fs
-                .disk
-                .write_all(phys as u64 * bs + within as u64, &buf[done..done + chunk])
-            {
+            }
+            let mut alloc = Ok(());
+            for fb in pos / bs..=(pos + chunk as u64 - 1) / bs {
+                if let Err(e) = self.bmap(st, fb, true) {
+                    alloc = Err(e);
+                    break;
+                }
+            }
+            if let Err(e) = alloc {
                 result = Err(e);
                 break;
             }
+            let Some(page) = st.pages.get(idx) else {
+                result = Err(EIO);
+                break;
+            };
+            page.data_mut()[within..within + chunk].copy_from_slice(&buf[done..done + chunk]);
+            page.mark_dirty();
             done += chunk;
         }
         if offset + done as u64 > st.size() {
@@ -768,6 +1059,12 @@ impl Ext2Inode {
         let bs = self.fs.bs as u64;
         let old = st.size();
         if size < old {
+            st.pages.remove_from(size.div_ceil(PG));
+            if size % PG != 0 {
+                if let Some(p) = st.pages.peek_mut(size / PG) {
+                    p.data_mut()[(size % PG) as usize..].fill(0);
+                }
+            }
             self.free_from(st, size.div_ceil(bs))?;
             // Kalan son bloğun kuyruğunu sıfırla (sonradan büyütülünce eski veri görünmesin).
             if size % bs != 0 {
@@ -786,6 +1083,7 @@ impl Ext2Inode {
     /// Bağ sayısı sıfırlanmış inode'un bütün alanını serbest bırakır.
     fn release(&self, st: &mut IState) -> KResult<()> {
         let dir = st.kind() == FileType::Directory;
+        st.pages.clear();
         if !st.is_fast_symlink(self.fs.bs) {
             self.free_from(st, 0)?;
         }
@@ -1002,7 +1300,7 @@ impl Ext2Inode {
             // i_extra_isize: ek alan kullanılmıyor.
             w16(&mut raw, 128, 0);
         }
-        let mut st = IState { raw, orphan: false };
+        let mut st = IState::new(raw);
         st.set_uid(c.euid);
         st.set_gid(gid);
         // i_generation (NFS için; rastgele)
@@ -1010,7 +1308,7 @@ impl Ext2Inode {
         let node = Arc::new(Ext2Inode {
             fs: fs.clone(),
             ino,
-            st: Mutex::new(IState { raw: st.raw.clone(), orphan: false }),
+            st: Mutex::new(IState::new(st.raw.clone())),
         });
         if let Err(e) = fs.write_inode(ino, &st.raw) {
             let _ = fs.free_inode(ino, dir);
@@ -1032,6 +1330,13 @@ impl Ext2Inode {
             st.touch_c();
             return child.save(st);
         }
+        // Silinen dosya sayfa önbelleği listesinde tutulmaz (yoksa hiç
+        // serbest kalmaz); sayfaları son başvuruyla birlikte bırakılır.
+        if st.in_cache {
+            st.in_cache = false;
+            let removed = self.fs.cached.lock().remove(&child.ino);
+            drop(removed);
+        }
         // Başka açık başvuru yoksa (bizimki + önbellekteki zayıf olan) hemen.
         if Arc::strong_count(child) <= 1 {
             child.release(st)
@@ -1047,7 +1352,8 @@ impl Drop for Ext2Inode {
         let st = self.st.get_mut();
         if st.orphan && !self.fs.read_only {
             st.orphan = false;
-            let mut tmp = IState { raw: core::mem::take(&mut st.raw), orphan: false };
+            st.pages.clear();
+            let mut tmp = IState::new(core::mem::take(&mut st.raw));
             if let Err(e) = self.release(&mut tmp) {
                 warn!("ext2 {}: inode {} serbest bırakılamadı ({e})", self.fs.disk.name, self.ino);
             }
@@ -1468,6 +1774,7 @@ impl Inode for Ext2Inode {
     }
 
     fn on_unmount(&self) {
+        self.fs.drop_pages();
         if let Err(e) = self.fs.write_super(Some(true)) {
             warn!("ext2 {}: temiz kapanış yazılamadı ({e})", self.fs.disk.name);
         }
@@ -1583,6 +1890,7 @@ pub fn mount(disk: Arc<Disk>) -> KResult<Arc<dyn Inode>> {
             dirty: false,
         }),
         inodes: Mutex::new(BTreeMap::new()),
+        cached: Mutex::new(BTreeMap::new()),
         op: Mutex::new(()),
         disk: disk.clone(),
     });
@@ -1605,10 +1913,13 @@ pub fn mount(disk: Arc<Disk>) -> KResult<Arc<dyn Inode>> {
             a.dirty = true;
         }
         fs.write_super(Some(false))?;
-        static HOOK: spin::Once<()> = spin::Once::new();
-        HOOK.call_once(|| super::register_sync_hook(sync_hook));
-        MOUNTED.lock().push(Arc::downgrade(&fs));
     }
+    static HOOK: spin::Once<()> = spin::Once::new();
+    HOOK.call_once(|| {
+        super::register_sync_hook(sync_hook);
+        pagecache::register(writeback_hook, shrink_hook);
+    });
+    MOUNTED.lock().push(Arc::downgrade(&fs));
     let _ = compat & COMPAT_DIR_INDEX;
     info!(
         "ext2         : {} \"{}\" {} blok × {}, {} boş{}",

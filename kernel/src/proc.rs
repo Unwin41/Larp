@@ -269,7 +269,13 @@ pub fn validate_user(proc: &Process, ptr: u64, len: usize, write: bool) -> KResu
             return Err(EFAULT);
         }
         if !a.fault_in(page.max(ptr)) {
-            return Err(EFAULT);
+            // Bellek yetmemiş olabilir: dosya önbelleğinden bırakıp yeniden dene.
+            drop(a);
+            let retry = crate::fs::pagecache::reclaim();
+            a = proc.aspace.lock();
+            if !retry || !a.fault_in(page.max(ptr)) {
+                return Err(EFAULT);
+            }
         }
         page += PAGE_SIZE as u64;
     }
@@ -359,13 +365,44 @@ fn page_fault_hook(frame: &mut TrapFrame, addr: u64) -> bool {
     if present {
         return false; // koruma ihlali
     }
+    let sleepable = frame.rflags & 0x200 != 0;
+    if sleepable && crate::fs::pagecache::below_reserve() {
+        // Çekirdeğe bellek kalsın: önce dosya önbelleğinden bırak.
+        interrupts::enable();
+        crate::fs::pagecache::reclaim();
+        interrupts::disable();
+    }
     let mut a = p.aspace.lock();
     if let Some(r) = a.region_for(addr) {
         if write && !r.flags.contains(PageFlags::WRITABLE) {
             return false;
         }
     }
-    a.fault_in(addr)
+    if a.fault_in(addr) {
+        return true;
+    }
+    let anon = a.region_for(addr).is_some_and(|r| r.kind == RegionKind::Anonymous);
+    drop(a);
+    if !anon {
+        return false;
+    }
+    // Bellek yetmemiş olabilir: kesilen bağlam uyuyabiliyorsa (kesmeler
+    // açıktı) dosya önbelleğinden sayfa bırakıp yeniden dene.
+    if !sleepable {
+        return false;
+    }
+    for _ in 0..8 {
+        interrupts::enable();
+        let freed = crate::fs::pagecache::reclaim();
+        interrupts::disable();
+        if !freed {
+            return false;
+        }
+        if p.aspace.lock().fault_in(addr) {
+            return true;
+        }
+    }
+    false
 }
 
 fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {

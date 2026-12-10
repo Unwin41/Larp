@@ -650,6 +650,7 @@ fn sys_sysinfo(ptr: u64) -> KResult<usize> {
         total_memory: st.total_bytes,
         free_memory: st.free_bytes,
         heap_used: crate::mm::heap::used_bytes() as u64,
+        cache_memory: (crate::fs::pagecache::cached_pages() * crate::fs::pagecache::PAGE) as u64,
         cpu_count: crate::smp::cpu_count() as u32,
         process_count: proc::all().len() as u32,
         thread_count: task::thread_count() as u32,

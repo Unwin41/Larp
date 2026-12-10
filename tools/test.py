@@ -9,7 +9,7 @@ yazar), xHCI + USB klavye.
 Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
 Çıkış kodu: tüm testler geçerse 0.
 """
-import argparse, json, math, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -49,6 +49,9 @@ def make_ext2(work):
     with open(os.path.join(src, "buyuk.txt"), "w") as f:
         for i in range(1, 200001):
             f.write(f"satır {i}\n")
+    # Sayfa önbelleği için rastgele içerikli büyük dosya
+    with open(os.path.join(src, "rastgele.bin"), "wb") as f:
+        f.write(random.Random(41).randbytes(12 * 1024 * 1024))
     # Çok girdili dizin: mke2fs bunu htree (dir_index) olarak dizinler.
     os.makedirs(os.path.join(src, "kalabalik"), exist_ok=True)
     for i in range(3000):
@@ -63,7 +66,7 @@ def make_ext2(work):
                 os.lchown(os.path.join(d, n), 1000, 1000)
     img = os.path.join(work, "ext2.img")
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
-                    "-d", src, img, "48M"], check=True, stdout=subprocess.DEVNULL)
+                    "-d", src, img, "80M"], check=True, stdout=subprocess.DEVNULL)
     return img
 
 
@@ -393,8 +396,15 @@ def t_ext2(vm):
     ok_run(vm, "rm /mnt/vdb/buyuk.txt && rm -r /mnt/vdb/belgeler && echo bitti > /mnt/vdb/son.txt && sync")
     # Açıkken silinen dosya: kapanınca alanı serbest kalmalı (yetim inode).
     ok_run(vm, "echo yetim > /mnt/vdb/yetim && cat /mnt/vdb/yetim && rm /mnt/vdb/yetim")
+    # Sayfa önbelleği: büyük dosyayı kopyala, kopyayı ortasından değiştir
+    ok_run(vm, "cp /mnt/vdb/rastgele.bin /mnt/vdb/kopya.bin && cat /mnt/vdb/kopya.bin | wc -c", 120, ["12582912"])
+    ok_run(vm, "free", contains=["önbellek"])
     rc, out = run_with_password(vm, "su -c 'umount /mnt/vdb'", ["larp"])
     expect(rc == 0, "umount başarısız:\n" + out)
+    r = subprocess.run(["debugfs", "-R", "dump /kopya.bin " + os.path.join(vm.work, "kopya.bin"), vm.ext2],
+                       capture_output=True)
+    with open(os.path.join(vm.work, "kopya.bin"), "rb") as f:
+        expect(f.read() == random.Random(41).randbytes(12 * 1024 * 1024), "kopya.bin bozuk")
     rc, out = fsck(vm.ext2)
     expect(rc == 0, "e2fsck hata buldu:\n" + out)
     r = subprocess.run(["debugfs", "-R", "cat /son.txt", vm.ext2], capture_output=True, text=True)
@@ -802,13 +812,14 @@ def main():
     ap.add_argument("--keep", help="çıktıları bu dizinde tut")
     ap.add_argument("--only", help="yalnızca bu testler (virgülle)")
     ap.add_argument("--smp", type=int, default=2)
+    ap.add_argument("--mem", default="1G")
     a = ap.parse_args()
     work = a.keep or tempfile.mkdtemp(prefix="larp-test-")
     os.makedirs(work, exist_ok=True)
     only = set(a.only.split(",")) if a.only else None
 
     t0 = time.time()
-    vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp)
+    vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp, a.mem)
     if not vm.wait_for(r"larp@larp", 120):
         print("Kabuk istemi görünmedi. Seri günlük:", os.path.join(work, "serial.log"))
         vm.proc.kill()
