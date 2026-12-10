@@ -157,6 +157,11 @@ impl<T> Mutex<T> {
         }
     }
 
+    /// Özel erişimle (ör. `Drop` içinde) kilitsiz erişim.
+    pub fn get_mut(&mut self) -> &mut T {
+        self.data.get_mut()
+    }
+
     fn try_acquire(&self) -> bool {
         self.locked
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)

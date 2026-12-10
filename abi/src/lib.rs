@@ -295,6 +295,7 @@ pub mod errno {
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
     pub const EROFS: isize = 30;
+    pub const EMLINK: isize = 31;
     pub const EPIPE: isize = 32;
     pub const ERANGE: isize = 34;
     pub const ENAMETOOLONG: isize = 36;
@@ -342,6 +343,7 @@ pub mod errno {
             ENOSPC => "aygıtta boş alan yok",
             ESPIPE => "geçersiz konumlama",
             EROFS => "salt okunur dosya sistemi",
+            EMLINK => "çok fazla bağ",
             EPIPE => "kırık boru",
             ERANGE => "sonuç çok büyük",
             ENAMETOOLONG => "dosya adı çok uzun",

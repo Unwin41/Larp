@@ -5,6 +5,7 @@
 //! bağlama noktasından başlar ve bileşen bileşen `lookup` yapar.
 
 pub mod devfs;
+pub mod ext2;
 pub mod fat;
 pub mod fatname;
 pub mod paged;
@@ -148,6 +149,9 @@ pub trait Inode: Send + Sync + Any {
         Ok(())
     }
 
+    /// Kök inode'a: dosya sistemi ayrılıyor (temiz kapanış işareti vb.).
+    fn on_unmount(&self) {}
+
     /// Sahip/kip değiştirme (`chmod`, `chown`). İzin denetimini çağıran yapar.
     fn set_attr(&self, _mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>) -> KResult<()> {
         Err(EPERM)
@@ -255,8 +259,22 @@ pub fn unmount(path: &str) -> KResult<()> {
         }
     }
     sync_all();
+    let root = MOUNTS.read().iter().find(|x| x.path == path).map(|m| m.root.clone());
     MOUNTS.write().retain(|x| x.path != path);
+    if let Some(r) = root {
+        r.on_unmount();
+    }
     Ok(())
+}
+
+/// Kapanışta: önbellekleri yazar ve bütün dosya sistemlerini temiz işaretler.
+pub fn shutdown() {
+    sync_all();
+    let roots: Vec<Arc<dyn Inode>> = MOUNTS.read().iter().map(|m| m.root.clone()).collect();
+    for r in roots {
+        r.on_unmount();
+    }
+    crate::block::sync_all();
 }
 
 /// Bir yolun bağlı olduğu dosya sisteminin bilgisi.
@@ -277,9 +295,13 @@ pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
     if mounts().iter().any(|m| m.source == disk.name) {
         return Err(EBUSY);
     }
-    let root = fat::mount(disk.clone())?;
-    mount_from(&target, root, "fat32", &disk.name);
-    Ok("fat32")
+    let (root, name) = if ext2::probe(&disk) {
+        (ext2::mount(disk.clone())?, "ext2")
+    } else {
+        (fat::mount(disk.clone())?, "fat32")
+    };
+    mount_from(&target, root, name, &disk.name);
+    Ok(name)
 }
 
 /// Bölümlerdeki dosya sistemlerini /mnt/<ad> altına otomatik bağlar.
@@ -299,7 +321,7 @@ fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
     let all = crate::block::disks();
     for d in all.iter().filter(|d| filter(d)) {
         let candidate = match &d.partition {
-            Some(p) => p.may_be_fat(),
+            Some(p) => p.may_have_fs(),
             // Bölüm tablosu olmayan disk: doğrudan dosya sistemi olabilir.
             None => !all.iter().any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
         };

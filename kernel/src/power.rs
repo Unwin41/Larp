@@ -17,7 +17,7 @@ pub fn request(cmd: usize) -> KResult<usize> {
 
 fn prepare() {
     info!("Sistem kapatılıyor...");
-    crate::fs::sync_all();
+    crate::fs::shutdown();
     crate::arch::interrupts::disable();
 }
 

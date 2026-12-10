@@ -228,7 +228,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] İlk taşımalar: Lua yorumlayıcısı, TCC (Larp üzerinde C derlemek) — **L** — Lua 5.4.7 (`lua`, `luac`) ve TinyCC 0.9.28rc: `tcc -o` statik çalıştırılabilir üretir, `tcc -run` bellekte çalıştırır; başlıklar `/usr/include`, `/usr/lib/tcc`
 
 ### Aşama 17 — Kalıcı sistem ve kurulum
-- [ ] ext2 okuma/yazma (izinler, sembolik bağlar) — **L**
+- [x] ext2 okuma/yazma (izinler, sembolik bağlar) — **L** ✅ (`kernel/src/fs/ext2.rs`: 1/2/4 KiB blok, üç düzey dolaylı blok, seyrek dosya, hızlı/bloklu sembolik bağ, sabit bağ, yetim inode, setgid dizin, htree dizinleri doğrusal; bilinmeyen ro_compat → salt okunur; temiz kapanış işareti. VFS: sembolik bağ izleme, `ln`, `readlink`, `lstat`; test: mke2fs görüntüsü + fstest + ana makinede e2fsck)
 - [ ] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M**
 - [ ] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L**
 - [ ] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M**

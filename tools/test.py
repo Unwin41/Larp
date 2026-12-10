@@ -35,6 +35,38 @@ def free_port():
     return p
 
 
+def make_ext2(work):
+    """mke2fs ile içi dolu bir ext2 görüntüsü (1 KiB blok: çift dolaylı bloklar sınansın)."""
+    if not shutil.which("mke2fs"):
+        return None
+    src = os.path.join(work, "ext2src")
+    os.makedirs(os.path.join(src, "belgeler", "alt"), exist_ok=True)
+    with open(os.path.join(src, "merhaba.txt"), "w") as f:
+        f.write("ext2 üzerinden merhaba\n")
+    with open(os.path.join(src, "belgeler", "alt", "derin.txt"), "w") as f:
+        f.write("derindeki dosya\n")
+    # ~1,9 MB: 1 KiB blokta tek ve çift dolaylı blokları kullanır.
+    with open(os.path.join(src, "buyuk.txt"), "w") as f:
+        for i in range(1, 200001):
+            f.write(f"satır {i}\n")
+    # Çok girdili dizin: mke2fs bunu htree (dir_index) olarak dizinler.
+    os.makedirs(os.path.join(src, "kalabalik"), exist_ok=True)
+    for i in range(3000):
+        open(os.path.join(src, "kalabalik", f"dosya-{i:04}"), "w").close()
+    os.symlink("belgeler/alt/derin.txt", os.path.join(src, "kisa-bag"))
+    os.symlink("belgeler/" + "u" * 70 + "/../alt/derin.txt", os.path.join(src, "uzun-bag"))
+    os.makedirs(os.path.join(src, "belgeler", "u" * 70), exist_ok=True)
+    # Larp'taki "larp" kullanıcısının (1000) diski gibi
+    if os.geteuid() == 0:
+        for d, dirs, files in os.walk(src):
+            for n in dirs + files:
+                os.lchown(os.path.join(d, n), 1000, 1000)
+    img = os.path.join(work, "ext2.img")
+    subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
+                    "-d", src, img, "48M"], check=True, stdout=subprocess.DEVNULL)
+    return img
+
+
 class Vm:
     def __init__(self, iso, work, bios=False, smp=2, mem="1G"):
         self.work = work
@@ -47,6 +79,7 @@ class Vm:
         for img in (self.disk, self.stick):
             subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"), img, "160"], check=True,
                            stdout=subprocess.DEVNULL)
+        self.ext2 = make_ext2(work)
         args = [
             "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
@@ -55,6 +88,7 @@ class Vm:
             "-qmp", f"unix:{self.qmp_path},server,nowait",
             "-cdrom", iso,
             "-drive", f"file={self.disk},format=raw,if=virtio",
+            *(["-drive", f"file={self.ext2},format=raw,if=virtio"] if self.ext2 else []),
             "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.http_port}-:80",
             "-device", "e1000e,netdev=n0",
             "-audiodev", f"wav,id=snd0,path={self.wav}",
@@ -322,6 +356,50 @@ def t_fstest_fat(vm):
     ok_run(vm, "fstest /mnt/vda1", 90, ["Tüm dosya sistemi testleri başarılı"])
 
 
+def fsck(img):
+    r = subprocess.run(["e2fsck", "-fn", img], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def t_ext2(vm):
+    """ext2: mke2fs görüntüsünü okuma, yazma, ardından ana makinede e2fsck."""
+    expect(vm.ext2 is not None, "mke2fs yok")
+    ok_run(vm, "ls /mnt/vdb", contains=["merhaba.txt", "buyuk.txt", "belgeler"])
+    ok_run(vm, "cat /mnt/vdb/merhaba.txt /mnt/vdb/kisa-bag /mnt/vdb/uzun-bag",
+           contains=["ext2 üzerinden merhaba", "derindeki dosya"])
+    ok_run(vm, "wc -l /mnt/vdb/buyuk.txt && tail -1 /mnt/vdb/buyuk.txt", contains=["200000", "satır 200000"])
+    ok_run(vm, "df /mnt/vdb", contains=["ext2"])
+    ok_run(vm, "fstest /mnt/vdb", 120, ["Tüm dosya sistemi testleri başarılı"])
+    # Yazma: dizinler, büyük dosya (çift dolaylı), taşıma, bağlar, izinler, silme
+    ok_run(vm, "mkdir -p /mnt/vdb/yeni/a/b && seq 1 300000 > /mnt/vdb/yeni/sayilar && wc -l /mnt/vdb/yeni/sayilar",
+           90, ["300000"])
+    ok_run(vm, "mv /mnt/vdb/yeni/sayilar /mnt/vdb/yeni/a/b/ && mv /mnt/vdb/yeni/a /mnt/vdb/tasinan && "
+               "tail -1 /mnt/vdb/tasinan/b/sayilar", 60, ["300000"])
+    ok_run(vm, "ln -s tasinan/b/sayilar /mnt/vdb/sbag && ln /mnt/vdb/merhaba.txt /mnt/vdb/sabit && "
+               "chmod 600 /mnt/vdb/sabit && ls -l /mnt/vdb", contains=["sbag -> tasinan/b/sayilar", "rw-------"])
+    ok_run(vm, "ls /mnt/vdb/kalabalik | wc -l && cat /mnt/vdb/kalabalik/dosya-2999 && echo var", contains=["3000", "var"])
+    ok_run(vm, "rm /mnt/vdb/kalabalik/dosya-0500 && echo yeni > /mnt/vdb/kalabalik/yeni-dosya && "
+               "ls /mnt/vdb/kalabalik | wc -l", contains=["3000"])
+    ok_run(vm, "rm /mnt/vdb/buyuk.txt && rm -r /mnt/vdb/belgeler && echo bitti > /mnt/vdb/son.txt && sync")
+    # Açıkken silinen dosya: kapanınca alanı serbest kalmalı (yetim inode).
+    ok_run(vm, "echo yetim > /mnt/vdb/yetim && cat /mnt/vdb/yetim && rm /mnt/vdb/yetim")
+    rc, out = run_with_password(vm, "su -c 'umount /mnt/vdb'", ["larp"])
+    expect(rc == 0, "umount başarısız:\n" + out)
+    rc, out = fsck(vm.ext2)
+    expect(rc == 0, "e2fsck hata buldu:\n" + out)
+    r = subprocess.run(["debugfs", "-R", "cat /son.txt", vm.ext2], capture_output=True, text=True)
+    expect("bitti" in r.stdout, "debugfs son.txt okuyamadı: " + r.stdout + r.stderr)
+    r = subprocess.run(["debugfs", "-R", "cat /tasinan/b/sayilar", vm.ext2], capture_output=True, text=True)
+    expect(r.stdout.splitlines()[-1:] == ["300000"] and len(r.stdout.splitlines()) == 300000,
+           "taşınan büyük dosya bozuk")
+    # Yeniden bağla ve oku
+    rc, out = run_with_password(vm, "su -c 'mount vdb /mnt/vdb'", ["larp"])
+    expect(rc == 0, "mount başarısız:\n" + out)
+    ok_run(vm, "cat /mnt/vdb/sbag | wc -l && cat /mnt/vdb/sabit", contains=["300000", "ext2 üzerinden merhaba"])
+    rc, _ = vm.run("ls /mnt/vdb/belgeler")
+    expect(rc != 0, "silinen dizin yeniden bağlamada görünüyor")
+
+
 def t_shell(vm):
     ok_run(vm, "echo merhaba dünya | wc -w", contains=["2"])
     ok_run(vm, "seq 1 100 | sort -n | tail -1", contains=["100"])
@@ -568,6 +646,7 @@ TESTS = [
     ("bağlar", t_links),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
+    ("ext2", t_ext2),
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),

@@ -87,10 +87,11 @@ impl PartInfo {
     }
 
     /// FAT dosya sistemi içerebilir mi (otomatik bağlama için ipucu).
-    pub fn may_be_fat(&self) -> bool {
+    /// Bağlanabilir bir dosya sistemi (FAT ya da ext2) içerebilir mi?
+    pub fn may_have_fs(&self) -> bool {
         match &self.kind {
-            PartKind::Mbr(t) => matches!(t, 0x01 | 0x04 | 0x06 | 0x0B | 0x0C | 0x0E | 0xEF | 0x07),
-            PartKind::Gpt(g, _) => *g == GUID_EFI_SYSTEM || *g == GUID_BASIC_DATA,
+            PartKind::Mbr(t) => matches!(t, 0x01 | 0x04 | 0x06 | 0x0B | 0x0C | 0x0E | 0xEF | 0x07 | 0x83),
+            PartKind::Gpt(g, _) => *g == GUID_EFI_SYSTEM || *g == GUID_BASIC_DATA || *g == GUID_LINUX_DATA,
         }
     }
 }
