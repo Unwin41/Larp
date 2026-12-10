@@ -53,6 +53,8 @@ LIBC_CFLAGS = --target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-p
 	-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 C_DIR     := $(USER_DIR)/c
 C_BINS    := $(basename $(notdir $(wildcard $(C_DIR)/*.c)))
+PORT_NAMES := lua luac
+PORT_BINS  = $(addprefix $(BUILD)/ports/bin/,$(PORT_NAMES))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
 # Veri diski (FAT32, virtio-blk olarak bağlanır; ilk çalıştırmada oluşturulur)
@@ -92,7 +94,28 @@ $(LIBC_OUT)/bin/%: $(C_DIR)/%.c $(LIBC_A) $(LIBC_HDRS) tools/larp-cc
 	@mkdir -p $(LIBC_OUT)/bin
 	tools/larp-cc -O2 -Wall -Wextra -o $@ $<
 
-cprogs: $(addprefix $(LIBC_OUT)/bin/,$(C_BINS))
+cprogs: $(addprefix $(LIBC_OUT)/bin/,$(C_BINS)) $(PORT_BINS)
+
+# ───────────── Taşınan C programları (userspace/ports) ─────────────
+PORTS_OUT := $(BUILD)/ports
+PORT_CFLAGS := -O2 -w
+
+# Lua 5.4: lua (yorumlayıcı) ve luac (derleyici)
+LUA_DIR  := $(USER_DIR)/ports/lua
+LUA_CORE := $(filter-out $(LUA_DIR)/lua.c $(LUA_DIR)/luac.c,$(wildcard $(LUA_DIR)/*.c))
+LUA_OBJS := $(patsubst $(LUA_DIR)/%.c,$(PORTS_OUT)/lua/%.o,$(LUA_CORE))
+
+$(PORTS_OUT)/lua/%.o: $(LUA_DIR)/%.c $(wildcard $(LUA_DIR)/*.h) $(LIBC_HDRS)
+	@mkdir -p $(PORTS_OUT)/lua
+	@tools/larp-cc $(PORT_CFLAGS) -DLUA_USE_POSIX -c -o $@ $<
+
+$(PORTS_OUT)/bin/lua: $(LUA_OBJS) $(PORTS_OUT)/lua/lua.o $(LIBC_A)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc -o $@ $(PORTS_OUT)/lua/lua.o $(LUA_OBJS)
+
+$(PORTS_OUT)/bin/luac: $(LUA_OBJS) $(PORTS_OUT)/lua/luac.o $(LIBC_A)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc -o $@ $(PORTS_OUT)/lua/luac.o $(LUA_OBJS)
 
 # initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
 initrd: userspace cprogs
@@ -101,6 +124,7 @@ initrd: userspace cprogs
 	@cp -r base/. $(INITRD_ROOT)/
 	@for b in $(USER_BINS); do cp $(USER_OUT)/$$b $(INITRD_ROOT)/bin/$$b; done
 	@for b in $(C_BINS); do cp $(LIBC_OUT)/bin/$$b $(INITRD_ROOT)/bin/$$b; done
+	@for b in $(PORT_NAMES); do cp $(BUILD)/ports/bin/$$b $(INITRD_ROOT)/bin/$$b; done
 	@# C geliştirme dosyaları: başlıklar ve libc.a
 	@cp -r $(LIBC_DIR)/include $(INITRD_ROOT)/usr/include
 	@cp $(LIBC_A) $(INITRD_ROOT)/usr/lib/libc.a
@@ -114,7 +138,7 @@ initrd: userspace cprogs
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow
 	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 --exclude=./home/larp -cf ../initrd.tar . \
 		&& tar --format=ustar --numeric-owner --owner=1000 --group=1000 -rf ../initrd.tar ./home/larp
-	@echo "→ initrd: $(words $(USER_BINS)) Rust + $(words $(C_BINS)) C programı, $$(du -h $(INITRD) | cut -f1)"
+	@echo "→ initrd: $(words $(USER_BINS)) Rust + $(words $(C_BINS) $(PORT_NAMES)) C programı, $$(du -h $(INITRD) | cut -f1)"
 
 release:
 	$(MAKE) PROFILE=release iso

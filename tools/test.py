@@ -276,6 +276,15 @@ def t_ctest(vm):
     ok_run(vm, "merhaba bir iki", contains=["C ile yazıldı", "argüman 2: iki"])
 
 
+def t_lua(vm):
+    """Lua 5.4 (C ile taşınan ilk program): dil + standart kütüphaneler."""
+    ok_run(vm, "lua -v", contains=["Lua 5.4.7"])
+    ok_run(vm, "lua /usr/share/lua/deneme.lua", 60, ["LUA TAMAM"])
+    ok_run(vm, "lua -e 'print(string.format(\"%.3f\", math.pi))'", contains=["3.142"])
+    ok_run(vm, "echo 'return 1+1' > /tmp/a.lua && luac -o /tmp/a.out /tmp/a.lua && lua -e 'print(dofile(\"/tmp/a.out\"))'",
+           contains=["2"])
+
+
 def t_fstest_ram(vm):
     ok_run(vm, "fstest /tmp", 60, ["Tüm dosya sistemi testleri başarılı"])
 
@@ -527,6 +536,7 @@ TESTS = [
     ("acpi", t_acpi),
     ("systest", t_systest),
     ("libc", t_ctest),
+    ("lua", t_lua),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),
