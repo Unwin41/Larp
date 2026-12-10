@@ -262,6 +262,20 @@ fn load_kernel_symbols() {
         let image: &'static [u8] = file.data();
         let n = unsafe { debug::symbols::init_from_elf(image) };
         debug!("Kernel sembolleri yüklendi: {n}");
+        apply_cmdline(file.cmdline());
+    }
+}
+
+/// Çekirdek komut satırı (limine.conf `cmdline:`) seçenekleri.
+fn apply_cmdline(cmdline: &str) {
+    if !cmdline.is_empty() {
+        info!("Komut satırı : {cmdline}");
+    }
+    for opt in cmdline.split_ascii_whitespace() {
+        match opt {
+            "aslr=0" | "norandmaps" => proc::ASLR.store(false, core::sync::atomic::Ordering::Relaxed),
+            _ => {}
+        }
     }
 }
 

@@ -14,11 +14,12 @@
   "executables": true,
   "panic-strategy": "abort",
   "plt-by-default": false,
-  "position-independent-executables": false,
-  "relocation-model": "static",
+  "position-independent-executables": true,
+  "relocation-model": "pie",
   "relro-level": "off",
   "stack-probes": {
     "kind": "inline"
   },
-  "target-pointer-width": 64
+  "target-pointer-width": 64,
+  "static-position-independent-executables": true
 }

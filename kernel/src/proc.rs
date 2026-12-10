@@ -29,6 +29,44 @@ pub const USER_END: u64 = 0x0000_8000_0000_0000;
 pub const STACK_TOP: u64 = 0x7fff_ffff_f000;
 pub const STACK_SIZE: u64 = 8 * 1024 * 1024;
 pub const MMAP_BASE: u64 = 0x1000_0000_0000;
+
+/// ASLR aralıkları (sayfa sayısı olarak). Konumdan bağımsız programlar
+/// `PIE_BASE + [0, 2^28)` sayfa, mmap alanı `MMAP_BASE + [0, 2^28)` sayfa,
+/// yığının tepesi `STACK_TOP - [0, 2^16)` sayfa kaydırılır.
+const PIE_BASE: u64 = 0x10_0000_0000;
+const PIE_RANDOM_PAGES: u64 = 1 << 28;
+const MMAP_RANDOM_PAGES: u64 = 1 << 28;
+const STACK_RANDOM_PAGES: u64 = 1 << 16;
+
+/// Bir süreç görüntüsünün rastgele yerleşimi.
+#[derive(Clone, Copy)]
+struct Layout {
+    bias: u64,
+    stack_top: u64,
+    mmap_base: u64,
+    /// Yığın göstericisinin sayfa içi kaydırması (16 baytın katı, < 2 KiB)
+    sp_offset: u64,
+}
+
+impl Layout {
+    fn random(pie: bool) -> Layout {
+        if !ASLR.load(Ordering::Relaxed) {
+            return Layout { bias: 0, stack_top: STACK_TOP, mmap_base: MMAP_BASE, sp_offset: 0 };
+        }
+        let r = crate::fs::devfs::random_u64;
+        let page = PAGE_SIZE as u64;
+        Layout {
+            bias: if pie { PIE_BASE + (r() % PIE_RANDOM_PAGES) * page } else { 0 },
+            stack_top: STACK_TOP - (r() % STACK_RANDOM_PAGES) * page,
+            mmap_base: MMAP_BASE + (r() % MMAP_RANDOM_PAGES) * page,
+            sp_offset: (r() % 128) * 16,
+        }
+    }
+}
+
+/// Adres alanı rastgeleleştirmesi açık mı (`aslr=0` çekirdek parametresiyle
+/// kapatılabilir; hata ayıklarken adresleri sabit tutmak için).
+pub static ASLR: AtomicBool = AtomicBool::new(true);
 pub const MAX_FDS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +419,7 @@ struct Image {
     /// setuid/setgid programın sahibi (uygulanacak etkin kimlikler)
     set_uid: Option<u32>,
     set_gid: Option<u32>,
+    mmap_base: u64,
 }
 
 impl Image {
@@ -417,12 +456,21 @@ fn load_image(path: &str, args: &[&str], env: &[&str], creds: &larp_abi::Creds) 
     if total > ARG_MAX {
         return Err(E2BIG);
     }
+    let layout = Layout::random(elf.pie);
     let mut pt = PageTable::new_user().ok_or(ENOMEM)?;
     let mut regions = Vec::new();
     let mut resident = 0u64;
-    let r = fill_image(&mut pt, &mut regions, &mut resident, &elf, &image, args, env);
+    let r = fill_image(&mut pt, &mut regions, &mut resident, &elf, &image, args, env, layout);
     match r {
-        Ok(start) => Ok(Image { pt, regions, resident, start, set_uid, set_gid }),
+        Ok(start) => Ok(Image {
+            pt,
+            regions,
+            resident,
+            start,
+            set_uid,
+            set_gid,
+            mmap_base: layout.mmap_base,
+        }),
         Err(e) => {
             unsafe { pt.destroy_user(|phys| frame::free(phys)) };
             Err(e)
@@ -438,12 +486,17 @@ fn fill_image(
     image: &[u8],
     args: &[&str],
     env: &[&str],
+    layout: Layout,
 ) -> KResult<UserStart> {
+    let bias = layout.bias;
+    // Görüntü mmap alanının altında kalmalı.
+    let limit = if elf.pie { MMAP_BASE } else { USER_END };
     // ELF segmentlerini yükle.
     for seg in &elf.segments {
-        let start = seg.vaddr & !(PAGE_SIZE as u64 - 1);
-        let end = (seg.vaddr + seg.mem_size).next_multiple_of(PAGE_SIZE as u64);
-        if end > USER_END || end <= start && seg.mem_size > 0 {
+        let vaddr = seg.vaddr + bias;
+        let start = vaddr & !(PAGE_SIZE as u64 - 1);
+        let end = (vaddr + seg.mem_size).next_multiple_of(PAGE_SIZE as u64);
+        if end > limit || end <= start && seg.mem_size > 0 {
             return Err(ENOEXEC);
         }
         let mut flags = PageFlags::USER;
@@ -469,10 +522,10 @@ fn fill_image(
                 }
             };
             // Bu sayfaya düşen dosya içeriğini kopyala.
-            let copy_start = page.max(seg.vaddr);
-            let copy_end = (page + PAGE_SIZE as u64).min(seg.vaddr + seg.file_size);
+            let copy_start = page.max(vaddr);
+            let copy_end = (page + PAGE_SIZE as u64).min(vaddr + seg.file_size);
             if copy_end > copy_start {
-                let src = (seg.file_offset + (copy_start - seg.vaddr)) as usize;
+                let src = (seg.file_offset + (copy_start - vaddr)) as usize;
                 let len = (copy_end - copy_start) as usize;
                 if src + len > image.len() {
                     return Err(ENOEXEC);
@@ -496,27 +549,6 @@ fn fill_image(
         });
     }
 
-    // Yığın: üst 64 KiB hemen, kalanı talep üzerine.
-    let stack_flags = PageFlags::USER | PageFlags::WRITABLE | PageFlags::NO_EXECUTE;
-    let stack_bottom = STACK_TOP - STACK_SIZE;
-    regions.push(Region {
-        start: stack_bottom,
-        end: STACK_TOP,
-        flags: stack_flags,
-        kind: RegionKind::Anonymous,
-        shm: None,
-    });
-    let eager = 16u64;
-    for i in 1..=eager {
-        let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
-        if pt.map(STACK_TOP - i * PAGE_SIZE as u64, p, stack_flags).is_err() {
-            unsafe { frame::free(p) };
-            return Err(ENOMEM);
-        }
-        *resident += 1;
-    }
-
-    // Argümanlar ve ortam yığının tepesine: dizgiler, ardından (ptr, len) çiftleri.
     let write_user_mem = |pt: &PageTable, addr: u64, data: &[u8]| {
         for (i, &b) in data.iter().enumerate() {
             let a = addr + i as u64;
@@ -524,7 +556,37 @@ fn fill_image(
             unsafe { *(mm::phys_to_virt(phys) as *mut u8) = b };
         }
     };
-    let mut sp = STACK_TOP;
+
+    // Yeniden konumlandırmalar: her hedef yüklenen bir segmentte (elf::parse
+    // doğruladı), dolayısıyla eşlenmiş durumda.
+    for r in &elf.relocs {
+        write_user_mem(pt, r.offset + bias, &(r.addend.wrapping_add(bias)).to_le_bytes());
+    }
+
+    // Yığın: üst 64 KiB hemen, kalanı talep üzerine. Altındaki boşluk koruma
+    // bölgesidir: taşma orada SIGSEGV ile durur.
+    let stack_top = layout.stack_top;
+    let stack_flags = PageFlags::USER | PageFlags::WRITABLE | PageFlags::NO_EXECUTE;
+    let stack_bottom = stack_top - STACK_SIZE;
+    regions.push(Region {
+        start: stack_bottom,
+        end: stack_top,
+        flags: stack_flags,
+        kind: RegionKind::Anonymous,
+        shm: None,
+    });
+    let eager = 16u64;
+    for i in 1..=eager {
+        let p = frame::alloc_zeroed().ok_or(ENOMEM)?;
+        if pt.map(stack_top - i * PAGE_SIZE as u64, p, stack_flags).is_err() {
+            unsafe { frame::free(p) };
+            return Err(ENOMEM);
+        }
+        *resident += 1;
+    }
+
+    // Argümanlar ve ortam yığının tepesine: dizgiler, ardından (ptr, len) çiftleri.
+    let mut sp = stack_top - layout.sp_offset;
     let push_strings = |pt: &PageTable, sp: &mut u64, list: &[&str]| -> Vec<(u64, u64)> {
         let mut ptrs = Vec::with_capacity(list.len());
         for a in list {
@@ -550,7 +612,7 @@ fn fill_image(
     sp &= !0xF;
     sp -= 8; // çağrı sonrası hizalama (sanki `call` ile girilmiş gibi)
     Ok(UserStart {
-        entry: elf.entry,
+        entry: elf.entry + bias,
         rsp: sp,
         argc: args.len() as u64,
         argv,
@@ -641,7 +703,7 @@ pub fn spawn_with(
         Some(g) => g,
         None => parent.map(|p| p.pgid.load(Ordering::Relaxed)).unwrap_or(pid),
     };
-    let Image { pt, regions, resident, start, .. } = img;
+    let Image { pt, regions, resident, start, mmap_base, .. } = img;
     let cr3 = pt.phys();
     let proc = Arc::new(Process {
         pid,
@@ -651,7 +713,7 @@ pub fn spawn_with(
         aspace: IrqMutex::new(AddressSpace {
             pt,
             regions,
-            mmap_next: MMAP_BASE,
+            mmap_next: mmap_base,
             resident_pages: resident,
         }),
         fds: Mutex::new(fds),
@@ -727,12 +789,12 @@ pub fn exec(p: &Arc<Process>, frame: &mut TrapFrame, path: &str, args: &[&str], 
 
     img.apply_setid(&mut p.creds.lock());
     // Kullanıcı yarısını yeni tablolarla değiştir: cr3 aynı kalır.
-    let Image { mut pt, regions, resident, start, .. } = img;
+    let Image { mut pt, regions, resident, start, mmap_base, .. } = img;
     let old_pt = {
         let mut a = p.aspace.lock();
         unsafe { a.pt.swap_user_half(&mut pt) };
         a.regions = regions;
-        a.mmap_next = MMAP_BASE;
+        a.mmap_next = mmap_base;
         a.resident_pages = resident;
         pt
     };

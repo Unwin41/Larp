@@ -196,6 +196,7 @@ fn main() -> i32 {
     exec_tests();
     mem_tests();
     uaccess_tests();
+    aslr_tests();
 
     let failed = unsafe { FAILED };
     if failed == 0 {
@@ -213,6 +214,22 @@ fn child_mode(what: &str) -> i32 {
         "boru" => {
             println!("alt surec: boru");
             42
+        }
+        "adres" => {
+            let local = 0u8;
+            let heap = alloc::vec![0u8; 64];
+            println!(
+                "{:x} {:x} {:x} {:x}",
+                main as *const () as usize,
+                &local as *const u8 as usize,
+                heap.as_ptr() as usize,
+                RELOC_TABLE[1] as *const () as usize
+            );
+            0
+        }
+        "yigin-tasmasi" => {
+            let mut buf = [0u8; 4096];
+            recurse(0, &mut buf) as i32
         }
         "crash" => {
             unsafe { core::ptr::write_volatile(0xdead_0000 as *mut u8, 1) };
@@ -504,6 +521,52 @@ fn mem_tests() {
 }
 
 // ───────────────────────── Kernel'e verilen işaretçiler ─────────────────────────
+
+/// Mutlak işaretçiler içeren tablo: yükleyici yeniden konumlandırmalıdır.
+static RELOC_TABLE: [fn(&str) -> Command; 2] = [child, child];
+static RELOC_STR: &str = "konumdan bağımsız";
+
+fn aslr_tests() {
+    let run = || -> Option<[usize; 4]> {
+        let (r, w) = fs::pipe().ok()?;
+        let c = child("adres").fd(1, w.fd()).fd(2, 2).spawn().ok()?;
+        drop(w);
+        let out = r.read_to_end().ok()?;
+        c.wait().ok()?;
+        let text = core::str::from_utf8(&out).ok()?;
+        let mut v = [0usize; 4];
+        let mut it = text.split_ascii_whitespace();
+        for x in &mut v {
+            *x = usize::from_str_radix(it.next()?, 16).ok()?;
+        }
+        Some(v)
+    };
+    let (a, b) = (run(), run());
+    check("ASLR: alt süreç adresleri okundu", a.is_some() && b.is_some());
+    let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+    check("ASLR: kod adresi rastgele", a[0] != b[0] && a[0] >= 0x10_0000_0000);
+    check("ASLR: yığın adresi rastgele", a[1] != b[1]);
+    check("ASLR: mmap/heap adresi rastgele", a[2] != b[2]);
+    check("ASLR: işlev tablosu yeniden konumlandı", a[3] == a[0] - (main as *const () as usize) + (child as *const () as usize));
+    check(
+        "ASLR: statik dizgi işaretçisi geçerli",
+        RELOC_STR.len() == "konumdan bağımsız".len() && RELOC_STR.starts_with("konum"),
+    );
+    // Yığın taşması koruma bölgesine çarpar: çekirdek çökmez, süreç SIGSEGV ile ölür.
+    let st = child("yigin-tasmasi").fd(1, 1).spawn().ok().and_then(|c| c.wait().ok());
+    check("yığın taşması → SIGSEGV", st == Some(139));
+}
+
+#[inline(never)]
+fn recurse(n: u64, buf: &mut [u8; 4096]) -> u64 {
+    if core::hint::black_box(n) == u64::MAX {
+        return 0;
+    }
+    let mut local = [0u8; 4096];
+    local[(n % 4096) as usize] = buf[0].wrapping_add(1);
+    core::hint::black_box(&mut local);
+    recurse(n + 1, &mut local) + local[0] as u64
+}
 
 fn uaccess_tests() {
     use larp::sys;
