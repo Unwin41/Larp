@@ -191,6 +191,14 @@ int __flush_all(void)
     return r;
 }
 
+/* tcc -run, programı kendi exit()'iyle bitirir ve yalnızca .fini_array'i
+ * çalıştırır; tamponlar bu yıkıcıyla boşaltılır. Normal çıkışta exit()
+ * zaten boşaltmıştır; ikinci çağrı zararsızdır. */
+__attribute__((destructor)) static void stdio_fini(void)
+{
+    __flush_all();
+}
+
 int __stdio_flush_line_buffered(void)
 {
     if ((stdout->flags & F_LASTWRITE) && stdout->bufmode == _IOLBF)

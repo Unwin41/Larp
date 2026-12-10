@@ -285,6 +285,18 @@ def t_lua(vm):
            contains=["2"])
 
 
+def t_tcc(vm):
+    """TinyCC: Larp üzerinde C derleme ve çalıştırma."""
+    ok_run(vm, "tcc -v", contains=["tcc version"])
+    ok_run(vm, "tcc -o /tmp/tt /usr/share/c/tcctest.c && /tmp/tt a b", 90,
+           ["sirali=13579 fib=larp-610 alan=12 d=6.00 argc=3", "TCC TAMAM"])
+    ok_run(vm, "echo 'int main(){return 42;}' > /tmp/k.c && tcc -o /tmp/k /tmp/k.c ; /tmp/k ; echo kod=$?",
+           60, ["kod=42"])
+    ok_run(vm, "tcc -run /usr/share/c/tcctest.c x", 60, ["argc=2", "TCC TAMAM"])
+    # Boru çıktısı: tamponun -run sonunda boşaltıldığını doğrular.
+    ok_run(vm, "tcc -run /usr/share/c/tcctest.c | grep -c TAMAM", 60, ["1"])
+
+
 def t_fstest_ram(vm):
     ok_run(vm, "fstest /tmp", 60, ["Tüm dosya sistemi testleri başarılı"])
 
@@ -537,6 +549,7 @@ TESTS = [
     ("systest", t_systest),
     ("libc", t_ctest),
     ("lua", t_lua),
+    ("tcc", t_tcc),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),

@@ -53,7 +53,7 @@ LIBC_CFLAGS = --target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-p
 	-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 C_DIR     := $(USER_DIR)/c
 C_BINS    := $(basename $(notdir $(wildcard $(C_DIR)/*.c)))
-PORT_NAMES := lua luac
+PORT_NAMES := lua luac tcc
 PORT_BINS  = $(addprefix $(BUILD)/ports/bin/,$(PORT_NAMES))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
@@ -117,6 +117,36 @@ $(PORTS_OUT)/bin/luac: $(LUA_OBJS) $(PORTS_OUT)/lua/luac.o $(LIBC_A)
 	@mkdir -p $(PORTS_OUT)/bin
 	tools/larp-cc -o $@ $(PORTS_OUT)/lua/luac.o $(LUA_OBJS)
 
+# TinyCC: Larp üzerinde C derleyicisi (tek kaynak dosyası olarak derlenir)
+TCC_DIR  := $(USER_DIR)/ports/tcc
+TCC_LIB_SRC := libtcc1.c va_list.c builtin.c stdatomic.c dsohandle.c alloca.S alloca-bt.S atomic.S
+TCC_LIB_OBJS := $(addprefix $(PORTS_OUT)/tcc/,$(addsuffix .o,$(TCC_LIB_SRC)))
+TCC_CRT := $(addprefix $(PORTS_OUT)/tcc/,crt1.o crti.o crtn.o)
+TCC_RUNMAIN := $(PORTS_OUT)/tcc/runmain.o
+
+$(PORTS_OUT)/bin/tcc: $(wildcard $(TCC_DIR)/*.c $(TCC_DIR)/*.h $(TCC_DIR)/larp/*.h) $(LIBC_A) $(PORTS_OUT)/tcc/libtcc1.a $(TCC_CRT) $(TCC_RUNMAIN)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc $(PORT_CFLAGS) -DONE_SOURCE=1 -I$(TCC_DIR)/larp -I$(TCC_DIR) -o $@ $(TCC_DIR)/tcc.c
+
+$(PORTS_OUT)/tcc/%.o: $(TCC_DIR)/lib/% $(LIBC_HDRS)
+	@mkdir -p $(PORTS_OUT)/tcc
+	@tools/larp-cc -O2 -w -fno-omit-frame-pointer -I$(TCC_DIR) -c -o $@ $<
+
+$(PORTS_OUT)/tcc/libtcc1.a: $(TCC_LIB_OBJS)
+	@rm -f $@ && llvm-ar rcs $@ $^
+
+$(TCC_RUNMAIN): $(TCC_DIR)/lib/runmain.c $(LIBC_HDRS)
+	@mkdir -p $(PORTS_OUT)/tcc
+	@tools/larp-cc -O2 -w -c -o $@ $<
+
+$(PORTS_OUT)/tcc/crt1.o: $(TCC_DIR)/larp/crt1.c
+	@mkdir -p $(PORTS_OUT)/tcc
+	@tools/larp-cc -O2 -c -o $@ $<
+
+$(PORTS_OUT)/tcc/crti.o $(PORTS_OUT)/tcc/crtn.o: $(TCC_DIR)/larp/empty.c
+	@mkdir -p $(PORTS_OUT)/tcc
+	@tools/larp-cc -O2 -c -o $@ $<
+
 # initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
 initrd: userspace cprogs
 	@rm -rf $(INITRD_ROOT)
@@ -128,6 +158,10 @@ initrd: userspace cprogs
 	@# C geliştirme dosyaları: başlıklar ve libc.a
 	@cp -r $(LIBC_DIR)/include $(INITRD_ROOT)/usr/include
 	@cp $(LIBC_A) $(INITRD_ROOT)/usr/lib/libc.a
+	@cp $(TCC_CRT) $(INITRD_ROOT)/usr/lib/
+	@mkdir -p $(INITRD_ROOT)/usr/lib/tcc
+	@cp -r $(TCC_DIR)/include $(INITRD_ROOT)/usr/lib/tcc/include
+	@cp $(PORTS_OUT)/tcc/libtcc1.a $(TCC_RUNMAIN) $(INITRD_ROOT)/usr/lib/tcc/
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
 	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
