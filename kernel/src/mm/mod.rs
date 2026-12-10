@@ -29,6 +29,8 @@ pub const MMIO_BASE: u64 = 0xffff_c000_0000_0000;
 pub const MMIO_END: u64 = 0xffff_d000_0000_0000;
 pub const KSTACK_BASE: u64 = 0xffff_d000_0000_0000;
 pub const KSTACK_END: u64 = 0xffff_e000_0000_0000;
+/// Sanal olarak bitişik büyük ayırmalar (ekran gölge tamponu gibi)
+pub const VMALLOC_BASE: u64 = 0xffff_e000_0000_0000;
 
 static HHDM_OFFSET: AtomicU64 = AtomicU64::new(0);
 static KERNEL_PHYS_BASE: AtomicU64 = AtomicU64::new(0);
@@ -85,7 +87,22 @@ pub fn init() {
     let mut regions = [(0u64, 0u64); MAX_REGIONS];
     let mut n = 0;
     let mut highest = 0;
+    let mut ram = RAM_REGIONS.lock();
     for e in memmap.entries() {
+        // Önbellek türü seçimi için RAM sayılan bölgeler (ACPI NVS dahil)
+        if matches!(
+            e.type_,
+            limine::memmap::MEMMAP_USABLE
+                | limine::memmap::MEMMAP_BOOTLOADER_RECLAIMABLE
+                | limine::memmap::MEMMAP_EXECUTABLE_AND_MODULES
+                | limine::memmap::MEMMAP_ACPI_RECLAIMABLE
+                | limine::memmap::MEMMAP_ACPI_NVS
+        ) && ram.1 < ram.0.len()
+        {
+            let i = ram.1;
+            ram.0[i] = (e.base, e.length);
+            ram.1 += 1;
+        }
         if e.type_ == limine::memmap::MEMMAP_USABLE && n < MAX_REGIONS {
             regions[n] = (e.base, e.length);
             n += 1;
@@ -100,6 +117,7 @@ pub fn init() {
             highest = highest.max(e.base + e.length);
         }
     }
+    drop(ram);
     frame::init(&mut regions[..n], highest);
 
     paging::init_pat();
@@ -219,6 +237,14 @@ fn build_kernel_page_tables() {
 static MMIO_NEXT: Mutex<u64> = Mutex::new(MMIO_BASE);
 
 /// Fiziksel bir aralığı kernel sanal adres alanına eşler (MMIO, ACPI tabloları vb.).
+static RAM_REGIONS: spin::Mutex<([(u64, u64); 64], usize)> = spin::Mutex::new(([(0, 0); 64], 0));
+
+/// Adres sistem belleğinde mi (MMIO değil)? Önbellek türü seçiminde kullanılır.
+pub fn is_ram(phys: u64) -> bool {
+    let r = RAM_REGIONS.lock();
+    r.0[..r.1].iter().any(|&(b, l)| phys >= b && phys < b + l)
+}
+
 pub fn map_physical(phys: u64, size: usize, cache: CacheMode) -> *mut u8 {
     let start = paging::page_align_down(phys);
     let end = paging::page_align_up(phys + size as u64);
@@ -291,6 +317,28 @@ pub fn free_kernel_stack(top: u64, size: usize) {
     crate::arch::without_interrupts(|| KSTACK_FREE.lock().push((top, pages)));
 }
 
+static VMALLOC_NEXT: Mutex<u64> = Mutex::new(VMALLOC_BASE);
+
+/// Fiziksel olarak bitişik olması gerekmeyen büyük bir kernel bellek alanı
+/// ayırır (sayfa sayfa eşlenir; serbest bırakılmaz).
+pub fn alloc_virtual(size: usize) -> Option<*mut u8> {
+    let pages = size.div_ceil(PAGE_SIZE);
+    let base = crate::arch::without_interrupts(|| {
+        let mut next = VMALLOC_NEXT.lock();
+        let b = *next;
+        *next = b + ((pages + 1) * PAGE_SIZE) as u64; // arada koruma sayfası
+        b
+    });
+    paging::with_kernel(|pt| {
+        for i in 0..pages {
+            let phys = frame::alloc_zeroed()?;
+            pt.map(base + (i * PAGE_SIZE) as u64, phys, PageFlags::WRITABLE | PageFlags::NO_EXECUTE).ok()?;
+        }
+        Some(())
+    })?;
+    Some(base as *mut u8)
+}
+
 /// Bootloader'ın kullandığı belleği geri kazanır.
 ///
 /// # Güvenlik
@@ -307,10 +355,28 @@ pub unsafe fn reclaim_bootloader_memory() -> u64 {
             n += 1;
         }
     }
+    // Çekirdek dosyası (sembol tablosu, /proc/cekirdek) bu bölgelerde
+    // olabilir: o sayfalar geri verilmez.
+    let kf = boot::kernel_file();
+    let keep = if kf.is_empty() {
+        (0, 0)
+    } else {
+        let start = virt_to_phys(kf.as_ptr() as u64) & !0xFFF;
+        let end = (virt_to_phys(kf.as_ptr() as u64) + kf.len() as u64 + 0xFFF) & !0xFFF;
+        (start, end)
+    };
     let mut total = 0;
     for &(base, len) in &regions[..n] {
-        frame::add_region(base, len);
-        total += len;
+        let end = base + len;
+        // [base, end) eksi [keep.0, keep.1)
+        let parts = [(base, end.min(keep.0)), (base.max(keep.1), end)];
+        let overlaps = keep.0 < end && base < keep.1;
+        for (s, e) in if overlaps { parts.to_vec() } else { alloc::vec![(base, end)] } {
+            if e > s {
+                frame::add_region(s, e - s);
+                total += e - s;
+            }
+        }
     }
     total
 }

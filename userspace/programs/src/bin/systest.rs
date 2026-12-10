@@ -9,7 +9,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use larp::fs::{self, File};
-use larp::process::{self, Command};
+use larp::mem;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use larp::process::{self, Command, WaitStatus};
+use larp::signal::{self, Handler};
 use larp::{env, eprintln, io, print, println, system, time};
 
 larp::main!(main);
@@ -145,7 +149,7 @@ fn main() -> i32 {
         .unwrap();
     time::sleep_ms(50);
     let _ = c.kill();
-    check("kill", c.wait().ok() == Some(130));
+    check("kill (SIGKILL → 137)", c.wait().ok() == Some(137));
     check(
         "proclist",
         process::list()
@@ -166,6 +170,34 @@ fn main() -> i32 {
             .unwrap_or(false),
     );
 
+    // SHA-256 test vektörleri (FIPS 180-4)
+    check(
+        "sha256(\"abc\")",
+        larp::crypto::hex(&larp::crypto::sha256(b"abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    check(
+        "sha256(1 milyon 'a')",
+        {
+            let mut h = larp::crypto::Sha256::new();
+            let block = [b'a'; 1000];
+            for _ in 0..1000 {
+                h.update(&block);
+            }
+            larp::crypto::hex(&h.finalize()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        },
+    );
+    let hp = larp::users::hash_password("deneme");
+    check(
+        "parola özeti doğrulama",
+        larp::users::verify_password(&hp, "deneme") && !larp::users::verify_password(&hp, "Deneme"),
+    );
+
+    signal_tests();
+    exec_tests();
+    mem_tests();
+    uaccess_tests();
+    aslr_tests();
+
     let failed = unsafe { FAILED };
     if failed == 0 {
         println!("\x1b[1;32mTüm testler başarılı.\x1b[0m");
@@ -183,6 +215,22 @@ fn child_mode(what: &str) -> i32 {
             println!("alt surec: boru");
             42
         }
+        "adres" => {
+            let local = 0u8;
+            let heap = alloc::vec![0u8; 64];
+            println!(
+                "{:x} {:x} {:x} {:x}",
+                main as *const () as usize,
+                &local as *const u8 as usize,
+                heap.as_ptr() as usize,
+                RELOC_TABLE[1] as *const () as usize
+            );
+            0
+        }
+        "yigin-tasmasi" => {
+            let mut buf = [0u8; 4096];
+            recurse(0, &mut buf) as i32
+        }
         "crash" => {
             unsafe { core::ptr::write_volatile(0xdead_0000 as *mut u8, 1) };
             0
@@ -191,9 +239,363 @@ fn child_mode(what: &str) -> i32 {
             time::sleep_ms(10_000);
             0
         }
+        "segv-handler" => {
+            let _ = signal::set_handler(signal::SIGSEGV, Handler::Func(segv_handler));
+            unsafe { core::ptr::write_volatile(0xdead_0000 as *mut u8, 1) };
+            1
+        }
+        "sigpipe" => {
+            let (r, w) = fs::pipe().unwrap();
+            drop(r);
+            let _ = w.write(b"x");
+            2
+        }
+        "late-write" => {
+            time::sleep_ms(150);
+            let _ = io::write_all(1, "geç".as_bytes());
+            0
+        }
+        "fpu" => fpu_child(),
+        "exec" => {
+            let me = alloc::format!("{}", process::getpid());
+            let e = Command::new("/bin/systest").arg("child").arg("env").env("B", "2").env("OLDPID", &me).exec();
+            eprintln!("exec: {e}");
+            3
+        }
+        "exec-thread" => {
+            // Diğer iş parçacığı exec ile sonlandırılmalı.
+            let _t = larp::thread::spawn(|| loop {
+                time::sleep_ms(1000);
+            });
+            time::sleep_ms(20);
+            let me = alloc::format!("{}", process::getpid());
+            let e = Command::new("/bin/systest").arg("child").arg("env").env("B", "2").env("OLDPID", &me).exec();
+            eprintln!("exec: {e}");
+            3
+        }
+        "shm-child" => {
+            // fd 3: ebeveynin memfd'si; adlı nesne de açılır.
+            let f = File::from_fd(3);
+            let Ok(mut m) = mem::map_file(&f, 0, 8192, mem::PROT_RW, true) else { return 10 };
+            if m.as_slice()[0] != 0x5A {
+                return 11;
+            }
+            m.as_mut_slice()[4096] = 0xA5;
+            let Ok(n) = mem::shm_open("systest-shm", false) else { return 12 };
+            let Ok(mut m2) = mem::map_file(&n, 0, 4096, mem::PROT_RW, true) else { return 13 };
+            m2.as_mut_slice()[..5].copy_from_slice(b"selam");
+            0
+        }
+        "mprotect" => {
+            let Ok(mut m) = mem::map_anon(4096, mem::PROT_RW) else { return 10 };
+            m.as_mut_slice()[0] = 1;
+            if m.protect(mem::PROT_READ).is_err() {
+                return 11;
+            }
+            unsafe { core::ptr::write_volatile(m.as_ptr(), 2) };
+            12
+        }
+        "env" => {
+            let ok = env::var("LARP_TEST").as_deref() == Some("merhaba")
+                && env::var("B").as_deref() == Some("2")
+                && env::var("OLDPID").and_then(|p| p.parse::<u64>().ok()) == Some(process::getpid())
+                && env::var("PATH").is_some()
+                && signal::handler(signal::SIGUSR1).is_ok_and(|h| h.is_default());
+            if ok { 55 } else { 4 }
+        }
         _ => {
             eprintln!("bilinmeyen alt mod");
             1
         }
     }
+}
+
+// ───────────────────────────── Sinyaller ─────────────────────────────
+
+static USR1: AtomicU32 = AtomicU32::new(0);
+static ALRM: AtomicU32 = AtomicU32::new(0);
+static CHLD: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn on_usr1(_sig: u32, _addr: u64) {
+    USR1.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn on_alrm(_sig: u32, _addr: u64) {
+    ALRM.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn on_chld(_sig: u32, _addr: u64) {
+    CHLD.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn segv_handler(sig: u32, addr: u64) {
+    let code = if sig == signal::SIGSEGV && addr == 0xdead_0000 { 77 } else { 5 };
+    process::exit(code);
+}
+
+fn child(mode: &str) -> Command {
+    let mut c = Command::new("/bin/systest");
+    c.arg("child").arg(mode);
+    c
+}
+
+fn signal_tests() {
+    // İşleyici ve raise
+    let _ = signal::set_handler(signal::SIGUSR1, Handler::Func(on_usr1));
+    let _ = signal::raise(signal::SIGUSR1);
+    check("sinyal: işleyici çalıştı", USR1.load(Ordering::SeqCst) == 1);
+
+    // Engelleme: bekler, engel kalkınca teslim edilir.
+    signal::block(signal::mask_of(signal::SIGUSR1));
+    let _ = signal::raise(signal::SIGUSR1);
+    let held = USR1.load(Ordering::SeqCst) == 1 && signal::pending() & signal::mask_of(signal::SIGUSR1) != 0;
+    signal::unblock(signal::mask_of(signal::SIGUSR1));
+    check("sinyal: engelle / bekleyen / teslim", held && USR1.load(Ordering::SeqCst) == 2);
+
+    // Kendine kill
+    let _ = process::signal(process::getpid(), signal::SIGUSR1);
+    check("sinyal: kill(getpid)", USR1.load(Ordering::SeqCst) == 3);
+
+    // SA_RESTART: alarm boru okumasını keser, okuma kendiliğinden sürer.
+    let (r, w) = fs::pipe().unwrap();
+    let c = child("late-write").fd(1, w.fd()).fd(2, 2).spawn().unwrap();
+    drop(w);
+    let _ = signal::set_handler(signal::SIGALRM, Handler::Func(on_alrm));
+    signal::alarm(50);
+    let mut buf = [0u8; 16];
+    let n = r.read(&mut buf);
+    let _ = c.wait();
+    check(
+        "sinyal: alarm + SA_RESTART ile okuma sürer",
+        ALRM.load(Ordering::SeqCst) == 1 && n.ok().map(|n| &buf[..n]) == Some("geç".as_bytes()),
+    );
+
+    // SA_RESTART olmadan uyku erken biter.
+    let _ = signal::set_action(signal::SIGALRM, Handler::Func(on_alrm), 0, 0);
+    signal::alarm(50);
+    let t0 = time::monotonic_ns();
+    let full = time::sleep_ms(1000);
+    let dt = (time::monotonic_ns() - t0) / 1_000_000;
+    check("sinyal: alarm uykuyu keser (EINTR)", !full && dt < 600 && ALRM.load(Ordering::SeqCst) == 2);
+    check("sinyal: alarm iptal", { signal::alarm(5000); signal::alarm(0) > 4000 });
+
+    // SIGCHLD
+    let _ = signal::set_handler(signal::SIGCHLD, Handler::Func(on_chld));
+    let c = child("boru").fd(1, 1).spawn().unwrap();
+    let _ = c.wait();
+    check("sinyal: SIGCHLD", CHLD.load(Ordering::SeqCst) >= 1);
+    let _ = signal::reset(signal::SIGCHLD);
+
+    // Varsayılan eylemler
+    let c = child("sigpipe").spawn().unwrap();
+    check("sinyal: kırık boru → SIGPIPE (141)", c.wait().ok() == Some(141));
+    let _ = signal::ignore(signal::SIGPIPE);
+    let (r, w) = fs::pipe().unwrap();
+    drop(r);
+    check(
+        "sinyal: SIGPIPE yoksayılınca EPIPE",
+        w.write(b"x").err().map(|e| e.0) == Some(larp::abi::errno::EPIPE),
+    );
+    let _ = signal::reset(signal::SIGPIPE);
+    let c = child("segv-handler").spawn().unwrap();
+    check("sinyal: SIGSEGV işleyicisi adresi alır", c.wait().ok() == Some(77));
+
+    // Durdur / sürdür / sonlandır
+    let c = child("sleep").spawn().unwrap();
+    let _ = c.signal(signal::SIGSTOP);
+    let st = process::wait_flags(c.pid, signal::WUNTRACED).ok().flatten().map(|(_, s)| s);
+    check("sinyal: SIGSTOP → durdu (WUNTRACED)", st == Some(WaitStatus::Stopped(signal::SIGSTOP)));
+    let _ = c.signal(signal::SIGCONT);
+    let _ = c.signal(signal::SIGTERM);
+    check("sinyal: SIGCONT + SIGTERM (143)", c.wait().ok() == Some(143));
+
+    // Süreç grupları
+    let c = child("sleep").new_group().spawn().unwrap();
+    let pg = process::getpgid(c.pid).unwrap_or(0);
+    let _ = process::signal_group(c.pid, signal::SIGTERM);
+    check("süreç grubu: yeni grup + gruba sinyal", pg == c.pid && c.wait().ok() == Some(143));
+
+    // FPU durumu işleyici boyunca korunur
+    let c = child("fpu").spawn().unwrap();
+    check("sinyal: işleyici FPU/SSE durumunu bozmaz", c.wait().ok() == Some(0));
+}
+
+/// Kayan noktalı döngü; sık alarm işleyicileri yazmaçları bozmaya çalışır.
+fn fpu_child() -> i32 {
+    static HITS: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn junk(_s: u32, _a: u64) {
+        // İşleyici kendi kayan nokta hesaplarını yapar (xmm yazmaçlarını kirletir).
+        let mut x = core::hint::black_box(1.2345f64);
+        for _ in 0..200 {
+            x = x * 1.0001 + 0.37;
+        }
+        core::hint::black_box(x);
+        HITS.fetch_add(1, Ordering::SeqCst);
+        signal::alarm(2);
+    }
+    let _ = signal::set_handler(signal::SIGALRM, Handler::Func(junk));
+    signal::alarm(2);
+    let t0 = time::monotonic_ns();
+    let mut rounds = 0u64;
+    // En az birkaç işleyici çalışana dek (ya da 3 s)
+    while HITS.load(Ordering::SeqCst) < 5 && time::monotonic_ns() - t0 < 3_000_000_000 {
+        let mut a = core::hint::black_box(0.0f64);
+        let mut b = core::hint::black_box(1.0f64);
+        for i in 0..20_000u32 {
+            a += 0.5;
+            b *= 1.0;
+            if i % 4096 == 0 {
+                core::hint::black_box(&a);
+            }
+        }
+        if a != 10_000.0 || b != 1.0 {
+            eprintln!("fpu: bozuldu a={a} b={b}");
+            return 6;
+        }
+        rounds += 1;
+    }
+    signal::alarm(0);
+    if HITS.load(Ordering::SeqCst) == 0 || rounds == 0 { 7 } else { 0 }
+}
+
+fn exec_tests() {
+    let c = child("exec").env("LARP_TEST", "merhaba").spawn().unwrap();
+    check("exec: pid ve ortam korunur, işleyiciler sıfırlanır", c.wait().ok() == Some(55));
+    let c = child("exec-thread").env("LARP_TEST", "merhaba").spawn().unwrap();
+    check("exec: çok iş parçacıklı süreç", c.wait().ok() == Some(55));
+    let e = Command::new("/bin/yok-boyle-program").exec();
+    check("exec: olmayan dosya → ENOENT, süreç sürer", e.0 == larp::abi::errno::ENOENT);
+    check("ortam: PATH devralındı", env::var("PATH").is_some());
+}
+
+// ───────────────────────────── Bellek eşleme ─────────────────────────────
+
+fn mem_tests() {
+    // memfd: ebeveyn yazar, alt süreç okur ve yanıt yazar.
+    let ok = (|| -> Option<bool> {
+        let f = mem::memfd("systest").ok()?;
+        f.set_len(8192).ok()?;
+        let mut m = mem::map_file(&f, 0, 8192, mem::PROT_RW, true).ok()?;
+        m.as_mut_slice()[0] = 0x5A;
+        let named = mem::shm_open("systest-shm", true).ok()?;
+        named.set_len(4096).ok()?;
+        let c = child("shm-child").fd(0, 0).fd(1, 1).fd(2, 2).fd(3, f.fd()).spawn().ok()?;
+        let code = c.wait().ok()?;
+        let m2 = mem::map_file(&named, 0, 4096, mem::PROT_READ, true).ok()?;
+        // Dosya okuma da aynı içeriği görür.
+        let mut b = [0u8; 1];
+        f.seek(4096, 0).ok()?;
+        f.read(&mut b).ok()?;
+        Some(code == 0 && m.as_slice()[4096] == 0xA5 && b[0] == 0xA5 && &m2.as_slice()[..5] == b"selam")
+    })();
+    check("paylaşılan bellek: memfd + adlı shm, iki süreç", ok == Some(true));
+    check("paylaşılan bellek: shm_unlink", mem::shm_unlink("systest-shm").is_ok() && mem::shm_open("systest-shm", false).is_err());
+
+    // Dosyanın özel eşlemesi
+    let _ = fs::write("/tmp/eslem.txt", b"merhaba mmap");
+    let ok = (|| -> Option<bool> {
+        let f = File::open("/tmp/eslem.txt").ok()?;
+        let mut m = mem::map_file(&f, 0, 4096, mem::PROT_RW, false).ok()?;
+        let same = &m.as_slice()[..12] == b"merhaba mmap" && m.as_slice()[12] == 0;
+        m.as_mut_slice()[0] = b'M';
+        let file_unchanged = fs::read("/tmp/eslem.txt").ok()? == b"merhaba mmap";
+        let shared_refused = mem::map_file(&f, 0, 4096, mem::PROT_READ, true).is_err();
+        Some(same && file_unchanged && shared_refused)
+    })();
+    let _ = fs::remove("/tmp/eslem.txt");
+    check("dosya eşleme: özel kopya, dosya değişmez", ok == Some(true));
+
+    let c = child("mprotect").spawn().unwrap();
+    check("mprotect: salt okunura yazma → SIGSEGV", c.wait().ok() == Some(139));
+
+    // Çalıştırılabilir bellek: makine kodu yaz, izinleri çevir, çağır.
+    let ok = (|| -> Option<bool> {
+        let mut m = mem::map_anon(4096, mem::PROT_RW).ok()?;
+        // mov eax, 42 ; ret
+        m.as_mut_slice()[..6].copy_from_slice(&[0xB8, 42, 0, 0, 0, 0xC3]);
+        m.protect(mem::PROT_READ | mem::PROT_EXEC).ok()?;
+        let f: extern "C" fn() -> u32 = unsafe { core::mem::transmute(m.as_ptr()) };
+        Some(f() == 42)
+    })();
+    check("mprotect: çalıştırılabilir bellek (JIT)", ok == Some(true));
+}
+
+// ───────────────────────── Kernel'e verilen işaretçiler ─────────────────────────
+
+/// Mutlak işaretçiler içeren tablo: yükleyici yeniden konumlandırmalıdır.
+static RELOC_TABLE: [fn(&str) -> Command; 2] = [child, child];
+static RELOC_STR: &str = "konumdan bağımsız";
+
+fn aslr_tests() {
+    let run = || -> Option<[usize; 4]> {
+        let (r, w) = fs::pipe().ok()?;
+        let c = child("adres").fd(1, w.fd()).fd(2, 2).spawn().ok()?;
+        drop(w);
+        let out = r.read_to_end().ok()?;
+        c.wait().ok()?;
+        let text = core::str::from_utf8(&out).ok()?;
+        let mut v = [0usize; 4];
+        let mut it = text.split_ascii_whitespace();
+        for x in &mut v {
+            *x = usize::from_str_radix(it.next()?, 16).ok()?;
+        }
+        Some(v)
+    };
+    let (a, b) = (run(), run());
+    check("ASLR: alt süreç adresleri okundu", a.is_some() && b.is_some());
+    let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+    check("ASLR: kod adresi rastgele", a[0] != b[0] && a[0] >= 0x10_0000_0000);
+    check("ASLR: yığın adresi rastgele", a[1] != b[1]);
+    check("ASLR: mmap/heap adresi rastgele", a[2] != b[2]);
+    check("ASLR: işlev tablosu yeniden konumlandı", a[3] == a[0] - (main as *const () as usize) + (child as *const () as usize));
+    check(
+        "ASLR: statik dizgi işaretçisi geçerli",
+        RELOC_STR.len() == "konumdan bağımsız".len() && RELOC_STR.starts_with("konum"),
+    );
+    // Yığın taşması koruma bölgesine çarpar: çekirdek çökmez, süreç SIGSEGV ile ölür.
+    let st = child("yigin-tasmasi").fd(1, 1).spawn().ok().and_then(|c| c.wait().ok());
+    check("yığın taşması → SIGSEGV", st == Some(139));
+}
+
+#[inline(never)]
+fn recurse(n: u64, buf: &mut [u8; 4096]) -> u64 {
+    if core::hint::black_box(n) == u64::MAX {
+        return 0;
+    }
+    let mut local = [0u8; 4096];
+    local[(n % 4096) as usize] = buf[0].wrapping_add(1);
+    core::hint::black_box(&mut local);
+    recurse(n + 1, &mut local) + local[0] as u64
+}
+
+fn uaccess_tests() {
+    use larp::sys;
+    let efault = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(larp::abi::errno::EFAULT);
+    let devnull = File::open_with("/dev/null", larp::abi::open::WRITE).unwrap();
+    check("işaretçi: eşlenmemiş adres → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0xdead_0000, 16])));
+    check(
+        "işaretçi: çekirdek adresi → EFAULT",
+        efault(sys::call(sys::nr::READ, &[0, 0xffff_8000_0010_0000, 16])),
+    );
+    check("işaretçi: taşan uzunluk → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0x7fff_ffff_f000, usize::MAX / 2])));
+    // Bir iş parçacığı yazarken diğeri arabelleği bırakır: çekirdek çökmemeli.
+    let mut ok = true;
+    for _ in 0..20 {
+        let Ok(m) = mem::map_anon(1 << 20, mem::PROT_RW) else { ok = false; break };
+        let (ptr, len) = m.leak();
+        let addr = ptr as usize;
+        let t = larp::thread::spawn(move || {
+            time::sleep_ms(1);
+            let _ = sys::munmap(addr, len);
+        });
+        for _ in 0..50 {
+            match sys::call(sys::nr::WRITE, &[devnull.fd(), addr, len]) {
+                Ok(_) => {}
+                Err(e) if e.0 == larp::abi::errno::EFAULT => break,
+                Err(_) => ok = false,
+            }
+        }
+        let _ = t.join();
+    }
+    check("işaretçi: yazma sırasında munmap (yarış) çökertmez", ok);
 }

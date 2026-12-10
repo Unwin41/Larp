@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Result, sys};
 
@@ -15,17 +16,43 @@ pub const STDOUT: usize = 1;
 pub const STDERR: usize = 2;
 
 struct OutBuf {
+    lock: AtomicBool,
     buf: UnsafeCell<[u8; 1024]>,
     len: UnsafeCell<usize>,
 }
 
-// Süreçler tek görevlidir.
+// Erişim `lock` ile sıralanır (iş parçacıkları).
 unsafe impl Sync for OutBuf {}
 
 static OUT: OutBuf = OutBuf {
+    lock: AtomicBool::new(false),
     buf: UnsafeCell::new([0; 1024]),
     len: UnsafeCell::new(0),
 };
+
+/// Tampon kilidi (kısa süreli; tutan iş parçacığı kesilirse sıra verilir)
+struct OutLock;
+
+impl OutLock {
+    fn take() -> OutLock {
+        let mut spins = 0u32;
+        while OUT.lock.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            spins += 1;
+            if spins > 64 {
+                sys::yield_now();
+            } else {
+                core::hint::spin_loop();
+            }
+        }
+        OutLock
+    }
+}
+
+impl Drop for OutLock {
+    fn drop(&mut self) {
+        OUT.lock.store(false, Ordering::Release);
+    }
+}
 
 /// Bir arabelleğin tamamını yazar.
 pub fn write_all(fd: usize, mut data: &[u8]) -> Result<()> {
@@ -41,6 +68,11 @@ pub fn write_all(fd: usize, mut data: &[u8]) -> Result<()> {
 
 /// Standart çıkış tamponunu boşaltır.
 pub fn flush() {
+    let _l = OutLock::take();
+    flush_locked();
+}
+
+fn flush_locked() {
     unsafe {
         let len = &mut *OUT.len.get();
         if *len > 0 {
@@ -51,21 +83,22 @@ pub fn flush() {
 }
 
 fn stdout_write(data: &[u8]) {
+    let _l = OutLock::take();
     unsafe {
         let len = &mut *OUT.len.get();
         let buf = &mut *OUT.buf.get();
         if data.len() > buf.len() {
-            flush();
+            flush_locked();
             let _ = write_all(STDOUT, data);
             return;
         }
         if *len + data.len() > buf.len() {
-            flush();
+            flush_locked();
         }
         buf[*len..*len + data.len()].copy_from_slice(data);
         *len += data.len();
         if data.contains(&b'\n') {
-            flush();
+            flush_locked();
         }
     }
 }

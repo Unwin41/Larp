@@ -1,0 +1,12 @@
+[package]
+name = "larp-hosttest"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Larp çekirdeği ve liblarp'ın donanımdan bağımsız parçaları için ana makinede çalışan birim testleri"
+
+# Kendi çalışma alanı: kök çalışma alanının (kernel) parçası değildir.
+[workspace]
+
+[lib]
+path = "src/lib.rs"

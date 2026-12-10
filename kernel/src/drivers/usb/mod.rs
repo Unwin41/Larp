@@ -1,6 +1,8 @@
 //! USB çekirdeği: tanımlayıcılar, aygıt soyutlaması ve sınıf sürücüleri.
 
+pub mod ehci;
 pub mod hid;
+pub mod hub;
 pub mod storage;
 pub mod xhci;
 
@@ -103,10 +105,81 @@ pub struct InterfaceInfo {
     pub endpoints: Vec<EndpointInfo>,
 }
 
+/// Aygıtın denetleyiciye giden yolu.
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    /// Kök port (1'den başlar)
+    pub root_port: u8,
+    /// xHCI yol dizgesi: her hub katmanı için 4 bit port numarası
+    pub route: u32,
+    /// Kök porta göre derinlik (0 = doğrudan kök portta)
+    pub depth: u8,
+    /// Düşük/tam hızlı aygıt yüksek hızlı bir hub arkasındaysa (hub yuvası, hub portu)
+    pub tt: Option<(u8, u8)>,
+}
+
+impl Route {
+    pub fn root(port: u8) -> Route {
+        Route { root_port: port, route: 0, depth: 0, tt: None }
+    }
+
+    /// Bu yoldaki hub'ın `port` numaralı portundaki aygıtın yolu.
+    pub fn child(&self, port: u8) -> Route {
+        Route {
+            root_port: self.root_port,
+            route: self.route | ((port.min(15) as u32) << (4 * self.depth as u32)),
+            depth: self.depth + 1,
+            tt: self.tt,
+        }
+    }
+
+    /// İnsan için yol: "3", "3.2", "3.2.4"
+    pub fn path(&self) -> String {
+        let mut s = alloc::format!("{}", self.root_port);
+        for i in 0..self.depth {
+            let p = (self.route >> (4 * i as u32)) & 0xF;
+            s.push_str(&alloc::format!(".{p}"));
+        }
+        s
+    }
+}
+
+/// Hub özellikleri (xHCI yuva bağlamına yazılır)
+#[derive(Clone, Copy, Debug)]
+pub struct HubInfo {
+    pub ports: u8,
+    pub think_time: u8,
+    pub mtt: bool,
+}
+
+/// USB denetleyicisi (xHCI, EHCI): aygıt adresleme ve aktarımlar.
+pub trait Host: Send + Sync {
+    /// Kontrol aktarımı (EP0); veri aşaması aygıtın DMA sayfasını kullanır.
+    fn control(&self, dev: &UsbDevice, setup: SetupPacket, data_out: Option<&[u8]>) -> KResult<usize>;
+    /// Bulk/kesme uç noktasını hazırlar; aktarımlarda kullanılacak tanıtıcıyı döner.
+    fn configure_endpoint(&self, dev: &UsbDevice, ep: &EndpointInfo) -> KResult<u8>;
+    /// Aktarım başlatır; beklemede kullanılacak jetonu döner.
+    fn queue_transfer(&self, dev: &UsbDevice, ep: u8, phys: u64, len: usize, dir_in: bool) -> KResult<u64>;
+    /// Aktarımı bekler (`timeout_ms` = 0: süresiz). `None`: zaman aşımı (aktarım
+    /// sürer, yeniden beklenebilir); `Some`: aktarılan bayt ya da hata.
+    fn wait(&self, token: u64, len: usize, timeout_ms: u64) -> Option<KResult<usize>>;
+    /// Sıfırlanmış aygıtı adresler, aygıt tanımlayıcısını okur.
+    fn address(self: Arc<Self>, route: Route, speed: u8) -> KResult<Arc<UsbDevice>>;
+    /// Çıkarılan aygıtın kaynaklarını bırakır.
+    fn release(&self, dev: &UsbDevice);
+    fn name(&self) -> &'static str;
+}
+
 pub struct UsbDevice {
-    pub ctrl: Arc<xhci::Xhci>,
+    pub ctrl: Arc<dyn Host>,
+    /// xHCI'de yuva, EHCI'de USB adresi
     pub slot: u8,
+    /// Kök port
     pub port: u8,
+    /// Okunur yol ("3.2")
+    pub path: String,
+    pub route: Route,
+    pub hub: IrqMutex<Option<HubInfo>>,
     /// 1 FS, 2 LS, 3 HS, 4+ SS
     pub speed: u8,
     /// Kontrol aktarımları için DMA sayfası
@@ -134,10 +207,14 @@ impl UsbDevice {
     }
 
     /// Eşzamanlı bulk/kesme aktarımı (`timeout_ms` = 0: süresiz).
-    pub fn transfer(&self, dci: u8, phys: u64, len: usize, dir_in: bool, timeout_ms: u64) -> KResult<usize> {
-        let trb = self.ctrl.queue_transfer(self.slot, dci, phys, len, dir_in)?;
-        let c = self.ctrl.wait(trb, timeout_ms).ok_or(ETIMEDOUT)?;
-        xhci::Xhci::transfer_result(c, len)
+    pub fn transfer(&self, ep: u8, phys: u64, len: usize, dir_in: bool, timeout_ms: u64) -> KResult<usize> {
+        let t = self.ctrl.queue_transfer(self, ep, phys, len, dir_in)?;
+        self.ctrl.wait(t, len, timeout_ms).ok_or(ETIMEDOUT)?
+    }
+
+    /// Denetleyiciyi tanıtan anahtar (/proc/usb kayıtları için)
+    fn host_key(&self) -> usize {
+        Arc::as_ptr(&self.ctrl) as *const () as usize
     }
 
     /// UTF-16 dize tanımlayıcısını okur.
@@ -212,14 +289,30 @@ fn speed_name(s: u8) -> &'static str {
     }
 }
 
+/// Bağlı aygıtlar (/proc/usb): (denetleyici, yuva, satır)
+static DEVICES: IrqMutex<Vec<(usize, u8, String)>> = IrqMutex::new(Vec::new());
+
+/// /proc/usb
+pub fn describe() -> String {
+    let mut v: Vec<String> = DEVICES.lock().iter().map(|(_, _, l)| l.clone()).collect();
+    v.sort();
+    let mut s = String::new();
+    for l in v {
+        s.push_str(&l);
+        s.push('\n');
+    }
+    s
+}
+
 /// Yeni numaralandırılmış bir aygıtı uygun sınıf sürücüsüne bağlar.
 pub fn attach(dev: &Arc<UsbDevice>) {
     let d = *dev.desc.lock();
     let product = dev.string(d.product_str).unwrap_or_default();
     let maker = dev.string(d.manufacturer_str).unwrap_or_default();
+    let mut classes = String::new();
     info!(
         "USB          : port {} {:04x}:{:04x} {} {} ({})",
-        dev.port,
+        dev.path,
         d.vendor,
         d.product,
         maker,
@@ -233,8 +326,20 @@ pub fn attach(dev: &Arc<UsbDevice>) {
             return;
         }
     };
+    for iface in &ifaces {
+        classes.push_str(&alloc::format!(" {:02x}:{:02x}:{:02x}", iface.class, iface.subclass, iface.protocol));
+    }
+    DEVICES.lock().push((
+        dev.host_key(),
+        dev.slot,
+        alloc::format!(
+            "{:<8} {:04x}:{:04x} sınıf {:02x}{} yuva {:<3} {:<10} {} {}",
+            dev.path, d.vendor, d.product, d.class, classes, dev.slot, speed_name(dev.speed), maker, product
+        ),
+    ));
     for iface in ifaces {
         match (iface.class, iface.subclass, iface.protocol) {
+            (9, _, _) => hub::attach(dev.clone(), &iface),
             (3, _, _) => hid::attach(dev.clone(), &iface),
             (8, 6, 0x50) => storage::attach(dev.clone(), &iface, &product),
             (c, s, p) => debug!("USB: desteklenmeyen arayüz sınıfı {c:02x}:{s:02x}:{p:02x}"),
@@ -242,6 +347,15 @@ pub fn attach(dev: &Arc<UsbDevice>) {
     }
 }
 
+/// Çıkarılan aygıtın yuvasını kapatır; sınıf sürücülerinin bekleyen
+/// aktarımları hata alıp kendiliğinden biter.
+pub fn detach(dev: &Arc<UsbDevice>) {
+    let key = dev.host_key();
+    DEVICES.lock().retain(|(c, s, _)| !(*c == key && *s == dev.slot));
+    dev.ctrl.release(dev);
+}
+
 pub fn init() {
     xhci::init();
+    ehci::init();
 }

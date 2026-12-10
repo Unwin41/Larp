@@ -81,7 +81,7 @@ impl VirtioBlk {
         inner.q.notify();
         let deadline = crate::time::uptime_ns() + 5_000_000_000;
         loop {
-            WQ.wait_until_timeout(
+            WQ.wait_until_timeout_uninterruptible(
                 || inner.q.has_used(),
                 if self.t.msix { 50_000_000 } else { 1_000_000 },
             );

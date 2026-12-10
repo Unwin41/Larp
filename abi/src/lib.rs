@@ -5,6 +5,12 @@
 
 #![no_std]
 
+/// THREAD_EXIT bayrakları
+pub mod thread {
+    /// Başlatırken verilen adres sıfırlanmasın (bellek artık geçersiz).
+    pub const NO_CLEAR: usize = 1;
+}
+
 pub mod syscall {
     pub const EXIT: usize = 0;
     pub const WRITE: usize = 1;
@@ -58,6 +64,207 @@ pub mod syscall {
     pub const LISTEN: usize = 47;
     pub const ACCEPT: usize = 48;
     pub const SHUTDOWN: usize = 49;
+    /// İş parçacığı: (giriş, yığın tepesi, argüman, çıkışta sıfırlanacak u32 adresi) → tid
+    pub const THREAD_SPAWN: usize = 50;
+    /// (kod, bırakılacak yığın adresi, uzunluğu, bayraklar) — dönmez; son iş parçacığıysa süreç biter
+    pub const THREAD_EXIT: usize = 51;
+    /// (adres, beklenen değer, zaman aşımı ms; 0 = sonsuz)
+    pub const FUTEX_WAIT: usize = 52;
+    /// (adres, en çok uyandırılacak) → uyandırılan sayısı
+    pub const FUTEX_WAKE: usize = 53;
+    pub const GETTID: usize = 54;
+    /// (tür, kimlik, öncelik -20..19): tür 0 = süreç (tüm iş parçacıkları),
+    /// 1 = iş parçacığı; kimlik 0 = kendisi
+    pub const SET_PRIORITY: usize = 55;
+    /// (tür, kimlik) → öncelik + 20
+    pub const GET_PRIORITY: usize = 56;
+    /// (sinyal, &SigAction yeni ya da 0, &mut SigAction eski ya da 0)
+    pub const SIGACTION: usize = 57;
+    /// (nasıl: 0 ekle / 1 çıkar / 2 ata, küme) → eski küme
+    pub const SIGPROCMASK: usize = 58;
+    /// İşleyiciden dönüş (yalnızca sinyal geri dönüş trambolininden)
+    pub const SIGRETURN: usize = 59;
+    /// (pid, pgid): pid 0 = kendisi, pgid 0 = pid
+    pub const SETPGID: usize = 60;
+    /// (pid) → pgid
+    pub const GETPGID: usize = 61;
+    /// (tid, sinyal): aynı süreçteki bir iş parçacığına
+    pub const TKILL: usize = 62;
+    /// () → bekleyen sinyal kümesi
+    pub const SIGPENDING: usize = 63;
+    /// (ms): ms sonra SIGALRM; 0 = iptal → kalan ms
+    pub const ALARM: usize = 64;
+    /// (&SpawnRequest) → pid: ortam değişkenleri, süreç grubu, sinyal sıfırlama
+    pub const SPAWN_EX: usize = 65;
+    /// (&SpawnRequest) → dönmez: süreç görüntüsünü yeni programla değiştirir
+    /// (pid, açık dosyalar, çalışma dizini, süreç grubu korunur)
+    pub const EXEC: usize = 66;
+    /// (fd, konum, uzunluk, prot, map::*) → adres
+    pub const MMAP_FILE: usize = 67;
+    /// (adres, uzunluk, prot)
+    pub const MPROTECT: usize = 68;
+    /// (ad, ad_uzunluğu) → fd: adsız paylaşılan bellek dosyası
+    pub const MEMFD_CREATE: usize = 69;
+    /// (ad, ad_uzunluğu, shm::*) → fd: adlı paylaşılan bellek
+    pub const SHM_OPEN: usize = 70;
+    /// (ad, ad_uzunluğu)
+    pub const SHM_UNLINK: usize = 71;
+    /// (&mut Creds)
+    pub const GETCREDS: usize = 72;
+    /// (uid): kök her şeyi ayarlar; diğerleri yalnızca gerçek/etkin kimliğine
+    pub const SETUID: usize = 73;
+    pub const SETGID: usize = 74;
+    /// (&[u32], adet): yalnızca kök
+    pub const SETGROUPS: usize = 75;
+    /// (yol, uzunluk, kip): sahibi ya da kök
+    pub const CHMOD: usize = 76;
+    /// (yol, uzunluk, uid, gid): yalnızca kök; `u32::MAX` = değiştirme
+    pub const CHOWN: usize = 77;
+    /// (hedef, uzunluk, bağ yolu, uzunluk): sembolik bağ oluşturur
+    pub const SYMLINK: usize = 78;
+    /// (yol, uzunluk, tampon, boyut) → hedefin uzunluğu
+    pub const READLINK: usize = 79;
+    /// (yol, uzunluk, *Stat): son bileşen bağsa bağın kendisi
+    pub const LSTAT: usize = 80;
+    /// (eski, uzunluk, yeni, uzunluk): sabit bağ
+    pub const LINK: usize = 81;
+    /// (yol, uzunluk, erişim, değişiklik): zaman damgaları (Unix sn; u64::MAX = şimdi)
+    pub const UTIMES: usize = 82;
+    /// (aygıt adı, uzunluk): bölüm tablosunu yeniden okur
+    pub const RESCAN: usize = 83;
+}
+
+/// Sinyaller (numaralar Linux/x86-64 ile aynı).
+pub mod signal {
+    pub const SIGHUP: u32 = 1;
+    pub const SIGINT: u32 = 2;
+    pub const SIGQUIT: u32 = 3;
+    pub const SIGILL: u32 = 4;
+    pub const SIGTRAP: u32 = 5;
+    pub const SIGABRT: u32 = 6;
+    pub const SIGBUS: u32 = 7;
+    pub const SIGFPE: u32 = 8;
+    pub const SIGKILL: u32 = 9;
+    pub const SIGUSR1: u32 = 10;
+    pub const SIGSEGV: u32 = 11;
+    pub const SIGUSR2: u32 = 12;
+    pub const SIGPIPE: u32 = 13;
+    pub const SIGALRM: u32 = 14;
+    pub const SIGTERM: u32 = 15;
+    pub const SIGCHLD: u32 = 17;
+    pub const SIGCONT: u32 = 18;
+    pub const SIGSTOP: u32 = 19;
+    pub const SIGTSTP: u32 = 20;
+    pub const SIGTTIN: u32 = 21;
+    pub const SIGTTOU: u32 = 22;
+    pub const SIGURG: u32 = 23;
+    pub const SIGWINCH: u32 = 28;
+    pub const SIGSYS: u32 = 31;
+    /// Geçerli sinyaller 1..=NSIG-1
+    pub const NSIG: u32 = 32;
+
+    /// İşleyici değerleri
+    pub const SIG_DFL: u64 = 0;
+    pub const SIG_IGN: u64 = 1;
+
+    /// `SigAction::flags`
+    /// Kesilen sistem çağrısı işleyiciden sonra yeniden başlatılsın.
+    pub const SA_RESTART: u64 = 1 << 0;
+    /// İşleyici çalışırken aynı sinyal engellenmesin.
+    pub const SA_NODEFER: u64 = 1 << 1;
+    /// İşleyici bir kez çalışınca varsayılana dönsün.
+    pub const SA_RESETHAND: u64 = 1 << 2;
+
+    /// `SIGPROCMASK` işlemleri
+    pub const SIG_BLOCK: usize = 0;
+    pub const SIG_UNBLOCK: usize = 1;
+    pub const SIG_SETMASK: usize = 2;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, Debug)]
+    pub struct SigAction {
+        /// `SIG_DFL`, `SIG_IGN` ya da `extern "C" fn(sinyal, adres)` adresi
+        pub handler: u64,
+        pub flags: u64,
+        /// İşleyici çalışırken ek olarak engellenecek sinyaller
+        pub mask: u64,
+        /// İşleyici dönünce çağrılacak geri dönüş trambolini (SIGRETURN yapar)
+        pub restorer: u64,
+    }
+
+    /// `WAIT` bayrakları: hemen dön / durdurulan alt süreçleri de bildir
+    pub const WNOHANG: usize = 1;
+    pub const WUNTRACED: usize = 2;
+
+    pub fn name(sig: u32) -> &'static str {
+        match sig {
+            SIGHUP => "SIGHUP",
+            SIGINT => "SIGINT",
+            SIGQUIT => "SIGQUIT",
+            SIGILL => "SIGILL",
+            SIGTRAP => "SIGTRAP",
+            SIGABRT => "SIGABRT",
+            SIGBUS => "SIGBUS",
+            SIGFPE => "SIGFPE",
+            SIGKILL => "SIGKILL",
+            SIGUSR1 => "SIGUSR1",
+            SIGSEGV => "SIGSEGV",
+            SIGUSR2 => "SIGUSR2",
+            SIGPIPE => "SIGPIPE",
+            SIGALRM => "SIGALRM",
+            SIGTERM => "SIGTERM",
+            SIGCHLD => "SIGCHLD",
+            SIGCONT => "SIGCONT",
+            SIGSTOP => "SIGSTOP",
+            SIGTSTP => "SIGTSTP",
+            SIGTTIN => "SIGTTIN",
+            SIGTTOU => "SIGTTOU",
+            SIGURG => "SIGURG",
+            SIGWINCH => "SIGWINCH",
+            SIGSYS => "SIGSYS",
+            _ => "?",
+        }
+    }
+
+    /// "INT", "SIGINT" ya da "2" → 2
+    pub fn parse(s: &str) -> Option<u32> {
+        if let Ok(n) = s.parse::<u32>() {
+            return (n < NSIG).then_some(n);
+        }
+        let up = s.trim_start_matches("SIG");
+        (1..NSIG).find(|&n| name(n).trim_start_matches("SIG").eq_ignore_ascii_case(up))
+    }
+
+    /// Kullanıcıya gösterilecek açıklama
+    pub fn describe(sig: u32) -> &'static str {
+        match sig {
+            SIGHUP => "bağlantı kesildi",
+            SIGINT => "kesildi",
+            SIGQUIT => "çıkış",
+            SIGILL => "geçersiz komut",
+            SIGTRAP => "kesme noktası",
+            SIGABRT => "iptal edildi",
+            SIGBUS => "veriyolu hatası",
+            SIGFPE => "aritmetik hata",
+            SIGKILL => "öldürüldü",
+            SIGSEGV => "bellek hatası",
+            SIGPIPE => "kırık boru",
+            SIGALRM => "alarm",
+            SIGTERM => "sonlandırıldı",
+            SIGUSR1 => "kullanıcı sinyali 1",
+            SIGUSR2 => "kullanıcı sinyali 2",
+            SIGCHLD => "alt süreç durumu değişti",
+            SIGCONT => "sürdürüldü",
+            SIGSTOP => "durduruldu (engellenemez)",
+            SIGTSTP => "durduruldu (Ctrl+Z)",
+            SIGTTIN => "arka planda terminal okuması",
+            SIGTTOU => "arka planda terminal yazması",
+            SIGURG => "acil veri",
+            SIGWINCH => "pencere boyutu değişti",
+            SIGSYS => "geçersiz sistem çağrısı",
+            _ => "sinyal",
+        }
+    }
 }
 
 /// Hata kodları (POSIX değerleriyle uyumlu).
@@ -73,6 +280,7 @@ pub mod errno {
     pub const ECHILD: isize = 10;
     pub const EAGAIN: isize = 11;
     pub const ENOMEM: isize = 12;
+    pub const EACCES: isize = 13;
     pub const EFAULT: isize = 14;
     pub const EBUSY: isize = 16;
     pub const EEXIST: isize = 17;
@@ -87,11 +295,17 @@ pub mod errno {
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
     pub const EROFS: isize = 30;
+    pub const EMLINK: isize = 31;
     pub const EPIPE: isize = 32;
     pub const ERANGE: isize = 34;
     pub const ENAMETOOLONG: isize = 36;
     pub const ENOSYS: isize = 38;
+    pub const EDOM: isize = 33;
+    pub const EILSEQ: isize = 84;
+    pub const ENOTSUP: isize = 95;
     pub const ENOTEMPTY: isize = 39;
+    pub const ELOOP: isize = 40;
+    pub const EMSGSIZE: isize = 90;
     pub const ENOTCONN: isize = 107;
     pub const ETIMEDOUT: isize = 110;
     pub const ECONNREFUSED: isize = 111;
@@ -104,6 +318,7 @@ pub mod errno {
     pub fn describe(e: isize) -> &'static str {
         match e.abs() {
             EPERM => "işlem izni yok",
+            EACCES => "erişim reddedildi",
             ENOENT => "böyle bir dosya ya da dizin yok",
             ESRCH => "böyle bir süreç yok",
             EINTR => "kesintiye uğradı",
@@ -128,11 +343,14 @@ pub mod errno {
             ENOSPC => "aygıtta boş alan yok",
             ESPIPE => "geçersiz konumlama",
             EROFS => "salt okunur dosya sistemi",
+            EMLINK => "çok fazla bağ",
             EPIPE => "kırık boru",
             ERANGE => "sonuç çok büyük",
             ENAMETOOLONG => "dosya adı çok uzun",
             ENOSYS => "sistem çağrısı desteklenmiyor",
             ENOTEMPTY => "dizin boş değil",
+            ELOOP => "çok fazla yönlendirme",
+            EMSGSIZE => "ileti çok uzun",
             ENOTCONN => "bağlantı yok",
             ETIMEDOUT => "zaman aşımı",
             ECONNREFUSED => "bağlantı reddedildi",
@@ -170,6 +388,51 @@ pub mod prot {
     pub const EXEC: usize = 4;
 }
 
+/// `MMAP_FILE` bayrakları
+pub mod map {
+    /// Değişiklikler nesneyi eşleyen herkese görünür (yalnızca memfd/shm)
+    pub const SHARED: usize = 1;
+    /// Sürece özel kopya
+    pub const PRIVATE: usize = 2;
+}
+
+/// `SHM_OPEN` bayrakları
+pub mod shm {
+    pub const CREATE: usize = 1;
+    pub const EXCL: usize = 2;
+}
+
+/// Program başlatma (`SPAWN_EX`, `EXEC`)
+pub mod spawn {
+    /// `pgid` alanı: ebeveynin grubunda kal
+    pub const PGID_INHERIT: i64 = -1;
+    /// `pgid` alanı: kendi pid'iyle yeni grup kur
+    pub const PGID_NEW: i64 = 0;
+
+    /// Ebeveynden devralınan "yoksay" sinyal eylemlerini ve engel maskesini sıfırla
+    pub const RESET_SIGNALS: u64 = 1 << 0;
+    /// Alt sürecin grubunu, standart girişi olan terminalin ön planı yap
+    pub const FOREGROUND: u64 = 1 << 1;
+
+    /// Argümanlar ve ortam NUL ile ayrılmış tek bir arabellekte verilir;
+    /// `args_len` 0 ise argv = [yol]. `fds`: (alt fd, üst fd) u32 çiftleri;
+    /// `fd_count` 0 ise 0-2 devralınır (EXEC'te dosyalar her zaman korunur).
+    #[repr(C)]
+    #[derive(Clone, Copy, Default, Debug)]
+    pub struct SpawnRequest {
+        pub path: u64,
+        pub path_len: u64,
+        pub args: u64,
+        pub args_len: u64,
+        pub env: u64,
+        pub env_len: u64,
+        pub fds: u64,
+        pub fd_count: u64,
+        pub pgid: i64,
+        pub flags: u64,
+    }
+}
+
 /// `ioctl` komutları.
 pub mod ioctl {
     /// Terminal modunu ayarla (arg: `TTY_MODE_*` bitleri).
@@ -188,6 +451,13 @@ pub mod ioctl {
     pub const TTY_SET_SIZE: usize = 0x5405;
     /// /dev/input: klavyeyi devral (1) ya da bırak (0).
     pub const INPUT_GRAB: usize = 0x4901;
+    /// /dev/dsp: ses düzeyi (0-100) ayarla / oku.
+    pub const SOUND_SET_VOLUME: usize = 0x5301;
+    pub const SOUND_GET_VOLUME: usize = 0x5302;
+    /// /dev/dsp: bu sürecin yazdığı ses çalınana dek bekle.
+    pub const SOUND_DRAIN: usize = 0x5303;
+    /// /dev/dsp: çalınmayı bekleyen veri (bayt).
+    pub const SOUND_PENDING: usize = 0x5304;
 
     pub const TTY_MODE_ECHO: usize = 1 << 0;
     pub const TTY_MODE_CANONICAL: usize = 1 << 1;
@@ -241,6 +511,8 @@ pub mod clock {
     pub const MONOTONIC: usize = 0;
     /// Unix zamanı (saniye).
     pub const REALTIME: usize = 1;
+    /// Unix zamanı (nanosaniye; açılıştaki RTC saniyesine göre).
+    pub const REALTIME_NS: usize = 2;
 }
 
 /// Dosya türü.
@@ -253,6 +525,7 @@ pub enum FileType {
     BlockDevice = 4,
     Pipe = 5,
     Socket = 6,
+    Symlink = 7,
 }
 
 impl FileType {
@@ -264,6 +537,7 @@ impl FileType {
             4 => FileType::BlockDevice,
             5 => FileType::Pipe,
             6 => FileType::Socket,
+            7 => FileType::Symlink,
             _ => return None,
         })
     }
@@ -276,12 +550,72 @@ pub struct Stat {
     pub _pad: [u8; 7],
     pub size: u64,
     pub inode: u64,
+    /// İzin bitleri (0o7777: setuid, setgid, yapışkan, rwx×3)
     pub mode: u32,
     pub nlink: u32,
     /// Unix zamanı (saniye)
     pub mtime: u64,
     pub ctime: u64,
     pub blocks: u64,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// Kip bitleri
+pub mod mode {
+    pub const SETUID: u32 = 0o4000;
+    pub const SETGID: u32 = 0o2000;
+    /// Dizinde: yalnızca sahibi silebilir (/tmp)
+    pub const STICKY: u32 = 0o1000;
+    pub const ALL: u32 = 0o7777;
+    pub const R: u32 = 4;
+    pub const W: u32 = 2;
+    pub const X: u32 = 1;
+}
+
+/// Süreç kimlikleri
+pub const NGROUPS: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Creds {
+    /// Gerçek kullanıcı (kim başlattı)
+    pub uid: u32,
+    /// Etkin kullanıcı (izin denetimi; setuid programlarda dosya sahibi)
+    pub euid: u32,
+    pub gid: u32,
+    pub egid: u32,
+    pub ngroups: u32,
+    pub groups: [u32; NGROUPS],
+}
+
+impl Creds {
+    pub const ROOT: Creds = Creds { uid: 0, euid: 0, gid: 0, egid: 0, ngroups: 0, groups: [0; NGROUPS] };
+
+    pub fn is_root(&self) -> bool {
+        self.euid == 0
+    }
+
+    pub fn in_group(&self, gid: u32) -> bool {
+        self.egid == gid || self.groups[..(self.ngroups as usize).min(NGROUPS)].contains(&gid)
+    }
+
+    /// `kip` izinleri bu kimliğe `want` (R/W/X birleşimi) erişimini veriyor mu?
+    /// Kök her şeyi okur/yazar; çalıştırmak için en az bir x biti gerekir
+    /// (dizinlerde gerekmez).
+    pub fn may(&self, mode: u32, uid: u32, gid: u32, want: u32, is_dir: bool) -> bool {
+        if self.euid == 0 {
+            return want & mode::X == 0 || is_dir || mode & 0o111 != 0;
+        }
+        let bits = if self.euid == uid {
+            (mode >> 6) & 7
+        } else if self.in_group(gid) {
+            (mode >> 3) & 7
+        } else {
+            mode & 7
+        };
+        bits & want == want
+    }
 }
 
 /// `readdir` her girdiyi bu başlık + ad baytları olarak yazar (8 bayt hizalı).
@@ -332,11 +666,14 @@ pub struct ProcInfo {
     pub cpu_ticks: u64,
     pub memory: u64,
     pub name: [u8; 32],
+    /// Etkin kullanıcı
+    pub uid: u32,
+    pub pgid: u32,
 }
 
 impl Default for ProcInfo {
     fn default() -> Self {
-        Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32] }
+        Self { pid: 0, ppid: 0, threads: 0, state: 0, _pad: [0; 3], cpu_ticks: 0, memory: 0, name: [0; 32], uid: 0, pgid: 0 }
     }
 }
 

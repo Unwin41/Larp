@@ -210,7 +210,7 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             new_fd(p, SocketFile::new(Inner::Tcp(c), wq), "socket:")
         }
         nr::SENDTO => {
-            let data = proc::user_slice(a[1] as u64, a[2])?.to_vec();
+            let data = proc::user_bytes(a[1] as u64, a[2].min(1 << 20))?;
             with_sock(p, a[0], |s| {
                 let inner = match &*s.inner.lock() {
                     Inner::Tcp(t) => Inner::Tcp(t.clone()),
@@ -263,21 +263,24 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                         got = i.queue.lock().pop_front();
                         got.is_some() || nonblock
                     };
-                    match timeout {
-                        Some(t) => {
-                            i.wq.wait_until_timeout(&mut cond, t * 1_000_000);
-                        }
-                        None => {
-                            let _ = i.wq.wait_until(&mut cond);
-                        }
-                    }
-                    let (ip, d) = got.ok_or(if nonblock { EAGAIN } else { ETIMEDOUT })?;
+                    let ok = match timeout {
+                        Some(t) => i.wq.wait_until_timeout(&mut cond, t * 1_000_000),
+                        None => i.wq.wait_until(&mut cond),
+                    };
+                    let interrupted = !ok && crate::task::current().interrupted();
+                    let (ip, d) = got.ok_or(if nonblock {
+                        EAGAIN
+                    } else if interrupted {
+                        EINTR
+                    } else {
+                        ETIMEDOUT
+                    })?;
                     ((ip, 0), d)
                 }
                 Inner::NewTcp(_) => return Err(ENOTCONN),
             };
             let n = data.len().min(a[2]);
-            proc::user_slice_mut(a[1] as u64, n)?.copy_from_slice(&data[..n]);
+            proc::copy_to_user(a[1] as u64, &data[..n])?;
             if a[3] != 0 {
                 proc::write_user(a[3] as u64, &SockAddr { ip: src.0, port: src.1, _pad: 0 })?;
             }
@@ -309,9 +312,7 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             proc::write_user(a[1] as u64, &info).map(|_| 0)
         }
         nr::RESOLVE => {
-            let name = proc::user_slice(a[0] as u64, a[1])?;
-            let name = core::str::from_utf8(name).map_err(|_| EINVAL)?;
-            let name = String::from(name);
+            let name = proc::user_string(a[0] as u64, a[1])?;
             let ip = super::dns::resolve(&name)?;
             proc::write_user(a[2] as u64, &ip).map(|_| 0)
         }

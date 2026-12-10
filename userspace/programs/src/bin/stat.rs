@@ -18,7 +18,7 @@ fn main() -> i32 {
     }
     let mut status = 0;
     for p in &a.free {
-        match fs::metadata(p) {
+        match fs::symlink_metadata(p) {
             Ok(s) => {
                 let kind = match FileType::from_u8(s.kind) {
                     Some(FileType::Directory) => "dizin",
@@ -26,10 +26,16 @@ fn main() -> i32 {
                     Some(FileType::BlockDevice) => "blok aygıtı",
                     Some(FileType::Pipe) => "boru",
                     Some(FileType::Socket) => "soket",
+                    Some(FileType::Symlink) => "sembolik bağ",
                     _ => "dosya",
                 };
                 println!("  Dosya: {p}");
-                println!("    Tür: {kind}");
+                if s.kind == FileType::Symlink as u8 {
+                    println!("    Tür: {kind} -> {}", fs::read_link(p).unwrap_or_default());
+                } else {
+                    println!("    Tür: {kind}");
+                }
+                println!("   Kip: {:04o}   Sahip: {}   Grup: {}", s.mode, s.uid, s.gid);
                 println!("  Boyut: {} bayt ({})", s.size, Bytes(s.size));
                 println!("  Bloklar: {}   Düğüm: {}   Bağ: {}", s.blocks, s.inode, s.nlink);
                 if s.mtime > 0 {

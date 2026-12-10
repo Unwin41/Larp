@@ -1,4 +1,9 @@
-//! Intel 8254x (e1000) ve 82574 (e1000e) Gigabit Ethernet sürücüsü.
+//! Intel 8254x (e1000), 82574 (e1000e) ve yonga seti tümleşik (PCH:
+//! 82579, I217, I218, I219) Gigabit Ethernet sürücüsü.
+//!
+//! PCH kartlarında PHY, başka bir işletim sistemi kapanırken "çok düşük güç"
+//! (ULP) kipinde bırakılmış olabilir; açılışta LANPHYPC ile PHY'nin gücü
+//! kapatılıp açılarak kipten çıkarılır, SMBus zorlaması kaldırılır.
 //!
 //! Klasik (legacy) alma/gönderme tanımlayıcıları kullanılır; iki model de
 //! bunları destekler. Kesme olarak MSI kullanılır (e1000e); MSI yoksa alma
@@ -17,6 +22,7 @@ use crate::sync::{IrqMutex, WaitQueue};
 
 const CTRL: usize = 0x0000;
 const STATUS: usize = 0x0008;
+const CTRL_EXT: usize = 0x0018;
 const EERD: usize = 0x0014;
 const ICR: usize = 0x00C0;
 const IMS: usize = 0x00D0;
@@ -93,6 +99,7 @@ pub struct E1000 {
     base: u64,
     mac: Mac,
     model: &'static str,
+    pch: bool,
     msi: bool,
     rx: IrqMutex<Ring>,
     tx: IrqMutex<Ring>,
@@ -238,13 +245,43 @@ fn rx_task(dev: Arc<E1000>, iface: Arc<Interface>) {
     }
 }
 
-fn model_name(id: u16) -> Option<&'static str> {
+/// (model adı, PCH ailesinden mi)
+fn model_name(id: u16) -> Option<(&'static str, bool)> {
     Some(match id {
-        0x100E | 0x100F | 0x1004 | 0x1015 | 0x1019 | 0x101E | 0x1026 | 0x1075 | 0x107C => "e1000",
-        0x10D3 | 0x10F6 | 0x150C => "e1000e (82574)",
-        0x153A | 0x153B | 0x1502 | 0x1503 => "e1000e (I217/82579)",
+        0x100E | 0x100F | 0x1004 | 0x1015 | 0x1019 | 0x101E | 0x1026 | 0x1075 | 0x107C => ("e1000", false),
+        0x10D3 | 0x10F6 | 0x150C => ("e1000e (82574)", false),
+        0x1502 | 0x1503 => ("e1000e (82579)", true),
+        0x153A | 0x153B => ("e1000e (I217)", true),
+        0x155A | 0x1559 | 0x15A0..=0x15A3 => ("e1000e (I218)", true),
+        0x156F | 0x1570 | 0x15B7..=0x15BE | 0x15D6..=0x15D8 | 0x15DF..=0x15E3 | 0x15F4..=0x15FC | 0x0D4C..=0x0D55
+        | 0x0DC5..=0x0DC8 | 0x1A1C..=0x1A1F | 0x550A..=0x5511 | 0x57A0 | 0x57A1 | 0x57B3..=0x57BA => ("e1000e (I219)", true),
         _ => return None,
     })
+}
+
+/// PCH: PHY'yi ULP kipinden çıkarır (LANPHYPC ile güç döngüsü) ve MAC'in
+/// SMBus zorlamasını kaldırır. Linux e1000e'deki `e1000_toggle_lanphypc_pch_lpt`
+/// adımlarının sadeleştirilmiş biçimi.
+fn pch_phy_wake(nic: &E1000) {
+    const LANPHYPC_OVERRIDE: u32 = 1 << 16;
+    const LANPHYPC_VALUE: u32 = 1 << 17;
+    const EXT_LPCD: u32 = 1 << 2;
+    const EXT_FORCE_SMBUS: u32 = 1 << 11;
+    const EXT_DRV_LOAD: u32 = 1 << 28;
+    let ctrl = nic.r(CTRL);
+    nic.w(CTRL, (ctrl | LANPHYPC_OVERRIDE) & !LANPHYPC_VALUE);
+    let _ = nic.r(STATUS);
+    crate::time::busy_wait_ms(1);
+    nic.w(CTRL, nic.r(CTRL) & !LANPHYPC_OVERRIDE);
+    let _ = nic.r(STATUS);
+    // PHY güç döngüsünün bitmesini bekle (LPCD), en çok ~50 ms.
+    let t = crate::time::uptime_ms();
+    while nic.r(CTRL_EXT) & EXT_LPCD == 0 && crate::time::uptime_ms() - t < 50 {
+        core::hint::spin_loop();
+    }
+    crate::time::busy_wait_ms(30);
+    // SMBus kipinden çık, sürücünün yüklendiğini yönetim motoruna bildir.
+    nic.w(CTRL_EXT, (nic.r(CTRL_EXT) & !EXT_FORCE_SMBUS) | EXT_DRV_LOAD);
 }
 
 pub fn init() {
@@ -252,7 +289,7 @@ pub fn init() {
         if dev.vendor != 0x8086 || dev.class != 0x02 {
             continue;
         }
-        let Some(model) = model_name(dev.device) else {
+        let Some((model, pch)) = model_name(dev.device) else {
             continue;
         };
         dev.enable();
@@ -279,6 +316,7 @@ pub fn init() {
             base,
             mac: [0; 6],
             model,
+            pch,
             msi: false,
             rx: IrqMutex::new(Ring {
                 desc_phys: rx_d,
@@ -292,6 +330,13 @@ pub fn init() {
             }),
         };
 
+        // PCH'de MAC adresi sıfırlamadan önce okunmalı: EEPROM (EERD) yok,
+        // adresi açılış yazılımı RAL/RAH'a yazar.
+        let fw_ral = nic.r(RAL);
+        let fw_rah = nic.r(RAH);
+        if nic.pch {
+            pch_phy_wake(&nic);
+        }
         // Sıfırla ve kesmeleri kapat.
         nic.w(IMC, 0xFFFF_FFFF);
         nic.w(CTRL, nic.r(CTRL) | CTRL_RST);
@@ -303,8 +348,7 @@ pub fn init() {
         nic.w(CTRL, (nic.r(CTRL) | CTRL_SLU) & !(1 << 3) & !(1 << 31));
 
         // MAC adresi: önce RAL/RAH (açılış yazılımı doldurmuşsa), yoksa EEPROM.
-        let ral = nic.r(RAL);
-        let rah = nic.r(RAH);
+        let (ral, rah) = if nic.r(RAH) & (1 << 31) != 0 { (nic.r(RAL), nic.r(RAH)) } else { (fw_ral, fw_rah) };
         if rah & (1 << 31) != 0 && ral != 0 {
             nic.mac = [
                 ral as u8,
@@ -314,7 +358,9 @@ pub fn init() {
                 rah as u8,
                 (rah >> 8) as u8,
             ];
-        } else if let (Some(a), Some(b), Some(c)) =
+            nic.w(RAL, ral);
+            nic.w(RAH, rah | (1 << 31));
+        } else if !nic.pch && let (Some(a), Some(b), Some(c)) =
             (nic.read_eeprom(0), nic.read_eeprom(1), nic.read_eeprom(2))
         {
             nic.mac = [

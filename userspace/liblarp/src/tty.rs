@@ -71,3 +71,19 @@ pub fn set_size(master_fd: usize, cols: usize, rows: usize) -> Result<()> {
 pub fn set_console_active(active: bool) -> Result<()> {
     sys::ioctl(io::STDIN, ioctl::CONSOLE_SET_ACTIVE, active as usize).map(|_| ())
 }
+
+/// Yankısız satır okur (parola). Terminal değilse düz satır okunur.
+pub fn read_password(prompt: &str) -> Option<alloc::string::String> {
+    crate::print!("{prompt}");
+    io::flush();
+    let old = mode().ok();
+    if let Some(m) = old {
+        let _ = set_mode((m | CANONICAL) & !ECHO);
+    }
+    let line = io::read_line();
+    if let Some(m) = old {
+        let _ = set_mode(m);
+        crate::println!();
+    }
+    line.map(|l| alloc::string::String::from(l.trim_end_matches('\r')))
+}

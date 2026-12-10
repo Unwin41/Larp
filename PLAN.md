@@ -33,7 +33,7 @@ Larp/
 │   │   ├── fs/            # VFS, dosya sistemleri
 │   │   └── ...
 │   └── linker.ld
-├── userspace/         # (ileride) libc benzeri kütüphane + programlar
+├── userspace/         # liblarp kütüphanesi + programlar (lsh, edit, masa...)
 ├── limine.conf        # Bootloader menüsü
 ├── Makefile           # build / iso / run
 └── PLAN.md
@@ -138,14 +138,130 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Çizim katmanı: kenar yumuşatmalı şekiller, ikonlar, Noto Sans Mono yazı tipi (16/24 px)
 - [x] Uygulamalar: Terminal (VT100 öykünücüsü, geri kaydırma), Dosyalar, Sistem İzleyici (grafikler, süreç sonlandırma), Hesap Makinesi, Larp Hakkında
 
-### Aşama 12 — Ağ, ses ve son dokunuşlar
+### Aşama 12 — Ağ, ses ve son dokunuşlar ✅
 - [x] Ağ yığını: Ethernet, ARP (önbellek + bekleyen paket kuyruğu), IPv4, ICMP (yankı), UDP, TCP (tam durum makinesi, yeniden gönderim, hızlı yeniden gönderim, pencere yönetimi, TIME_WAIT), yerel döngü (127.0.0.1)
 - [x] DHCP istemcisi (açılışta otomatik adres), DNS çözücü (önbellekli)
 - [x] Soket sistem çağrıları (`socket`, `bind`, `connect`, `listen`, `accept`, `sendto`, `recvfrom`, `shutdown`), `poll` ile birlikte kullanılabilir; `/proc/net`
 - [x] Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP indirici), `nc` (netcat), `httpd` (dosya sunucusu, dizin listeleme), `netstat`
-- [ ] Ses (Intel HDA)
+- [x] Ses: Intel HDA sürücüsü (CORB/RIRB, codec keşfi ve çıkış yolu kurma, 48 kHz 16 bit stereo DMA akışı, çok süreçli karıştırma), `/dev/dsp`; `play` (WAV, her örnekleme hızı), `beep`, `volume`; masaüstünde açılış/kapanış sesi ve ses düzeyi simgesi
 - [x] Güç yönetimi (ACPI kapatma/yeniden başlatma)
-- [ ] Gerçek donanım uyumluluk notları, README ve son cilalar
+- [x] Gerçek donanım notları ve donanım destek tablosu (README), sürüm 1.0.0, optimize derlemenin 4 çekirdek / 2 GiB / USB / ağ / ses ile sınanması
+- [x] Son cilalar: `larpfetch` ve "Larp Hakkında"da ağ/ses bilgisi, `calc`'ta trigonometri, `make run`'da ağ ve ses aygıtları
+
+**Tüm aşamalar tamamlandı — Larp 1.0.** 🎉
+
+## Larp 2.0 yol haritası
+
+Boyut: **S** birkaç saat · **M** bir gün · **L** birkaç gün · **XL** bir hafta ve üstü.
+Önerilen sıra: 13 → 14 → 15 → 16 → 17 → 18 → 19 → 20. Her aşamanın sonunda yine
+QEMU testi, PLAN güncellemesi, commit ve push.
+
+### Aşama 13 — Sağlamlık ve otomatik testler ✅
+Amaç: her değişiklikte "bir şey bozuldu mu?" sorusunu makine yanıtlasın.
+- [x] `make test` (`tools/test.py`): QEMU'yu başsız açar, seri port üzerinden 14 senaryo koşar (açılış, `systest`, `fstest` ramfs/FAT32, kabuk, calc, ağ, TCP döngü, ana makineden HTTP, ses, stres, masaüstü ekran görüntüsü, kapanış, ses kaydında 1000 Hz bip çözümlemesi). `--smp`, `--bios`, `--only`, `--keep` seçenekleri.
+- [x] GitHub Actions (`.github/workflows/ci.yml`): her push'ta birim testleri + ISO + `make test` (2 ve 4 çekirdek), ISO ve test çıktıları yapıt olarak; `v*` etiketinde optimize ISO GitHub sürümüne eklenir.
+- [x] Birim testleri (`make unit`, `tools/hosttest`, 32 test): IP parça birleştirme, DNS ileti çözme (CNAME/AAAA, sıkıştırma döngüsü), sağlama toplamı, FAT 8.3/LFN adları, yol normalleştirme, sayfalı dosya deposu, liblarp `math` ve `regex`. Bunun için saf modüller ayrıldı (`net/frag`, `net/dnswire`, `net/checksum`, `fs/fatname`, `fs/path`, `fs/paged`). TCP durum makinesi QEMU içinde (tcp-döngü, stres, 20 MB aktarımlar) sınanıyor.
+- [x] `stress [-r TUR] [-t testler] [-v]`: 200 süreç fırtınası, boru, 4×16 MiB bellek, 4 MiB TCP ve 200 UDP datagramı; sonunda boş bellek karşılaştırması. 4 çekirdekte sorunsuz. Bulunan hatalar: (1) çıkan sürecin sayfa tablosu, görev kesilip yeniden seçildiğinde kullanılmaya devam ediyordu → üçlü hata (cr3 artık atomik, serbest bırakmadan önce sıfırlanıyor); (2) `exit` sistem çağrısı süreç referansını geri dönmeyen bir çerçevede tutuyordu → her süreçte 64 KiB çekirdek yığını sızıyordu.
+- [x] TCP: sıra dışı bölüm kuyruğu, gecikmeli ACK (2 bölüm / 40 ms), Nagle, NewReno (yavaş başlangıç, tıkanıklıktan kaçınma, hızlı yeniden gönderim/kurtarma, kısmi ACK), RFC 6298 RTT/RTO (Karn kuralı). QEMU'da ölçülen hız: indirme 11 → 16,5 MB/s, gönderme 4 → 14,8 MB/s.
+- [x] IP parça birleştirme (16 paket, 15 sn zaman aşımı) ve büyük yüklerin parçalanarak gönderilmesi (`ping -s 4000`); ICMP "ulaşılamaz" gönderme (kapalı UDP portu, hız sınırlı) ve alma (bağlanan TCP ve UDP soketlerine hata olarak); DNS'te CNAME zinciri izleme, AAAA kaydı çözme (IPv6 Aşama 20'de).
+- [x] Ek: ramfs dosyaları sayfalı depoya geçti (8 MB üstü dosyalarda "yazma hatası" giderildi, seyrek dosyalar yer kaplamıyor).
+
+### Aşama 14 — Gerçek donanım uyumluluğu ✅
+Amaç: sıradan bir masaüstü/dizüstü bilgisayarda klavye, disk, ağ ve ses çalışsın.
+- [x] **USB hub desteği**: USB 2.0 hub sürücüsü, iç içe hub'lar, rota dizgesi ve
+  TT (yüksek hızlı hub arkasında düşük/tam hızlı aygıtlar), çıkarma; testte
+  klavye ve fare bir hub arkasında
+- [x] `larp-rapor`: /proc'taki PCI, USB, disk, ses, codec, ACPI, AML, pil,
+  kesme ve günlük bilgilerini USB belleğe (yoksa /tmp) yazar
+- [x] Realtek RTL8111/8168/8169/8136 sürücüsü (C+ tanımlayıcıları, MSI)
+- [x] Intel I217/I218/I219 (PCH) desteği e1000 sürücüsünde (LANPHYPC uyandırma)
+- [x] HDA: jak algılama (kulaklık takılınca hoparlör susar), HDMI/DP ses
+  çıkışları, /proc/codec dökümü
+- [x] EHCI (USB 2.0) denetleyicisi; xHCI ile ortak `usb::Host` arayüzü. Intel
+  yonga setlerinde portlar açılışta xHCI'ye alınır
+- [x] Ekran: Limine menüsünden çözünürlük seçimi; 2560×1440 ve üzerinde
+  konsolda büyük yazı tipi ve masaüstünde 2× ölçek (`/etc/ekran`: `olcek=1|2`)
+- [x] ACPI AML yorumlayıcısı (`kernel/src/aml`): tüm veri/ifade işlem kodları,
+  metotlar, Field/IndexField/BankField, SystemMemory/IO/PCI/EC/CMOS bölgeleri,
+  `_OSI`, `_INI`/`_STA`/`_REG`, Load/LoadTable. Üzerine `acpi_rt`: SCI kesmesi,
+  GPE'ler, gömülü denetleyici (EC) sorguları (`_Qxx`), Notify; güç düğmesi
+  sistemi düzgünce kapatır, `\_PTS(5)` ve AML'den `\_S5`; kapak ve AC olayları;
+  `/proc/pil` (pil yüzdesi, durum, kalan süre), panelde pil göstergesi,
+  `/proc/aml` ad alanı dökümü. Ana makinede 13 test (iasl ile derlenmiş
+  dizüstü taklidi tablo + QEMU q35 DSDT)
+
+Not: RTL8168, I219, HDA jak/HDMI, pil/kapak/EC yalnızca derlenip birim
+testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
+`larp-rapor` çıktısı çok işe yarar.
+
+### Aşama 15 — İşlemci gücünü kullanmak ✅
+- [x] Kullanıcı alanında FPU/SSE/AVX: iş parçacığı başına XSAVE/FXSAVE alanı, bağlam değişiminde kaydet/yükle; kullanıcı hedefinde `soft-float` kaldırıldı — **M**
+- [x] Kullanıcı iş parçacıkları — **L**
+  - Sistem çağrıları: `THREAD_SPAWN`, `THREAD_EXIT`, `FUTEX_WAIT`/`FUTEX_WAKE`, `GETTID`.
+  - liblarp: `thread::spawn`/`Builder`/`JoinHandle` (join, ayrık iş parçacıkları), `sync::Mutex`, `Condvar`, `Once`. Standart çıktı tamponu ve bellek ayırıcı iş parçacıklarına uygun hale geldi.
+  - Süreç çıkarken diğer iş parçacıkları durdurulup beklenir; iş parçacığı bitince yığını bırakılır, bekleyen `join` uyandırılır.
+  - Çok iş parçacıklı süreçlerde `munmap` sonrası diğer işlemcilere TLB temizliği (IPI ile, onay beklenerek).
+- [x] CPU başına çalışma kuyrukları, öncelikler, yük dengeleme — **L**
+  - Her işlemcinin 5 öncelik bantlı kendi kuyruğu (nice -20..19); bant başına zaman dilimi.
+  - Açlığı önleme: üst bant art arda 6 kez seçilince alt bantlar sırayla bir pay alır.
+  - Uyanan görev önbelleği sıcak olan işlemciye gider; o belirgin biçimde yüklüyse en az yüklü işlemciye.
+  - Boştaki işlemci başka kuyruktan en acil görevi çalar; düzenli dengeleme hem sayıya hem önceliğe bakar.
+  - `SET_PRIORITY`/`GET_PRIORITY` sistem çağrıları, `nice` ve `renice` komutları, `/proc/zamanlayici`, `/proc/tasks`'ta NICE sütunu.
+- [x] Bekleme sırasında `mwait` — **S**
+  - MONITOR/MWAIT varsa boşta bekleme onunla yapılır (`sti; mwait`).
+  - 100 ms'den uzun boşlukta daha derin C-state ipucu kullanılır; yalnızca APIC zamanlayıcısı derin uykuda da sayıyorsa (ARAT).
+- [x] Testler: `stress -t thread` (mutex, condvar, join, ayrık, iş parçacıkları dönerken süreç çıkışı), `stress -t oncelik` (yüksek/düşük öncelik oranı > 4, 1/2/4 işlemcide ~20), `stress -t fpu`.
+- [x] Hata ayıklama: Ctrl+\ çekirdek görev dökümünü seri porta yazar (test zaman aşımında otomatik basılır). Kilit (`IrqMutex`) tutarken uyuyan kod yığın iziyle raporlanır; `çekirdek-günlüğü` testi bunu denetler.
+- Bulunan ve düzeltilen hatalar:
+  - `fs::sync_all`, kancaları `IrqMutex` tutarken çağırıyordu. USB diske `sync` sırasında görev başka işlemcide uyanınca işlemci başına kesinti sayacı bozuluyor, iki işlemcide de kesinti (preemption) kalıcı olarak kapanıyordu.
+  - Yeni iş parçacığının kullanıcı moduna giriş çerçevesi kesmeler açıkken o anki yığının üstüne yazılıyordu; araya giren bir kesme çerçeveyi bozabiliyordu.
+- Gerçek donanımda denenmedi: MWAIT derin uyku ipuçları (QEMU'da yalnızca C1).
+
+### Aşama 16 — Süreç modeli ve POSIX uyumu
+- [x] Sinyaller: SIGINT, SIGTERM, SIGCHLD, SIGSEGV, kullanıcı işleyicileri, `sigreturn` — **L** ✅ (32 sinyal, engelleme/bekleyen, SA_RESTART, alarm, FPU korunur, SIGPIPE/SIGTTIN; `kill -l`)
+- [x] İş denetimi: Ctrl+Z, `fg`, `bg`, süreç grupları — **M** ✅ (`jobs -l`, `kill %1`, `wait %1`, kapanışta SIGHUP)
+- [x] `exec` (süreç görüntüsünü değiştirme), ortam değişkenleri çekirdekte — **M** ✅ (çok iş parçacıklı exec, `SPAWN_EX`, `/bin/env`, `export`, PATH araması)
+- [x] Dosya eşleme (`mmap` ile dosya), paylaşılan bellek — **L** ✅ (memfd, adlı shm, MAP_SHARED/PRIVATE, mprotect + çalıştırılabilir bellek, /proc/shm)
+- [x] Kullanıcılar ve izinler: uid/gid, dosya kipleri, `login`, `su` — **L** ✅ (gerçek/etkin kimlik, ek gruplar, setuid, yapışkan /tmp, SHA-256 tuzlu parola, `passwd`, `useradd`, `id`, `chmod`, `chown`, otomatik giriş)
+- [x] Güvenlik: ASLR, SMAP, kullanıcı yığını koruma sayfası, sistem çağrısı işaretçi denetimi gözden geçirmesi — **M** ✅ (programlar static PIE; kod, yığın ve mmap tabanı her süreçte rastgele, `aslr=0` ile kapatılabilir; SMAP açık, tüm kullanıcı belleği erişimi hata düzeltmeli `copy_user` üzerinden; yığın altında koruma boşluğu)
+- [x] C kütüphanesi (`liblarp-c`: stdio, string, malloc, POSIX alt kümesi) ve C programları için çapraz derleme — **XL** ✅ (`userspace/libc`: Rust tarafı malloc/sistem çağrıları/strtod/libm, C tarafı stdio/printf/scanf/string/time/setjmp; 30 başlık; `tools/larp-cc` çapraz derleyici; `ctest` 114 denetim; `/usr/include` ve `/usr/lib/libc.a` initrd'de)
+- [x] İlk taşımalar: Lua yorumlayıcısı, TCC (Larp üzerinde C derlemek) — **L** — Lua 5.4.7 (`lua`, `luac`) ve TinyCC 0.9.28rc: `tcc -o` statik çalıştırılabilir üretir, `tcc -run` bellekte çalıştırır; başlıklar `/usr/include`, `/usr/lib/tcc`
+
+### Aşama 17 — Kalıcı sistem ve kurulum
+- [x] ext2 okuma/yazma (izinler, sembolik bağlar) — **L** ✅ (`kernel/src/fs/ext2.rs`: 1/2/4 KiB blok, üç düzey dolaylı blok, seyrek dosya, hızlı/bloklu sembolik bağ, sabit bağ, yetim inode, setgid dizin, htree dizinleri doğrusal; bilinmeyen ro_compat → salt okunur; temiz kapanış işareti. VFS: sembolik bağ izleme, `ln`, `readlink`, `lstat`; test: mke2fs görüntüsü + fstest + ana makinede e2fsck)
+- [x] Kökün diskte olması; `/etc`, `/home` ayarları kalıcı — **M** ✅ (`root=PARTUUID=…|LABEL=…|vda3` ile ext2 kök; bulunamazsa initrd ile devam; kapanışta temiz işaret)
+- [x] `kur`: Larp'ı diske kuran program (GPT, EFI bölümü + Limine, ext2 kök) — kullanıcı onayı ve "diski sil" uyarısıyla — **L** ✅ (EFI 64 MiB + BIOS önyükleme 1 MiB + ext2 kök; çekirdek `/proc/cekirdek`'ten, Larp için derlenmiş `limine bios-install`; test: kurulu diskten UEFI ve BIOS ile açılış, kalıcılık, e2fsck)
+- [x] `bolum`: bölüm tablosu görüntüleme/oluşturma aracı, `mkfs.fat`, `mkfs.ext2` — **M** ✅ (GPT oluştur/ekle/sil, çekirdeğe yeniden okutma; `mkfs -t ext2|fat`; ortak kod `liblarp::disk`)
+- [ ] Sayfa önbelleği (dosya içerikleri için), takas (swap) dosyası — **L**
+
+### Aşama 18 — Kabuk ve araçlar
+- [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**
+- [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
+- [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
+- [ ] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S**
+
+### Aşama 19 — Masaüstü 2.0
+- [ ] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL**
+- [ ] `liblarp::gui`: düğme, metin kutusu, liste, kaydırma çubuğu, menü gibi bileşenler — **L**
+- [ ] Orantılı yazı tipi: kendi TrueType çizicimiz, birden çok boyut, kalın/italik — **L**
+- [ ] Resim çözücüler: BMP, PNG (inflate), JPEG (temel) → resim görüntüleyici, duvar kâğıdı seçimi — **L**
+- [ ] Uygulamalar: Ayarlar (klavye, ses, ağ, ekran, saat dilimi, duvar kâğıdı), Not Defteri (GUI editör), Müzik çalar (WAV, FLAC), Saat/Takvim, Ekran görüntüsü aracı — **L**
+- [ ] Pano (kopyala/yapıştır), dosya sürükle-bırak, bildirimler, pencere yaslama (snap), sanal masaüstleri, kilit ekranı — **L**
+- [ ] Kendi tasarımımız küçük oyunlar — **M**
+
+### Aşama 20 — İnternet
+- [ ] Kriptografi: SHA-256, HMAC, X25519, ChaCha20-Poly1305, AES-GCM, RSA/ECDSA doğrulama — **L**
+- [ ] TLS 1.3 istemcisi + sertifika doğrulama → `fetch https://...` — **XL**
+- [ ] HTTP/1.1 (kalıcı bağlantı, chunked), `httpd`'de CGI benzeri betikler — **M**
+- [ ] Metin tabanlı web tarayıcısı (`gez`: HTML → biçimli metin, bağlantılar) ve sonra grafik sürümü — **XL**
+- [ ] IPv6 (SLAAC, ICMPv6, ND) — **L**
+- [ ] SSH istemcisi — **XL**
+- [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
+
+### Sürekli işler
+- İngilizce README ve `docs/` altında mimari belgeleri (bellek, zamanlayıcı, VFS, ağ yığını)
+- GitHub sürümleri: etiketlenen her sürümde hazır ISO
+- Ekran görüntülerinin güncel tutulması
 
 ## Geliştirme
 

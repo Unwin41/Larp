@@ -25,6 +25,13 @@ pub fn register(name: &str, node: Arc<dyn Inode>) {
     }
 }
 
+/// Bir aygıtı /dev'den kaldırır.
+pub fn unregister(name: &str) {
+    if let Some(d) = DEV.get() {
+        d.entries.write().remove(name);
+    }
+}
+
 pub fn get(name: &str) -> Option<Arc<dyn Inode>> {
     DEV.get()?.entries.read().get(name).cloned()
 }

@@ -1,0 +1,2 @@
+Bu, yönetici (root) kullanıcısının ev dizinidir.
+Yönetici olarak komut çalıştırmak için: su -c 'komut'

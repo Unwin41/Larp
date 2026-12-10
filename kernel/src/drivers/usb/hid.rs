@@ -130,10 +130,10 @@ pub fn attach(dev: Arc<UsbDevice>, iface: &InterfaceInfo) {
     };
     let iface = iface.clone();
     if iface.protocol == 1 {
-        info!("USB klavye   : port {} hazır", dev.port);
+        info!("USB klavye   : port {} hazır", dev.path);
         crate::task::spawn("usb-klavye", move || keyboard_task(dev, iface, dci, ep));
     } else {
-        info!("USB fare     : port {} hazır", dev.port);
+        info!("USB fare     : port {} hazır", dev.path);
         crate::task::spawn("usb-fare", move || mouse_task(dev, dci, ep));
     }
 }
@@ -150,7 +150,7 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
     loop {
         let trb = match pending {
             Some(t) => t,
-            None => match dev.ctrl.queue_transfer(dev.slot, dci, buf, len, true) {
+            None => match dev.ctrl.queue_transfer(&dev, dci, buf, len, true) {
                 Ok(t) => t,
                 Err(_) => return,
             },
@@ -160,7 +160,7 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
             Some((_, at)) => at.saturating_sub(crate::time::uptime_ms()).max(1),
             None => 0,
         };
-        match dev.ctrl.wait(trb, timeout) {
+        match dev.ctrl.wait(trb, len, timeout) {
             None => {
                 // Zaman aşımı: tekrar zamanı geldi.
                 if let Some((u, _)) = repeat {
@@ -169,12 +169,12 @@ fn keyboard_task(dev: Arc<UsbDevice>, iface: InterfaceInfo, dci: u8, ep: Endpoin
                 }
                 continue;
             }
-            Some(c) => {
+            Some(r) => {
                 pending = None;
-                if super::xhci::Xhci::transfer_result(c, len).is_err() {
+                if r.is_err() {
                     errors += 1;
                     if errors > 10 {
-                        info!("USB klavye   : port {} yanıt vermiyor, bırakıldı", dev.port);
+                        info!("USB klavye   : port {} yanıt vermiyor, bırakıldı", dev.path);
                         return;
                     }
                     crate::task::sleep_ms(10);
@@ -220,7 +220,7 @@ fn mouse_task(dev: Arc<UsbDevice>, dci: u8, ep: EndpointInfo) {
             Err(_) => {
                 errors += 1;
                 if errors > 10 {
-                    info!("USB fare     : port {} yanıt vermiyor, bırakıldı", dev.port);
+                    info!("USB fare     : port {} yanıt vermiyor, bırakıldı", dev.path);
                     return;
                 }
                 crate::task::sleep_ms(10);

@@ -23,6 +23,24 @@ fn check(name: &str, ok: bool) {
     }
 }
 
+/// `path`'in bulunduğu dosya sisteminin türü (/proc/mounts'tan, en uzun önek).
+fn fs_type(path: &str) -> alloc::string::String {
+    let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let mut best = (0, alloc::string::String::new());
+    for l in mounts.lines() {
+        let f: Vec<&str> = l.split(' ').collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let m = f[1];
+        let under = path == m || m == "/" || path.starts_with(&alloc::format!("{m}/"));
+        if under && m.len() >= best.0 {
+            best = (m.len(), alloc::string::String::from(f[2]));
+        }
+    }
+    best.1
+}
+
 fn main() -> i32 {
     let dir = env::args().get(1).copied().unwrap_or("/tmp");
     println!("\x1b[1mDosya sistemi testi:\x1b[0m {dir}");
@@ -43,13 +61,16 @@ fn main() -> i32 {
             .map(|t| t == text)
             .unwrap_or(false),
     );
-    check(
-        "büyük/küçük harf duyarsız arama",
-        fs::exists(&fs::join(
-            &base,
-            "çok uzun bir dosya adı — türkçe ğüşıöç.TXT",
-        )),
-    );
+    // Yalnızca FAT büyük/küçük harf duyarsızdır.
+    if fs_type(dir) == "fat32" {
+        check(
+            "büyük/küçük harf duyarsız arama",
+            fs::exists(&fs::join(
+                &base,
+                "çok uzun bir dosya adı — türkçe ğüşıöç.TXT",
+            )),
+        );
+    }
     let short = fs::join(&base, "kisa.txt");
     check(
         "kısa ad",

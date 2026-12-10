@@ -13,12 +13,18 @@ Bazı komutlar:
   ifconfig, ping, host         ağ (adres DHCP ile otomatik alınır)
   fetch http://adres/yol       HTTP ile indir (-o dosya)
   nc, httpd, netstat           TCP: bağlantı, dosya sunucusu, bağlantı listesi
+  play dosya.wav, beep, volume ses (Intel HDA)
   larpfetch, date, calc        diğer
   masa                         grafik masaüstü
   shutdown, reboot             güç
 
 Kabuk özellikleri: a | b, a > dosya, a >> dosya, a 2>&1, a && b, a || b, a &
 Değişkenler: AD=değer ve $AD. Örnek betik: lsh ornek.sh
+
+Ses örnekleri:
+  play /usr/share/sounds/acilis.wav
+  beep -f 440 -l 200 -r 3      üç kez 440 Hz bip
+  volume 60                    ses düzeyi (masaüstünde panel simgesi: tekerlek/tıklama)
 
 Ağ örnekleri:
   ping 10.0.2.2                ağ geçidine ping (QEMU)

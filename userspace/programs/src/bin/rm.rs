@@ -8,7 +8,7 @@ use larp::{cli, fs};
 larp::main!(main);
 
 fn remove(path: &str, recursive: bool, verbose: bool) -> larp::Result<()> {
-    if recursive && fs::is_dir(path) {
+    if recursive && fs::is_real_dir(path) {
         for e in fs::read_dir(path)? {
             remove(&fs::join(path, &e.name), true, verbose)?;
         }
@@ -36,14 +36,14 @@ fn main() -> i32 {
             status = 1;
             continue;
         }
-        if !fs::exists(p) {
+        if fs::symlink_metadata(p).is_err() {
             if !force {
                 cli::error(larp::format_args!("{p}: böyle bir dosya ya da dizin yok"));
                 status = 1;
             }
             continue;
         }
-        if fs::is_dir(p) && !recursive {
+        if fs::is_real_dir(p) && !recursive {
             cli::error(larp::format_args!("{p}: bir dizin (-r kullanın)"));
             status = 1;
             continue;

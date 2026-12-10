@@ -38,8 +38,8 @@ impl Pty {
             self.out.lock().extend(fx.echo.iter());
             self.out_wq.wake_all();
         }
-        if let Some(pid) = fx.kill {
-            crate::proc::kill(pid);
+        if let Some((fg, sig)) = fx.signal {
+            crate::signal::send_foreground(fg, sig);
         }
         if fx.wake {
             self.in_wq.wake_all();
@@ -62,9 +62,7 @@ impl Drop for PtyMaster {
         self.pty.master_gone.store(true, Ordering::Release);
         // Bağlantı koptu: ön plandaki süreci sonlandır, okuyucuları uyandır.
         let fg = self.pty.ld.lock().fg_pid;
-        if fg != 0 {
-            crate::proc::kill(fg);
-        }
+        crate::signal::send_foreground(fg, larp_abi::signal::SIGHUP);
         self.pty.in_wq.wake_all();
         self.pty.out_wq.wake_all();
     }
@@ -168,6 +166,7 @@ impl Inode for PtySlave {
         if buf.is_empty() {
             return Ok(0);
         }
+        super::tty::background_read_check(self.pty.ld.lock().fg_pid)?;
         let mut result = None;
         let ok = self.pty.in_wq.wait_until(|| {
             result = self.pty.ld.lock().read(buf);

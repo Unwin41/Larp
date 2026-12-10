@@ -1,8 +1,8 @@
 //! /bin/lsh — Larp kabuğu.
 //!
 //! Satır düzenleme, geçmiş, sekme tamamlama, boru hatları, yönlendirme,
-//! koşullu çalıştırma (`&&`, `||`), arka plan işleri (`&`), değişkenler ve
-//! joker karakterler. Betik dosyası (`lsh betik.sh`) ya da `lsh -c "komut"`
+//! koşullu çalıştırma (`&&`, `||`), iş denetimi (`&`, Ctrl+Z, `fg`, `bg`,
+//! `jobs`, `kill %1`), ortam değişkenleri ve joker karakterler. Betik dosyası (`lsh betik.sh`) ya da `lsh -c "komut"`
 //! ile etkileşimsiz de çalışır.
 
 #![no_std]
@@ -21,7 +21,8 @@ use core::fmt::Write;
 use larp::abi::open;
 use larp::fs::File;
 use larp::io::FdWriter;
-use larp::process::{self, Command};
+use larp::process::{self, Command, WaitStatus};
+use larp::signal;
 use larp::{env, eprintln, format, fs, io, println, time, tty};
 
 use edit::{Completer, Editor, ReadResult};
@@ -40,8 +41,12 @@ const BUILTINS: &[(&str, &str)] = &[
     ("unset", "değişkeni sil"),
     ("type", "komutun ne olduğunu göster"),
     ("source", "bir betiği bu kabukta çalıştır (kısaca: .)"),
-    ("jobs", "arka plan işlerini listele"),
+    ("jobs", "işleri listele (-l: pid'lerle)"),
+    ("fg", "işi ön plana al (fg %1)"),
+    ("bg", "durdurulan işi arka planda sürdür (bg %1)"),
+    ("kill", "sinyal gönder (kill %1, kill -STOP 42, kill -l)"),
     ("wait", "arka plan işlerini bekle"),
+    ("exec", "kabuğu verilen programla değiştir"),
     ("alias", "takma ad tanımla / listele (alias ll='ls -l')"),
     ("unalias", "takma adı sil"),
     ("time", "bir komutun süresini ölç"),
@@ -50,10 +55,31 @@ const BUILTINS: &[(&str, &str)] = &[
     ("help", "bu yardım"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JobState {
+    Running,
+    Stopped(u32),
+}
+
 struct Job {
     id: usize,
+    /// Süreç grubu (iş denetimi yoksa ilk sürecin pid'i)
+    pgid: u64,
+    /// Henüz bitmemiş süreçler
     pids: Vec<u64>,
     line: String,
+    state: JobState,
+    /// Durdurulduğunda terminal kipi (fg ile geri yüklenir)
+    tty_mode: Option<usize>,
+    /// Son sürecin çıkış durumu (bittiyse)
+    last_status: Option<i32>,
+    last_pid: u64,
+}
+
+/// Bir işin ön planda beklenmesinin sonucu
+enum FgResult {
+    Done(i32),
+    Stopped,
 }
 
 struct Shell {
@@ -66,6 +92,11 @@ struct Shell {
     editor: Editor,
     exit_requested: Option<i32>,
     tty_mode: Option<usize>,
+    /// Etkileşimli ve terminale bağlı: süreç grupları ve ön plan yönetilir
+    job_control: bool,
+    shell_pgid: u64,
+    /// Durdurulmuş işler varken bir kez uyarıldı
+    warned_stopped: bool,
 }
 
 impl Vars for Shell {
@@ -201,17 +232,27 @@ fn resolve_command(name: &str) -> Option<String> {
     if name.contains('/') {
         return fs::exists(name).then(|| String::from(name));
     }
-    let p = fs::join("/bin", name);
-    fs::exists(&p).then_some(p)
+    // PATH ortam değişkenindeki dizinler sırayla aranır.
+    let path = env::var("PATH").unwrap_or_else(|| String::from("/bin"));
+    path.split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| fs::join(d, name))
+        .find(|p| fs::exists(p) && !fs::is_dir(p))
 }
 
 impl Shell {
     fn new() -> Self {
         let mut vars = BTreeMap::new();
-        vars.insert(String::from("HOME"), String::from("/home/larp"));
-        vars.insert(String::from("USER"), String::from("larp"));
-        vars.insert(String::from("SHELL"), String::from("/bin/lsh"));
-        vars.insert(String::from("PATH"), String::from("/bin"));
+        // Ortamdan gelenler; eksik temel değişkenler varsayılanla ortama da eklenir.
+        for (k, v) in env::vars() {
+            vars.insert(k, v);
+        }
+        for (k, v) in [("HOME", "/home/larp"), ("USER", "larp"), ("SHELL", "/bin/lsh"), ("PATH", "/bin")] {
+            if !vars.contains_key(k) {
+                vars.insert(String::from(k), String::from(v));
+                env::set_var(k, v);
+            }
+        }
         let host = fs::read_to_string("/etc/hostname").map(|s| String::from(s.trim())).unwrap_or_else(|_| String::from("larp"));
         vars.insert(String::from("HOSTNAME"), host);
         Self {
@@ -224,7 +265,23 @@ impl Shell {
             editor: Editor::new(),
             exit_requested: None,
             tty_mode: None,
+            job_control: false,
+            shell_pgid: 0,
+            warned_stopped: false,
         }
+    }
+
+    /// Etkileşimli kabuk: kendi süreç grubunu kurar, terminalin ön planını
+    /// alır ve iş denetimi sinyallerini yoksayar (Ctrl+C/Ctrl+Z ön plandaki
+    /// işe gider).
+    fn init_job_control(&mut self) {
+        for s in [signal::SIGINT, signal::SIGQUIT, signal::SIGTSTP, signal::SIGTTIN, signal::SIGTTOU] {
+            let _ = signal::ignore(s);
+        }
+        let _ = process::setpgid(0, 0);
+        self.shell_pgid = process::getpgid(0).unwrap_or_else(|_| process::getpid());
+        tty::set_foreground(self.shell_pgid);
+        self.job_control = true;
     }
 
     fn home(&self) -> String {
@@ -247,22 +304,160 @@ impl Shell {
         };
         let status = if self.status != 0 { format!("\x1b[31m[{}]\x1b[0m ", self.status) } else { String::new() };
         let host = self.vars.get("HOSTNAME").map(String::as_str).unwrap_or("larp");
-        format!("{status}\x1b[1;32m{}@{host}\x1b[0m:\x1b[1;34m{shown}\x1b[0m$ ", self.vars.get("USER").map(String::as_str).unwrap_or("larp"))
+        // Kök kullanıcıda kırmızı ad ve # istemi
+        let (color, sym) = if larp::users::euid() == 0 { ("1;31", '#') } else { ("1;32", '$') };
+        format!("{status}\x1b[{color}m{}@{host}\x1b[0m:\x1b[1;34m{shown}\x1b[0m{sym} ", self.vars.get("USER").map(String::as_str).unwrap_or("larp"))
     }
 
-    /// Biten arka plan işlerini bildirir.
+    /// Arka plan işlerinin durum değişikliklerini toplar ve bildirir.
     fn reap_jobs(&mut self) {
         let mut done = Vec::new();
         for (i, job) in self.jobs.iter_mut().enumerate() {
-            job.pids.retain(|&pid| !matches!(process::try_wait(pid), Ok(Some(_)) | Err(_)));
+            let mut stopped = None;
+            job.pids.retain(|&pid| match process::wait_flags(pid, signal::WNOHANG | signal::WUNTRACED) {
+                Ok(Some((_, WaitStatus::Exited(c)))) => {
+                    if pid == job.last_pid {
+                        job.last_status = Some(c);
+                    }
+                    false
+                }
+                Ok(Some((_, WaitStatus::Stopped(sig)))) => {
+                    stopped = Some(sig);
+                    true
+                }
+                Ok(None) => true,
+                Err(_) => false,
+            });
             if job.pids.is_empty() {
                 done.push(i);
+            } else if let Some(sig) = stopped
+                && job.state == JobState::Running
+            {
+                job.state = JobState::Stopped(sig);
+                if self.interactive {
+                    println!("[{}]+ {}  {}", job.id, stop_text(sig), job.line);
+                }
             }
         }
         for i in done.into_iter().rev() {
             let job = self.jobs.remove(i);
             if self.interactive {
-                println!("[{}] bitti    {}", job.id, job.line);
+                println!("[{}] {}  {}", job.id, exit_text(job.last_status.unwrap_or(0)), job.line);
+            }
+        }
+        if self.jobs.is_empty() {
+            self.next_job = 1;
+        }
+    }
+
+    /// İş belirteci: %n, %%, %+, %-, n ya da boş (en son iş)
+    fn find_job(&self, spec: Option<&str>) -> Result<usize, String> {
+        if self.jobs.is_empty() {
+            return Err(String::from("iş yok"));
+        }
+        let last = self.jobs.len() - 1;
+        let idx = match spec.map(|s| s.strip_prefix('%').unwrap_or(s)) {
+            None | Some("") | Some("%") | Some("+") => Some(last),
+            Some("-") => Some(last.saturating_sub(1)),
+            Some(n) => match n.parse::<usize>() {
+                Ok(id) => self.jobs.iter().position(|j| j.id == id),
+                // %ad: komut satırı bununla başlayan iş
+                Err(_) => self.jobs.iter().rposition(|j| j.line.starts_with(n)),
+            },
+        };
+        idx.ok_or_else(|| format!("{}: böyle bir iş yok", spec.unwrap_or("%")))
+    }
+
+    /// İşi ön planda bekler: bitene ya da durdurulana dek.
+    fn wait_foreground(&mut self, job: &mut Job) -> FgResult {
+        if self.job_control {
+            tty::set_foreground(job.pgid);
+        }
+        let mut result = None;
+        // Önce son süreç (durum ondan), sonra boru hattının geri kalanı.
+        let mut order = job.pids.clone();
+        if let Some(pos) = order.iter().position(|&p| p == job.last_pid) {
+            let lp = order.remove(pos);
+            order.insert(0, lp);
+        }
+        let flags = if self.job_control { signal::WUNTRACED } else { 0 };
+        for pid in order {
+            loop {
+                match process::wait_flags(pid, flags) {
+                    Ok(Some((_, WaitStatus::Exited(c)))) => {
+                        job.pids.retain(|&p| p != pid);
+                        if pid == job.last_pid {
+                            job.last_status = Some(c);
+                        }
+                        break;
+                    }
+                    Ok(Some((_, WaitStatus::Stopped(sig)))) => {
+                        result = Some(sig);
+                        break;
+                    }
+                    Ok(None) => continue,
+                    Err(e) if e.0 == larp::abi::errno::EINTR => continue,
+                    Err(_) => {
+                        job.pids.retain(|&p| p != pid);
+                        break;
+                    }
+                }
+            }
+            if result.is_some() {
+                break;
+            }
+        }
+        if self.job_control {
+            tty::set_foreground(self.shell_pgid);
+        }
+        if let Some(sig) = result {
+            // Grubun diğer üyelerinin bekleyen durdurma bildirimlerini topla.
+            for &pid in &job.pids {
+                let _ = process::wait_flags(pid, signal::WNOHANG | signal::WUNTRACED);
+            }
+            job.state = JobState::Stopped(sig);
+            job.tty_mode = tty::mode().ok();
+            return FgResult::Stopped;
+        }
+        let code = job.last_status.unwrap_or(0);
+        // Sinyalle ölen süreç: kullanıcıya nedenini söyle (Ctrl+C ve kırık boru hariç).
+        if self.interactive
+            && let Some(sig) = WaitStatus::Exited(code).signal()
+            && sig != signal::SIGINT
+            && sig != signal::SIGPIPE
+        {
+            eprintln!("{}", exit_text(code));
+        }
+        FgResult::Done(code)
+    }
+
+    /// İşi ön plana alır (gerekirse sürdürür) ve bekler; çıkış kodunu döner.
+    fn foreground_job(&mut self, mut job: Job, cont: bool) -> i32 {
+        if cont {
+            if let Some(m) = job.tty_mode.take() {
+                let _ = tty::set_mode(m);
+            }
+            if self.job_control {
+                tty::set_foreground(job.pgid);
+            }
+            let _ = process::signal_group(job.pgid, signal::SIGCONT);
+            job.state = JobState::Running;
+        }
+        match self.wait_foreground(&mut job) {
+            FgResult::Done(code) => {
+                self.restore_tty();
+                code
+            }
+            FgResult::Stopped => {
+                let sig = match job.state {
+                    JobState::Stopped(s) => s,
+                    JobState::Running => signal::SIGTSTP,
+                };
+                self.restore_tty();
+                println!("\n[{}]+ {}  {}", job.id, stop_text(sig), job.line);
+                // Listenin sonu "geçerli iş"tir: bir sonraki fg/bg onu alır.
+                self.jobs.push(job);
+                128 + sig as i32
             }
         }
     }
@@ -401,6 +596,9 @@ impl Shell {
         }
 
         let mut pids: Vec<u64> = Vec::new();
+        let mut pgid: u64 = 0;
+        // İş listesinde gösterilecek metin: yalnızca bu boru hattı
+        let mut shown: Vec<String> = Vec::new();
         let mut deferred: Vec<(usize, Vec<String>, Fds)> = Vec::new();
         let mut last_status: Option<i32> = None;
         let mut owned_files: Vec<File> = Vec::new();
@@ -420,6 +618,7 @@ impl Shell {
                 continue;
             }
             let args = expand_words(&cmd.words, self);
+            shown.push(args.join(" "));
             if args.is_empty() {
                 owned_files.append(&mut fds.owned);
                 if i + 1 == n {
@@ -448,9 +647,28 @@ impl Shell {
             let mut c = Command::new(&path);
             c.args(args[1..].iter().map(String::as_str));
             c.fd(0, fds.stdin).fd(1, fds.stdout).fd(2, fds.stderr);
-            self.cooked_tty();
+            if self.job_control {
+                // Her iş kendi süreç grubunda; ön plandaki iş terminali alır.
+                c.reset_signals();
+                if pgid == 0 {
+                    c.new_group();
+                    if !pipeline.background {
+                        c.foreground();
+                    }
+                } else {
+                    c.group(pgid);
+                }
+            }
+            if !pipeline.background {
+                self.cooked_tty();
+            }
             match c.spawn() {
-                Ok(child) => pids.push(child.pid),
+                Ok(child) => {
+                    if pgid == 0 {
+                        pgid = child.pid;
+                    }
+                    pids.push(child.pid);
+                }
                 Err(e) => {
                     eprintln!("lsh: {}: {e}", args[0]);
                     if i + 1 == n {
@@ -473,37 +691,49 @@ impl Shell {
         drop(pipes);
         drop(owned_files);
 
+        if pids.is_empty() {
+            self.status = last_status.unwrap_or(0);
+            return;
+        }
+        let last_pid = *pids.last().unwrap();
+        // Son komut yerleşikse durum ondan gelir.
+        let last_is_builtin = pipeline.commands.last().is_some_and(|c| {
+            c.words.first().and_then(Word::plain).is_some_and(|w| is_builtin(&w))
+        });
+        let job = Job {
+            id: self.next_job,
+            pgid,
+            pids: pids.clone(),
+            line: {
+                let mut t = shown.join(" | ");
+                if pipeline.background {
+                    t.push_str(" &");
+                }
+                t
+            },
+            state: JobState::Running,
+            tty_mode: None,
+            last_status: None,
+            last_pid,
+        };
+
         if pipeline.background {
-            if !pids.is_empty() {
-                let id = self.next_job;
-                self.next_job += 1;
-                println!("[{id}] {}", pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" "));
-                self.jobs.push(Job { id, pids, line: String::from(line.trim()) });
+            self.next_job += 1;
+            if self.interactive {
+                println!("[{}] {}", job.id, pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" "));
             }
+            self.vars.insert(String::from("!"), last_pid.to_string());
+            self.jobs.push(job);
             self.status = 0;
             return;
         }
 
-        if let Some(&last) = pids.last() {
-            tty::set_foreground(last);
-            let code = process::wait(last).map(|(_, c)| c).unwrap_or(-1);
-            tty::set_foreground(process::getpid());
-            // Ctrl+C ile durdurulduysa boru hattının geri kalanını da sonlandır.
-            for &p in &pids[..pids.len() - 1] {
-                if code == 130 {
-                    let _ = process::kill(p);
-                }
-                let _ = process::wait(p);
-            }
-            // Son komut yerleşik değilse durum ondan gelir.
-            if last_status.is_none() || pipeline.commands.last().is_some_and(|c| {
-                c.words.first().and_then(Word::plain).is_none_or(|w| !is_builtin(&w))
-            }) {
-                last_status = Some(code);
-            }
+        let code = self.foreground_job(job, false);
+        if self.jobs.last().is_some_and(|j| j.last_pid == last_pid) {
+            // Durduruldu: iş numarası tüketildi.
+            self.next_job += 1;
         }
-        self.status = last_status.unwrap_or(0);
-        self.restore_tty();
+        self.status = if last_is_builtin { last_status.unwrap_or(code) } else { code };
     }
 
     fn cooked_tty(&mut self) {
@@ -604,8 +834,13 @@ impl Shell {
                     match is_assignment(a) {
                         Some((n, v)) => {
                             self.vars.insert(String::from(n), String::from(v));
+                            if args[0] == "export" || env::var(n).is_some() {
+                                env::set_var(n, v);
+                            }
                         }
-                        None if args[0] == "export" && self.vars.contains_key(*a) => {}
+                        None if args[0] == "export" && self.vars.contains_key(*a) => {
+                            env::set_var(a, &self.vars[*a]);
+                        }
                         None => {
                             let _ = writeln!(err, "{}: geçersiz atama: {a}", args[0]);
                             st = 1;
@@ -617,6 +852,7 @@ impl Shell {
             "unset" => {
                 for a in &rest {
                     self.vars.remove(*a);
+                    env::remove_var(a);
                 }
                 0
             }
@@ -686,18 +922,121 @@ impl Shell {
             },
             "jobs" => {
                 self.reap_jobs();
-                for j in &self.jobs {
-                    let _ = writeln!(out, "[{}] çalışıyor  {}", j.id, j.line);
-                }
-                0
-            }
-            "wait" => {
-                for j in core::mem::take(&mut self.jobs) {
-                    for p in j.pids {
-                        let _ = process::wait(p);
+                let long = rest.first() == Some(&"-l");
+                let n = self.jobs.len();
+                let cur = self.jobs.last().map(|j| j.id);
+                let prev = if n >= 2 { Some(self.jobs[n - 2].id) } else { None };
+                let mut sorted: Vec<&Job> = self.jobs.iter().collect();
+                sorted.sort_by_key(|j| j.id);
+                for j in sorted {
+                    let mark = if Some(j.id) == cur { '+' } else if Some(j.id) == prev { '-' } else { ' ' };
+                    let state = match j.state {
+                        JobState::Running => String::from("çalışıyor"),
+                        JobState::Stopped(s) => String::from(stop_text(s)),
+                    };
+                    if long {
+                        let pids = j.pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+                        let _ = writeln!(out, "[{}]{mark} {pids:<8} {state:<22} {}", j.id, j.line);
+                    } else {
+                        let _ = writeln!(out, "[{}]{mark} {state:<22} {}", j.id, j.line);
                     }
                 }
                 0
+            }
+            "fg" | "bg" => {
+                self.reap_jobs();
+                match self.find_job(rest.first().copied()) {
+                    Err(e) => {
+                        let _ = writeln!(err, "{}: {e}", args[0]);
+                        1
+                    }
+                    Ok(i) if args[0] == "fg" => {
+                        let job = self.jobs.remove(i);
+                        let _ = writeln!(out, "{}", job.line);
+                        if fds.stdout == io::STDOUT {
+                            io::flush();
+                        }
+                        self.cooked_tty();
+                        let cont = job.state != JobState::Running;
+                        let mut job = job;
+                        if !cont && self.job_control {
+                            // Arka planda çalışan iş: yalnızca ön plana al.
+                            job.tty_mode = None;
+                        }
+                        self.foreground_job(job, true)
+                    }
+                    Ok(i) => {
+                        let job = &mut self.jobs[i];
+                        if job.state == JobState::Running {
+                            let _ = writeln!(err, "bg: [{}] zaten arka planda çalışıyor", job.id);
+                            0
+                        } else {
+                            job.state = JobState::Running;
+                            job.tty_mode = None;
+                            let _ = process::signal_group(job.pgid, signal::SIGCONT);
+                            let _ = writeln!(out, "[{}]+ {} &", job.id, job.line);
+                            0
+                        }
+                    }
+                }
+            }
+            "kill" => self.builtin_kill(&rest, &mut out, &mut err),
+            "exec" => {
+                if rest.is_empty() {
+                    return 0;
+                }
+                match resolve_command(rest[0]) {
+                    None => {
+                        let _ = writeln!(err, "exec: {}: komut bulunamadı", rest[0]);
+                        127
+                    }
+                    Some(path) => {
+                        self.restore_tty();
+                        if let Some(m) = self.tty_mode.take() {
+                            let _ = tty::set_mode(m);
+                        }
+                        if self.interactive {
+                            let hist = self.history_path();
+                            self.editor.save_history(&hist);
+                        }
+                        // Yeni program ön planda, varsayılan sinyallerle başlamalı.
+                        for s in [signal::SIGINT, signal::SIGQUIT, signal::SIGTSTP, signal::SIGTTIN, signal::SIGTTOU] {
+                            let _ = signal::reset(s);
+                        }
+                        let mut c = Command::new(&path);
+                        c.args(rest[1..].iter().copied());
+                        let e = c.exec();
+                        if self.job_control {
+                            self.init_job_control();
+                        }
+                        let _ = writeln!(err, "exec: {}: {e}", rest[0]);
+                        126
+                    }
+                }
+            }
+            "wait" => {
+                let targets: Vec<usize> = if rest.is_empty() {
+                    (0..self.jobs.len()).collect()
+                } else {
+                    match rest.iter().map(|s| self.find_job(Some(s))).collect::<Result<Vec<_>, _>>() {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let _ = writeln!(err, "wait: {e}");
+                            return 127;
+                        }
+                    }
+                };
+                let mut st = 0;
+                let ids: Vec<usize> = targets.iter().map(|&i| self.jobs[i].id).collect();
+                for id in ids {
+                    let Some(pos) = self.jobs.iter().position(|j| j.id == id) else { continue };
+                    if matches!(self.jobs[pos].state, JobState::Stopped(_)) {
+                        continue;
+                    }
+                    let job = self.jobs.remove(pos);
+                    st = self.foreground_job_quiet(job);
+                }
+                st
             }
             "true" | "time" => 0,
             "false" => 1,
@@ -715,7 +1054,8 @@ impl Shell {
                     out,
                     "\nSözdizimi: a | b, a > dosya, a >> dosya, a < dosya, a 2>&1, a && b, a || b, a; b, a &\n\
                      Değişkenler: AD=değer, $AD, $?, $$  ·  Joker: *.txt  ·  Kısayollar: ↑/↓ geçmiş, Tab tamamla,\n\
-                     Ctrl+A/E satır başı/sonu, Ctrl+U/K/W sil, Ctrl+L ekranı temizle, Ctrl+C iptal, Ctrl+D çık"
+                     Ctrl+A/E satır başı/sonu, Ctrl+U/K/W sil, Ctrl+L ekranı temizle, Ctrl+C iptal, Ctrl+D çık\n\
+                     İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır"
                 );
                 0
             }
@@ -728,6 +1068,135 @@ impl Shell {
             io::flush();
         }
         r
+    }
+
+    /// Durdurulmuş işler varken ilk çıkış denemesinde uyarır.
+    fn may_exit(&mut self) -> bool {
+        self.reap_jobs();
+        if self.jobs.iter().any(|j| matches!(j.state, JobState::Stopped(_))) && !self.warned_stopped {
+            self.warned_stopped = true;
+            println!("lsh: durdurulmuş işler var (çıkmak için yeniden deneyin, görmek için: jobs)");
+            return false;
+        }
+        true
+    }
+
+    /// Kabuk kapanırken işlerine SIGHUP gönderir; durdurulmuşlar sürdürülür
+    /// ki sinyali alıp bitebilsinler.
+    fn hangup_jobs(&mut self) {
+        for j in &self.jobs {
+            let _ = process::signal_group(j.pgid, signal::SIGHUP);
+            if matches!(j.state, JobState::Stopped(_)) {
+                let _ = process::signal_group(j.pgid, signal::SIGCONT);
+            }
+        }
+    }
+
+    /// `wait` için: ön plan terminalini değiştirmeden bekler.
+    fn foreground_job_quiet(&mut self, mut job: Job) -> i32 {
+        let jc = core::mem::replace(&mut self.job_control, false);
+        let r = self.wait_foreground(&mut job);
+        self.job_control = jc;
+        match r {
+            FgResult::Done(c) => c,
+            FgResult::Stopped => {
+                self.jobs.push(job);
+                148
+            }
+        }
+    }
+
+    fn builtin_kill(&mut self, rest: &[&str], out: &mut FdWriter, err: &mut FdWriter) -> i32 {
+        let mut sig = signal::SIGTERM;
+        let mut targets = Vec::new();
+        let mut i = 0;
+        while i < rest.len() {
+            let a = rest[i];
+            i += 1;
+            if a == "-l" || a == "-L" {
+                for n in 1..signal::NSIG {
+                    let name = signal::name(n);
+                    if name != "?" {
+                        let _ = writeln!(out, "{n:>2}) {:<8} {}", &name[3..], signal::describe(n));
+                    }
+                }
+                return 0;
+            }
+            if a == "-s" {
+                match rest.get(i).and_then(|s| signal::parse(s)) {
+                    Some(s) => sig = s,
+                    None => {
+                        let _ = writeln!(err, "kill: geçersiz sinyal");
+                        return 1;
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(name) = a.strip_prefix('-')
+                && targets.is_empty()
+                && let Some(s) = signal::parse(name)
+            {
+                sig = s;
+                continue;
+            }
+            targets.push(a);
+        }
+        if targets.is_empty() {
+            let _ = writeln!(err, "kullanım: kill [-SİNYAL] %iş|pid|-pgid... (kill -l: sinyaller)");
+            return 2;
+        }
+        let mut st = 0;
+        for t in targets {
+            let r = if t.starts_with('%') {
+                match self.find_job(Some(t)) {
+                    Ok(i) => {
+                        let pgid = self.jobs[i].pgid;
+                        let stopped = matches!(self.jobs[i].state, JobState::Stopped(_));
+                        let r = if self.job_control {
+                            process::signal_group(pgid, sig)
+                        } else {
+                            self.jobs[i].pids.iter().try_for_each(|&p| process::signal(p, sig))
+                        };
+                        // Durdurulmuş işe gönderilen sonlandırma sinyali ancak
+                        // sürdürülünce işlenir.
+                        if stopped && sig != signal::SIGKILL && sig != signal::SIGCONT && r.is_ok() {
+                            let _ = process::signal_group(pgid, signal::SIGCONT);
+                            self.jobs[i].state = JobState::Running;
+                        }
+                        r
+                    }
+                    Err(e) => {
+                        let _ = writeln!(err, "kill: {e}");
+                        st = 1;
+                        continue;
+                    }
+                }
+            } else if let Some(g) = t.strip_prefix('-') {
+                match g.parse::<u64>() {
+                    Ok(g) => process::signal_group(g, sig),
+                    Err(_) => {
+                        let _ = writeln!(err, "kill: {t}: geçersiz hedef");
+                        st = 1;
+                        continue;
+                    }
+                }
+            } else {
+                match t.parse::<u64>() {
+                    Ok(p) => process::signal(p, sig),
+                    Err(_) => {
+                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, %iş ya da -pgid)");
+                        st = 1;
+                        continue;
+                    }
+                }
+            };
+            if let Err(e) = r {
+                let _ = writeln!(err, "kill: {t}: {e}");
+                st = 1;
+            }
+        }
+        st
     }
 
     fn run_script(&mut self, text: &str) {
@@ -754,7 +1223,7 @@ impl Shell {
         self.interactive = true;
         let hist = self.history_path();
         self.editor.load_history(&hist);
-        tty::set_foreground(process::getpid());
+        self.init_job_control();
         loop {
             self.reap_jobs();
             let prompt = self.prompt();
@@ -768,14 +1237,22 @@ impl Shell {
                     }
                     self.editor.add_history(&line);
                     self.run_line(&line);
-                    if let Some(code) = self.exit_requested {
+                    if let Some(code) = self.exit_requested.take() {
+                        if !self.may_exit() {
+                            continue;
+                        }
                         self.editor.save_history(&hist);
+                        self.hangup_jobs();
                         return code;
                     }
                 }
                 ReadResult::Interrupted => self.status = 130,
                 ReadResult::Eof => {
+                    if !self.may_exit() {
+                        continue;
+                    }
                     self.editor.save_history(&hist);
+                    self.hangup_jobs();
                     return self.status;
                 }
             }
@@ -834,5 +1311,24 @@ fn main() -> i32 {
             io::flush();
             sh.exit_requested.unwrap_or(sh.status)
         }
+    }
+}
+
+/// Durdurma sinyalinin kullanıcıya gösterimi
+fn stop_text(sig: u32) -> &'static str {
+    match sig {
+        signal::SIGTTIN => "durdu (terminal girişi)",
+        signal::SIGTTOU => "durdu (terminal çıkışı)",
+        signal::SIGSTOP => "durdu (SIGSTOP)",
+        _ => "durdu",
+    }
+}
+
+/// Bitmiş işin gösterimi: "bitti", "çıkış 3", "bellek hatası"...
+fn exit_text(code: i32) -> String {
+    match WaitStatus::Exited(code).signal() {
+        Some(sig) => format!("{} ({})", signal::describe(sig), &signal::name(sig)[3..]),
+        None if code == 0 => String::from("bitti"),
+        None => format!("çıkış {code}"),
     }
 }

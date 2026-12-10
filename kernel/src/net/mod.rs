@@ -7,8 +7,11 @@
 //! ([`socket::syscall`]) erişir.
 
 pub mod arp;
+pub mod checksum;
 pub mod dhcp;
+pub mod frag;
 pub mod dns;
+pub mod dnswire;
 pub mod icmp;
 pub mod ip;
 pub mod socket;
@@ -25,6 +28,7 @@ use log::info;
 use crate::fs::KResult;
 use crate::sync::IrqMutex;
 
+pub use checksum::{checksum, transport_checksum};
 pub use socket::syscall;
 
 pub type Mac = [u8; 6];
@@ -199,47 +203,18 @@ pub fn parse_ip(s: &str) -> Option<Ip> {
 }
 
 /// İnternet sağlama toplamı için 16 bitlik toplam (katlanmamış).
-pub fn sum16(data: &[u8], mut acc: u32) -> u32 {
-    let mut chunks = data.chunks_exact(2);
-    for c in &mut chunks {
-        acc += u16::from_be_bytes([c[0], c[1]]) as u32;
-    }
-    if let [b] = chunks.remainder() {
-        acc += (*b as u32) << 8;
-    }
-    acc
-}
-
-pub fn fold(mut acc: u32) -> u16 {
-    while acc >> 16 != 0 {
-        acc = (acc & 0xFFFF) + (acc >> 16);
-    }
-    !(acc as u16)
-}
-
-pub fn checksum(data: &[u8]) -> u16 {
-    fold(sum16(data, 0))
-}
-
-/// TCP/UDP sözde başlığıyla sağlama toplamı.
-pub fn transport_checksum(src: Ip, dst: Ip, proto: u8, segment: &[u8]) -> u16 {
-    let mut acc = sum16(&src, 0);
-    acc = sum16(&dst, acc);
-    acc += proto as u32;
-    acc += segment.len() as u32;
-    fold(sum16(segment, acc))
-}
-
 /// Ağ yığınını başlatır: zamanlayıcı görevi ve DHCP.
 pub fn init() {
     let list = interfaces();
     crate::task::spawn("lo", ip::loopback_task);
     crate::task::spawn("net", || {
         loop {
-            crate::task::sleep_ns(50_000_000);
+            // 20 ms: gecikmeli ACK'ler ve yeniden gönderimler için yeterince sık
+            crate::task::sleep_ns(20_000_000);
             let now = crate::time::uptime_ms();
             tcp::tick(now);
             arp::tick(now);
+            ip::tick(now);
         }
     });
     for iface in list {

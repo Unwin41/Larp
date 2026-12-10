@@ -5,7 +5,11 @@
 //! bağlama noktasından başlar ve bileşen bileşen `lookup` yapar.
 
 pub mod devfs;
+pub mod ext2;
 pub mod fat;
+pub mod fatname;
+pub mod paged;
+pub mod path;
 pub mod pipe;
 pub mod procfs;
 pub mod ramfs;
@@ -18,6 +22,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 pub use larp_abi::FileType;
+pub use path::normalize;
 use larp_abi::{Stat, errno::*, open};
 
 use crate::sync::{Mutex, WaitQueue};
@@ -124,7 +129,64 @@ pub trait Inode: Send + Sync + Any {
         None
     }
 
+    /// Sembolik bağın hedefi.
+    fn readlink(&self) -> KResult<String> {
+        Err(EINVAL)
+    }
+
+    /// Bu dizinde `target`'ı gösteren `name` sembolik bağını oluşturur.
+    fn symlink(&self, _name: &str, _target: &str) -> KResult<()> {
+        Err(EPERM)
+    }
+
+    /// Bu dizinde aynı dosya sistemindeki `inode` için `name` sabit bağını oluşturur.
+    fn link(&self, _name: &str, _inode: &Arc<dyn Inode>) -> KResult<()> {
+        Err(EPERM)
+    }
+
+    /// Erişim/değişiklik zamanını ayarlar (Unix saniye).
+    fn set_times(&self, _atime: Option<u64>, _mtime: Option<u64>) -> KResult<()> {
+        Ok(())
+    }
+
+    /// Kök inode'a: dosya sistemi ayrılıyor (temiz kapanış işareti vb.).
+    fn on_unmount(&self) {}
+
+    /// Sahip/kip değiştirme (`chmod`, `chown`). İzin denetimini çağıran yapar.
+    fn set_attr(&self, _mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>) -> KResult<()> {
+        Err(EPERM)
+    }
+
     fn as_any(&self) -> &dyn Any;
+}
+
+// ───────────────────────────── İzinler ─────────────────────────────
+
+/// Geçerli sürecin kimliği; kernel görevleri (süreçsiz) için kök.
+pub fn current_creds() -> larp_abi::Creds {
+    crate::proc::current().map(|p| *p.creds.lock()).unwrap_or(larp_abi::Creds::ROOT)
+}
+
+/// Geçerli sürecin `inode` üzerinde `want` (mode::R/W/X) iznini denetler.
+pub fn check_access(inode: &Arc<dyn Inode>, want: u32) -> KResult<()> {
+    check_access_as(&current_creds(), inode, want)
+}
+
+pub fn check_access_as(c: &larp_abi::Creds, inode: &Arc<dyn Inode>, want: u32) -> KResult<()> {
+    let st = inode.stat();
+    let is_dir = st.kind == FileType::Directory as u8;
+    if c.may(st.mode, st.uid, st.gid, want, is_dir) { Ok(()) } else { Err(EACCES) }
+}
+
+/// Yapışkan dizinde (/tmp) yalnızca dosyanın ya da dizinin sahibi ve kök silebilir/taşıyabilir.
+fn check_sticky(dir: &Arc<dyn Inode>, name: &str) -> KResult<()> {
+    let c = current_creds();
+    let ds = dir.stat();
+    if c.is_root() || ds.mode & larp_abi::mode::STICKY == 0 || ds.uid == c.euid {
+        return Ok(());
+    }
+    let child = dir.lookup(name)?;
+    if child.stat().uid == c.euid { Ok(()) } else { Err(EPERM) }
 }
 
 // ───────────────────────────── Bağlama tablosu ─────────────────────────────
@@ -197,8 +259,22 @@ pub fn unmount(path: &str) -> KResult<()> {
         }
     }
     sync_all();
+    let root = MOUNTS.read().iter().find(|x| x.path == path).map(|m| m.root.clone());
     MOUNTS.write().retain(|x| x.path != path);
+    if let Some(r) = root {
+        r.on_unmount();
+    }
     Ok(())
+}
+
+/// Kapanışta: önbellekleri yazar ve bütün dosya sistemlerini temiz işaretler.
+pub fn shutdown() {
+    sync_all();
+    let roots: Vec<Arc<dyn Inode>> = MOUNTS.read().iter().map(|m| m.root.clone()).collect();
+    for r in roots {
+        r.on_unmount();
+    }
+    crate::block::sync_all();
 }
 
 /// Bir yolun bağlı olduğu dosya sisteminin bilgisi.
@@ -219,9 +295,13 @@ pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
     if mounts().iter().any(|m| m.source == disk.name) {
         return Err(EBUSY);
     }
-    let root = fat::mount(disk.clone())?;
-    mount_from(&target, root, "fat32", &disk.name);
-    Ok("fat32")
+    let (root, name) = if ext2::probe(&disk) {
+        (ext2::mount(disk.clone())?, "ext2")
+    } else {
+        (fat::mount(disk.clone())?, "fat32")
+    };
+    mount_from(&target, root, name, &disk.name);
+    Ok(name)
 }
 
 /// Bölümlerdeki dosya sistemlerini /mnt/<ad> altına otomatik bağlar.
@@ -241,7 +321,7 @@ fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
     let all = crate::block::disks();
     for d in all.iter().filter(|d| filter(d)) {
         let candidate = match &d.partition {
-            Some(p) => p.may_be_fat(),
+            Some(p) => p.may_have_fs(),
             // Bölüm tablosu olmayan disk: doğrudan dosya sistemi olabilir.
             None => !all.iter().any(|x| x.dev_id == d.dev_id && x.partition.is_some()),
         };
@@ -259,31 +339,21 @@ fn automount_where(filter: impl Fn(&crate::block::Disk) -> bool) {
     }
 }
 
-/// Göreli/mutlak yolu `cwd`'ye göre normalleştirir (`.` ve `..` çözülür).
-pub fn normalize(cwd: &str, path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    let full_iter = if path.starts_with('/') {
-        "".split('/')
-    } else {
-        cwd.split('/')
-    };
-    for p in full_iter.chain(path.split('/')) {
-        match p {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            p => parts.push(p),
-        }
-    }
-    let mut s = String::from("/");
-    s.push_str(&parts.join("/"));
-    s
+/// Sembolik bağ izleme sınırı (döngüler ELOOP ile biter).
+const MAX_SYMLINKS: usize = 40;
+
+/// Mutlak, normalleştirilmiş bir yolu çözümler; sembolik bağlar izlenir.
+pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
+    resolve_ex(path, true, 0)
 }
 
-/// Mutlak, normalleştirilmiş bir yolu çözümler.
-pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
-    let (mut node, rest) = {
+/// Son bileşen sembolik bağsa bağın kendisini döner (`lstat`, `readlink`).
+pub fn resolve_nofollow(path: &str) -> KResult<Arc<dyn Inode>> {
+    resolve_ex(path, false, 0)
+}
+
+fn resolve_ex(path: &str, follow_last: bool, depth: usize) -> KResult<Arc<dyn Inode>> {
+    let (mut node, mount_path, rest) = {
         let m = MOUNTS.read();
         let mnt = m
             .iter()
@@ -296,15 +366,72 @@ pub fn resolve(path: &str) -> KResult<Arc<dyn Inode>> {
         } else {
             path[mnt.path.len()..].trim_start_matches('/')
         };
-        (mnt.root.clone(), rest.to_string())
+        (mnt.root.clone(), mnt.path.clone(), rest.to_string())
     };
-    for comp in rest.split('/').filter(|c| !c.is_empty()) {
+    let creds = current_creds();
+    let comps: Vec<&str> = rest.split('/').filter(|c| !c.is_empty()).collect();
+    let mut cur = if mount_path == "/" { String::new() } else { mount_path };
+    for (i, comp) in comps.iter().enumerate() {
         if comp.len() > 255 {
             return Err(ENAMETOOLONG);
         }
+        if node.kind() != FileType::Directory {
+            return Err(ENOTDIR);
+        }
+        if !creds.is_root() {
+            check_access_as(&creds, &node, larp_abi::mode::X)?;
+        }
         node = node.lookup(comp)?;
+        let last = i + 1 == comps.len();
+        if node.kind() == FileType::Symlink && (!last || follow_last) {
+            if depth >= MAX_SYMLINKS {
+                return Err(ELOOP);
+            }
+            let target = node.readlink()?;
+            // Göreli hedef, bağın bulunduğu dizine göredir.
+            let base = if cur.is_empty() { String::from("/") } else { cur.clone() };
+            let mut next = normalize(&base, &target);
+            for c in &comps[i + 1..] {
+                if !next.ends_with('/') {
+                    next.push('/');
+                }
+                next.push_str(c);
+            }
+            let next = normalize("/", &next);
+            return resolve_ex(&next, follow_last, depth + 1);
+        }
+        cur.push('/');
+        cur.push_str(comp);
     }
     Ok(node)
+}
+
+/// Bir yolu sembolik bağları izleyerek gerçek (kanonik) yola çevirir.
+pub fn realpath(path: &str) -> KResult<String> {
+    realpath_ex(path, 0)
+}
+
+fn realpath_ex(path: &str, depth: usize) -> KResult<String> {
+    let comps: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    let mut cur = String::new();
+    for (i, comp) in comps.iter().enumerate() {
+        let candidate = alloc::format!("{cur}/{comp}");
+        let node = resolve_nofollow(&candidate)?;
+        if node.kind() == FileType::Symlink {
+            if depth >= MAX_SYMLINKS {
+                return Err(ELOOP);
+            }
+            let base = if cur.is_empty() { String::from("/") } else { cur.clone() };
+            let mut next = normalize(&base, &node.readlink()?);
+            for c in &comps[i + 1..] {
+                next.push('/');
+                next.push_str(c);
+            }
+            return realpath_ex(&normalize("/", &next), depth + 1);
+        }
+        cur = candidate;
+    }
+    Ok(if cur.is_empty() { String::from("/") } else { cur })
 }
 
 /// Yolun üst dizinini ve son bileşenini döner.
@@ -410,10 +537,19 @@ pub fn open_path(path: &str, flags: usize) -> KResult<Arc<File>> {
             if flags & open::CREATE != 0 && flags & open::EXCLUSIVE != 0 {
                 return Err(EEXIST);
             }
+            let mut want = 0;
+            if flags & open::READ != 0 {
+                want |= larp_abi::mode::R;
+            }
+            if flags & (open::WRITE | open::TRUNCATE | open::APPEND) != 0 {
+                want |= larp_abi::mode::W;
+            }
+            check_access(&i, want)?;
             i
         }
         Err(ENOENT) if flags & open::CREATE != 0 => {
             let (parent, name) = resolve_parent(path)?;
+            check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
             parent.create(&name, FileType::File)?
         }
         Err(e) => return Err(e),
@@ -448,10 +584,11 @@ pub fn read_all(path: &str) -> KResult<Vec<u8>> {
 }
 
 pub fn mkdir(path: &str) -> KResult<()> {
-    if resolve(path).is_ok() {
+    if resolve_nofollow(path).is_ok() {
         return Err(EEXIST);
     }
     let (parent, name) = resolve_parent(path)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
     parent.create(&name, FileType::Directory).map(|_| ())
 }
 
@@ -460,7 +597,37 @@ pub fn unlink(path: &str) -> KResult<()> {
         return Err(EBUSY);
     }
     let (parent, name) = resolve_parent(path)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_sticky(&parent, &name)?;
     parent.unlink(&name)
+}
+
+pub fn symlink(target: &str, linkpath: &str) -> KResult<()> {
+    if target.is_empty() || target.len() > 4095 {
+        return Err(EINVAL);
+    }
+    if resolve_nofollow(linkpath).is_ok() {
+        return Err(EEXIST);
+    }
+    let (parent, name) = resolve_parent(linkpath)?;
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    parent.symlink(&name, target)
+}
+
+pub fn link(old: &str, new: &str) -> KResult<()> {
+    let inode = resolve_nofollow(old)?;
+    if inode.kind() == FileType::Directory {
+        return Err(EPERM);
+    }
+    if resolve_nofollow(new).is_ok() {
+        return Err(EEXIST);
+    }
+    let (parent, name) = resolve_parent(new)?;
+    if parent.fs_id() != inode.fs_id() {
+        return Err(EXDEV);
+    }
+    check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
+    parent.link(&name, &inode)
 }
 
 pub fn rename(old: &str, new: &str) -> KResult<()> {
@@ -468,6 +635,12 @@ pub fn rename(old: &str, new: &str) -> KResult<()> {
     let (np, nname) = resolve_parent(new)?;
     if op.fs_id() != np.fs_id() {
         return Err(EXDEV);
+    }
+    check_access(&op, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_access(&np, larp_abi::mode::W | larp_abi::mode::X)?;
+    check_sticky(&op, &oname)?;
+    if np.lookup(&nname).is_ok() {
+        check_sticky(&np, &nname)?;
     }
     op.rename(&oname, &np, &nname)
 }
@@ -490,13 +663,86 @@ pub fn init() {
     }
     mount("/dev", devfs::init(), "devfs");
     mount("/proc", procfs::new(), "procfs");
-    mount("/tmp", ramfs::RamFs::new_root(), "tmpfs");
+    let tmp = ramfs::RamFs::new_root();
+    // Herkes yazabilir, ama yalnızca kendi dosyasını silebilir.
+    let _ = tmp.set_attr(Some(0o1777), None, None);
+    mount("/tmp", tmp, "tmpfs");
     log::info!("VFS          : kök ramfs, initramfs'ten {loaded} dosya");
+}
+
+static ROOT_SPEC: spin::Once<&'static str> = spin::Once::new();
+
+/// `root=` seçeneği: kök dosya sistemi diskteki bir ext2 bölümü olacak.
+/// (Yığın hazır olmadan çağrılır: `boot::cmdline` içindeki dilim saklanır.)
+pub fn set_root_spec(spec: &'static str) {
+    ROOT_SPEC.call_once(|| spec);
+}
+
+/// `root=` biçimine uyan diski bulur: `PARTUUID=…`, `LABEL=…` ya da aygıt adı.
+fn find_root_disk(spec: &str) -> Option<Arc<crate::block::Disk>> {
+    let disks = crate::block::disks();
+    if let Some(u) = spec.strip_prefix("PARTUUID=") {
+        return disks
+            .into_iter()
+            .find(|d| d.partition.as_ref().is_some_and(|p| p.partuuid.eq_ignore_ascii_case(u)));
+    }
+    if let Some(label) = spec.strip_prefix("LABEL=") {
+        return disks.into_iter().find(|d| {
+            let mut sb = [0u8; 16];
+            ext2::probe(d)
+                && d.read_exact(1024 + 120, &mut sb).is_ok()
+                && core::str::from_utf8(&sb).is_ok_and(|s| s.trim_end_matches('\0') == label)
+        });
+    }
+    let name = spec.trim_start_matches("/dev/");
+    disks.into_iter().find(|d| d.name == name)
+}
+
+/// Komut satırında `root=` varsa o ext2 bölümünü "/" olarak bağlar.
+/// Bulunamazsa (ya da /bin/init yoksa) initrd kökü kullanılmaya devam eder.
+pub fn mount_root_from_cmdline() {
+    let Some(&spec) = ROOT_SPEC.get() else { return };
+    // USB diskler biraz sonra görünebilir: 10 saniyeye kadar bekle.
+    let mut disk = None;
+    for _ in 0..100 {
+        disk = find_root_disk(spec);
+        if disk.is_some() {
+            break;
+        }
+        crate::task::sleep_ms(100);
+    }
+    let Some(disk) = disk else {
+        log::error!("Kök dosya sistemi bulunamadı: root={spec}");
+        crate::println!("\x1b[1;31mKök bulunamadı (root={spec}); bellekteki sistemle devam ediliyor.\x1b[0m");
+        return;
+    };
+    let root = match ext2::mount(disk.clone()) {
+        Ok(r) => r,
+        Err(e) => {
+            log::error!("Kök {} bağlanamadı: {}", disk.name, larp_abi::errno::describe(e));
+            return;
+        }
+    };
+    if root.lookup("bin").and_then(|b| b.lookup("init")).is_err() {
+        log::error!("Kök {} üzerinde /bin/init yok; bellekteki sistem kullanılıyor", disk.name);
+        root.on_unmount();
+        return;
+    }
+    for d in ["dev", "proc", "tmp", "mnt", "home"] {
+        if root.lookup(d).is_err() {
+            let _ = root.create(d, FileType::Directory);
+        }
+    }
+    // Eski (initrd) kök bırakılır; /dev, /proc, /tmp bağlamaları yerinde kalır.
+    mount_from("/", root, "ext2", &disk.name);
+    log::info!("Kök         : /dev/{} (ext2)", disk.name);
 }
 
 /// Bütün dosya sistemlerinin önbelleklerini diske yazar.
 pub fn sync_all() {
-    for f in SYNC_HOOKS.lock().iter() {
+    // Kancalar diske yazar (uyur): kilit tutulurken çağrılmamalı.
+    let hooks: Vec<fn()> = SYNC_HOOKS.lock().clone();
+    for f in hooks {
         f();
     }
 }

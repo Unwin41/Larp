@@ -16,18 +16,27 @@ extern crate alloc;
 
 pub mod allocator;
 pub mod cli;
+pub mod disk;
+pub mod crypto;
 pub mod env;
 pub mod fb;
 pub mod fs;
 pub mod io;
+pub mod math;
+pub mod mem;
 pub mod net;
 pub mod process;
 pub mod regex;
+pub mod signal;
+pub mod sound;
+pub mod sync;
 pub mod sys;
 pub mod system;
 pub mod term;
+pub mod thread;
 pub mod time;
 pub mod tty;
+pub mod users;
 
 pub use alloc::{
     borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec,
@@ -74,8 +83,8 @@ unsafe extern "Rust" {
 /// Kernel'in atladığı gerçek giriş noktası: `rdi` = argc, `rsi` = (ptr, len) çiftleri.
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text._start")]
-extern "C" fn _start(argc: usize, argv: *const [u64; 2]) -> ! {
-    unsafe { env::init(argc, argv) };
+extern "C" fn _start(argc: usize, argv: *const [u64; 2], envc: usize, envp: *const [u64; 2]) -> ! {
+    unsafe { env::init(argc, argv, envc, envp) };
     let code = unsafe { __larp_main() };
     io::flush();
     sys::exit(code)

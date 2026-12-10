@@ -1,11 +1,14 @@
-/* Larp kullanıcı programları: 0x400000 adresine statik bağlanır. */
+/* Larp kullanıcı programları: konumdan bağımsız (static PIE). Çekirdek
+ * programı rastgele bir adrese yükler (ASLR) ve R_X86_64_RELATIVE
+ * yeniden konumlandırmalarını uygular. */
 ENTRY(_start)
 
 PHDRS
 {
-    text   PT_LOAD FLAGS(5);   /* R-X */
-    rodata PT_LOAD FLAGS(4);   /* R-- */
-    data   PT_LOAD FLAGS(6);   /* RW- */
+    text    PT_LOAD FLAGS(5);   /* R-X */
+    rodata  PT_LOAD FLAGS(4);   /* R-- */
+    data    PT_LOAD FLAGS(6);   /* RW- */
+    dynamic PT_DYNAMIC FLAGS(6);
 }
 
 SECTIONS
@@ -21,12 +24,18 @@ SECTIONS
     .rodata : {
         *(.rodata .rodata.*)
     } :rodata
+    .dynsym : { *(.dynsym) } :rodata
+    .dynstr : { *(.dynstr) } :rodata
+    .gnu.hash : { *(.gnu.hash) } :rodata
+    .hash : { *(.hash) } :rodata
+    .rela.dyn : { *(.rela.dyn .rela.*) } :rodata
 
     . = ALIGN(4096);
     .data : {
         *(.data .data.*)
-        *(.got .got.*)
     } :data
+    .got : { *(.got .got.*) } :data
+    .dynamic : { *(.dynamic) } :data :dynamic
 
     .bss : {
         *(.bss .bss.*)
@@ -37,5 +46,6 @@ SECTIONS
         *(.eh_frame*)
         *(.note .note.*)
         *(.comment)
+        *(.interp)
     }
 }

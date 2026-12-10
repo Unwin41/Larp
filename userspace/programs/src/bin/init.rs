@@ -1,7 +1,8 @@
 //! /bin/init — ilk kullanıcı süreci.
 //!
-//! Karşılama mesajını gösterir, kabuğu başlatır, kabuk kapanırsa yeniden açar
-//! ve sahipsiz kalan süreçleri toplar.
+//! Karşılama mesajını gösterir, oturum açma programını (/bin/login) başlatır,
+//! oturum kapanırsa yeniden açar ve sahipsiz kalan süreçleri toplar. login
+//! yoksa doğrudan bir kabuk açılır.
 
 #![no_std]
 #![no_main]
@@ -11,7 +12,7 @@ use larp::{eprintln, fs, println, time, tty};
 
 larp::main!(main);
 
-const SHELLS: [&str; 2] = ["/bin/lsh", "/bin/minish"];
+const SHELLS: [&str; 3] = ["/bin/login", "/bin/lsh", "/bin/minish"];
 
 fn main() -> i32 {
     if process::getpid() != 1 {
@@ -43,9 +44,13 @@ fn main() -> i32 {
         loop {
             match process::wait(0) {
                 Ok((pid, code)) if pid == child.pid => {
-                    println!(
-                        "\n\x1b[33minit: kabuk sonlandı (kod {code}), yeniden başlatılıyor...\x1b[0m"
-                    );
+                    if shell.ends_with("login") {
+                        println!("\n\x1b[90moturum kapandı\x1b[0m");
+                    } else {
+                        println!(
+                            "\n\x1b[33minit: kabuk sonlandı (kod {code}), yeniden başlatılıyor...\x1b[0m"
+                        );
+                    }
                     break;
                 }
                 Ok(_) => {}

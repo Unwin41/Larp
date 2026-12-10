@@ -1,8 +1,8 @@
 //! Kullanıcı alanı bellek ayırıcısı.
 //!
 //! Küçük ayırmalar (≤ 2048 bayt) boyut sınıflarına bölünmüş serbest listelerden,
-//! büyükler doğrudan `mmap` ile karşılanır. Süreçler tek görevli olduğundan basit
-//! bir atomik kilit yeterlidir.
+//! büyükler doğrudan `mmap` ile karşılanır. Kilit kısa tutulur: önce bir süre
+//! döner, sonra işlemciyi bırakır (kilidi tutan iş parçacığı kesilmiş olabilir).
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
@@ -42,12 +42,18 @@ fn class_of(layout: &Layout) -> Option<usize> {
 
 impl LarpAlloc {
     fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let mut spins = 0u32;
         while self
             .lock
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
-            core::hint::spin_loop();
+            spins += 1;
+            if spins < 100 {
+                core::hint::spin_loop();
+            } else {
+                sys::yield_now();
+            }
         }
         let r = f(unsafe { &mut *self.inner.get() });
         self.lock.store(false, Ordering::Release);

@@ -7,6 +7,8 @@
 extern crate alloc;
 
 mod acpi;
+mod acpi_rt;
+mod aml;
 mod arch;
 mod block;
 mod boot;
@@ -14,12 +16,15 @@ mod debug;
 mod drivers;
 mod elf;
 mod fs;
+mod futex;
 mod logger;
 mod mm;
 mod net;
 mod panic;
 mod power;
 mod proc;
+mod shm;
+mod signal;
 mod smp;
 mod sync;
 mod syscall;
@@ -111,20 +116,25 @@ extern "C" fn kmain_stage2() -> ! {
     }
     drivers::tty::init();
     drivers::pci::init();
+    acpi_rt::init();
     block::init();
     drivers::ahci::init();
     drivers::virtio::blk::init();
     drivers::nvme::init();
     drivers::virtio::net::init();
     drivers::e1000::init();
+    drivers::rtl8168::init();
     drivers::usb::init();
+    drivers::hda::init();
+    fs::mount_root_from_cmdline();
     fs::automount();
     net::init();
     proc::init();
+    signal::init();
     scheduler_self_test();
 
     println!();
-    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Aşama 12: ağ)\x1b[0m");
+    println!("\x1b[1;32m[ OK ]\x1b[0m Çekirdek hazır. \x1b[90m(Larp {VERSION})\x1b[0m");
     match proc::start_init() {
         Ok(pid) => info!("/bin/init başlatıldı (pid {pid})"),
         Err(e) => {
@@ -253,6 +263,22 @@ fn load_kernel_symbols() {
         let image: &'static [u8] = file.data();
         let n = unsafe { debug::symbols::init_from_elf(image) };
         debug!("Kernel sembolleri yüklendi: {n}");
+        boot::save_boot_info();
+        apply_cmdline(boot::cmdline());
+    }
+}
+
+/// Çekirdek komut satırı (limine.conf `cmdline:`) seçenekleri.
+fn apply_cmdline(cmdline: &'static str) {
+    if !cmdline.is_empty() {
+        info!("Komut satırı : {cmdline}");
+    }
+    for opt in cmdline.split_ascii_whitespace() {
+        match opt {
+            "aslr=0" | "norandmaps" => proc::ASLR.store(false, core::sync::atomic::Ordering::Relaxed),
+            o if o.starts_with("root=") => fs::set_root_spec(&o[5..]),
+            _ => {}
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! /bin/calc — hesap makinesi. `calc "2*(3+4)"` ya da etkileşimli.
 //!
-//! İşleçler: + - * / % ^ ( ), sabitler: pi, e, ans; işlevler: sqrt abs floor ceil round
+//! İşleçler: + - * / % ^ ( ), sabitler: pi, e, ans; işlevler: sqrt abs floor ceil round sin cos tan ln log exp
 
 #![no_std]
 #![no_main]
@@ -9,6 +9,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
+use larp::math::{cos, exp, floor, ln, powf, sin, sqrt};
 use larp::{env, io, print, println};
 
 larp::main!(main);
@@ -111,6 +112,12 @@ impl P<'_> {
                             "floor" => floor(v),
                             "ceil" => -floor(-v),
                             "round" => floor(v + 0.5),
+                            "sin" => sin(v),
+                            "cos" => cos(v),
+                            "tan" => sin(v) / cos(v),
+                            "ln" => ln(v),
+                            "log" => ln(v) / core::f64::consts::LN_10,
+                            "exp" => exp(v),
                             _ => return Err("bilinmeyen işlev"),
                         })
                     }
@@ -119,65 +126,6 @@ impl P<'_> {
             _ => Err("ifade bekleniyordu"),
         }
     }
-}
-
-fn floor(v: f64) -> f64 {
-    let t = v as i64 as f64;
-    if t > v { t - 1.0 } else { t }
-}
-
-fn sqrt(v: f64) -> f64 {
-    if v <= 0.0 {
-        return 0.0;
-    }
-    let mut x = v;
-    for _ in 0..60 {
-        x = 0.5 * (x + v / x);
-    }
-    x
-}
-
-fn powf(b: f64, e: f64) -> f64 {
-    if e == floor(e) && e.abs() < 1e6 {
-        let mut r = 1.0;
-        for _ in 0..(e.abs() as u64) {
-            r *= b;
-        }
-        return if e < 0.0 { 1.0 / r } else { r };
-    }
-    // b^e = exp(e ln b)
-    exp(e * ln(b))
-}
-
-fn ln(x: f64) -> f64 {
-    if x <= 0.0 {
-        return f64::NAN;
-    }
-    let (mut m, mut k) = (x, 0i32);
-    while m > 2.0 {
-        m /= 2.0;
-        k += 1;
-    }
-    while m < 1.0 {
-        m *= 2.0;
-        k -= 1;
-    }
-    let y = (m - 1.0) / (m + 1.0);
-    let (mut s, mut t) = (0.0, y);
-    for n in 0..40 {
-        s += t / (2 * n + 1) as f64;
-        t *= y * y;
-    }
-    2.0 * s + k as f64 * core::f64::consts::LN_2
-}
-
-fn exp(x: f64) -> f64 {
-    let (mut s, mut t) = (1.0, 1.0);
-    for n in 1..60 {
-        t *= x / n as f64;
-        s += t;
-    }
-    s
 }
 
 fn fmt(v: f64) -> alloc::string::String {

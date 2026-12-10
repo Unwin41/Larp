@@ -65,6 +65,7 @@ fn main() -> i32 {
                 f.kind = match next {
                     Some("f") => Some(FileType::File),
                     Some("d") => Some(FileType::Directory),
+                    Some("l") => Some(FileType::Symlink),
                     _ => cli::fail("-type f|d"),
                 };
                 i += 2;
@@ -88,7 +89,7 @@ fn main() -> i32 {
     }
     let mut status = 0;
     for r in roots {
-        match fs::metadata(r) {
+        match fs::symlink_metadata(r) {
             Ok(st) => visit(r, fs::file_name(r), FileType::from_u8(st.kind).unwrap_or(FileType::File), 0, &f),
             Err(e) => {
                 cli::error(larp::format_args!("{r}: {e}"));

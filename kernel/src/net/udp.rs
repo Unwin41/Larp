@@ -19,6 +19,8 @@ pub struct UdpSock {
     pub wq: Arc<WaitQueue>,
     /// `connect` ile verilen varsayılan hedef
     pub remote: IrqMutex<Option<(Ip, u16)>>,
+    /// ICMP ile bildirilen bekleyen hata (bir kez döner)
+    pub error: IrqMutex<Option<isize>>,
 }
 
 static SOCKS: IrqMutex<Vec<Weak<UdpSock>>> = IrqMutex::new(Vec::new());
@@ -55,6 +57,7 @@ impl UdpSock {
             queue: IrqMutex::new(VecDeque::new()),
             wq,
             remote: IrqMutex::new(None),
+            error: IrqMutex::new(None),
         });
         l.push(Arc::downgrade(&s));
         Ok(s)
@@ -79,9 +82,13 @@ impl UdpSock {
     /// Bir datagram bekler. `timeout_ms` = None: süresiz.
     pub fn recv(&self, nonblock: bool, timeout_ms: Option<u64>) -> KResult<(Ip, u16, Vec<u8>)> {
         let mut got = None;
+        let mut err = None;
         let mut cond = || {
             got = self.queue.lock().pop_front();
-            got.is_some() || nonblock
+            if got.is_none() {
+                err = self.error.lock().take();
+            }
+            got.is_some() || err.is_some() || nonblock
         };
         let ok = match timeout_ms {
             Some(t) => self.wq.wait_until_timeout(&mut cond, t * 1_000_000),
@@ -90,14 +97,16 @@ impl UdpSock {
         if let Some(g) = got {
             return Ok(g);
         }
+        if let Some(e) = err {
+            return Err(e);
+        }
         if nonblock {
             return Err(EAGAIN);
         }
-        if timeout_ms.is_some() && !crate::task::current().killed.load(Ordering::Relaxed) {
-            return Err(ETIMEDOUT);
+        if !ok && crate::task::current().interrupted() {
+            return Err(EINTR);
         }
-        let _ = ok;
-        Err(EINTR)
+        Err(ETIMEDOUT)
     }
 }
 
@@ -130,19 +139,21 @@ pub fn send_raw(iface: &Arc<Interface>, src: Ip, dst: Ip, sport: u16, dport: u16
     ip::send_raw(iface, src, dst, ip::UDP, &seg)
 }
 
-pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) {
+/// Gelen datagramı sokete iletir. Dönüş: alıcı soket bulundu mu (ya da
+/// paket geçersiz olduğu için atıldı mı); `false` ise port kapalıdır.
+pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) -> bool {
     if p.len() < 8 {
-        return;
+        return true;
     }
     let sport = u16::from_be_bytes([p[0], p[1]]);
     let dport = u16::from_be_bytes([p[2], p[3]]);
     let len = u16::from_be_bytes([p[4], p[5]]) as usize;
     if len < 8 || len > p.len() {
-        return;
+        return true;
     }
     let csum = u16::from_be_bytes([p[6], p[7]]);
     if csum != 0 && transport_checksum(src, dst, ip::UDP, &p[..len]) != 0 {
-        return;
+        return true;
     }
     let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.port.load(Ordering::Relaxed) == dport);
     match sock {
@@ -153,9 +164,21 @@ pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) {
             }
             drop(q);
             s.wq.wake_all();
+            true
         }
-        None => {
-            // Kapalı port: ICMP "port ulaşılamaz" göndermek yerine sessizce at.
+        None => false,
+    }
+}
+
+/// ICMP "ulaşılamaz" iletisi: bu porttan o hedefe gönderen sokete hata bildir.
+pub fn on_unreachable(sport: u16, dst: Ip, dport: u16, err: isize) {
+    let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.port.load(Ordering::Relaxed) == sport);
+    if let Some(s) = sock {
+        let remote = *s.remote.lock();
+        // Yalnızca bağlı (connect) soketlere ya da son gönderilen hedefe bildir.
+        if remote.is_none_or(|r| r == (dst, dport)) {
+            *s.error.lock() = Some(err);
+            s.wq.wake_all();
         }
     }
 }

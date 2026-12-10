@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicBool, Ordering, fence};
 use larp_abi::errno::*;
 use log::{debug, info, warn};
 
-use super::{DeviceDescriptor, EndpointInfo, SetupPacket, UsbDevice};
+use super::{Host, Route, DeviceDescriptor, EndpointInfo, SetupPacket, UsbDevice};
 use crate::fs::KResult;
 use crate::mm::{self, frame};
 use crate::sync::{IrqMutex, Mutex, WaitQueue};
@@ -29,6 +29,7 @@ const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIGURE_EP: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
+const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_EV_TRANSFER: u32 = 32;
 const TRB_EV_COMMAND: u32 = 33;
 const TRB_EV_PORT: u32 = 34;
@@ -196,7 +197,7 @@ impl Xhci {
     }
 
     /// Bir TRB'nin tamamlanmasını bekler (`timeout_ms` = 0: süresiz).
-    pub fn wait(&self, trb: u64, timeout_ms: u64) -> Option<Completion> {
+    fn wait_trb(&self, trb: u64, timeout_ms: u64) -> Option<Completion> {
         let deadline = if timeout_ms == 0 { u64::MAX } else { crate::time::uptime_ns() + timeout_ms * 1_000_000 };
         loop {
             if let Some(c) = self.results.lock().remove(&trb) {
@@ -207,7 +208,7 @@ impl Xhci {
                 return None;
             }
             let step = if self.msi.load(Ordering::Relaxed) { 100_000_000 } else { 2_000_000 };
-            self.wq.wait_until_timeout(|| self.results.lock().contains_key(&trb), step.min(deadline - now));
+            self.wq.wait_until_timeout_uninterruptible(|| self.results.lock().contains_key(&trb), step.min(deadline - now));
             if !self.msi.load(Ordering::Relaxed) {
                 self.process_events();
             }
@@ -218,7 +219,7 @@ impl Xhci {
         let _g = self.cmd_lock.lock();
         let addr = self.cmd.lock().push(trb);
         self.ring_doorbell(0, 0);
-        let c = self.wait(addr, 2000).ok_or(ETIMEDOUT)?;
+        let c = self.wait_trb(addr, 2000).ok_or(ETIMEDOUT)?;
         if c.code != CC_SUCCESS {
             debug!("xHCI: komut {} hatası (kod {})", (trb[3] >> 10) & 0x3F, c.code);
             return Err(EIO);
@@ -258,11 +259,26 @@ impl Xhci {
         Some(((sc >> 10) & 0xF) as u8)
     }
 
-    /// Bir porttaki aygıtı adresler ve aygıt tanımlayıcısını okur.
+    /// Kök porttaki aygıtı sıfırlar ve adresler.
     fn enumerate(self: &Arc<Self>, port: u8) -> KResult<Arc<UsbDevice>> {
         crate::task::sleep_ms(50);
         let speed = self.reset_port(port).ok_or(ENODEV)?;
         crate::task::sleep_ms(20);
+        self.address_impl(Route::root(port), speed)
+    }
+
+    /// Yuvayı kapatır (aygıt çıkarıldı); halkaları bırakır.
+    pub fn disable_slot(&self, slot: u8) {
+        let _ = self.command([0, 0, 0, (TRB_DISABLE_SLOT << 10) | ((slot as u32) << 24)]);
+        self.rings.lock().retain(|&(s, _), _| s != slot);
+        self.input_ctx.lock().remove(&slot);
+        unsafe { write_volatile((mm::phys_to_virt(self.dcbaa) as *mut u64).add(slot as usize), 0) };
+    }
+
+    /// Sıfırlanmış bir aygıtı (kök portta ya da bir hub arkasında) adresler ve
+    /// aygıt tanımlayıcısını okur.
+    fn address_impl(self: &Arc<Self>, route: Route, speed: u8) -> KResult<Arc<UsbDevice>> {
+        let port = route.root_port;
         let slot = self.command([0, 0, 0, TRB_ENABLE_SLOT << 10])?.value as u8;
 
         // Aygıt bağlamı ve girdi bağlamı
@@ -284,8 +300,13 @@ impl Xhci {
             let icc = self.ctx_ptr(in_ctx, 0);
             write_volatile(icc.add(1), 0b11); // A0 (yuva) + A1 (EP0)
             let sc = self.ctx_ptr(in_ctx, 1);
-            write_volatile(sc, (1 << 27) | ((speed as u32) << 20));
+            write_volatile(sc, (1 << 27) | ((speed as u32) << 20) | (route.route & 0xF_FFFF));
             write_volatile(sc.add(1), (port as u32) << 16);
+            // Yüksek hızlı hub arkasındaki düşük/tam hızlı aygıt: işlem
+            // çevirici (TT) hub'ın yuvası ve portu.
+            if let Some((hub_slot, hub_port)) = route.tt {
+                write_volatile(sc.add(2), hub_slot as u32 | ((hub_port as u32) << 8));
+            }
             let ep = self.ctx_ptr(in_ctx, 2);
             write_volatile(ep.add(1), (3 << 1) | (EP_CONTROL << 3) | (max_packet << 16));
             write_volatile(ep.add(2), ep0_phys as u32 | 1);
@@ -299,6 +320,9 @@ impl Xhci {
             ctrl: self.clone(),
             slot,
             port,
+            path: route.path(),
+            route,
+            hub: IrqMutex::new(None),
             speed,
             buf_phys: buf,
             lock: Mutex::new(()),
@@ -325,7 +349,7 @@ impl Xhci {
     }
 
     /// Kontrol aktarımı (EP0). Veri aşaması aygıtın DMA sayfasını kullanır.
-    pub fn control(&self, dev: &UsbDevice, setup: SetupPacket, data_out: Option<&[u8]>) -> KResult<usize> {
+    fn control_impl(&self, dev: &UsbDevice, setup: SetupPacket, data_out: Option<&[u8]>) -> KResult<usize> {
         let len = setup.length as usize;
         if len > 4096 {
             return Err(EINVAL);
@@ -357,7 +381,7 @@ impl Xhci {
             ring.push([0, 0, 0, (TRB_STATUS << 10) | (1 << 5) | if status_in { 1 << 16 } else { 0 }])
         };
         self.ring_doorbell(dev.slot, 1);
-        let c = self.wait(status_addr, 2000).ok_or(ETIMEDOUT)?;
+        let c = self.wait_trb(status_addr, 2000).ok_or(ETIMEDOUT)?;
         if c.code != CC_SUCCESS && c.code != CC_SHORT_PACKET {
             debug!("USB: kontrol aktarımı hatası (kod {})", c.code);
             return Err(EIO);
@@ -366,7 +390,7 @@ impl Xhci {
     }
 
     /// Bir uç noktayı yapılandırır (Configure Endpoint); DCI'yi döner.
-    pub fn configure_endpoint(&self, dev: &UsbDevice, ep: &EndpointInfo) -> KResult<u8> {
+    fn configure_endpoint_impl(&self, dev: &UsbDevice, ep: &EndpointInfo) -> KResult<u8> {
         let num = (ep.address & 0x0F) as u32;
         let dir_in = ep.address & 0x80 != 0;
         let dci = (num * 2 + dir_in as u32) as u8;
@@ -409,6 +433,14 @@ impl Xhci {
             let entries = ((read_volatile(sc) >> 27) & 0x1F).max(dci as u32);
             write_volatile(sc, (read_volatile(sc) & !(0x1F << 27)) | (entries << 27));
             write_volatile(sc.add(3), 0);
+            // Hub ise: Hub bayrağı, port sayısı, TT düşünme süresi.
+            if let Some(h) = *dev.hub.lock() {
+                write_volatile(sc, read_volatile(sc) | (1 << 26) | if h.mtt { 1 << 25 } else { 0 });
+                let d1 = read_volatile(sc.add(1)) & 0x00FF_FFFF;
+                write_volatile(sc.add(1), d1 | ((h.ports as u32) << 24));
+                let d2 = read_volatile(sc.add(2)) & !(3 << 16);
+                write_volatile(sc.add(2), d2 | ((h.think_time as u32 & 3) << 16));
+            }
             let epc = self.ctx_ptr(in_ctx, dci as usize + 1);
             write_volatile(epc, interval << 16);
             write_volatile(epc.add(1), (3 << 1) | (ep_type << 3) | (mps << 16));
@@ -422,7 +454,7 @@ impl Xhci {
     }
 
     /// Bulk/kesme aktarımı başlatır; TRB adresini döner (bekleme ayrı).
-    pub fn queue_transfer(&self, slot: u8, dci: u8, phys: u64, len: usize, dir_in: bool) -> KResult<u64> {
+    fn queue_trb(&self, slot: u8, dci: u8, phys: u64, len: usize, dir_in: bool) -> KResult<u64> {
         let addr = {
             let mut rings = self.rings.lock();
             let ring = rings.get_mut(&(slot, dci)).ok_or(ENODEV)?;
@@ -447,6 +479,30 @@ impl Xhci {
     }
 }
 
+impl Host for Xhci {
+    fn control(&self, dev: &UsbDevice, setup: SetupPacket, data_out: Option<&[u8]>) -> KResult<usize> {
+        self.control_impl(dev, setup, data_out)
+    }
+    fn configure_endpoint(&self, dev: &UsbDevice, ep: &EndpointInfo) -> KResult<u8> {
+        self.configure_endpoint_impl(dev, ep)
+    }
+    fn queue_transfer(&self, dev: &UsbDevice, ep: u8, phys: u64, len: usize, dir_in: bool) -> KResult<u64> {
+        self.queue_trb(dev.slot, ep, phys, len, dir_in)
+    }
+    fn wait(&self, token: u64, len: usize, timeout_ms: u64) -> Option<KResult<usize>> {
+        self.wait_trb(token, timeout_ms).map(|c| Self::transfer_result(c, len))
+    }
+    fn address(self: Arc<Self>, route: Route, speed: u8) -> KResult<Arc<UsbDevice>> {
+        self.address_impl(route, speed)
+    }
+    fn release(&self, dev: &UsbDevice) {
+        self.disable_slot(dev.slot);
+    }
+    fn name(&self) -> &'static str {
+        "xHCI"
+    }
+}
+
 /// Olay görevi: kesme geldikçe (ya da yoklayarak) olay halkasını işler.
 fn event_task(c: Arc<Xhci>) {
     loop {
@@ -455,7 +511,7 @@ fn event_task(c: Arc<Xhci>) {
         let base = mm::phys_to_virt(c.event_phys) as *const [u32; 4];
         let (idx, cycle) = *ev;
         drop(ev);
-        c.wq.wait_until_timeout(|| unsafe { (read_volatile(base.add(idx))[3] & 1 != 0) == cycle }, timeout);
+        c.wq.wait_until_timeout_uninterruptible(|| unsafe { (read_volatile(base.add(idx))[3] & 1 != 0) == cycle }, timeout);
         c.process_events();
     }
 }
@@ -469,8 +525,9 @@ fn hub_task(c: Arc<Xhci>) {
             let sc = c.op.r32(Xhci::portsc_off(port));
             let connected = sc & 1 != 0;
             if !connected {
-                if attached.remove(&port).is_some() {
+                if let Some(dev) = attached.remove(&port) {
                     info!("USB: port {port} aygıtı çıkarıldı");
+                    super::detach(&dev);
                 }
                 continue;
             }
@@ -498,6 +555,19 @@ fn hub_task(c: Arc<Xhci>) {
 
 fn init_controller(dev: &crate::drivers::pci::Device) -> Option<()> {
     dev.enable();
+    if dev.vendor == 0x8086 {
+        // Intel 7-9. seri yonga setleri: portlar açılışta EHCI'ye yönlendirilmiş
+        // olabilir. Değiştirilebilen tüm portları xHCI'ye al (USB3_PSSEN,
+        // XUSB2PR; maskeler USB3PRM ve XUSB2PRM'de). Yazmaç yoksa okuma 0 döner.
+        use crate::drivers::pci::{read32, write32};
+        let ss_mask = read32(dev.addr, 0xDC);
+        let hs_mask = read32(dev.addr, 0xD4);
+        if ss_mask != 0 || hs_mask != 0 {
+            write32(dev.addr, 0xD8, ss_mask);
+            write32(dev.addr, 0xD0, hs_mask);
+            debug!("xHCI {}: portlar EHCI'den alındı (SS {ss_mask:#x}, HS {hs_mask:#x})", dev.addr);
+        }
+    }
     let (base, _) = dev.map_bar(0)?;
     let cap = Mmio(base as u64);
     let caplen = cap.r32(0) & 0xFF;

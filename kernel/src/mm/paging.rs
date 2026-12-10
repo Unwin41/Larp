@@ -27,6 +27,8 @@ mod bitflags_lite {
         pub const GLOBAL: Self = Self(1 << 8);
         /// Yazılıma ayrılmış bit: fiziksel sayfa sürece ait değil (aygıt belleği), serbest bırakılmaz.
         pub const DEVICE: Self = Self(1 << 9);
+        /// Yazılım biti: çerçeve paylaşılan bir nesneye ait, adres alanı bırakılırken serbest bırakılmaz
+        pub const SHARED: Self = Self(1 << 10);
         pub const NO_EXECUTE: Self = Self(1 << 63);
 
         pub const fn empty() -> Self {
@@ -322,7 +324,7 @@ impl PageTable {
                         let pt = table(e2 & ADDR_MASK);
                         for i1 in 0..ENTRIES {
                             let e1 = *pt.add(i1);
-                            if e1 & 1 != 0 && e1 & PageFlags::DEVICE.0 == 0 {
+                            if e1 & 1 != 0 && e1 & (PageFlags::DEVICE.0 | PageFlags::SHARED.0) == 0 {
                                 free_leaf(e1 & ADDR_MASK);
                             }
                         }
@@ -333,6 +335,22 @@ impl PageTable {
                 frame::free(e4 & ADDR_MASK);
             }
             frame::free(self.pml4);
+        }
+    }
+
+    /// İki adres alanının kullanıcı yarılarını (PML4 0..256) değiş tokuş eder.
+    /// Kernel yarısı ve tablo kökleri yerinde kalır; `exec` bununla cr3'ü
+    /// değiştirmeden yeni programa geçer.
+    ///
+    /// # Güvenlik
+    /// Ardından etkin olan CPU'larda TLB temizlenmelidir.
+    pub unsafe fn swap_user_half(&mut self, other: &mut PageTable) {
+        unsafe {
+            let a = table(self.pml4);
+            let b = table(other.pml4);
+            for i in 0..256 {
+                core::ptr::swap(a.add(i), b.add(i));
+            }
         }
     }
 

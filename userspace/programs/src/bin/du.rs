@@ -9,7 +9,7 @@ use larp::{cli, fs, println};
 larp::main!(main);
 
 fn size(path: &str, depth: usize, show_depth: usize, human: bool) -> u64 {
-    let Ok(st) = fs::metadata(path) else { return 0 };
+    let Ok(st) = fs::symlink_metadata(path) else { return 0 };
     if st.kind != larp::abi::FileType::Directory as u8 {
         return st.size;
     }

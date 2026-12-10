@@ -12,6 +12,14 @@ use super::{DirEntry, FileType, Inode, KResult, alloc_inode_number};
 use crate::util::Bytes;
 
 type Generator = fn() -> String;
+type BinGenerator = fn() -> Vec<u8>;
+type StaticGenerator = fn() -> &'static [u8];
+
+/// İkili içerikli dosyalar
+const BIN_FILES: &[(&str, BinGenerator)] = &[("acpi.bin", crate::acpi::raw_tables)];
+
+/// Bellekte sabit duran içerik (kopyalanmadan okunur)
+const STATIC_FILES: &[(&str, StaticGenerator)] = &[("cekirdek", crate::boot::kernel_file)];
 
 const FILES: &[(&str, Generator)] = &[
     ("version", gen_version),
@@ -26,7 +34,26 @@ const FILES: &[(&str, Generator)] = &[
     ("disks", crate::block::describe),
     ("cache", gen_cache),
     ("net", crate::net::describe),
+    ("sound", crate::drivers::hda::describe),
+    ("codec", crate::drivers::hda::describe_codecs),
+    ("acpi", gen_acpi),
+    ("aml", crate::acpi_rt::dump),
+    ("pil", crate::acpi_rt::power_report),
+    ("usb", crate::drivers::usb::describe),
+    ("zamanlayici", crate::task::sched_report),
+    ("shm", crate::shm::report),
+    ("cmdline", gen_cmdline),
 ];
+
+fn gen_cmdline() -> String {
+    let mut s = String::from(crate::boot::cmdline());
+    s.push('\n');
+    s
+}
+
+fn gen_acpi() -> String {
+    crate::acpi::describe() + &crate::acpi_rt::summary()
+}
 
 fn gen_cache() -> String {
     let (blocks, dirty, hits, misses) = crate::block::cache::stats();
@@ -44,7 +71,40 @@ pub struct ProcDir {
 pub struct ProcFile {
     ino: u64,
     name: &'static str,
-    generate: Generator,
+    generate: Gen,
+}
+
+#[derive(Clone, Copy)]
+enum Gen {
+    Text(Generator),
+    Bin(BinGenerator),
+    Static(StaticGenerator),
+}
+
+/// Üretilen ya da sabit içerik
+enum Content {
+    Owned(Vec<u8>),
+    Static(&'static [u8]),
+}
+
+impl core::ops::Deref for Content {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Content::Owned(v) => v,
+            Content::Static(s) => s,
+        }
+    }
+}
+
+impl Gen {
+    fn bytes(self) -> Content {
+        match self {
+            Gen::Text(f) => Content::Owned(f().into_bytes()),
+            Gen::Bin(f) => Content::Owned(f()),
+            Gen::Static(f) => Content::Static(f()),
+        }
+    }
 }
 
 pub fn new() -> Arc<ProcDir> {
@@ -52,13 +112,10 @@ pub fn new() -> Arc<ProcDir> {
         ino: alloc_inode_number(),
         files: FILES
             .iter()
-            .map(|&(name, generate)| {
-                Arc::new(ProcFile {
-                    ino: alloc_inode_number(),
-                    name,
-                    generate,
-                })
-            })
+            .map(|&(name, g)| (name, Gen::Text(g)))
+            .chain(BIN_FILES.iter().map(|&(name, g)| (name, Gen::Bin(g))))
+            .chain(STATIC_FILES.iter().map(|&(name, g)| (name, Gen::Static(g))))
+            .map(|(name, generate)| Arc::new(ProcFile { ino: alloc_inode_number(), name, generate }))
             .collect(),
     })
 }
@@ -106,7 +163,7 @@ impl Inode for ProcFile {
             inode: self.ino,
             mode: 0o444,
             nlink: 1,
-            size: (self.generate)().len() as u64,
+            size: self.generate.bytes().len() as u64,
             mtime: crate::time::now_unix(),
             ..Default::default()
         }
@@ -115,8 +172,8 @@ impl Inode for ProcFile {
         FileType::File
     }
     fn read_at(&self, offset: u64, buf: &mut [u8], _: bool) -> KResult<usize> {
-        let s = (self.generate)();
-        let b = s.as_bytes();
+        let s = self.generate.bytes();
+        let b = &s[..];
         let off = offset as usize;
         if off >= b.len() {
             return Ok(0);
@@ -183,6 +240,8 @@ fn gen_cpuinfo() -> String {
         }
     }
     let _ = writeln!(s, "TSC: {} MHz", crate::time::tsc_hz() / 1_000_000);
+    let _ = writeln!(s, "kayan nokta: {}", crate::arch::fpu::describe());
+    let _ = writeln!(s, "boşta bekleme: {}", crate::arch::idle::describe());
     s
 }
 
@@ -203,17 +262,18 @@ fn gen_tasks() -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "{:>5} {:>5} {:<10} {:>4} {:>8}  AD",
-        "TID", "PID", "DURUM", "CPU", "SÜRE(ms)"
+        "{:>5} {:>5} {:<10} {:>4} {:>4} {:>8}  AD",
+        "TID", "PID", "DURUM", "CPU", "NICE", "SÜRE(ms)"
     );
     for t in crate::task::list_threads() {
         let _ = writeln!(
             s,
-            "{:>5} {:>5} {:<10} {:>4} {:>8}  {}",
+            "{:>5} {:>5} {:<10} {:>4} {:>4} {:>8}  {}",
             t.id,
             t.pid,
             t.state.name(),
             t.last_cpu,
+            t.nice,
             t.cpu_ticks * 1000 / crate::time::HZ,
             t.name
         );

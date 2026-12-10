@@ -103,11 +103,11 @@ impl Framebuffer {
     /// Gölge tamponu etkinleştirir (heap gerektirir). Mevcut içerik kopyalanır.
     pub fn enable_shadow(&mut self) -> bool {
         let size = self.pitch * self.height;
-        let layout = core::alloc::Layout::from_size_align(size, 4096).unwrap();
-        let buf = unsafe { alloc::alloc::alloc(layout) };
-        if buf.is_null() {
+        // Büyük ekranlarda tampon 8 MiB'ı aşar: bitişik fiziksel bellek
+        // gerekmesin diye sayfa sayfa eşlenmiş alan kullanılır.
+        let Some(buf) = crate::mm::alloc_virtual(size) else {
             return false;
-        }
+        };
         unsafe { ptr::copy_nonoverlapping(self.base, buf, size) };
         self.shadow = Some(unsafe { core::slice::from_raw_parts_mut(buf, size) });
         true
