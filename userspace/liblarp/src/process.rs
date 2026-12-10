@@ -131,6 +131,12 @@ impl Command {
         }
     }
 
+    /// Programa görünen ilk argümanı (argv[0]) değiştirir.
+    pub fn arg0(&mut self, a: &str) -> &mut Self {
+        self.args[0] = String::from(a);
+        self
+    }
+
     pub fn arg(&mut self, a: &str) -> &mut Self {
         self.args.push(String::from(a));
         self

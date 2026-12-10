@@ -40,6 +40,19 @@ ISO_ROOT := $(BUILD)/iso_root
 USER_DIR  := userspace
 USER_OUT  := $(USER_DIR)/target/x86_64-larp/release
 USER_BINS := $(sort $(basename $(notdir $(wildcard $(USER_DIR)/programs/src/bin/*.rs))) $(notdir $(patsubst %/,%,$(dir $(wildcard $(USER_DIR)/programs/src/bin/*/main.rs)))))
+# C kütüphanesi (Rust staticlib + csrc/ altındaki C kodu) ve C programları
+LIBC_DIR  := $(USER_DIR)/libc
+LIBC_OUT  := $(BUILD)/libc
+LIBC_A    := $(LIBC_OUT)/libc.a
+LIBC_SRC  := $(wildcard $(LIBC_DIR)/csrc/*.c) $(wildcard $(LIBC_DIR)/csrc/*.S)
+LIBC_OBJS := $(patsubst $(LIBC_DIR)/csrc/%,$(LIBC_OUT)/%.o,$(LIBC_SRC))
+LIBC_HDRS := $(wildcard $(LIBC_DIR)/include/*.h $(LIBC_DIR)/include/sys/*.h $(LIBC_DIR)/csrc/*.h)
+CLANG_RES  = $(shell clang -print-resource-dir)
+LIBC_CFLAGS = --target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-plt -ffreestanding \
+	-nostdinc -isystem $(LIBC_DIR)/include -isystem $(CLANG_RES)/include \
+	-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+C_DIR     := $(USER_DIR)/c
+C_BINS    := $(basename $(notdir $(wildcard $(C_DIR)/*.c)))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
 # Veri diski (FAT32, virtio-blk olarak bağlanır; ilk çalıştırmada oluşturulur)
@@ -51,7 +64,7 @@ AUDIO_FLAGS = -audiodev $(AUDIO),id=snd0 -device ich9-intel-hda -device hda-outp
 QEMU_COMMON = -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown \
 	$(NET_FLAGS) $(AUDIO_FLAGS) $(QEMUFLAGS)
 
-.PHONY: all kernel userspace initrd disk iso run run-bios run-headless release test unit clean distclean FORCE
+.PHONY: all kernel userspace libc cprogs initrd disk iso run run-bios run-headless release test unit clean distclean FORCE
 
 all: iso
 
@@ -63,12 +76,34 @@ $(KERNEL): kernel
 userspace:
 	cd $(USER_DIR) && cargo build --release
 
+$(LIBC_OUT)/%.o: $(LIBC_DIR)/csrc/% $(LIBC_HDRS)
+	@mkdir -p $(LIBC_OUT)
+	clang $(LIBC_CFLAGS) -c $< -o $@
+
+# libc.a = Rust tarafı (liblarpc.a: liblarp, core, compiler_builtins dahil) + C nesneleri
+$(LIBC_A): userspace $(LIBC_OBJS)
+	@cp $(USER_OUT)/liblarpc.a $@.tmp
+	@llvm-ar rcs $@.tmp $(LIBC_OBJS)
+	@mv $@.tmp $@
+
+libc: $(LIBC_A)
+
+$(LIBC_OUT)/bin/%: $(C_DIR)/%.c $(LIBC_A) $(LIBC_HDRS) tools/larp-cc
+	@mkdir -p $(LIBC_OUT)/bin
+	tools/larp-cc -O2 -Wall -Wextra -o $@ $<
+
+cprogs: $(addprefix $(LIBC_OUT)/bin/,$(C_BINS))
+
 # initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
-initrd: userspace
+initrd: userspace cprogs
 	@rm -rf $(INITRD_ROOT)
-	@mkdir -p $(INITRD_ROOT)/bin
+	@mkdir -p $(INITRD_ROOT)/bin $(INITRD_ROOT)/usr/lib
 	@cp -r base/. $(INITRD_ROOT)/
 	@for b in $(USER_BINS); do cp $(USER_OUT)/$$b $(INITRD_ROOT)/bin/$$b; done
+	@for b in $(C_BINS); do cp $(LIBC_OUT)/bin/$$b $(INITRD_ROOT)/bin/$$b; done
+	@# C geliştirme dosyaları: başlıklar ve libc.a
+	@cp -r $(LIBC_DIR)/include $(INITRD_ROOT)/usr/include
+	@cp $(LIBC_A) $(INITRD_ROOT)/usr/lib/libc.a
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
 	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
@@ -79,7 +114,7 @@ initrd: userspace
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow
 	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 --exclude=./home/larp -cf ../initrd.tar . \
 		&& tar --format=ustar --numeric-owner --owner=1000 --group=1000 -rf ../initrd.tar ./home/larp
-	@echo "→ initrd: $(words $(USER_BINS)) program, $$(du -h $(INITRD) | cut -f1)"
+	@echo "→ initrd: $(words $(USER_BINS)) Rust + $(words $(C_BINS)) C programı, $$(du -h $(INITRD) | cut -f1)"
 
 release:
 	$(MAKE) PROFILE=release iso

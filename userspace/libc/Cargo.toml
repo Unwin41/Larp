@@ -1,0 +1,15 @@
+[package]
+name = "larpc"
+version = "1.0.0"
+edition = "2024"
+description = "Larp C kütüphanesi (libc): C programları için POSIX alt kümesi"
+
+[lib]
+name = "larpc"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+liblarp = { path = "../liblarp" }
+larp-abi = { path = "../../abi" }
+libm = "0.2"

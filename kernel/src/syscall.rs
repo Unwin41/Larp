@@ -230,6 +230,7 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
         nr::CLOCK => match a[0] {
             larp_abi::clock::MONOTONIC => Ok(crate::time::uptime_ns() as usize),
             larp_abi::clock::REALTIME => Ok(crate::time::now_unix() as usize),
+            larp_abi::clock::REALTIME_NS => Ok(crate::time::now_unix_ns() as usize),
             _ => Err(EINVAL),
         },
         nr::YIELD => {

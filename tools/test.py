@@ -270,6 +270,12 @@ def t_systest(vm):
     ok_run(vm, "systest", 60, ["Tüm testler başarılı"])
 
 
+def t_ctest(vm):
+    """C kütüphanesi: printf/scanf, strtod, dosyalar, süreçler, sinyaller, zaman."""
+    ok_run(vm, "ctest", 90, ["CTEST TAMAM"])
+    ok_run(vm, "merhaba bir iki", contains=["C ile yazıldı", "argüman 2: iki"])
+
+
 def t_fstest_ram(vm):
     ok_run(vm, "fstest /tmp", 60, ["Tüm dosya sistemi testleri başarılı"])
 
@@ -520,6 +526,7 @@ TESTS = [
     ("ehci", t_ehci),
     ("acpi", t_acpi),
     ("systest", t_systest),
+    ("libc", t_ctest),
     ("fstest-ram", t_fstest_ram),
     ("fstest-fat32", t_fstest_fat),
     ("kabuk", t_shell),

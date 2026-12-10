@@ -1,0 +1,83 @@
+#!/bin/sh
+# larp-cc: Larp için C çapraz derleyicisi (clang + ld.lld + Larp libc).
+#
+#   tools/larp-cc -O2 -o merhaba merhaba.c        derle ve bağla
+#   tools/larp-cc -c -o a.o a.c                    yalnızca derle
+#
+# Çıktı, Larp'ın yükleyicisinin beklediği konumdan bağımsız (static PIE)
+# bir ELF'tir. Kütüphane yolu LARP_LIBC ile değiştirilebilir.
+set -e
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+LIBC=${LARP_LIBC:-$ROOT/build/libc/libc.a}
+CC=${LARP_CLANG:-clang}
+LD=${LARP_LD:-ld.lld}
+RES=$($CC -print-resource-dir)
+CFLAGS="--target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-plt -nostdinc \
+ -isystem $ROOT/userspace/libc/include -isystem $RES/include -D__larp__ -U__linux__"
+
+compile_only=0
+out=a.out
+sources=""
+objects=""
+flags=""
+libdirs=""
+libs=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -c | -S | -E | -M | -MM) compile_only=1; flags="$flags $1" ;;
+    -o) shift; out=$1 ;;
+    -o*) out=${1#-o} ;;
+    -L) shift; libdirs="$libdirs $1" ;;
+    -L*) libdirs="$libdirs ${1#-L}" ;;
+    -l) shift; libs="$libs $1" ;;
+    -l*) libs="$libs ${1#-l}" ;;
+    *.c | *.S | *.s) sources="$sources $1" ;;
+    *.o | *.a) objects="$objects $1" ;;
+    -static | -static-pie | -pie | -rdynamic | -pthread) ;;
+    -Wl,*) flags="$flags $1" ;;
+    *) flags="$flags $1" ;;
+    esac
+    shift
+done
+
+if [ $compile_only = 1 ]; then
+    # shellcheck disable=SC2086
+    exec $CC $CFLAGS $flags $sources -o "$out"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+i=0
+for s in $sources; do
+    i=$((i + 1))
+    # shellcheck disable=SC2086
+    $CC $CFLAGS $flags -c "$s" -o "$tmp/$i.o"
+    objects="$objects $tmp/$i.o"
+done
+
+# -lm, -lc ve benzerleri libc.a'nın içinde; diğerleri -L dizinlerinde aranır
+extra=""
+for l in $libs; do
+    case "$l" in
+    c | m | dl | rt | pthread | util) ;;
+    *)
+        found=""
+        for d in $libdirs; do
+            if [ -f "$d/lib$l.a" ]; then found="$d/lib$l.a"; break; fi
+        done
+        if [ -z "$found" ]; then echo "larp-cc: kütüphane bulunamadı: -l$l" >&2; exit 1; fi
+        extra="$extra $found"
+        ;;
+    esac
+done
+
+ldflags=""
+for f in $flags; do
+    case "$f" in
+    -Wl,*) ldflags="$ldflags $(echo "${f#-Wl,}" | tr ',' ' ')" ;;
+    esac
+done
+
+# shellcheck disable=SC2086
+$LD -pie --no-dynamic-linker -z text --gc-sections -T "$ROOT/userspace/link.ld" \
+    $ldflags -o "$out" $objects $extra "$LIBC"

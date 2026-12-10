@@ -125,6 +125,11 @@ pub fn now_unix() -> u64 {
     BOOT_UNIX.load(Ordering::Relaxed) + uptime_ns() / 1_000_000_000
 }
 
+/// Unix zamanı nanosaniye olarak
+pub fn now_unix_ns() -> u64 {
+    BOOT_UNIX.load(Ordering::Relaxed) * 1_000_000_000 + uptime_ns()
+}
+
 pub fn now() -> rtc::DateTime {
     rtc::DateTime::from_unix(now_unix())
 }

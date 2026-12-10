@@ -287,6 +287,9 @@ pub mod errno {
     pub const ERANGE: isize = 34;
     pub const ENAMETOOLONG: isize = 36;
     pub const ENOSYS: isize = 38;
+    pub const EDOM: isize = 33;
+    pub const EILSEQ: isize = 84;
+    pub const ENOTSUP: isize = 95;
     pub const ENOTEMPTY: isize = 39;
     pub const ELOOP: isize = 40;
     pub const EMSGSIZE: isize = 90;
@@ -494,6 +497,8 @@ pub mod clock {
     pub const MONOTONIC: usize = 0;
     /// Unix zamanı (saniye).
     pub const REALTIME: usize = 1;
+    /// Unix zamanı (nanosaniye; açılıştaki RTC saniyesine göre).
+    pub const REALTIME_NS: usize = 2;
 }
 
 /// Dosya türü.
