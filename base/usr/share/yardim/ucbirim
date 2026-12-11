@@ -1,0 +1,22 @@
+AD
+    ucbirim - masaüstü terminali
+
+KULLANIM
+    ucbirim [-t BAŞLIK] [-k] [-- KOMUT ...]
+
+AÇIKLAMA
+    Masaüstünde bir terminal penceresi açar. Komut verilmezse kabuk (lsh)
+    çalışır. Renkler, imleç kipleri, alternatif ekran ve fare tekerleğiyle
+    geçmişte kaydırma desteklenir.
+
+SEÇENEKLER
+    -t BAŞLIK   pencere başlığı
+    -k          komut bitince pencere açık kalsın (bir tuşla kapanır)
+
+    Kısayollar
+      Ctrl+Shift+C   seçili metni / ekranı panoya kopyala
+      Ctrl+Shift+V   panodakini yapıştır
+      Shift+PgUp/Dn  geçmişte kaydır
+
+BAKINIZ
+    masa, lsh

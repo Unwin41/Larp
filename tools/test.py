@@ -839,6 +839,42 @@ def t_desktop(vm):
     ok_run(vm, "echo konsola-donuldu", contains=["konsola-donuldu"])
 
 
+def t_desktop_apps(vm):
+    """Pencere protokolü: uygulamalar ayrı süreçtir; terminalden başlatılır,
+    biri öldürülünce yalnızca penceresi kapanır, masaüstü çalışmaya devam eder."""
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    before = vm.screenshot(os.path.join(vm.work, "uyg0.ppm"))
+    out = ok_run(vm, "hesap & echo HESAP=$!", contains=["HESAP="])
+    pid = re.search(r"HESAP=(\d+)", out).group(1)
+    time.sleep(2)
+    with_calc = vm.screenshot(os.path.join(vm.work, "uyg1.ppm"))
+    expect(with_calc[2] != before[2], "hesap penceresi açılmadı")
+    ok_run(vm, "ps", contains=["masa", "hesap"])
+    # Çökme yalıtımı: uygulama öldürülür, masaüstü yaşar, pencere kapanır.
+    ok_run(vm, f"kill -9 {pid}")
+    time.sleep(2)
+    after = vm.screenshot(os.path.join(vm.work, "uyg2.ppm"))
+    expect(after[2] != with_calc[2], "öldürülen uygulamanın penceresi kapanmadı")
+    out = ok_run(vm, "ps", contains=["masa"])
+    out = "\n".join(l for l in out.splitlines() if "zombi" not in l)
+    expect("hesap" not in out, "hesap süreci hâlâ çalışıyor")
+    # Bütün uygulamalar
+    ok_run(vm, "for p in ucbirim dosyalar izleyici hakkinda hesap; do $p & done; sleep 3; ps",
+           contains=["ucbirim", "dosyalar", "izleyici", "hakkinda", "hesap"])
+    vm.screenshot(os.path.join(vm.work, "uyg3.ppm"))
+    # Oturumu kapat: uygulamalar soket kapanınca kendiliğinden çıkar.
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    out = ok_run(vm, "ps")
+    # Kabuğun henüz toplamadığı arka plan işleri zombi olarak görünebilir.
+    out = "\n".join(l for l in out.splitlines() if "zombi" not in l)
+    for p in ("masa", "ucbirim", "dosyalar", "izleyici", "hakkinda", "hesap"):
+        expect(p not in out, f"oturum kapandıktan sonra '{p}' hâlâ çalışıyor:\n{out}")
+    rc, out = vm.run("hesap")
+    expect(rc == 1 and "masaüstüne bağlanılamadı" in out, f"masaüstü yokken hesap: {rc} {out}")
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -966,6 +1002,7 @@ TESTS = [
     ("stres", t_stress),
     ("takas", t_swap),
     ("masaüstü", t_desktop),
+    ("uygulamalar", t_desktop_apps),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),

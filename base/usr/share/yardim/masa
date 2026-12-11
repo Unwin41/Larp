@@ -1,13 +1,25 @@
 AD
-    masa - Larp masaüstü ortamı
+    masa - Larp masaüstü ortamı ve pencere sunucusu
 
 KULLANIM
     masa
 
 AÇIKLAMA
     Grafik masaüstünü başlatır: pencereler, üst panel (saat, ses, ağ, pil),
-    başlat menüsü ve masaüstü simgeleri. Uygulamalar: Terminal, Dosyalar,
-    Metin düzenleyici, Sistem izleyici, Hesap makinesi ve daha fazlası.
+    başlat menüsü, masaüstü simgeleri ve bildirimler.
+
+    Her uygulama ayrı bir süreçtir. Uygulamalar "masa" adlı yerel sokete
+    bağlanır ve pencere protokolüyle konuşur; pencere içeriği paylaşılan
+    bellekte durur. Bir uygulama çökerse yalnızca penceresi kapanır.
+    Masaüstü açıkken terminalden de grafik uygulama başlatılabilir
+    (örneğin "hesap &").
+
+    Uygulamalar
+      ucbirim      Terminal
+      dosyalar     Dosya yöneticisi
+      izleyici     Sistem izleyici
+      hesap        Hesap makinesi
+      hakkinda     Larp hakkında
 
     Kısayollar
       Ctrl+Alt+T          terminal aç
@@ -17,4 +29,4 @@ AÇIKLAMA
       Ctrl+Alt+Backspace  oturumu kapat (metin kipine dön)
 
 BAKINIZ
-    lsh
+    ucbirim, dosyalar, izleyici, hesap, hakkinda

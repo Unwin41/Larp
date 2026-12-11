@@ -17,6 +17,7 @@ mod drivers;
 mod elf;
 mod fs;
 mod futex;
+mod local;
 mod logger;
 mod mm;
 mod net;

@@ -1,0 +1,12 @@
+AD
+    izleyici - masaüstü sistem izleyicisi
+
+KULLANIM
+    izleyici
+
+AÇIKLAMA
+    İşlemci ve bellek kullanımını grafikle, süreçleri tablo halinde gösterir.
+    Seçili süreç sonlandırılabilir.
+
+BAKINIZ
+    masa, top, ps, kill

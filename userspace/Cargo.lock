@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "gui"
+version = "1.0.0"
+dependencies = [
+ "liblarp",
+ "noto-sans-mono-bitmap",
+]
+
+[[package]]
 name = "larp-abi"
 version = "1.0.0"
 
@@ -38,6 +46,7 @@ checksum = "09b7b72dee69e4110d1b91fb8d497c1b74a54082da5738dff84136142c4f767b"
 name = "programs"
 version = "1.0.0"
 dependencies = [
+ "gui",
  "liblarp",
  "noto-sans-mono-bitmap",
 ]

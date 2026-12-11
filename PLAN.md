@@ -242,7 +242,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S** ✅ (SNTP, en az gecikmeli yanıt seçilir, 2036 çağ geçişi; `/etc/ntp.conf`; init açılışta arka planda çalıştırır; çekirdekte `SETTIME` ve RTC'ye yazma; `date -a` ile elle ayar; test: ana makinedeki sahte SNTP sunucusu)
 
 ### Aşama 19 — Masaüstü 2.0
-- [ ] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL**
+- [x] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL** ✅ (çekirdekte yerel akış soketleri: adlı dinleyici, bağlanma/kabul, tanımlayıcı aktarımı, karşı süreç kimliği; `gui` kütüphanesi: çizim, tema, simgeler, `App` arayüzü, ikili protokol (`gui::proto`), istemci döngüsü (`gui::client::run`); pencere içeriği memfd'de, hasar bildirimiyle kopyalanır; Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi ve Hakkında ayrı programlar (`ucbirim`, `dosyalar`, `izleyici`, `hesap`, `hakkinda`); yanıt vermeyen uygulama 3 sn sonra sonlandırılır; bildirim balonu; test: terminalden başlatma, `kill -9` sonrası masaüstünün yaşaması, oturum kapanınca uygulamaların çıkması)
 - [ ] `liblarp::gui`: düğme, metin kutusu, liste, kaydırma çubuğu, menü gibi bileşenler — **L**
 - [ ] Orantılı yazı tipi: kendi TrueType çizicimiz, birden çok boyut, kalın/italik — **L**
 - [ ] Resim çözücüler: BMP, PNG (inflate), JPEG (temel) → resim görüntüleyici, duvar kâğıdı seçimi — **L**

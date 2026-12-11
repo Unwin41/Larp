@@ -1,12 +1,7 @@
-//! Masaüstü uygulamaları ve pencere yöneticisiyle aralarındaki arayüz.
+//! Pencere uygulaması arayüzü: bir uygulama kendi tuvaline çizer, klavye ve
+//! fare olaylarını alır. [`crate::client::run`] onu masaüstünde ayrı bir
+//! süreç olarak çalıştırır.
 
-pub mod about;
-pub mod calc;
-pub mod files;
-pub mod monitor;
-pub mod terminal;
-
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -77,6 +72,7 @@ pub struct MouseEv {
     pub double: bool,
 }
 
+/// Masaüstünün bildiği uygulamalar (her biri ayrı bir program).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AppKind {
     Terminal,
@@ -84,15 +80,66 @@ pub enum AppKind {
     Monitor,
     Calculator,
     About,
+    Settings,
+    Notepad,
+    Music,
+    Clock,
+    Images,
+    Screenshot,
+    Games,
+}
+
+impl AppKind {
+    pub const ALL: [AppKind; 12] = [
+        AppKind::Terminal,
+        AppKind::Files,
+        AppKind::Monitor,
+        AppKind::Calculator,
+        AppKind::About,
+        AppKind::Settings,
+        AppKind::Notepad,
+        AppKind::Music,
+        AppKind::Clock,
+        AppKind::Images,
+        AppKind::Screenshot,
+        AppKind::Games,
+    ];
+
+    /// Programın adı (`/bin` altında)
+    pub fn program(self) -> &'static str {
+        match self {
+            AppKind::Terminal => "ucbirim",
+            AppKind::Files => "dosyalar",
+            AppKind::Monitor => "izleyici",
+            AppKind::Calculator => "hesap",
+            AppKind::About => "hakkinda",
+            AppKind::Settings => "ayarlar",
+            AppKind::Notepad => "notdefteri",
+            AppKind::Music => "muzik",
+            AppKind::Clock => "saat",
+            AppKind::Images => "resim",
+            AppKind::Screenshot => "ekrangoruntusu",
+            AppKind::Games => "oyunlar",
+        }
+    }
+
+    pub fn from_program(name: &str) -> Option<AppKind> {
+        Self::ALL.into_iter().find(|k| k.program() == name)
+    }
 }
 
 pub enum Action {
-    #[allow(dead_code)]
     Open(AppKind),
     /// Bir komutu yeni terminal penceresinde çalıştır (`hold`: bitince pencere açık kalsın)
     Run { cmd: String, title: String, hold: bool },
     /// Bu pencereyi kapat
     Close,
+    /// Panoya metin koy
+    CopyText(String),
+    /// Masaüstü bildirimi göster
+    Notify { title: String, body: String },
+    /// Panodaki metni iste; gelince [`App::paste`] çağrılır
+    RequestPaste,
 }
 
 #[derive(Default)]
@@ -122,15 +169,14 @@ pub trait App {
     /// Saniyede bir çağrılır.
     fn tick(&mut self, _ctx: &mut Ctx) {}
     fn focus_changed(&mut self, _focused: bool) {}
-}
-
-pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
-    match kind {
-        AppKind::Terminal => Box::new(terminal::Terminal::new(None, String::from("Terminal"), false)),
-        AppKind::Files => Box::new(files::Files::new("/home/larp")),
-        AppKind::Monitor => Box::new(monitor::Monitor::new()),
-        AppKind::Calculator => Box::new(calc::Calc::new()),
-        AppKind::About => Box::new(about::About::new(w, h)),
+    /// Ekran boyutu (bağlanınca bir kez)
+    fn screen(&mut self, _w: i32, _h: i32) {}
+    /// [`Action::RequestPaste`] yanıtı: panodaki metin
+    fn paste(&mut self, _text: &str, _ctx: &mut Ctx) {}
+    /// Masaüstü pencereyi kapatmak istiyor (kapat düğmesi, Alt+F4).
+    /// Varsayılan: kapat.
+    fn close_requested(&mut self, ctx: &mut Ctx) {
+        ctx.actions.push(Action::Close);
     }
 }
 

@@ -1,16 +1,23 @@
 //! Terminal penceresi: sözde terminal + VT öykünücüsü + /bin/lsh.
 
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod vt;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use larp::fs::File;
 use larp::process::{self, Command};
 
-use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, key};
-use crate::gfx::{Canvas, Font, Rect, mix};
-use crate::icons::Icon;
-use crate::theme::*;
-use crate::vt::{self, Cell, Vt};
+use gui::app::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, key};
+use gui::gfx::{Canvas, Font, Rect, mix};
+use gui::icons::Icon;
+use gui::theme::*;
+use crate::vt::{Cell, Vt};
 
 const PAD: i32 = 6;
 const LINE_H: i32 = 18;
@@ -99,7 +106,7 @@ impl Terminal {
         }
         if code.is_none() {
             let _ = process::kill(self.pid);
-            crate::reap_later(self.pid);
+            reap_later(self.pid);
         }
         let code = code.unwrap_or(-1);
         self.exited = Some(code);
@@ -157,7 +164,7 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         if self.master.is_some() && self.exited.is_none() && self.pid != 0 {
             let _ = process::kill(self.pid);
-            crate::reap_later(self.pid);
+            reap_later(self.pid);
         }
     }
 }
@@ -326,4 +333,42 @@ impl App for Terminal {
         }
         self.vt.dirty[self.vt.row.min(self.vt.rows - 1)] = true;
     }
+}
+
+larp::main!(main);
+
+/// Pencere kapanırken sonlandırılan çocuk süreç: bu süreç de bitince
+/// init toplar.
+fn reap_later(_pid: u64) {}
+
+fn main() -> i32 {
+    let args = larp::env::args();
+    let mut title = String::from("Terminal");
+    let mut hold = false;
+    let mut cmd: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i] {
+            "-t" if i + 1 < args.len() => {
+                title = String::from(args[i + 1]);
+                i += 1;
+            }
+            "-k" => hold = true,
+            "-h" | "--help" => {
+                larp::println!("kullanım: ucbirim [-t BAŞLIK] [-k] [-- KOMUT ...]\n  -k  komut bitince pencere açık kalsın");
+                return 0;
+            }
+            "--" => {
+                cmd = Some(args[i + 1..].join(" "));
+                break;
+            }
+            a => {
+                cmd = Some(args[i..].join(" "));
+                let _ = a;
+                break;
+            }
+        }
+        i += 1;
+    }
+    gui::client::run(Terminal::new(cmd.filter(|c| !c.is_empty()), title, hold))
 }

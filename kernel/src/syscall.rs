@@ -189,6 +189,12 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
             p.alloc_fd(f)
         }
+        nr::LOCAL_LISTEN => crate::local::listen(p, &user_string(a[0] as u64, a[1])?),
+        nr::LOCAL_CONNECT => crate::local::connect(p, &user_string(a[0] as u64, a[1])?),
+        nr::LOCAL_ACCEPT => crate::local::accept(p, a[0], a[1] != 0),
+        nr::LOCAL_SENDFD => crate::local::send_fd(p, a[0], a[1]),
+        nr::LOCAL_RECVFD => crate::local::recv_fd(p, a[0]),
+        nr::LOCAL_PEER => crate::local::peer_pid(p, a[0]),
         nr::SHM_UNLINK => crate::shm::unlink(&user_string(a[0] as u64, a[1])?).map(|_| 0),
         nr::SLEEP => {
             if task::sleep_ns_interruptible(a[0] as u64) {

@@ -139,6 +139,18 @@ pub mod syscall {
     /// settime(unix_ns, bayraklar): sistem saatini ayarla (kök).
     /// Bayrak 1: donanım saatine (RTC) de yaz.
     pub const SETTIME: usize = 86;
+    /// (ad, uzunluk) → dinleyici: yerel soket adını dinle
+    pub const LOCAL_LISTEN: usize = 87;
+    /// (ad, uzunluk) → bağlı uç
+    pub const LOCAL_CONNECT: usize = 88;
+    /// (dinleyici, engellemesiz) → bağlı uç
+    pub const LOCAL_ACCEPT: usize = 89;
+    /// (uç, tanımlayıcı): açık dosyayı karşı uca gönder
+    pub const LOCAL_SENDFD: usize = 90;
+    /// (uç) → gönderilmiş tanımlayıcı (yoksa EAGAIN)
+    pub const LOCAL_RECVFD: usize = 91;
+    /// (uç) → bağlanan sürecin kimliği (kabul edilen uçta)
+    pub const LOCAL_PEER: usize = 92;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -319,6 +331,7 @@ pub mod errno {
     pub const ECONNREFUSED: isize = 111;
     pub const EHOSTUNREACH: isize = 113;
     pub const EADDRINUSE: isize = 98;
+    pub const ENOTSOCK: isize = 88;
     pub const ECONNRESET: isize = 104;
     pub const ENETUNREACH: isize = 101;
 
@@ -365,6 +378,7 @@ pub mod errno {
             ECONNREFUSED => "bağlantı reddedildi",
             EHOSTUNREACH => "sunucuya ulaşılamıyor",
             EADDRINUSE => "adres kullanımda",
+            ENOTSOCK => "soket değil",
             ECONNRESET => "bağlantı karşı taraftan kapatıldı",
             ENETUNREACH => "ağa ulaşılamıyor",
             _ => "bilinmeyen hata",

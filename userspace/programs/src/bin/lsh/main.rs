@@ -622,6 +622,7 @@ impl Shell {
             "?" => Some(self.status.to_string()),
             "$" => Some(process::getpid().to_string()),
             "#" => Some(self.params.len().to_string()),
+            "!" => Some(self.last_bg.map(|p| p.to_string()).unwrap_or_default()),
             "@" | "*" => Some(self.params.join(" ")),
             "0" => Some(self.arg0.clone()),
             "-" => Some(format!("{}{}{}", if self.errexit { "e" } else { "" }, if self.xtrace { "x" } else { "" }, if self.interactive { "i" } else { "" })),

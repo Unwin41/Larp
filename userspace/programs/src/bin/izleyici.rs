@@ -1,5 +1,10 @@
 //! Sistem izleyici: işlemci ve bellek grafikleri, süreç listesi.
 
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -7,10 +12,10 @@ use alloc::vec::Vec;
 use larp::abi::ProcInfo;
 use larp::process;
 
-use super::{App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
-use crate::gfx::{Canvas, Font, Rect, mix};
-use crate::icons::Icon;
-use crate::theme::*;
+use gui::app::{App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
+use gui::gfx::{Canvas, Font, Rect, mix};
+use gui::icons::Icon;
+use gui::theme::*;
 
 const HISTORY: usize = 60;
 const GRAPH_H: i32 = 120;
@@ -279,4 +284,10 @@ impl App for Monitor {
             _ => {}
         }
     }
+}
+
+larp::main!(main);
+
+fn main() -> i32 {
+    gui::client::run(Monitor::new())
 }

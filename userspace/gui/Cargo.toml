@@ -1,0 +1,22 @@
+[package]
+name = "gui"
+version = "1.0.0"
+edition = "2024"
+description = "Larp grafik arayüz kütüphanesi: çizim, tema, bileşenler ve masaüstü pencere protokolü"
+
+[dependencies]
+liblarp = { path = "../liblarp" }
+
+[dependencies.noto-sans-mono-bitmap]
+version = "0.4"
+default-features = false
+features = [
+    "regular",
+    "bold",
+    "size_16",
+    "size_24",
+    "unicode-basic-latin",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+]

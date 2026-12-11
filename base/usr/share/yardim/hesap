@@ -1,0 +1,12 @@
+AD
+    hesap - masaüstü hesap makinesi
+
+KULLANIM
+    hesap
+
+AÇIKLAMA
+    Dört işlem ve yüzde yapan hesap makinesi. Klavyeden rakamlar, + - * /,
+    Enter (=), Backspace ve Esc (temizle) kullanılabilir.
+
+BAKINIZ
+    masa, calc

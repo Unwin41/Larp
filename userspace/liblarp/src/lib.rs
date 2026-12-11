@@ -24,6 +24,7 @@ pub mod fb;
 pub mod fs;
 pub mod glob;
 pub mod io;
+pub mod local;
 pub mod math;
 pub mod mem;
 pub mod net;

@@ -6,7 +6,7 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::theme::{ANSI, TERM_BG, TERM_FG};
+use gui::theme::{ANSI, TERM_BG, TERM_FG};
 
 pub const BOLD: u8 = 1;
 pub const DIM: u8 = 2;

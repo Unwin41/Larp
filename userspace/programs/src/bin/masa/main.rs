@@ -1,9 +1,12 @@
-//! masa — Larp masaüstü ortamı.
+//! masa — Larp masaüstü ortamı ve pencere sunucusu.
 //!
 //! Ekranı ve giriş aygıtlarını devralır; pencereleri, üst paneli, başlat
-//! menüsünü ve masaüstü simgelerini çizer. Her pencere kendi piksel tamponuna
-//! çizen bir uygulamadır; birleştirici yalnızca değişen (hasarlı) bölgeleri
-//! arka tamponda katman katman yeniden oluşturup ekrana kopyalar.
+//! menüsünü ve masaüstü simgelerini çizer. Uygulamalar ayrı süreçlerdir:
+//! `masa` yerel soketine bağlanıp pencere protokolüyle (`gui::proto`)
+//! konuşurlar, içeriklerini paylaşılan bellekteki tamponlarına çizerler. Bir
+//! uygulama çökerse yalnızca penceresi kapanır. Birleştirici yalnızca
+//! değişen (hasarlı) bölgeleri arka tamponda katman katman yeniden oluşturup
+//! ekrana kopyalar.
 //!
 //! Kısayollar: Ctrl+Alt+T terminal, Alt+Tab pencere değiştir, Alt+F4 kapat,
 //! Super menü, Ctrl+Alt+Backspace oturumu kapat.
@@ -13,28 +16,21 @@
 
 extern crate alloc;
 
-mod apps;
-mod gfx;
-mod icons;
-mod theme;
-mod vt;
-
-#[path = "../../../../../kernel/src/drivers/glyphs.rs"]
-#[allow(dead_code)]
-mod glyphs;
+mod remote;
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
-use apps::{Action, App, AppKind, Ctx, KeyEv, MouseEv, MouseKind, key};
-use gfx::{Canvas, Font, Rect, mix};
-use icons::Icon;
+use gui::app::{Action, App, AppKind, Ctx, KeyEv, MouseEv, MouseKind, key};
+use gui::gfx::{self, Canvas, Font, Rect, mix};
+use gui::icons::{self, Icon};
+use gui::theme::*;
+use remote::{Pending, Remote};
 use larp::abi::{InputEvent, POLL_HUP, POLL_IN, PollFd};
 use larp::fb::{Framebuffer, INPUT_KEY, INPUT_MOUSE, Input};
 use larp::{eprintln, process};
-use theme::*;
 
 larp::main!(main);
 
@@ -214,6 +210,10 @@ struct Window {
     restore: Option<Rect>,
     full: bool,
     title: String,
+    /// Uygulama süreci
+    pid: u64,
+    /// Kapat isteğine yanıt vermezse zorla kapatma zamanı
+    close_deadline: Option<u64>,
 }
 
 impl Window {
@@ -308,7 +308,23 @@ struct Desk {
     vol: u32,
     /// Sessize alınmadan önceki düzey
     unmute_to: Option<u32>,
+    /// Uygulama bağlantıları
+    listener: Option<larp::local::Listener>,
+    pending: Vec<Pending>,
+    /// Pano (kopyala/yapıştır)
+    clipboard: String,
+    /// Ekranın sağ üstündeki bildirim
+    toast: Option<Toast>,
 }
+
+struct Toast {
+    title: String,
+    body: String,
+    until: u64,
+}
+
+const TOAST_W: i32 = 340;
+const TOAST_H: i32 = 64;
 
 impl Desk {
     fn new(fb: Framebuffer) -> Desk {
@@ -343,6 +359,10 @@ impl Desk {
             dsp: None,
             vol: 0,
             unmute_to: None,
+            listener: None,
+            pending: Vec::new(),
+            clipboard: String::new(),
+            toast: None,
         };
         d.dsp = larp::sound::Dsp::open().ok();
         d.vol = d.dsp.as_ref().map(|s| s.volume()).unwrap_or(0);
@@ -376,17 +396,34 @@ impl Desk {
 
     // ───────────────────────── Pencere işlemleri ─────────────────────────
 
+    /// Uygulama programını başlatır; penceresi bağlanınca açılır.
     fn open(&mut self, kind: AppKind) {
-        let app = apps::create(kind, self.sw, self.sh);
-        self.add_window(app);
+        self.spawn(kind.program(), &[]);
     }
 
+    /// Komutu yeni terminal penceresinde çalıştırır.
     fn run(&mut self, cmd: String, title: String, hold: bool) {
-        let app = Box::new(apps::terminal::Terminal::new(Some(cmd), title, hold));
-        self.add_window(app);
+        let mut args: Vec<&str> = alloc::vec!["-t", title.as_str()];
+        if hold {
+            args.push("-k");
+        }
+        args.push("--");
+        args.push(cmd.as_str());
+        self.spawn("ucbirim", &args);
     }
 
-    fn add_window(&mut self, mut app: Box<dyn App>) {
+    fn spawn(&mut self, prog: &str, args: &[&str]) {
+        let path = alloc::format!("/bin/{prog}");
+        match process::Command::new(&path).args(args.iter().copied()).spawn() {
+            Ok(c) => reap_later(c.pid),
+            Err(e) => {
+                let msg = alloc::format!("{prog} başlatılamadı: {}", e.describe());
+                self.notify(String::from("Hata"), msg);
+            }
+        }
+    }
+
+    fn add_window(&mut self, app: Box<dyn App>) -> u32 {
         let (cw, ch) = app.initial_size();
         let w = (cw + 2 * BORDER_W).min(self.sw - 20);
         let h = (ch + TITLE_H + BORDER_W).min(self.sh - PANEL_H - 20);
@@ -406,10 +443,9 @@ impl Desk {
             restore: None,
             full: true,
             title: app.title(),
-            app: {
-                app.resize(1, 1);
-                app
-            },
+            pid: 0,
+            close_deadline: None,
+            app,
         };
         let c = win.client();
         win.canvas.resize(c.w, c.h, WIN_BG);
@@ -418,6 +454,7 @@ impl Desk {
         self.wins.push(win);
         self.update_focus();
         self.damage(self.panel_rect());
+        id
     }
 
     fn close(&mut self, id: u32) {
@@ -434,6 +471,18 @@ impl Desk {
             self.update_focus();
             self.damage(self.panel_rect());
         }
+    }
+
+    /// Uygulamadan pencereyi kapatmasını ister (kaydedilmemiş iş sorabilir).
+    /// Yanıt vermezse birkaç saniye sonra süreç sonlandırılır.
+    fn request_close(&mut self, id: u32) {
+        let Some(i) = self.index(id) else { return };
+        let mut ctx = Ctx::default();
+        self.wins[i].app.close_requested(&mut ctx);
+        if self.wins[i].close_deadline.is_none() {
+            self.wins[i].close_deadline = Some(larp::time::uptime_ms() + 3000);
+        }
+        self.handle_actions(Some(id), ctx);
     }
 
     /// Pencereyi en üste taşır ve görünür yapar.
@@ -532,6 +581,16 @@ impl Desk {
                 Action::Close => {
                     if let Some(id) = id {
                         self.close(id);
+                    }
+                }
+                Action::CopyText(t) => self.clipboard = t,
+                Action::Notify { title, body } => self.notify(title, body),
+                Action::RequestPaste => {
+                    if let Some(i) = id.and_then(|id| self.index(id)) {
+                        let mut ctx = Ctx::default();
+                        let text = self.clipboard.clone();
+                        self.wins[i].app.paste(&text, &mut ctx);
+                        self.handle_actions(id, ctx);
                     }
                 }
             }
@@ -890,7 +949,7 @@ impl Desk {
             Some(Drag::Button { id, which }) => {
                 if self.hit(self.mx, self.my) == Hit::Button(id, which) {
                     match which {
-                        0 => self.close(id),
+                        0 => self.request_close(id),
                         1 => self.toggle_maximize(id),
                         _ => self.minimize(id),
                     }
@@ -920,7 +979,7 @@ impl Desk {
             }
             if ev.alt() && ev.code == key::F4 {
                 if let Some(id) = self.focused {
-                    self.close(id);
+                    self.request_close(id);
                 }
                 return;
             }
@@ -1016,6 +1075,22 @@ impl Desk {
     fn tick(&mut self) {
         self.update_status();
         reap();
+        let now = larp::time::uptime_ms();
+        // Pencere istemeden bekleyen bağlantılar bırakılır.
+        self.pending.retain(|p| now - p.since < 10_000);
+        let late: Vec<(u32, u64)> =
+            self.wins.iter().filter(|w| w.close_deadline.is_some_and(|d| now >= d)).map(|w| (w.id, w.pid)).collect();
+        for (id, pid) in late {
+            if pid != 0 {
+                let _ = process::kill(pid);
+            }
+            self.close(id);
+        }
+        if self.toast.as_ref().is_some_and(|t| now >= t.until) {
+            let r = self.toast_rect();
+            self.toast = None;
+            self.damage(r);
+        }
         let ids: Vec<u32> = self.wins.iter().map(|w| w.id).collect();
         for id in ids {
             if let Some(i) = self.index(id) {
@@ -1113,8 +1188,63 @@ impl Desk {
         if self.menu && self.menu_rect().inset(-SHADOW).intersects(&r) {
             self.draw_menu();
         }
+        if self.toast.is_some() && self.toast_rect().inset(-SHADOW).intersects(&r) {
+            self.draw_toast();
+        }
         draw_cursor(&mut self.back, self.mx, self.my);
         self.fb.blit(&self.back.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
+    }
+
+    fn toast_rect(&self) -> Rect {
+        Rect::new(self.sw - TOAST_W - 12, PANEL_H + 12, TOAST_W, TOAST_H)
+    }
+
+    /// Ekranın sağ üstünde birkaç saniyelik bildirim gösterir.
+    fn notify(&mut self, title: String, body: String) {
+        let r = self.toast_rect();
+        self.damage(r.inset(-SHADOW));
+        self.toast = Some(Toast { title, body, until: larp::time::uptime_ms() + 5000 });
+        sound("bildirim", false);
+    }
+
+    fn draw_toast(&mut self) {
+        let r = self.toast_rect();
+        let Some(t) = &self.toast else { return };
+        let c = &mut self.back;
+        shadow(c, r, RADIUS);
+        c.round_rect(r, RADIUS, SURFACE_2);
+        c.fill(Rect::new(r.x, r.y + 12, 3, r.h - 24), ACCENT);
+        c.text_fit(r.x + 16, r.y + 12, &t.title, TEXT, Font::Bold, r.w - 28);
+        c.text_fit(r.x + 16, r.y + 36, &t.body, TEXT_DIM, Font::Regular, r.w - 28);
+    }
+
+    // ───────────────────────── Uygulama bağlantıları ─────────────────────────
+
+    fn accept(&mut self) {
+        let Some(l) = &self.listener else { return };
+        while let Ok(s) = l.try_accept() {
+            self.pending.push(Pending::new(s, larp::time::uptime_ms()));
+        }
+    }
+
+    /// Pencere isteği bekleyen bağlantıdan veri geldi.
+    fn pending_readable(&mut self, i: usize) {
+        match self.pending[i].readable() {
+            Err(()) => {
+                self.pending.remove(i);
+            }
+            Ok(None) => {}
+            Ok(Some(m)) => {
+                let p = self.pending.remove(i);
+                if let Some(r) = Remote::new(p, m, (self.sw, self.sh)) {
+                    let pid = r.pid();
+                    let id = self.add_window(Box::new(r));
+                    if let Some(i) = self.index(id) {
+                        self.wins[i].pid = pid;
+                    }
+                }
+            }
+        }
     }
 
     fn draw_panel(&mut self) {
@@ -1440,7 +1570,15 @@ fn main() -> i32 {
     let _ = larp::env::set_current_dir("/home/larp");
     let _ = larp::tty::set_console_active(false);
 
+    let listener = match larp::local::Listener::bind(gui::proto::SOCKET) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("masa: pencere soketi açılamadı: {} (masaüstü zaten açık mı?)", e.describe());
+            return 1;
+        }
+    };
     let mut desk = Desk::new(fb);
+    desk.listener = Some(listener);
     sound("acilis", false);
     desk.present();
 
@@ -1448,7 +1586,15 @@ fn main() -> i32 {
     let mut last_tick = larp::time::uptime_ms();
     while desk.quit.is_none() {
         // Beklenecek tanımlayıcılar: giriş aygıtı + uygulamalarınki
-        let mut fds: Vec<PollFd> = alloc::vec![PollFd { fd: input.fd() as i32, events: POLL_IN, revents: 0 }];
+        let lfd = desk.listener.as_ref().map_or(0, |l| l.fd());
+        let mut fds: Vec<PollFd> = alloc::vec![
+            PollFd { fd: input.fd() as i32, events: POLL_IN, revents: 0 },
+            PollFd { fd: lfd as i32, events: POLL_IN, revents: 0 },
+        ];
+        let npending = desk.pending.len();
+        for p in &desk.pending {
+            fds.push(PollFd { fd: p.s.fd() as i32, events: POLL_IN, revents: 0 });
+        }
         let mut owners: Vec<u32> = Vec::new();
         for w in &desk.wins {
             if let Some(fd) = w.app.poll_fd() {
@@ -1477,7 +1623,16 @@ fn main() -> i32 {
                 }
             }
         }
-        for (pf, id) in fds[1..].iter().zip(owners) {
+        if fds[1].revents & POLL_IN != 0 {
+            desk.accept();
+        }
+        // Bekleyen bağlantılar (sondan başa: işlenen listeden çıkar)
+        for k in (0..npending).rev() {
+            if fds[2 + k].revents & (POLL_IN | POLL_HUP) != 0 {
+                desk.pending_readable(k);
+            }
+        }
+        for (pf, id) in fds[2 + npending..].iter().zip(owners) {
             if pf.revents & (POLL_IN | POLL_HUP) != 0
                 && let Some(i) = desk.index(id)
             {

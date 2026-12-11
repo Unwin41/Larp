@@ -1,12 +1,17 @@
 //! Dosya yöneticisi: dizinlerde gezinme, dosyaları açma.
 
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
-use crate::gfx::{Canvas, Font, Rect};
-use crate::icons::{self, Icon};
-use crate::theme::*;
+use gui::app::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
+use gui::gfx::{Canvas, Font, Rect};
+use gui::icons::{self, Icon};
+use gui::theme::*;
 
 const TOOLBAR_H: i32 = 44;
 const STATUS_H: i32 = 26;
@@ -333,4 +338,11 @@ impl App for Files {
             _ => {}
         }
     }
+}
+
+larp::main!(main);
+
+fn main() -> i32 {
+    let start = larp::env::args().get(1).copied().unwrap_or("/home/larp");
+    gui::client::run(Files::new(start))
 }

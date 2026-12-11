@@ -18,6 +18,31 @@ pub enum Icon {
     Power,
 }
 
+impl Icon {
+    pub const ALL: [Icon; 11] = [
+        Icon::Terminal,
+        Icon::Folder,
+        Icon::File,
+        Icon::TextFile,
+        Icon::Program,
+        Icon::Monitor,
+        Icon::Calculator,
+        Icon::About,
+        Icon::Logout,
+        Icon::Reboot,
+        Icon::Power,
+    ];
+
+    /// Protokolde taşınan numara
+    pub fn to_u8(self) -> u8 {
+        Self::ALL.iter().position(|&i| i == self).unwrap_or(4) as u8
+    }
+
+    pub fn from_u8(v: u8) -> Icon {
+        Self::ALL.get(v as usize).copied().unwrap_or(Icon::Program)
+    }
+}
+
 /// `s` × `s` boyutunda ikonu (x, y) konumuna çizer.
 pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
     // Ölçek: 1/4 piksel biriminde, 48'lik tasarım ızgarasından

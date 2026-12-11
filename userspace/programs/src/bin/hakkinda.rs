@@ -1,12 +1,17 @@
 //! "Larp Hakkında" penceresi.
 
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{App, Ctx, human};
-use crate::gfx::{Canvas, Font, Rect};
-use crate::icons::{self, Icon};
-use crate::theme::*;
+use gui::app::{App, Ctx, human};
+use gui::gfx::{Canvas, Font, Rect};
+use gui::icons::{self, Icon};
+use gui::theme::*;
 
 pub struct About {
     lines: Vec<(String, String)>,
@@ -54,6 +59,12 @@ impl About {
 }
 
 impl App for About {
+    fn screen(&mut self, w: i32, h: i32) {
+        self.screen = (w, h);
+        self.refresh();
+        self.dirty = true;
+    }
+
     fn title(&self) -> String {
         String::from("Larp Hakkında")
     }
@@ -104,4 +115,10 @@ impl App for About {
         c.text(x, self.h - 30, "Çekirdek, sürücüler, kabuk ve masaüstü: Larp", MUTED, Font::Regular);
         Some(c.bounds())
     }
+}
+
+larp::main!(main);
+
+fn main() -> i32 {
+    gui::client::run(About::new(0, 0))
 }

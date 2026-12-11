@@ -1,11 +1,16 @@
 //! Hesap makinesi.
 
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
 use alloc::string::String;
 
-use super::{App, Ctx, KeyEv, MouseEv, MouseKind, key};
-use crate::gfx::{Canvas, Font, Rect};
-use crate::icons::Icon;
-use crate::theme::*;
+use gui::app::{App, Ctx, KeyEv, MouseEv, MouseKind, key};
+use gui::gfx::{Canvas, Font, Rect};
+use gui::icons::Icon;
+use gui::theme::*;
 
 const KEYS: [[&str; 4]; 5] = [
     ["C", "±", "%", "÷"],
@@ -244,7 +249,7 @@ impl App for Calc {
                     "C" | "±" | "%" => (SURFACE_2, ORANGE),
                     _ => (SURFACE, TEXT),
                 };
-                let bg = if pressed { crate::gfx::mix(bg, WHITE, 40) } else { bg };
+                let bg = if pressed { gui::gfx::mix(bg, WHITE, 40) } else { bg };
                 c.round_rect(rect, 8, bg);
                 c.text_center(rect, k, fg, Font::LargeBold);
             }
@@ -302,4 +307,10 @@ impl App for Calc {
             _ => {}
         }
     }
+}
+
+larp::main!(main);
+
+fn main() -> i32 {
+    gui::client::run(Calc::new())
 }

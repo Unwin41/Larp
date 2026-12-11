@@ -1,0 +1,13 @@
+AD
+    dosyalar - masaüstü dosya yöneticisi
+
+KULLANIM
+    dosyalar [DİZİN]
+
+AÇIKLAMA
+    Dizinleri simgelerle gösterir. Çift tıklama dizine girer ya da dosyayı
+    açar (metin dosyaları düzenleyicide, programlar terminalde çalışır).
+    Klavye: oklar seçer, Enter açar, Backspace üst dizine çıkar.
+
+BAKINIZ
+    masa, ls
