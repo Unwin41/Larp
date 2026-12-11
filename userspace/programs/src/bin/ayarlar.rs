@@ -118,6 +118,8 @@ struct Settings {
     b_passwd: Button,
     /// Durum iletisi (sayfa, metin, hata mı)
     msg: Option<(Page, String, bool)>,
+    /// Çalan ses süreçleri (toplanacak)
+    children: Vec<u64>,
     w: i32,
     h: i32,
     dirty: bool,
@@ -197,6 +199,7 @@ impl Settings {
             b_host: Button::new("Kaydet").accent(),
             b_passwd: Button::new("Parolayı değiştir…").with_icon(Icon::Lock),
             msg: None,
+            children: Vec::new(),
             w: 0,
             h: 0,
             dirty: true,
@@ -758,6 +761,7 @@ impl App for Settings {
     }
 
     fn tick(&mut self, _ctx: &mut Ctx) {
+        self.children.retain(|&p| matches!(larp::process::try_wait(p), Ok(None)));
         if matches!(self.page, Page::Time | Page::Network | Page::System) {
             self.dirty = true;
         }
@@ -896,11 +900,10 @@ impl App for Settings {
                     let v = if self.sys_sounds.on { "1" } else { "0" };
                     self.set("sistem_sesleri", v, ctx);
                 }
-                if self.b_test.mouse(ev) {
-                    ctx.actions.push(Action::Launch {
-                        program: String::from("play"),
-                        arg: String::from("/usr/share/sounds/bildirim.wav"),
-                    });
+                if self.b_test.mouse(ev)
+                    && let Ok(c) = larp::process::Command::new("/bin/play").args(["-q", "/usr/share/sounds/bildirim.wav"]).spawn()
+                {
+                    self.children.push(c.pid);
                 }
             }
             Page::Keyboard => {

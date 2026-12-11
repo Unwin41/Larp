@@ -955,6 +955,33 @@ def t_settings(vm):
     ok_run(vm, "sistemayar saatdilimi UTC+3; cat /etc/timezone", contains=["UTC+3"])
 
 
+def t_clock(vm):
+    """Saat uygulaması: zamanlayıcı bitince uyarı penceresi ve bildirim."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"mkdir -p {home}/.config; echo alarm=06:15,1,Sabah koşusu > {home}/.config/saat.conf")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "saat -z 3s & sleep 1; ps", contains=["saat"])
+    time.sleep(1)
+    running = vm.screenshot(os.path.join(vm.work, "sa_0.ppm"))
+    time.sleep(5)
+    done = vm.screenshot(os.path.join(vm.work, "sa_1.ppm"))
+    expect(done[2] != running[2], "zamanlayıcı bitince ekran değişmedi")
+    vm.keys("ret")
+    time.sleep(1.5)
+    closed = vm.screenshot(os.path.join(vm.work, "sa_2.ppm"))
+    expect(closed[2] != done[2], "uyarı penceresi kapanmadı")
+    # Alarm listesi dosyadan okunur; sekme değişince kayıt bozulmamalı
+    vm.keys("3")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "sa_3.ppm"))
+    ok_run(vm, f"cat {home}/.config/saat.conf", contains=["alarm=06:15,1,Sabah koşusu"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/.config/saat.conf")
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -1085,6 +1112,7 @@ TESTS = [
     ("uygulamalar", t_desktop_apps),
     ("masaüstü2", t_desktop2),
     ("ayarlar", t_settings),
+    ("saat", t_clock),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),

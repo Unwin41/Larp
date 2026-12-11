@@ -15,6 +15,9 @@
 
 extern crate alloc;
 
+/// Kayan nokta matematiği (sin, cos, sqrt, ...) uygulamalar için
+pub use libm;
+
 pub mod app;
 pub mod client;
 pub mod gfx;
