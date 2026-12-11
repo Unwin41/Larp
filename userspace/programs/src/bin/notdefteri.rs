@@ -566,6 +566,21 @@ impl App for Notepad {
         self.dirty = true;
     }
 
+    fn dropped(&mut self, _x: i32, _y: i32, kind: &str, data: &str, ctx: &mut Ctx) {
+        if kind != "dosya" {
+            return;
+        }
+        for (i, p) in data.lines().filter(|p| !larp::fs::is_dir(p)).enumerate() {
+            // Değişmemiş belgenin yerine ilk dosya açılır, diğerleri yeni pencerede
+            if i == 0 && !self.area.modified && matches!(self.modal, Modal::None) {
+                self.load(p);
+            } else {
+                ctx.actions.push(Action::Launch { program: "notdefteri".to_string(), arg: p.to_string() });
+            }
+        }
+        self.dirty = true;
+    }
+
     fn close_requested(&mut self, ctx: &mut Ctx) {
         self.guard(After::Close, ctx);
     }

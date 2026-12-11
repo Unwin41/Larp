@@ -497,8 +497,10 @@ impl App for Viewer {
     }
 
     fn dropped(&mut self, _x: i32, _y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {
-        if kind == "dosya" {
-            self.load(data);
+        if kind == "dosya"
+            && let Some(p) = data.lines().next()
+        {
+            self.load(p);
         }
     }
 
