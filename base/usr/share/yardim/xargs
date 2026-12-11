@@ -1,0 +1,28 @@
+AD
+    xargs - girişteki sözcüklerle komut çalıştırır
+
+KULLANIM
+    xargs [-n N] [-I YER] [-0] [-d AYRAÇ] [-t] [-r] [-P N] [komut [argüman...]]
+
+AÇIKLAMA
+    Standart girişi boşluk ve satır sonlarından (tırnaklar korunarak) bölüp
+    parçaları komutun sonuna argüman olarak ekler. Komut verilmezse `echo`
+    kullanılır. Çıkış kodu: 123 bir çalıştırma başarısız, 124 komut 255 ile
+    çıktı, 126 çalıştırılamadı, 127 bulunamadı.
+
+SEÇENEKLER
+    -n N       her çalıştırmada en çok N argüman
+    -I YER     her girdi satırı için bir kez çalıştır; YER'i satırla değiştir
+    -0         girdiler NUL ile ayrılmış
+    -d AYRAÇ   girdiler bu karakterle ayrılmış
+    -t         çalıştırmadan önce komutu standart hataya yaz
+    -r         girdi boşsa hiç çalıştırma
+    -P N       aynı anda N komut çalıştır
+
+ÖRNEKLER
+    find . -name '*.tmp' | xargs rm
+    ls *.wav | xargs -I {} cp {} /mnt/usb0p1/
+    seq 1 10 | xargs -n 3
+
+BAKINIZ
+    find, sh

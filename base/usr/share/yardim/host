@@ -1,0 +1,14 @@
+AD
+    host - adı IP adresine çözümler
+
+KULLANIM
+    host ad...
+
+AÇIKLAMA
+    DNS ile adların IPv4 adreslerini bulur.
+
+ÖRNEKLER
+    host example.com
+
+BAKINIZ
+    ping, fetch

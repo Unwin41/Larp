@@ -79,6 +79,7 @@ def make_ext2(work):
 class Vm:
     def __init__(self, iso, work, bios=False, smp=2, mem="1G", boot_disk=None):
         self.work = work
+        self.iso = iso
         self.serial_path = os.path.join(work, "serial.sock")
         self.qmp_path = os.path.join(work, "qmp.sock")
         self.wav = os.path.join(work, "ses.wav")
@@ -178,6 +179,9 @@ class Vm:
             if m:
                 return m
             if self.proc.poll() is not None:
+                return None
+            # Çekirdek paniği: beklemeyi sürdürmenin anlamı yok.
+            if "Bilgisayarı yeniden başlatabilirsiniz" in self.text()[start:]:
                 return None
             time.sleep(0.1)
         return None
@@ -672,6 +676,19 @@ def t_tools(vm):
     compare_script(vm, "araclar", 120)
 
 
+def t_help(vm):
+    """yardim: kılavuz sayfaları ve arama."""
+    ok_run(vm, "yardim ls | cat", contains=["dizin içeriğini listeler", "SEÇENEKLER"])
+    ok_run(vm, "yardim -k arşiv | cat", contains=["tar"])
+    ok_run(vm, "yardim | wc -l", contains=[])
+    rc, out = vm.run("yardim böyle-bir-komut-yok", 10)
+    expect(rc == 1, f"olmayan sayfa için çıkış kodu {rc}")
+    # Her programın bir sayfası olmalı
+    rc, out = vm.run("for p in /bin/*; do [ -f /usr/share/yardim/${p##*/} ] || [ -L $p ] || echo EKSIK''SAYFA=${p##*/}; done; true", 30)
+    eksik = re.findall(r"EKSIKSAYFA=(\S+)", out)
+    expect(not eksik, f"kılavuzu olmayan programlar: {eksik}")
+
+
 def t_script(vm):
     """lsh betik dili: çıktı, aynı betiğin bash'teki çıktısıyla aynı olmalı."""
     compare_script(vm, "betik")
@@ -698,6 +715,77 @@ def t_net(vm):
     ok_run(vm, "ping -c 2 -s 4000 10.0.2.2", 20, ["4008 bayt", "2 alındı"])
     ok_run(vm, "ping -c 1 -s 30000 127.0.0.1", 20, ["1 alındı"])
     ok_run(vm, "host localhost", contains=["127.0.0.1"])
+
+
+class FakeNtp:
+    """Ana makinede küçük bir SNTP sunucusu: saati sabit bir ana göre verir
+    (2030-01-01 00:00:00 UTC + sunucunun açılmasından beri geçen süre)."""
+
+    BASE = 1893456000  # 2030-01-01
+
+    def __init__(self):
+        import socket, threading
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.start = time.time()
+        self.count = 0
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def now(self):
+        return self.BASE + (time.time() - self.start)
+
+    @staticmethod
+    def ts(t):
+        t += 2208988800
+        return (int(t) << 32) | int((t % 1) * (1 << 32))
+
+    def serve(self):
+        import struct
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(512)
+            except OSError:
+                return
+            if len(data) < 48:
+                continue
+            recv = self.ts(self.now())
+            origin = data[40:48]
+            reply = struct.pack("!BBbbII4sQ", (4 << 3) | 4, 2, 6, -20, 0, 0, b"LARP", self.ts(self.BASE))
+            reply += origin + struct.pack("!QQ", recv, self.ts(self.now()))
+            self.count += 1
+            self.sock.sendto(reply, addr)
+
+    def close(self):
+        self.sock.close()
+
+
+def t_ntp(vm):
+    """ntp: sahte SNTP sunucusundan saati eşitler; date -a ile geri alınır."""
+    srv = FakeNtp()
+    try:
+        rc, out = vm.run(f"ntp -q -p {srv.port} 10.0.2.2", 20)
+        expect(rc == 0, f"ntp -q başarısız ({rc}):\n{out[-500:]}")
+        expect("katman 2" in out and "fark +" in out, f"beklenmeyen sorgu çıktısı:\n{out[-500:]}")
+        rc, out = vm.run(f"ntp -p {srv.port} 10.0.2.2", 20)
+        expect(rc == 1 and "kök" in out, f"kök olmayan kullanıcı saati ayarlayabildi ({rc}):\n{out[-300:]}")
+        rc, out = run_with_password(vm, f"su -c 'ntp -v -p {srv.port} 10.0.2.2'", ["larp"], 30)
+        expect(rc == 0 and "saat eşitlendi" in out, f"ntp başarısız ({rc}):\n{out[-500:]}")
+        rc, out = vm.run("date -s", 10)
+        got = int(re.findall(r"^(\d{9,})\s*$", out, re.M)[-1])
+        expect(abs(got - srv.now()) < 3, f"saat yanlış: {got}, beklenen {srv.now():.0f}")
+        ok_run(vm, "date -u", contains=["2030 "])
+        expect(srv.count >= 5, f"sunucuya {srv.count} istek geldi")
+    finally:
+        srv.close()
+    # Gerçek zamana geri dön (sonraki testler etkilenmesin).
+    rc, out = run_with_password(vm, f"su -c 'date -a @{int(time.time())}'", ["larp"], 30)
+    expect(rc == 0, f"date -a başarısız:\n{out[-300:]}")
+    rc, out = vm.run("date -s", 10)
+    got = int(re.findall(r"^(\d{9,})\s*$", out, re.M)[-1])
+    expect(abs(got - time.time()) < 3, f"date -a sonrası saat yanlış: {got}")
+    rc, out = vm.run("date -a 'yanlis'", 10)
+    expect(rc == 2, f"geçersiz zaman kabul edildi ({rc})")
 
 
 def t_tcp_loopback(vm):
@@ -806,6 +894,36 @@ def t_kernel_log(vm):
         expect(pat not in text, f"çekirdek günlüğünde '{pat}' var")
 
 
+def t_swap(vm):
+    """Takas: 160 MiB bellekli ayrı bir makinede takas dosyasıyla 150 MiB'lık
+    bellek testi; sonra takas kapatılır (sayfalar geri okunur)."""
+    work = os.path.join(vm.work, "takas")
+    os.makedirs(work, exist_ok=True)
+    small = Vm(vm.iso, work, smp=2, mem="160M")
+    try:
+        expect(small.wait_for(r"larp@larp", 120) is not None, "küçük makine açılmadı")
+        time.sleep(1)
+        small.run("keymap us")
+        rc, out = run_with_password(small, "su -c 'mkswap -s 96M /mnt/vdb/takas && swapon /mnt/vdb/takas'",
+                                    ["larp"], 120)
+        expect(rc == 0, f"mkswap/swapon başarısız ({rc}):\n{out[-600:]}")
+        ok_run(small, "cat /proc/takas", contains=["/mnt/vdb/takas", "dosya"])
+        out = ok_run(small, "stress --bellek 150", 300, ["bellek doğrulandı: 150 MiB"])
+        out = ok_run(small, "free", contains=["Takas"])
+        rc, out = run_with_password(small, "su -c 'swapoff /mnt/vdb/takas'", ["larp"], 120)
+        expect(rc == 0, f"swapoff başarısız ({rc}):\n{out[-600:]}")
+        out = ok_run(small, "cat /proc/takas")
+        expect("/mnt/vdb/takas" not in out, "takas kapanmadı")
+        text = small.text()
+        expect("Kernel paniği" not in text, "küçük makinede panik:\n" + text[-2000:])
+        small.type("shutdown\r")
+        small.stop(30)
+    finally:
+        if small.proc.poll() is None:
+            small.proc.kill()
+            small.proc.wait()
+
+
 def t_commands(vm):
     """LARP_KOMUTLAR ortam değişkenindeki komutları çalıştırıp çıktılarını yazar (hata ayıklama)."""
     for cmd in os.environ.get("LARP_KOMUTLAR", "").split(";;"):
@@ -838,12 +956,15 @@ TESTS = [
     ("kullanıcılar", t_users),
     ("betik", t_script),
     ("araçlar", t_tools),
+    ("yardım", t_help),
     ("calc", t_calc),
     ("ağ", t_net),
+    ("ntp", t_ntp),
     ("tcp-döngü", t_tcp_loopback),
     ("http-dışarıdan", t_http_host),
     ("ses", t_sound),
     ("stres", t_stress),
+    ("takas", t_swap),
     ("masaüstü", t_desktop),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),

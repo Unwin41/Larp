@@ -1,0 +1,17 @@
+AD
+    mkdir - dizin oluşturur
+
+KULLANIM
+    mkdir [-p] dizin...
+
+AÇIKLAMA
+    Verilen adlarla yeni dizinler oluşturur.
+
+SEÇENEKLER
+    -p    ara dizinleri de oluştur; dizin zaten varsa hata verme
+
+ÖRNEKLER
+    mkdir -p projeler/larp/notlar
+
+BAKINIZ
+    rmdir, ls

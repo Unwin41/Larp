@@ -1,0 +1,21 @@
+AD
+    ping - bir bilgisayara ulaşılabildiğini sınar
+
+KULLANIM
+    ping [-c sayı] [-i ms] [-s boyut] hedef
+
+AÇIKLAMA
+    Hedefe ICMP yankı istekleri gönderir ve yanıt sürelerini yazar. Hedef IP
+    adresi ya da ad olabilir.
+
+SEÇENEKLER
+    -c sayı    istek sayısı (varsayılan 4; 0 = Ctrl+C'ye kadar)
+    -i ms      istekler arası süre (varsayılan 1000)
+    -s boyut   yük boyu (varsayılan 56; büyükler parçalanarak gider)
+
+ÖRNEKLER
+    ping 10.0.2.2
+    ping -c 1 example.com
+
+BAKINIZ
+    host, ifconfig

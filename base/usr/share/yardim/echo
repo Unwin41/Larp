@@ -1,0 +1,19 @@
+AD
+    echo - argümanları yazar
+
+KULLANIM
+    echo [-n] [-e] [argüman...]
+
+AÇIKLAMA
+    Argümanları aralarına birer boşluk koyarak yazar.
+
+SEÇENEKLER
+    -n    sona satır sonu ekleme
+    -e    \n, \t gibi kaçışları yorumla
+
+ÖRNEKLER
+    echo Merhaba dünya
+    echo -n 'satır sonu yok'
+
+BAKINIZ
+    printf (lsh), cat

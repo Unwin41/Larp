@@ -1,0 +1,11 @@
+AD
+    lsblk - diskleri ve bölümleri listeler
+
+KULLANIM
+    lsblk
+
+AÇIKLAMA
+    Diskleri, bölümlerini, boyutlarını, dosya sistemi türlerini ve bağlama noktalarını ağaç olarak gösterir.
+
+BAKINIZ
+    bolum, mount, df

@@ -1,0 +1,17 @@
+AD
+    tree - dizin ağacını çizer
+
+KULLANIM
+    tree [-L düzey] [dizin]
+
+AÇIKLAMA
+    Dizini ve alt dizinlerini ağaç biçiminde çizer.
+
+SEÇENEKLER
+    -L düzey    en çok bu kadar derine in
+
+ÖRNEKLER
+    tree -L 2 /usr
+
+BAKINIZ
+    ls, find

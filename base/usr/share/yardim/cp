@@ -1,0 +1,21 @@
+AD
+    cp - dosya ve dizin kopyalar
+
+KULLANIM
+    cp [-r] [-v] kaynak... hedef
+
+AÇIKLAMA
+    Kaynağı hedefe kopyalar. Birden çok kaynak verilirse hedef bir dizin
+    olmalıdır. Dizinler yalnızca `-r` ile kopyalanır.
+
+SEÇENEKLER
+    -r, -R    dizinleri içerikleriyle birlikte kopyala
+    -v        kopyalanan her dosyayı yaz
+
+ÖRNEKLER
+    cp notlar.txt yedek.txt
+    cp -r belgeler /mnt/usb0p1/
+    cp -v *.wav /tmp
+
+BAKINIZ
+    mv, rm, ln, tar

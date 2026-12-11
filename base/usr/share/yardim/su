@@ -1,0 +1,23 @@
+AD
+    su - başka bir kullanıcı olarak çalıştırır
+
+KULLANIM
+    su [-] [kullanıcı]
+    su [kullanıcı] -c 'komut'
+
+AÇIKLAMA
+    Hedef kullanıcının (varsayılan kök) parolasını sorar; doğruysa onun
+    kimliğiyle kabuk ya da tek komut çalıştırır. Kök tarafından çağrılırsa
+    parola sorulmaz. Canlı sistemde kök parolası `larp`'tır.
+
+SEÇENEKLER
+    -       oturum kabuğu: hedefin ev dizinine geç
+    -c      tek komut çalıştır
+
+ÖRNEKLER
+    su
+    su -c 'mount vdb1 /mnt/veri'
+    su - ali
+
+BAKINIZ
+    passwd, id, login

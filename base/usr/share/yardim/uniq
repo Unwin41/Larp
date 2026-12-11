@@ -1,0 +1,20 @@
+AD
+    uniq - ardışık tekrarlanan satırları birleştirir
+
+KULLANIM
+    uniq [-c] [-d] [-u] [dosya]
+
+AÇIKLAMA
+    Art arda gelen aynı satırlardan yalnızca birini yazar. Dosya genelinde
+    tekrarları bulmak için önce `sort` ile sıralayın.
+
+SEÇENEKLER
+    -c    her satırın başına kaç kez tekrarlandığını yaz
+    -d    yalnızca tekrarlanan satırları yaz
+    -u    yalnızca tek geçen satırları yaz
+
+ÖRNEKLER
+    sort kelimeler.txt | uniq -c | sort -n -r | head
+
+BAKINIZ
+    sort

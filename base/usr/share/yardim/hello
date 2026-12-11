@@ -1,0 +1,11 @@
+AD
+    hello - örnek program
+
+KULLANIM
+    hello
+
+AÇIKLAMA
+    Rust ile Larp için yazılmış en küçük örnek program: bir selam yazar.
+
+BAKINIZ
+    tcc, lua

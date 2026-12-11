@@ -1,0 +1,14 @@
+AD
+    dirname - yolun dizin kısmını yazar
+
+KULLANIM
+    dirname yol
+
+AÇIKLAMA
+    Yolun son bileşeni atılmış hâlini yazar.
+
+ÖRNEKLER
+    dirname /usr/share/yardim/ls
+
+BAKINIZ
+    basename

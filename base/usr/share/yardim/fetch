@@ -1,0 +1,21 @@
+AD
+    fetch - HTTP ile dosya indirir
+
+KULLANIM
+    fetch [-o dosya] [-i] [-q] URL
+
+AÇIKLAMA
+    URL'deki dosyayı HTTP ile indirir (yönlendirmeler izlenir). `-o`
+    verilmezse içerik ekrana yazılır. https henüz desteklenmez.
+
+SEÇENEKLER
+    -o dosya    dosyaya kaydet (ilerleme gösterilir)
+    -i          yanıt başlıklarını da yaz
+    -q          ilerleme yazma
+
+ÖRNEKLER
+    fetch -o sayfa.html http://example.com/
+    fetch http://10.0.2.2:8000/notlar.txt | less
+
+BAKINIZ
+    httpd, nc

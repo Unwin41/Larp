@@ -1,0 +1,18 @@
+AD
+    du - disk kullanımını gösterir
+
+KULLANIM
+    du [-H] [-d derinlik] [yol...]
+
+AÇIKLAMA
+    Dizinlerin (alt dizinleriyle) kapladığı alanı yazar.
+
+SEÇENEKLER
+    -H          okunabilir boyutlar
+    -d N        en çok N düzey aşağıya kadar ayrı ayrı yaz
+
+ÖRNEKLER
+    du -H -d 1 /
+
+BAKINIZ
+    df, ls

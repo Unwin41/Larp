@@ -1,0 +1,22 @@
+AD
+    wc - satır, sözcük ve bayt sayar
+
+KULLANIM
+    wc [-l] [-w] [-c] [-m] [dosya...]
+
+AÇIKLAMA
+    Dosyaların (yoksa standart girişin) satır, sözcük ve bayt sayılarını
+    yazar. Seçenek verilmezse üçü de yazılır.
+
+SEÇENEKLER
+    -l    satır sayısı
+    -w    sözcük sayısı
+    -c    bayt sayısı
+    -m    karakter sayısı (UTF-8)
+
+ÖRNEKLER
+    wc -l /etc/passwd
+    ls /bin | wc -l
+
+BAKINIZ
+    grep, uniq

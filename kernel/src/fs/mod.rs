@@ -153,6 +153,16 @@ pub trait Inode: Send + Sync + Any {
     /// Kök inode'a: dosya sistemi ayrılıyor (temiz kapanış işareti vb.).
     fn on_unmount(&self) {}
 
+    /// Takas dosyası olarak kullan: dosyanın ilk `len` baytının bütün
+    /// blokları ayrılmış olmalı. (aygıt, blok boyutu, her bloğun aygıttaki
+    /// bayt konumu) döner; dosya bundan sonra yazılamaz ve kesilemez.
+    fn swap_map(&self, _len: u64) -> KResult<(Arc<crate::block::Disk>, u32, Vec<u64>)> {
+        Err(EINVAL)
+    }
+
+    /// Takas dosyası kapatıldı: yazma kilidini kaldır.
+    fn swap_release(&self) {}
+
     /// Sahip/kip değiştirme (`chmod`, `chown`). İzin denetimini çağıran yapar.
     fn set_attr(&self, _mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>) -> KResult<()> {
         Err(EPERM)
@@ -270,6 +280,7 @@ pub fn unmount(path: &str) -> KResult<()> {
 
 /// Kapanışta: önbellekleri yazar ve bütün dosya sistemlerini temiz işaretler.
 pub fn shutdown() {
+    crate::mm::swap::shutdown();
     sync_all();
     let roots: Vec<Arc<dyn Inode>> = MOUNTS.read().iter().map(|m| m.root.clone()).collect();
     for r in roots {
@@ -294,6 +305,9 @@ pub fn mount_device(dev_name: &str, target: &str) -> KResult<&'static str> {
         return Err(ENOTDIR);
     }
     if mounts().iter().any(|m| m.source == disk.name) {
+        return Err(EBUSY);
+    }
+    if crate::mm::swap::partition_in_use(&disk.name) {
         return Err(EBUSY);
     }
     let (root, name) = if ext2::probe(&disk) {

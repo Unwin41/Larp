@@ -1,0 +1,33 @@
+AD
+    ntp - saati ağdaki bir zaman sunucusuyla eşitler
+
+KULLANIM
+    ntp [-q] [-w] [-v] [-p PORT] [-n SAYI] [SUNUCU...]
+
+AÇIKLAMA
+    SNTP ile bir zaman sunucusuna birkaç sorgu gönderir, gecikmesi en
+    küçük yanıtı seçer ve sistem saatini buna göre ayarlar. Açılış süresi
+    (tekdüze saat) bundan etkilenmez; yalnızca tarih ve saat değişir.
+
+    Sunucu verilmezse /etc/ntp.conf dosyasındaki `sunucu` satırları sırayla
+    denenir. Bu dosyada ayrıca açılışta otomatik eşitleme (`açılışta evet`)
+    ve donanım saatine yazma (`donanım-saati evet`) seçilir. Açılışta init,
+    ağ hazır olunca ntp'yi arka planda kendisi çalıştırır; ağ yoksa sessizce
+    vazgeçer.
+
+    Saati değiştirmek kök yetkisi ister; -q ile sorgulamak herkese açıktır.
+
+SEÇENEKLER
+    -q        yalnızca sorgula: farkı ve gecikmeyi yaz, saati değiştirme
+    -w        donanım saatine (RTC) de yaz
+    -v        her yanıtı ayrıntılı yaz
+    -p PORT   sunucu portu (öntanımlı 123)
+    -n SAYI   sunucu başına sorgu sayısı (1-16, öntanımlı 4)
+
+ÖRNEKLER
+    ntp -q
+    su -c ntp
+    su -c 'ntp -w time.cloudflare.com'
+
+BAKINIZ
+    date, host, ifconfig

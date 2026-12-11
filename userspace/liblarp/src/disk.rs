@@ -739,10 +739,34 @@ pub fn mkfs_ext2(dev: &File, label: &str, owner: (u32, u32)) -> Result<Ext2Info>
 
 const ROOT_INO: u32 = 2;
 
-/// Aygıttaki dosya sistemini tanır: "ext2", "fat32" ya da `None`.
+/// Takas alanı başlığı yazar (Linux "SWAPSPACE2" biçimi): aygıtın ya da
+/// dosyanın ilk `size` baytı takas olur. Kullanılabilir boyutu döner.
+pub fn mkswap(dev: &File, size: u64, label: &str) -> Result<u64> {
+    const PAGE: u64 = 4096;
+    let pages = size / PAGE;
+    if pages < 10 {
+        return Err(crate::Error(crate::abi::errno::EINVAL));
+    }
+    let mut h = vec![0u8; PAGE as usize];
+    w32(&mut h, 1024, 1); // sürüm
+    w32(&mut h, 1028, (pages - 1).min(u32::MAX as u64) as u32); // son sayfa
+    w32(&mut h, 1032, 0); // kötü sayfa sayısı
+    h[1036..1052].copy_from_slice(&random_guid());
+    let l = label.as_bytes();
+    let n = l.len().min(15);
+    h[1052..1052 + n].copy_from_slice(&l[..n]);
+    h[PAGE as usize - 10..].copy_from_slice(b"SWAPSPACE2");
+    pwrite(dev, 0, &h)?;
+    Ok((pages - 1) * PAGE)
+}
+
+/// Aygıttaki dosya sistemini tanır: "ext2", "fat32", "takas" ya da `None`.
 pub fn detect_fs(dev: &File) -> Option<&'static str> {
-    let mut b = vec![0u8; 2048];
+    let mut b = vec![0u8; 4096];
     pread(dev, 0, &mut b).ok()?;
+    if &b[4086..] == b"SWAPSPACE2" {
+        return Some("takas");
+    }
     if r16(&b, 1024 + 56) == 0xEF53 {
         return Some("ext2");
     }

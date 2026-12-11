@@ -1,0 +1,22 @@
+AD
+    nc - TCP üzerinden veri aktarır (netcat)
+
+KULLANIM
+    nc ana_makine port
+    nc -l port
+
+AÇIKLAMA
+    Bir TCP bağlantısı kurar (ya da `-l` ile bekler); standart girişi karşıya
+    gönderir, gelen veriyi standart çıktıya yazar. Dosya aktarmak ya da bir
+    sunucuyu elle sınamak için kullanışlıdır.
+
+SEÇENEKLER
+    -l    verilen portta bir bağlantı bekle
+    -v    bağlantı bilgisini yaz
+
+ÖRNEKLER
+    nc -l 9000 > gelen.txt
+    nc 10.0.2.15 9000 < gonder.txt
+
+BAKINIZ
+    fetch, netstat

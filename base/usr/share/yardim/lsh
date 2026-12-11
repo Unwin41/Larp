@@ -1,0 +1,61 @@
+AD
+    lsh - Larp kabuğu
+
+KULLANIM
+    lsh
+    lsh betik.sh [argüman...]
+    lsh -c 'komutlar' [ad [argüman...]]
+
+AÇIKLAMA
+    Larp'ın komut yorumlayıcısı. Etkileşimli kullanımda satır düzenleme
+    (←/→, Home/End, Ctrl+A/E/U/K/W), geçmiş (↑/↓), sekme ile
+    komut ve dosya adı tamamlama sunar; açılışta /etc/lshrc ve ~/.lshrc okunur.
+
+    Komut satırı
+      a | b          boru hattı              a ; b     sırayla
+      a && b         a başarılıysa b         a || b    a başarısızsa b
+      a &            arka planda             ! a       çıkış kodunu tersine çevir
+      > dosya  >> dosya  < dosya  2> dosya  2>&1  &> dosya   yönlendirmeler
+      <<SON ... SON  belge içi metin         <<< metin   tek satırlık girdi
+      { a; b; }      grup                    ( a; b )    alt kabuk
+
+    Genişletmeler
+      $AD ${AD}      değişken                $1 $@ $# $? $$ $!   özel değişkenler
+      ~              ev dizini               * ? [a-z]   dosya adı jokerleri
+      $(komut)       komut çıktısı           $((ifade))  aritmetik (C işleçleri)
+      "..." '...'    tırnaklar: "" içinde $ genişler, '' içinde hiçbir şey
+      ${AD:-varsayılan} ${AD:=atanan} ${AD:+varsa} ${AD:?hata}
+      ${#AD} uzunluk   ${AD#önek} ${AD##önek} ${AD%sonek} ${AD%%sonek}
+      ${AD/eski/yeni} ${AD//eski/yeni}   ${AD:baş:uzunluk}
+
+    Denetim yapıları
+      if koşul; then ...; elif koşul; then ...; else ...; fi
+      while koşul; do ...; done        until koşul; do ...; done
+      for x in a b c; do ...; done     for ((i=0; i<10; i++)); do ...; done
+      case $x in a|b) ...;; *.txt) ...;; *) ...;; esac
+      ad() { komutlar; }               işlev; içinde local, return, $1...
+      break [n], continue [n], (( ifade )), [ koşul ] / test koşul
+
+    Yerleşik komutlar
+      cd, pwd, echo, printf, read, test/[, exit, return, break, continue,
+      shift, local, let, eval, history, set, export, readonly, unset, type,
+      source (.), jobs, fg, bg, kill, wait, exec, alias, unalias, time,
+      true, false, :, help
+
+    İş denetimi: Ctrl+Z ön plandaki işi durdurur, `bg` arka planda sürdürür,
+    `fg %1` öne getirir, `jobs` listeler. Ctrl+C ön plandaki işi keser.
+
+SEÇENEKLER
+    -c komutlar    komutları çalıştırıp çık
+    set -e         bir komut başarısız olunca betikten çık
+    set -x         her komutu çalıştırmadan önce yaz
+    set -u         tanımsız değişken hatadır
+
+ÖRNEKLER
+    for f in *.txt; do wc -l "$f"; done
+    ls /bin | while read p; do echo "program: $p"; done
+    fakt() { [ $1 -le 1 ] && echo 1 && return; echo $(( $1 * $(fakt $(($1-1))) )); }
+    yedek=$(date -s).tar.gz; tar -czf "$yedek" belgeler/
+
+BAKINIZ
+    test, sed, xargs, edit

@@ -32,6 +32,22 @@ static SLABS: [Mutex<SizeClass>; 8] = [const {
 }; 8];
 
 static USED_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Hata ayıklama: bırakılan nesneler desenle doldurulur, yeniden verilirken
+/// desen bozulmuşsa (bırakıldıktan sonra yazılmış) `POISON_HIT` işaretlenir.
+const POISON: bool = true;
+pub static POISON_HIT: AtomicUsize = AtomicUsize::new(0);
+
+/// Desen bozulması görüldüyse çöker (kilit tutulmayan bir yerden çağrılır).
+pub fn check_poison() {
+    let hit = POISON_HIT.swap(0, Ordering::Relaxed);
+    if hit != 0 {
+        let addr = hit & 0xFFFF_FFFF_FFFF;
+        let addr = addr | 0xFFFF_0000_0000_0000;
+        let size = hit >> 48;
+        let bytes = unsafe { core::slice::from_raw_parts(addr as *const u8, size.min(64)) };
+        panic!("yığın: bırakılmış nesneye yazılmış: {addr:#x} ({size} bayt): {bytes:02x?}");
+    }
+}
 static SLAB_PAGES: AtomicUsize = AtomicUsize::new(0);
 
 fn class_index(layout: &Layout) -> Option<usize> {
@@ -41,11 +57,14 @@ fn class_index(layout: &Layout) -> Option<usize> {
 
 impl SizeClass {
     fn refill(&mut self, obj_size: usize) -> bool {
-        let Some(page) = frame::alloc() else {
+        let Some(page) = frame::alloc_owned_zeroed(frame::owner::SLAB) else {
             return false;
         };
         SLAB_PAGES.fetch_add(1, Ordering::Relaxed);
         let base = phys_to_virt(page) as usize;
+        if POISON {
+            unsafe { ptr::write_bytes(base as *mut u8, 0xA5, PAGE_SIZE) };
+        }
         let count = PAGE_SIZE / obj_size;
         // Nesneleri sondan başa listeye ekle ki ayırma sırası artan adres olsun.
         for i in (0..count).rev() {
@@ -69,8 +88,20 @@ unsafe impl GlobalAlloc for KernelAllocator {
                     return ptr::null_mut();
                 }
                 let obj = class.free;
-                class.free = unsafe { (*obj).next };
+                let next = unsafe { (*obj).next };
+                if POISON && !next.is_null() && ((next as usize) % size != 0 || (next as usize) < 0xFFFF_8000_0000_0000) {
+                    panic!("yığın: {size} baytlık sınıfın boş listesi bozuk: nesne {obj:p}, sonraki {next:p}");
+                }
+                class.free = next;
                 USED_BYTES.fetch_add(size, Ordering::Relaxed);
+                if POISON {
+                    let p = obj as *const u8;
+                    if (8..size).any(|i| unsafe { *p.add(i) } != 0xA5) {
+                        POISON_HIT.store(obj as usize & 0xFFFF_FFFF_FFFF | (size << 48), Ordering::Relaxed);
+                    }
+                    // Kırmızı bölge: istenen boyuttan sonraki boşluk
+                    unsafe { ptr::write_bytes((obj as *mut u8).add(layout.size()), 0xCC, size - layout.size()) };
+                }
                 obj as *mut u8
             });
         }
@@ -86,6 +117,18 @@ unsafe impl GlobalAlloc for KernelAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if let Some(ci) = class_index(&layout) {
+            if POISON {
+                let size = CLASSES[ci];
+                if let Some(i) = (layout.size()..size).find(|&i| unsafe { *ptr.add(i) } != 0xCC) {
+                    let bytes = unsafe { core::slice::from_raw_parts(ptr.add(i), (size - i).min(32)) };
+                    panic!(
+                        "yığın: {:p} ({} bayt, sınıf {size}) sonrasına taşılmış: +{i}: {bytes:02x?}",
+                        ptr,
+                        layout.size()
+                    );
+                }
+                unsafe { ptr::write_bytes(ptr.add(8), 0xA5, size - 8) };
+            }
             crate::arch::without_interrupts(|| {
                 let mut class = SLABS[ci].lock();
                 let obj = ptr as *mut FreeObject;

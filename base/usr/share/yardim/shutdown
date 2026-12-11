@@ -1,0 +1,16 @@
+AD
+    shutdown - bilgisayarı kapatır
+
+KULLANIM
+    shutdown [-r]
+    reboot
+
+AÇIKLAMA
+    Süreçlere kapanma sinyali gönderir, dosya sistemlerini diske yazıp ayırır
+    ve bilgisayarı kapatır (ACPI). Kasadaki güç düğmesi de aynı işi yapar.
+
+SEÇENEKLER
+    -r    kapatmak yerine yeniden başlat (`reboot` ile aynı)
+
+BAKINIZ
+    reboot

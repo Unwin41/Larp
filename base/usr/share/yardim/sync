@@ -1,0 +1,11 @@
+AD
+    sync - önbelleği diske yazar
+
+KULLANIM
+    sync
+
+AÇIKLAMA
+    Bütün dosya sistemlerinin bekleyen (kirli) verilerini hemen diske yazar.
+
+BAKINIZ
+    umount

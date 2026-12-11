@@ -1,0 +1,24 @@
+AD
+    less - metni sayfa sayfa gösterir
+
+KULLANIM
+    less [dosya]
+    more [dosya]
+
+AÇIKLAMA
+    Dosyayı (yoksa standart girişi) ekran ekran gösterir. Uzun satırlar
+    kaydırılır, renk kaçış dizileri korunur.
+
+    Tuşlar:
+      ↑ ↓          bir satır
+      Boşluk, PgDn  sonraki sayfa       b, PgUp  önceki sayfa
+      g / G        başa / sona
+      /desen       ara                 n        sonraki eşleşme
+      q            çık
+
+ÖRNEKLER
+    less /etc/motd
+    dmesg | less
+
+BAKINIZ
+    more, cat, head

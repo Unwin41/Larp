@@ -1,0 +1,19 @@
+AD
+    play - WAV dosyası çalar
+
+KULLANIM
+    play [-v ses] [-q] dosya.wav...
+
+AÇIKLAMA
+    WAV dosyalarını ses kartından çalar (8/16/24/32 bit PCM ve kayan nokta,
+    her örnekleme hızı). Aynı anda birden çok program ses çalabilir.
+
+SEÇENEKLER
+    -v ses    bu çalma için ses düzeyi (0-100)
+    -q        bilgi yazma
+
+ÖRNEKLER
+    play /usr/share/sounds/acilis.wav
+
+BAKINIZ
+    volume, beep

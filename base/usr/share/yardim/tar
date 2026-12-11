@@ -1,0 +1,37 @@
+AD
+    tar - arşiv oluşturur, açar ve listeler
+
+KULLANIM
+    tar -c|-x|-t [-v] [-z] [-f arşiv] [-C dizin] [-k] [-O] [--strip-components=N] [--exclude=desen] [dosya...]
+
+AÇIKLAMA
+    ustar biçiminde arşivlerle çalışır. Oluştururken dizinler içerikleriyle
+    eklenir; sembolik bağlar bağ olarak saklanır; izinler, sahiplik ve
+    zamanlar korunur. gzip ile sıkıştırılmış arşivler (`.tar.gz`, `.tgz`)
+    açılırken ve listelenirken kendiliğinden tanınır; `.gz` uzantılı arşiv
+    oluşturulurken kendiliğinden sıkıştırılır.
+
+    Güvenlik için arşivdeki mutlak yolların başındaki `/` atılır ve `..`
+    içeren girdiler açılmaz. İlk argümandaki tire isteğe bağlıdır: `tar xzf a.tgz`.
+
+SEÇENEKLER
+    -c           yeni arşiv oluştur
+    -x           arşivi aç
+    -t           içeriği listele
+    -v           işlenen dosyaları yaz (-t ile: ayrıntılı liste)
+    -z           gzip ile sıkıştır / aç
+    -f arşiv     arşiv dosyası (yoksa ya da -: standart giriş/çıkış)
+    -C dizin     açarken bu dizine, oluştururken bu dizinden
+    -k           var olan dosyaların üzerine yazma
+    -O           dosyaları diske değil standart çıktıya aç
+    --strip-components=N   açarken yolların ilk N bileşenini at
+    --exclude=desen        desene uyan dosyaları atla
+
+ÖRNEKLER
+    tar -czf yedek.tar.gz belgeler/
+    tar -tvf yedek.tar.gz
+    tar -xzf yedek.tar.gz -C /tmp
+    tar -xf arsiv.tar belgeler/notlar.txt
+
+BAKINIZ
+    gzip, cp

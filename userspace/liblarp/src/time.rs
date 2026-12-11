@@ -18,6 +18,16 @@ pub fn unix_time() -> u64 {
     sys::call(sys::nr::CLOCK, &[clock::REALTIME]).unwrap_or(0) as u64
 }
 
+/// Unix zamanı (nanosaniye, UTC).
+pub fn unix_time_ns() -> u64 {
+    sys::call(sys::nr::CLOCK, &[clock::REALTIME_NS]).unwrap_or(0) as u64
+}
+
+/// Sistem saatini ayarlar (kök). `rtc`: donanım saatine de yazar.
+pub fn set_unix_time_ns(t: u64, rtc: bool) -> crate::Result<()> {
+    sys::call(sys::nr::SETTIME, &[t as usize, rtc as usize]).map(|_| ())
+}
+
 /// Uyur; Ctrl+C ile kesilirse `false`.
 pub fn sleep_ns(ns: u64) -> bool {
     sys::call(sys::nr::SLEEP, &[ns as usize]).is_ok()
@@ -66,6 +76,34 @@ impl DateTime {
             second: (rem % 60) as u8,
             weekday,
         }
+    }
+
+    /// Takvim tarihinden Unix zamanı (alanlar UTC kabul edilir; `weekday`
+    /// kullanılmaz). Geçersiz tarihte `None`.
+    pub fn to_unix(&self) -> Option<u64> {
+        let leap = |y: u32| (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let mdays = [31, if leap(self.year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        if self.year < 1970
+            || !(1..=12).contains(&self.month)
+            || self.day == 0
+            || self.day > mdays[self.month as usize - 1]
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+        {
+            return None;
+        }
+        let (y, m) = if self.month <= 2 {
+            (self.year as i64 - 1, self.month as i64 + 12)
+        } else {
+            (self.year as i64, self.month as i64)
+        };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m - 3) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        Some((days * 86_400 + self.hour as i64 * 3600 + self.minute as i64 * 60 + self.second as i64) as u64)
     }
 
     /// Yerel saat (bkz. [`tz_offset`]).

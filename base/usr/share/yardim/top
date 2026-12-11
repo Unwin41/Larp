@@ -1,0 +1,17 @@
+AD
+    top - canlı süreç izleyici
+
+KULLANIM
+    top
+
+AÇIKLAMA
+    Süreçleri ve sistem özetini (işlemci başına kullanım, bellek, takas)
+    her saniye tazeleyerek gösterir. Varsayılan sıralama işlemci kullanımıdır.
+
+    Tuşlar:
+      m      belleğe / işlemciye göre sırala
+      k      süreç sonlandır (PID sorulur)
+      q      çık
+
+BAKINIZ
+    ps, free, kill

@@ -569,6 +569,8 @@ struct IState {
     in_cache: bool,
     /// Ardışık okuma beklenen sonraki sayfa
     ra_next: u64,
+    /// Etkin takas dosyası: yazılamaz, kesilemez
+    swapfile: bool,
 }
 
 impl IState {
@@ -579,6 +581,7 @@ impl IState {
             pages: Pages::new(),
             in_cache: false,
             ra_next: 0,
+            swapfile: false,
         }
     }
     fn mode(&self) -> u16 {
@@ -829,6 +832,12 @@ impl Ext2Inode {
             // Yedeğe dokunmadan önce başka dosyaların eski sayfalarını bırak
             // (bu inode kilitli olduğundan atlanır: az önce eklenen sayfalar kalır).
             pagecache::shrink(64);
+            if !crate::mm::swap::can_alloc_user() {
+                crate::mm::swap::reclaim_sync(32);
+                if !crate::mm::swap::can_alloc_user() {
+                    return Err(ENOMEM);
+                }
+            }
         }
         if st.pages.insert_zeroed(idx).is_none() {
             pagecache::shrink(256);
@@ -942,7 +951,10 @@ impl Ext2Inode {
             for k in 0..cnt {
                 let pos = (fb + k) * bs;
                 let off = (pos % PG) as usize;
-                let page = st.pages.peek(pos / PG).ok_or(EIO)?;
+                let Some(page) = st.pages.peek(pos / PG) else {
+                    warn!("ext2: geri yazmada sayfa {} yok (blok {})", pos / PG, fb + k);
+                    return Err(EIO);
+                };
                 buf[(k * bs) as usize..((k + 1) * bs) as usize].copy_from_slice(&page.data()[off..off + bs as usize]);
             }
             cache::write_direct(&self.fs.disk, phys as u64 * bs, &buf)?;
@@ -1398,6 +1410,7 @@ impl Inode for Ext2Inode {
         let mut st = self.st.lock();
         match st.kind() {
             FileType::Directory => Err(EISDIR),
+            FileType::File if st.swapfile => Err(ETXTBSY),
             FileType::File => self.write_data(&mut st, offset, buf),
             _ => Err(EINVAL),
         }
@@ -1408,6 +1421,9 @@ impl Inode for Ext2Inode {
         let mut st = self.st.lock();
         if st.kind() != FileType::File {
             return Err(EISDIR);
+        }
+        if st.swapfile {
+            return Err(ETXTBSY);
         }
         let limit = if self.fs.large_file { 1u64 << 40 } else { (1u64 << 31) - 1 };
         if size > limit {
@@ -1771,6 +1787,36 @@ impl Inode for Ext2Inode {
 
     fn fs_usage(&self) -> Option<(u64, u64)> {
         Some(self.fs.usage())
+    }
+
+    fn swap_map(&self, len: u64) -> KResult<(Arc<Disk>, u32, Vec<u64>)> {
+        self.check_writable()?;
+        let mut st = self.st.lock();
+        if st.kind() != FileType::File || st.swapfile {
+            return Err(EINVAL);
+        }
+        // Takas G/Ç'si önbelleği atlar: önce dosyanın sayfaları yazılıp bırakılır.
+        self.writeback_locked(&mut st)?;
+        st.pages.clear();
+        let bs = self.fs.bs as u64;
+        let n = len.min(st.size()) / bs;
+        let mut offs = Vec::new();
+        offs.try_reserve_exact(n as usize).map_err(|_| ENOMEM)?;
+        for fb in 0..n {
+            let phys = self.bmap(&mut st, fb, false)?;
+            if phys == 0 {
+                // Delikli dosya takas olamaz (mkswap dosyayı doldurur).
+                return Err(EINVAL);
+            }
+            self.fs.check_block(phys)?;
+            offs.push(phys as u64 * bs);
+        }
+        st.swapfile = true;
+        Ok((self.fs.disk.clone(), self.fs.bs, offs))
+    }
+
+    fn swap_release(&self) {
+        self.st.lock().swapfile = false;
     }
 
     fn on_unmount(&self) {

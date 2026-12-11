@@ -43,3 +43,40 @@ pub fn write_current(w: &mut dyn fmt::Write) -> fmt::Result {
     };
     write_from(w, rbp)
 }
+
+/// Şu anki çağrı zincirinin dönüş adreslerini toplar (hata ayıklama kaydı
+/// için; sembol çözmeden).
+#[inline(always)]
+pub fn collect(out: &mut [u64]) {
+    let mut rbp: u64;
+    unsafe {
+        core::arch::asm!("mov {}, rbp", out(reg) rbp, options(nomem, nostack, preserves_flags))
+    };
+    for slot in out.iter_mut() {
+        if !plausible_kernel_frame(rbp) {
+            break;
+        }
+        let (next, ret) = unsafe {
+            let p = rbp as *const u64;
+            (p.read_volatile(), p.add(1).read_volatile())
+        };
+        *slot = ret;
+        if ret == 0 || next <= rbp {
+            break;
+        }
+        rbp = next;
+    }
+}
+
+/// [`collect`] ile toplanmış adresleri sembolleriyle yazar.
+pub fn write_addrs(w: &mut dyn fmt::Write, addrs: &[u64]) -> fmt::Result {
+    for (i, &ret) in addrs.iter().enumerate() {
+        if ret == 0 {
+            break;
+        }
+        write!(w, "  #{i:<2} ")?;
+        super::symbols::write_symbol(w, ret - 1)?;
+        writeln!(w)?;
+    }
+    Ok(())
+}

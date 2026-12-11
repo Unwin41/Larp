@@ -1,0 +1,19 @@
+AD
+    ctest - Larp C kütüphanesinin kendi kendini sınaması
+
+KULLANIM
+    ctest
+
+AÇIKLAMA
+    C ile yazılmış bir sınama programıdır. Larp'ın C kütüphanesindeki işlev
+    gruplarını (dizgeler, bellek, stdio, dosyalar, dizinler, zaman, matematik,
+    setjmp, sinyaller, süreç başlatma...) gerçek davranışa karşı denetler.
+    Her grup için GEÇTİ ya da KALDI yazar; hepsi geçerse son satır
+    "CTEST TAMAM" olur ve çıkış kodu 0'dır.
+
+ÖRNEKLER
+    ctest
+    ctest | grep KALDI
+
+BAKINIZ
+    systest, merhaba, tcc

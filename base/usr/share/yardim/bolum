@@ -1,0 +1,28 @@
+AD
+    bolum - bölüm tablosu aracı (GPT)
+
+KULLANIM
+    bolum
+    bolum disk
+    bolum disk gpt
+    bolum disk ekle boyut tür [ad]
+    bolum disk sil numara
+
+AÇIKLAMA
+    Disklerin GPT bölüm tablolarını gösterir ve düzenler. Değişiklikten sonra
+    çekirdek tabloyu yeniden okur; yeni bölümler hemen /dev altında görünür.
+
+    Boyut `64M`, `2G` gibi ya da `kalan` (en büyük boş alan) olabilir.
+    Türler: `linux` (ext2, Larp kökü), `efi` (EFI sistem bölümü), `veri` (FAT,
+    NTFS), `takas`, `bios` (BIOS önyükleme).
+
+ÖRNEKLER
+    bolum                       diskleri listele
+    bolum vdb                   vdb'nin bölümleri
+    bolum vdb gpt               yeni, boş tablo (HER ŞEY silinir)
+    bolum vdb ekle 2G linux veri
+    bolum vdb ekle kalan takas
+    bolum vdb sil 2
+
+BAKINIZ
+    mkfs, mkswap, lsblk, kur

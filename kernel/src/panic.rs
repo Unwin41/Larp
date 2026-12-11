@@ -114,6 +114,11 @@ fn panic(info: &PanicInfo) -> ! {
             let _ = writeln!(w, "Konum : {}:{}:{}", loc.file(), loc.line(), loc.column());
         }
         let _ = writeln!(w, "Mesaj : {}\n", info.message());
+        let fp = crate::mm::frame::POISONED.load(core::sync::atomic::Ordering::Relaxed);
+        let hp = crate::mm::heap::POISON_HIT.load(core::sync::atomic::Ordering::Relaxed);
+        if fp != 0 || hp != 0 {
+            let _ = writeln!(w, "Zehir : çerçeve {fp:#x}, yığın {hp:#x}\n");
+        }
         let _ = crate::debug::backtrace::write_current(w);
     })
 }

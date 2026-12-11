@@ -1,0 +1,11 @@
+AD
+    yes - aynı satırı durmadan yazar
+
+KULLANIM
+    yes [metin]
+
+AÇIKLAMA
+    Durdurulana (Ctrl+C) ya da çıktısını okuyan program kapanana dek metni (varsayılan `y`) yazar.
+
+ÖRNEKLER
+    yes | head -3

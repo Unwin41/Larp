@@ -343,6 +343,16 @@ pub fn rescan_partitions(disk: &str) -> Result<usize> {
     sys::call(sys::nr::RESCAN, &[disk.as_ptr() as usize, disk.len()])
 }
 
+/// Takas alanını (bölüm: /dev/..., ya da dosya) etkinleştirir (kök).
+pub fn swapon(path: &str) -> Result<()> {
+    sys::call(sys::nr::SWAPON, &[path.as_ptr() as usize, path.len()]).map(|_| ())
+}
+
+/// Takas alanını kapatır; içindeki sayfalar belleğe geri okunur (kök).
+pub fn swapoff(path: &str) -> Result<()> {
+    sys::call(sys::nr::SWAPOFF, &[path.as_ptr() as usize, path.len()]).map(|_| ())
+}
+
 /// Gerçek dizin mi (sembolik bağ izlenmez)? Özyinelemeli araçlar bağların
 /// gösterdiği dizinlere inmemek için bunu kullanır.
 pub fn is_real_dir(path: &str) -> bool {

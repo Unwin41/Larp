@@ -1,0 +1,17 @@
+AD
+    id - kullanıcı ve grup kimliklerini gösterir
+
+KULLANIM
+    id [-u | -g | -G] [-n]
+
+AÇIKLAMA
+    Etkin kullanıcının numarasını, grubunu ve ek gruplarını yazar.
+
+SEÇENEKLER
+    -u    yalnızca kullanıcı numarası
+    -g    yalnızca grup numarası
+    -G    bütün gruplar
+    -n    numara yerine ad
+
+BAKINIZ
+    whoami, su

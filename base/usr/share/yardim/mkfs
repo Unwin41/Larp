@@ -1,0 +1,23 @@
+AD
+    mkfs - bölümü biçimlendirir
+
+KULLANIM
+    mkfs [-t ext2|fat] [-L etiket] [-f] aygıt
+    mkfs.ext2 aygıt
+    mkfs.fat aygıt
+
+AÇIKLAMA
+    Aygıtta yeni, boş bir dosya sistemi oluşturur (varsayılan ext2). Aygıttaki
+    bütün veriler silinir; `-f` verilmezse onay istenir.
+
+SEÇENEKLER
+    -t tür      ext2 ya da fat (FAT32)
+    -L etiket   birim etiketi
+    -f          sormadan biçimlendir
+
+ÖRNEKLER
+    mkfs -t ext2 -L veri vdb1
+    mkfs.fat -L USB usb0p1
+
+BAKINIZ
+    bolum, mount

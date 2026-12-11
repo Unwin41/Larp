@@ -1,0 +1,26 @@
+AD
+    luac - Lua derleyicisi (bayt koduna çevirir)
+
+KULLANIM
+    luac [seçenekler] dosya.lua...
+
+AÇIKLAMA
+    Lua kaynak dosyalarını lua'nın doğrudan yükleyebileceği bayt koduna
+    çevirir. Çıktı öntanımlı olarak luac.out dosyasına yazılır ve
+    "lua luac.out" ile çalıştırılır. Yalnızca sözdizimini denetlemek için
+    -p kullanılır.
+
+SEÇENEKLER
+    -l        üretilen bayt kodunu listele (-l -l: sabitler ve yereller de)
+    -o dosya  çıktıyı bu dosyaya yaz
+    -p        yalnızca ayrıştır, çıktı üretme
+    -s        hata ayıklama bilgisini çıkar
+    -v        sürümü yaz
+    -         standart girdiden oku
+
+ÖRNEKLER
+    luac -p /usr/share/lua/deneme.lua
+    luac -o /tmp/deneme.out /usr/share/lua/deneme.lua && lua /tmp/deneme.out
+
+BAKINIZ
+    lua

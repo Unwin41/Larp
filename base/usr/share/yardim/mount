@@ -1,0 +1,19 @@
+AD
+    mount - dosya sistemi bağlar
+
+KULLANIM
+    mount
+    mount aygıt dizin
+
+AÇIKLAMA
+    Argümansız çağrılırsa bağlı dosya sistemlerini listeler. Aygıt ve dizin
+    verilirse aygıttaki dosya sistemini (ext2 ya da FAT32; tür kendiliğinden
+    bulunur) dizine bağlar. Aygıt adı `/dev/` olmadan da yazılabilir. USB
+    bellekler takıldığında kendiliğinden /mnt altına bağlanır.
+
+ÖRNEKLER
+    mount
+    mount vdb1 /mnt/veri
+
+BAKINIZ
+    umount, lsblk, df

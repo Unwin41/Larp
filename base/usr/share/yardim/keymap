@@ -1,0 +1,11 @@
+AD
+    keymap - klavye düzenini değiştirir
+
+KULLANIM
+    keymap [tr|us]
+
+AÇIKLAMA
+    Klavye düzenini Türkçe Q (tr) ya da ABD (us) yapar; argümansız çağrılırsa geçerli düzeni yazar.
+
+ÖRNEKLER
+    keymap us

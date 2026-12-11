@@ -238,8 +238,8 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 ### Aşama 18 — Kabuk ve araçlar
 - [x] lsh betik dili: `if/elif/else`, `for`/`for ((;;))`, `while`/`until`, işlevler (`local`, `return`), `$(...)`, `case`, aritmetik `$((...))`, `${a##desen}` gibi parametre işlemleri, heredoc, `read`, `printf`, `test`/`[`, `set -e/-x/-u` — **L** ✅ (betik testi bash çıktısıyla karşılaştırılır)
 - [x] Yeni araçlar: `tar` (ustar, gzip'li, uzun adlar), `gzip`/`gunzip`/`zcat` (kendi DEFLATE sıkıştırıcı/açıcımız, `liblarp::deflate`), `diff` (Myers, `-u`, `-r`), `sed` (adresler, `s///`, tutma alanı, dallar, `-i`), `xargs`, `cut`, `tr`, `env`, `watch`, `time`; düzenli ifadeler geri başvuru ve BRE/ERE destekli — **L** ✅ (araçlar testi GNU çıktısıyla karşılaştırılır)
-- [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
-- [ ] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S**
+- [x] `yardim`: her komut için Türkçe kılavuz sayfaları — **M** ✅ (`/usr/share/yardim` altında 105 sayfa; `yardim -k` ad/özet, `yardim -a` tam metin araması; uzun sayfalar `less` ile; sayfası olmayan komut için `--help`; test: her programın sayfası var)
+- [x] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S** ✅ (SNTP, en az gecikmeli yanıt seçilir, 2036 çağ geçişi; `/etc/ntp.conf`; init açılışta arka planda çalıştırır; çekirdekte `SETTIME` ve RTC'ye yazma; `date -a` ile elle ayar; test: ana makinedeki sahte SNTP sunucusu)
 
 ### Aşama 19 — Masaüstü 2.0
 - [ ] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL**

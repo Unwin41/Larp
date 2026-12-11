@@ -1,0 +1,24 @@
+AD
+    mkswap - takas alanı hazırlar
+
+KULLANIM
+    mkswap [-L etiket] [-f] aygıt
+    mkswap -s boyut dosya
+
+AÇIKLAMA
+    Bir bölümü ya da dosyayı takas alanı olarak hazırlar; ardından `swapon`
+    ile açılır. Dosya baştan sona yazılarak oluşturulur (delikli dosya takas
+    olamaz). Takas, bellek dolunca az kullanılan sayfaların diske yazılmasını
+    sağlar.
+
+SEÇENEKLER
+    -s boyut    dosya takası oluştur (ör. 64M, 1G)
+    -L etiket   etiket
+    -f          sormadan
+
+ÖRNEKLER
+    mkswap -s 256M /mnt/vdb/takas
+    swapon /mnt/vdb/takas
+
+BAKINIZ
+    swapon, swapoff, free

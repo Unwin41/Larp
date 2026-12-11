@@ -1,0 +1,19 @@
+AD
+    tail - dosyanın son satırlarını yazar
+
+KULLANIM
+    tail [-n sayı] [-f] [dosya]
+
+AÇIKLAMA
+    Dosyanın (yoksa standart girişin) son satırlarını yazar; varsayılan 10.
+
+SEÇENEKLER
+    -n sayı    yazılacak satır sayısı
+    -f         sonra eklenen satırları da izle (Ctrl+C ile çık)
+
+ÖRNEKLER
+    tail -n 20 /tmp/gunluk.txt
+    tail -f /tmp/sunucu.log
+
+BAKINIZ
+    head, less, dmesg

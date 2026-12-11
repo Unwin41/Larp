@@ -1,0 +1,18 @@
+AD
+    merhaba - C ile yazılmış örnek program
+
+KULLANIM
+    merhaba [argüman...]
+
+AÇIKLAMA
+    Larp'ın C kütüphanesiyle derlenen ilk örnek programdır. USER ortam
+    değişkenindeki kullanıcıyı selamlar, süreç numarasını ve verilen
+    argümanları yazar. Kaynağı Larp deposunda userspace/c/merhaba.c'dedir;
+    aynı programı tcc ile Larp'ın içinde de derleyebilirsiniz.
+
+ÖRNEKLER
+    merhaba
+    merhaba bir iki üç
+
+BAKINIZ
+    tcc, ctest

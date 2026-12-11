@@ -1,0 +1,18 @@
+AD
+    httpd - basit HTTP dosya sunucusu
+
+KULLANIM
+    httpd [-p port] [dizin]
+
+AÇIKLAMA
+    Dizini (varsayılan /) HTTP/1.0 ile sunar; dizinler için içerik listesi
+    üretir. Varsayılan port 80'dir. Arka planda çalıştırmak için `httpd &`.
+
+SEÇENEKLER
+    -p port    dinlenecek port
+
+ÖRNEKLER
+    httpd -p 8080 /home/larp &
+
+BAKINIZ
+    fetch, nc

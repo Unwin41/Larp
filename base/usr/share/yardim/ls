@@ -1,0 +1,25 @@
+AD
+    ls - dizin içeriğini listeler
+
+KULLANIM
+    ls [-l] [-a] [-d] [-1] [-H] [yol...]
+
+AÇIKLAMA
+    Verilen dizinlerin içeriğini (ya da dosyaların kendisini) listeler.
+    Yol verilmezse bulunulan dizin listelenir. Dizinler mavi, çalıştırılabilir
+    dosyalar yeşil, sembolik bağlar camgöbeği renkte gösterilir.
+
+SEÇENEKLER
+    -l    uzun biçim: tür ve izinler, bağ sayısı, sahip, grup, boyut, tarih
+    -a    adı nokta ile başlayan gizli dosyaları da göster
+    -d    dizinin içeriğini değil kendisini göster
+    -1    her satıra bir ad yaz
+    -H    boyutları okunabilir biçimde yaz (4.0K, 12M)
+
+ÖRNEKLER
+    ls -la            gizli dosyalar dahil uzun liste
+    ls -lH /bin       /bin'i okunabilir boyutlarla listele
+    ls -d /etc        dizinin kendi bilgisi
+
+BAKINIZ
+    tree, stat, find, du

@@ -1,0 +1,18 @@
+AD
+    ps - süreçleri listeler
+
+KULLANIM
+    ps [-t]
+
+AÇIKLAMA
+    Çalışan süreçleri numara (PID), üst süreç, kullanıcı, durum, öncelik,
+    bellek ve işlemci süresiyle listeler.
+
+SEÇENEKLER
+    -t    çekirdek iş parçacıklarını da göster
+
+ÖRNEKLER
+    ps | grep lsh
+
+BAKINIZ
+    top, kill, nice

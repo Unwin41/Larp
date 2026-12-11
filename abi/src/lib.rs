@@ -132,6 +132,13 @@ pub mod syscall {
     pub const UTIMES: usize = 82;
     /// (aygıt adı, uzunluk): bölüm tablosunu yeniden okur
     pub const RESCAN: usize = 83;
+    /// swapon(yol, uzunluk): takas alanını etkinleştir (kök)
+    pub const SWAPON: usize = 84;
+    /// swapoff(yol, uzunluk): takas alanını kapat (kök)
+    pub const SWAPOFF: usize = 85;
+    /// settime(unix_ns, bayraklar): sistem saatini ayarla (kök).
+    /// Bayrak 1: donanım saatine (RTC) de yaz.
+    pub const SETTIME: usize = 86;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -291,6 +298,7 @@ pub mod errno {
     pub const EINVAL: isize = 22;
     pub const EMFILE: isize = 24;
     pub const ENOTTY: isize = 25;
+    pub const ETXTBSY: isize = 26;
     pub const EFBIG: isize = 27;
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
@@ -344,6 +352,7 @@ pub mod errno {
             ESPIPE => "geçersiz konumlama",
             EROFS => "salt okunur dosya sistemi",
             EMLINK => "çok fazla bağ",
+            ETXTBSY => "dosya kullanımda (takas)",
             EPIPE => "kırık boru",
             ERANGE => "sonuç çok büyük",
             ENAMETOOLONG => "dosya adı çok uzun",
@@ -647,6 +656,9 @@ pub struct SysInfo {
     pub cpu_brand: [u8; 48],
     /// Dosya sayfa önbelleğinin kapladığı bellek (gerektiğinde bırakılır)
     pub cache_memory: u64,
+    /// Takas alanlarının toplam ve boş boyutu
+    pub swap_total: u64,
+    pub swap_free: u64,
 }
 
 impl Default for SysInfo {

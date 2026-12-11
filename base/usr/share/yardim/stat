@@ -1,0 +1,15 @@
+AD
+    stat - dosya bilgisini gösterir
+
+KULLANIM
+    stat yol...
+
+AÇIKLAMA
+    Dosyanın türünü, boyutunu, izinlerini, sahibini, inode numarasını, bağ
+    sayısını ve zaman damgalarını gösterir.
+
+ÖRNEKLER
+    stat /etc/passwd
+
+BAKINIZ
+    ls, du

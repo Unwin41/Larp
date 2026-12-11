@@ -28,16 +28,38 @@ static KICK: AtomicBool = AtomicBool::new(false);
 /// Önbellekteki bir dosya sayfası.
 pub struct CPage {
     frame: u64,
+    /// Hata ayıklama: `frame ^ CHECK` (düğüm belleği bozulursa yakalanır)
+    check: u64,
     pub dirty: bool,
     pub stamp: u64,
+    /// Hata ayıklama: girdinin ait olduğu harita
+    map_id: u64,
 }
 
+const CHECK: u64 = 0x5A17_C0DE_5A17_C0DE;
+
 impl CPage {
+    fn new(frame: u64, map_id: u64) -> CPage {
+        CPage { frame, check: frame ^ CHECK, dirty: false, stamp: STAMP.fetch_add(1, Ordering::Relaxed), map_id }
+    }
+    /// Girdinin bozulmadığını denetler; bozulmuşsa çevresini döküp çöker.
+    fn verify(&self) -> u64 {
+        if self.frame ^ self.check != CHECK {
+            let at = self as *const CPage as *const u64;
+            let mut dump = alloc::string::String::new();
+            for i in -8isize..12 {
+                let v = unsafe { core::ptr::read_volatile(at.offset(i)) };
+                let _ = core::fmt::Write::write_fmt(&mut dump, format_args!("\n  {:+4}: {v:#018x}", i * 8));
+            }
+            panic!("sayfa önbelleği girdisi bozuk ({at:p}): çerçeve {:#x}, denetim {:#x}{dump}", self.frame, self.check);
+        }
+        self.frame
+    }
     pub fn data(&self) -> &[u8] {
-        unsafe { core::slice::from_raw_parts(phys_to_virt(self.frame) as *const u8, PAGE) }
+        unsafe { core::slice::from_raw_parts(phys_to_virt(self.verify()) as *const u8, PAGE) }
     }
     pub fn data_mut(&mut self) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(phys_to_virt(self.frame) as *mut u8, PAGE) }
+        unsafe { core::slice::from_raw_parts_mut(phys_to_virt(self.verify()) as *mut u8, PAGE) }
     }
     pub fn touch(&mut self) {
         self.stamp = STAMP.fetch_add(1, Ordering::Relaxed);
@@ -52,11 +74,21 @@ impl CPage {
 #[derive(Default)]
 pub struct Pages {
     map: BTreeMap<u64, CPage>,
+    /// Hata ayıklama: harita kimliği (ilk eklemede verilir)
+    id: u64,
 }
+
+static MAP_IDS: AtomicU64 = AtomicU64::new(1);
 
 impl Pages {
     pub const fn new() -> Self {
-        Pages { map: BTreeMap::new() }
+        Pages { map: BTreeMap::new(), id: 0 }
+    }
+
+    fn own(&self, p: &CPage, k: u64) {
+        if p.map_id != self.id {
+            panic!("sayfa önbelleği: sayfa {k} (çerçeve {:#x}) harita {} içinde ama sahibi {}", p.frame, self.id, p.map_id);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -94,19 +126,15 @@ impl Pages {
     /// Yeni (sıfırlanmış) sayfa ekler. Bellek yoksa `None`.
     pub fn insert_zeroed(&mut self, idx: u64) -> Option<&mut CPage> {
         if !self.map.contains_key(&idx) {
-            let frame = frame::alloc_zeroed()?;
+            let frame = frame::alloc_owned_zeroed(frame::owner::PAGECACHE)?;
+            if self.id == 0 {
+                self.id = MAP_IDS.fetch_add(1, Ordering::Relaxed);
+            }
             CACHED.fetch_add(1, Ordering::Relaxed);
             if over_limit() {
                 wake();
             }
-            self.map.insert(
-                idx,
-                CPage {
-                    frame,
-                    dirty: false,
-                    stamp: STAMP.fetch_add(1, Ordering::Relaxed),
-                },
-            );
+            self.map.insert(idx, CPage::new(frame, self.id));
         }
         self.map.get_mut(&idx)
     }
@@ -114,7 +142,8 @@ impl Pages {
     /// Sayfayı (kirli olsa da) atar.
     pub fn remove(&mut self, idx: u64) {
         if let Some(p) = self.map.remove(&idx) {
-            unsafe { frame::free(p.frame) };
+            self.own(&p, idx);
+            unsafe { frame::free_owned(p.verify(), frame::owner::PAGECACHE) };
             CACHED.fetch_sub(1, Ordering::Relaxed);
         }
     }
@@ -132,7 +161,14 @@ impl Pages {
     }
 
     pub fn dirty_indices(&self) -> Vec<u64> {
-        self.map.iter().filter(|(_, p)| p.dirty).map(|(k, _)| *k).collect()
+        self.map
+            .iter()
+            .filter(|(_, p)| {
+                p.verify();
+                p.dirty
+            })
+            .map(|(k, _)| *k)
+            .collect()
     }
 
     pub fn has_dirty(&self) -> bool {
@@ -143,9 +179,13 @@ impl Pages {
     /// bellek ayırmaz (inode'lar zaten LRU sırasıyla seçilir).
     pub fn drop_clean(&mut self, n: usize) -> usize {
         let mut freed = 0;
-        self.map.retain(|_, p| {
+        let id = self.id;
+        self.map.retain(|&k, p| {
+            if p.map_id != id {
+                panic!("sayfa önbelleği: sayfa {k} (çerçeve {:#x}) harita {} içinde ama sahibi {} ({:p})", p.frame, id, p.map_id, p);
+            }
             if freed < n && !p.dirty {
-                unsafe { frame::free(p.frame) };
+                unsafe { frame::free_owned(p.verify(), frame::owner::PAGECACHE) };
                 freed += 1;
                 false
             } else {

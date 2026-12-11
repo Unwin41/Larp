@@ -1,0 +1,12 @@
+AD
+    ifconfig - ağ arayüzlerini gösterir
+
+KULLANIM
+    ifconfig
+
+AÇIKLAMA
+    Ağ kartlarını, IP adreslerini (DHCP ile alınır), ağ geçidini, DNS
+    sunucusunu ve gönderilen/alınan paket sayılarını gösterir.
+
+BAKINIZ
+    ping, netstat, host

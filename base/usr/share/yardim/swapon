@@ -1,0 +1,15 @@
+AD
+    swapon - takas alanını açar
+
+KULLANIM
+    swapon [aygıt|dosya ...]
+
+AÇIKLAMA
+    Takas alanlarını kullanıma açar; argümansız çağrılırsa açık alanları ve dolulukları listeler.
+
+ÖRNEKLER
+    swapon vdb2
+    swapon
+
+BAKINIZ
+    swapoff, mkswap, free

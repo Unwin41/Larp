@@ -99,6 +99,17 @@ pub struct AddressSpace {
     pub resident_pages: u64,
 }
 
+/// `fault_in` sonucu
+enum Fault {
+    Done,
+    /// Geçersiz adres ya da izin
+    Bad,
+    /// Bellek yetmedi
+    NoMem,
+    /// Sayfa takasta: diskten okunmalı (kilit bırakılarak)
+    SwapIn(u64),
+}
+
 impl AddressSpace {
     fn region_for(&self, addr: u64) -> Option<&Region> {
         self.regions
@@ -107,33 +118,276 @@ impl AddressSpace {
     }
 
     /// Bir sayfanın eşlenmiş olmasını sağlar (talep üzerine sayfalama).
-    fn fault_in(&mut self, addr: u64) -> bool {
+    /// Uyumaz: takastaki sayfa için `SwapIn` döner.
+    fn fault_in(&mut self, addr: u64) -> Fault {
         let page = addr & !(PAGE_SIZE as u64 - 1);
         if self.pt.translate(page).is_some() {
-            return true;
+            return Fault::Done;
         }
-        let Some(r) = self.region_for(addr).cloned() else {
-            return false;
+        let Some(r) = self.region_for(addr) else {
+            return Fault::Bad;
         };
-        if r.kind == RegionKind::Shared {
-            let Some((obj, first)) = &r.shm else { return false };
-            let idx = first + (page - r.start) / PAGE_SIZE as u64;
-            let Ok(phys) = obj.frame_at(idx) else { return false };
-            return self.pt.map(page, phys, r.flags | PageFlags::USER | PageFlags::SHARED).is_ok();
+        let (kind, flags, start) = (r.kind, r.flags, r.start);
+        if kind == RegionKind::Shared {
+            let Some((obj, first)) = &r.shm else { return Fault::Bad };
+            let idx = first + (page - start) / PAGE_SIZE as u64;
+            let Ok(phys) = obj.frame_at(idx) else { return Fault::NoMem };
+            return match self.pt.map(page, phys, flags | PageFlags::USER | PageFlags::SHARED) {
+                Ok(()) => Fault::Done,
+                Err(_) => Fault::NoMem,
+            };
         }
-        if r.kind != RegionKind::Anonymous {
-            return false;
+        if kind != RegionKind::Anonymous {
+            return Fault::Bad;
+        }
+        if let Some(id) = self.pt.raw_entry(page).and_then(mm::paging::swap_id) {
+            // Henüz yazılmakta olan sayfa: çerçeveyi geri al.
+            if let Some(phys) = mm::swap::take_cached(id) {
+                self.pt.set_raw(page, phys | (flags | PageFlags::USER | PageFlags::PRESENT).0);
+                self.resident_pages += 1;
+                return Fault::Done;
+            }
+            return Fault::SwapIn(id);
+        }
+        // Çekirdeğin yedeğine dokunma: önce bellek boşaltılmalı.
+        if !mm::swap::can_alloc_user() {
+            return Fault::NoMem;
         }
         let Some(phys) = frame::alloc_zeroed() else {
-            return false;
+            return Fault::NoMem;
         };
-        if self.pt.map(page, phys, r.flags | PageFlags::USER).is_err() {
+        if self.pt.map(page, phys, flags | PageFlags::USER).is_err() {
             unsafe { frame::free(phys) };
-            return false;
+            return Fault::NoMem;
         }
         self.resident_pages += 1;
-        true
+        Fault::Done
     }
+}
+
+impl AddressSpace {
+    /// Yedek denetimi olmadan anonim sayfa ayırır (boşaltma başarısız
+    /// olduğunda son çare).
+    fn fault_in_force(&mut self, addr: u64) -> Option<()> {
+        let page = addr & !(PAGE_SIZE as u64 - 1);
+        let r = self.region_for(addr)?;
+        if r.kind != RegionKind::Anonymous || self.pt.raw_entry(page).and_then(mm::paging::swap_id).is_some() {
+            return None;
+        }
+        let flags = r.flags;
+        if self.pt.translate(page).is_some() {
+            return Some(());
+        }
+        let phys = frame::alloc_zeroed()?;
+        if self.pt.map(page, phys, flags | PageFlags::USER).is_err() {
+            unsafe { frame::free(phys) };
+            return None;
+        }
+        self.resident_pages += 1;
+        Some(())
+    }
+}
+
+/// Sayfayı hazırlar: gerekirse bellek boşaltır, takastan okur. `sleepable`
+/// değilse (kesmeler kapalı bağlam) yalnızca uyumadan yapılabilenler denenir.
+fn ensure_page(p: &Process, addr: u64, write: bool, sleepable: bool) -> bool {
+    for _ in 0..16 {
+        let r = {
+            let mut a = p.aspace.lock();
+            if let Some(r) = a.region_for(addr) {
+                if write && !r.flags.contains(PageFlags::WRITABLE) {
+                    return false;
+                }
+            }
+            a.fault_in(addr)
+        };
+        match r {
+            Fault::Done => return true,
+            Fault::Bad => return false,
+            Fault::NoMem => {
+                if !sleepable || mm::swap::reclaim_sync(32) == 0 {
+                    // Boşaltılacak bir şey kalmadı: yedeğin yarısına kadar
+                    // kullanıcıya verilir, sonrası bellek yetersizliği.
+                    if !sleepable || frame::stats().free_bytes < mm::swap::min_free() / 2 {
+                        return false;
+                    }
+                    let mut a = p.aspace.lock();
+                    return match a.fault_in_force(addr) {
+                        Some(()) => true,
+                        None => false,
+                    };
+                }
+            }
+            Fault::SwapIn(id) => {
+                if !sleepable || !swap_in(p, addr, id) {
+                    return false;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Takastaki sayfayı diskten okuyup eşler (uyur; kilit tutulmamalı).
+/// Başarısızlıkta `false` (G/Ç hatası ya da bellek yok).
+fn swap_in(p: &Process, addr: u64, id: u64) -> bool {
+    let page = addr & !(PAGE_SIZE as u64 - 1);
+    if !mm::swap::can_alloc_user() {
+        mm::swap::reclaim_sync(32);
+    }
+    let phys = match frame::alloc() {
+        Some(f) => f,
+        None => return false,
+    };
+    if let Err(e) = mm::swap::read_page(id, phys) {
+        log::warn!("takas: yuva {id:#x} okunamadı ({e})");
+        unsafe { frame::free(phys) };
+        return false;
+    }
+    let mut a = p.aspace.lock();
+    let flags = match a.region_for(page) {
+        Some(r) if r.kind == RegionKind::Anonymous => r.flags,
+        _ => {
+            drop(a);
+            unsafe { frame::free(phys) };
+            return true; // bölge kaldırılmış: yeniden denemede hata
+        }
+    };
+    if a.pt.raw_entry(page).and_then(mm::paging::swap_id) == Some(id) {
+        a.pt.set_raw(page, phys | (flags | PageFlags::USER | PageFlags::PRESENT).0);
+        a.resident_pages += 1;
+        mm::swap::release(id);
+    } else {
+        // Başka bir iş parçacığı bu arada okudu.
+        drop(a);
+        unsafe { frame::free(phys) };
+    }
+    true
+}
+
+static SWAP_CURSOR: AtomicU64 = AtomicU64::new(0);
+
+/// Az kullanılan anonim sayfaları takasa yazar (saat algoritması: erişildi
+/// biti olan sayfa ilk turda atlanır). Yazılan sayfa sayısını döner.
+/// Uyunabilen bağlamdan çağrılmalı.
+pub fn swap_out(target: usize) -> usize {
+    if !mm::swap::enabled() || target == 0 || !interrupts::are_enabled() {
+        return 0;
+    }
+    let mut procs = all();
+    let cursor = SWAP_CURSOR.load(Ordering::Relaxed);
+    procs.sort_by_key(|p| (p.pid <= cursor, p.pid));
+    // (süreç, sayfa, çerçeve, yuva)
+    let mut victims: Vec<(Arc<Process>, u64, u64, u64)> = Vec::new();
+    if victims.try_reserve_exact(target).is_err() {
+        return 0;
+    }
+    let mut out_of_slots = false;
+    'passes: for pass in 0..2 {
+        for p in &procs {
+            if victims.len() >= target || out_of_slots {
+                break 'passes;
+            }
+            let mut a = p.aspace.lock();
+            let mut i = 0;
+            while i < a.regions.len() && victims.len() < target {
+                let (start, end, kind) = (a.regions[i].start, a.regions[i].end, a.regions[i].kind);
+                i += 1;
+                if kind != RegionKind::Anonymous {
+                    continue;
+                }
+                let mut page = start;
+                while page < end && victims.len() < target {
+                    let Some(e) = a.pt.raw_entry(page) else {
+                        // Sayfa tablosu yok: sonraki 2 MiB'a atla.
+                        page = (page | 0x1F_FFFF) + 1;
+                        continue;
+                    };
+                    let cur = page;
+                    page += PAGE_SIZE as u64;
+                    if e & 1 == 0 || e & (PageFlags::SHARED.0 | PageFlags::DEVICE.0) != 0 {
+                        continue;
+                    }
+                    if a.pt.test_and_clear_accessed(cur) && pass == 0 {
+                        continue;
+                    }
+                    let Some(id) = mm::swap::alloc_slot() else {
+                        out_of_slots = true;
+                        break;
+                    };
+                    let phys = e & mm::paging::ADDR_MASK;
+                    mm::swap::cache_insert(id, phys);
+                    a.pt.set_raw(cur, mm::paging::swap_entry(id));
+                    a.resident_pages = a.resident_pages.saturating_sub(1);
+                    victims.push((p.clone(), cur, phys, id));
+                }
+                if out_of_slots {
+                    break;
+                }
+            }
+            drop(a);
+            SWAP_CURSOR.store(p.pid, Ordering::Relaxed);
+        }
+    }
+    if victims.is_empty() {
+        return 0;
+    }
+    // Eski TLB girdileri temizlenmeden çerçeveler diske yazılıp bırakılmamalı.
+    crate::arch::without_interrupts(|| unsafe {
+        crate::arch::cpu::write_cr3(crate::arch::cpu::read_cr3());
+    });
+    crate::smp::tlb_shootdown();
+    let list: Vec<(u64, u64)> = victims.iter().map(|v| (v.3, v.2)).collect();
+    mm::swap::write_out(&list, |id, phys| {
+        let Some((p, page, _, _)) = victims.iter().find(|v| v.3 == id) else { return false };
+        let mut a = p.aspace.lock();
+        let Some(flags) = a.region_for(*page).map(|r| r.flags) else { return false };
+        if a.pt.raw_entry(*page).and_then(mm::paging::swap_id) != Some(id) {
+            return false;
+        }
+        a.pt.set_raw(*page, phys | (flags | PageFlags::USER | PageFlags::PRESENT).0);
+        a.resident_pages += 1;
+        true
+    });
+    victims.len()
+}
+
+/// `swapoff`: bu alandaki bütün sayfaları belleğe geri okur.
+pub fn swap_in_area(area: u64) -> KResult<()> {
+    for p in all() {
+        loop {
+            let list: Vec<u64> = {
+                let a = p.aspace.lock();
+                let mut v = Vec::new();
+                'regions: for r in a.regions.iter().filter(|r| r.kind == RegionKind::Anonymous) {
+                    let mut page = r.start;
+                    while page < r.end {
+                        let Some(e) = a.pt.raw_entry(page) else {
+                            page = (page | 0x1F_FFFF) + 1;
+                            continue;
+                        };
+                        if mm::paging::swap_id(e).is_some_and(|id| id >> 32 == area) {
+                            v.push(page);
+                            if v.len() >= 256 {
+                                break 'regions;
+                            }
+                        }
+                        page += PAGE_SIZE as u64;
+                    }
+                }
+                v
+            };
+            if list.is_empty() {
+                break;
+            }
+            for page in list {
+                if !ensure_page(&p, page, false, true) {
+                    return Err(ENOMEM);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -268,14 +522,13 @@ pub fn validate_user(proc: &Process, ptr: u64, len: usize, write: bool) -> KResu
         if write && !writable {
             return Err(EFAULT);
         }
-        if !a.fault_in(page.max(ptr)) {
-            // Bellek yetmemiş olabilir: dosya önbelleğinden bırakıp yeniden dene.
+        if !matches!(a.fault_in(page.max(ptr)), Fault::Done) {
+            // Takastaki sayfa ya da bellek yetmedi: kilidi bırakıp uyuyarak dene.
             drop(a);
-            let retry = crate::fs::pagecache::reclaim();
-            a = proc.aspace.lock();
-            if !retry || !a.fault_in(page.max(ptr)) {
+            if !ensure_page(proc, page.max(ptr), write, interrupts::are_enabled()) {
                 return Err(EFAULT);
             }
+            a = proc.aspace.lock();
         }
         page += PAGE_SIZE as u64;
     }
@@ -365,44 +618,38 @@ fn page_fault_hook(frame: &mut TrapFrame, addr: u64) -> bool {
     if present {
         return false; // koruma ihlali
     }
-    let sleepable = frame.rflags & 0x200 != 0;
-    if sleepable && crate::fs::pagecache::below_reserve() {
-        // Çekirdeğe bellek kalsın: önce dosya önbelleğinden bırak.
-        interrupts::enable();
-        crate::fs::pagecache::reclaim();
-        interrupts::disable();
-    }
-    let mut a = p.aspace.lock();
-    if let Some(r) = a.region_for(addr) {
-        if write && !r.flags.contains(PageFlags::WRITABLE) {
-            return false;
+    // Hızlı yol: kesmeler kapalı, uyumadan.
+    let r = {
+        let mut a = p.aspace.lock();
+        if let Some(r) = a.region_for(addr) {
+            if write && !r.flags.contains(PageFlags::WRITABLE) {
+                return false;
+            }
         }
+        a.fault_in(addr)
+    };
+    match r {
+        Fault::Done => {
+            if crate::fs::pagecache::below_reserve() {
+                // Bellek azalıyor: arka plan görevleri önbelleği ve takası işletsin.
+                mm::swap::wake();
+                crate::fs::pagecache::wake();
+            }
+            return true;
+        }
+        Fault::Bad => return false,
+        Fault::NoMem | Fault::SwapIn(_) => {}
     }
-    if a.fault_in(addr) {
-        return true;
-    }
-    let anon = a.region_for(addr).is_some_and(|r| r.kind == RegionKind::Anonymous);
-    drop(a);
-    if !anon {
-        return false;
-    }
-    // Bellek yetmemiş olabilir: kesilen bağlam uyuyabiliyorsa (kesmeler
-    // açıktı) dosya önbelleğinden sayfa bırakıp yeniden dene.
+    // Yavaş yol: kesilen bağlam kesmeler açıkken çalışıyorduysa uyuyabiliriz
+    // (bellek boşaltma, takastan okuma).
+    let sleepable = frame.rflags & 0x200 != 0;
     if !sleepable {
         return false;
     }
-    for _ in 0..8 {
-        interrupts::enable();
-        let freed = crate::fs::pagecache::reclaim();
-        interrupts::disable();
-        if !freed {
-            return false;
-        }
-        if p.aspace.lock().fault_in(addr) {
-            return true;
-        }
-    }
-    false
+    interrupts::enable();
+    let ok = ensure_page(&p, addr, write, true);
+    interrupts::disable();
+    ok
 }
 
 fn user_fault_hook(frame: &mut TrapFrame, what: &'static str) {
@@ -1190,6 +1437,8 @@ pub fn check_killed(frame: &TrapFrame) {
 /// Kullanıcı moduna dönüş: sonlandırma isteği ve bekleyen sinyaller.
 /// Kesmeler kapalı çağrılır.
 pub fn on_user_return(frame: &mut TrapFrame) {
+    mm::heap::check_poison();
+    mm::frame::check_poison();
     check_killed(frame);
     crate::signal::deliver(frame);
     check_killed(frame);
@@ -1376,6 +1625,9 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
             if !flags.contains(PageFlags::DEVICE) && !flags.contains(PageFlags::SHARED) {
                 frames.push(phys & !(PAGE_SIZE as u64 - 1));
             }
+        } else if let Some(id) = a.pt.raw_entry(page).and_then(mm::paging::swap_id) {
+            a.pt.set_raw(page, 0);
+            mm::swap::release(id);
         }
         page += PAGE_SIZE as u64;
     }

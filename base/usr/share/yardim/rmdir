@@ -1,0 +1,14 @@
+AD
+    rmdir - boş dizinleri siler
+
+KULLANIM
+    rmdir dizin...
+
+AÇIKLAMA
+    Boş dizinleri siler. Dizin boş değilse hata verir; içerikle birlikte silmek için `rm -r` kullanın.
+
+ÖRNEKLER
+    rmdir eski-dizin
+
+BAKINIZ
+    rm, mkdir

@@ -1,0 +1,20 @@
+AD
+    cat - dosyaları birleştirip yazar
+
+KULLANIM
+    cat [-n] [dosya...]
+
+AÇIKLAMA
+    Dosyaların içeriğini sırayla standart çıktıya yazar. Dosya verilmezse
+    ya da ad `-` ise standart girişten okur.
+
+SEÇENEKLER
+    -n    satırların başına numara koy
+
+ÖRNEKLER
+    cat /etc/motd
+    cat a.txt b.txt > birlesik.txt
+    echo merhaba | cat -n
+
+BAKINIZ
+    less, head, tail, tee

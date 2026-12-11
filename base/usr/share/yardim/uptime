@@ -1,0 +1,11 @@
+AD
+    uptime - açık kalma süresini gösterir
+
+KULLANIM
+    uptime
+
+AÇIKLAMA
+    Sistemin ne zamandır açık olduğunu, süreç sayısını ve işlemci yükünü yazar.
+
+BAKINIZ
+    top, free

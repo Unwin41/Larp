@@ -1,0 +1,22 @@
+AD
+    watch - bir komutu aralıklarla çalıştırır
+
+KULLANIM
+    watch [-n saniye] [-t] [-d] [-g] komut...
+
+AÇIKLAMA
+    Komutu belirli aralıklarla çalıştırıp çıktısını ekranda tazeler. Ctrl+C
+    ile çıkılır. Üst satırda aralık, komut ve saat gösterilir.
+
+SEÇENEKLER
+    -n saniye   aralık (varsayılan 2, ondalık olabilir: 0.5)
+    -t          başlık satırını gösterme
+    -d          değişen karakterleri vurgula
+    -g          çıktı değişince çık
+
+ÖRNEKLER
+    watch -n 1 free
+    watch -d 'ls -l /tmp'
+
+BAKINIZ
+    top

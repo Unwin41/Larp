@@ -109,6 +109,8 @@ struct Ep {
 /// Süren aktarım
 struct Xfer {
     addr: u8,
+    qh: u64,
+    periodic: bool,
     page: u64,
     /// (qTD fiziksel adresi, istenen uzunluk, veri aşaması mı, IN mi)
     qtds: Vec<(u64, usize, bool, bool)>,
@@ -129,6 +131,14 @@ pub struct Ehci {
     /// (adres, uç nokta tanıtıcısı) → QH
     eps: IrqMutex<BTreeMap<(u8, u8), Ep>>,
     xfers: IrqMutex<BTreeMap<u64, Xfer>>,
+    /// qTD sayfa havuzu. Biten aktarımın sayfası hemen çerçeve ayırıcıya
+    /// dönmez: denetleyici (kısa paket, önceden getirme) hâlâ o qTD'lere
+    /// yazabilir. Önce `limbo`'ya girer; bir eşzamansız ilerleme kapısı ve
+    /// en az bir çerçeve süresi geçtikten sonra yeniden kullanılır. Sayfalar
+    /// yalnızca qTD için kullanıldığından geç bir DMA yazması başka belleği
+    /// bozamaz.
+    pool: IrqMutex<Vec<u64>>,
+    limbo: IrqMutex<Vec<(u64, u64)>>,
     addrs: IrqMutex<[bool; 128]>,
 }
 
@@ -221,16 +231,22 @@ impl Ehci {
         if periodic {
             crate::task::sleep_ms(2); // bir çerçeve geçsin
         } else {
-            // Eşzamansız ilerleme kapısı: denetleyici önbelleğini bıraksın.
-            self.op.w32(USBSTS, STS_IAA);
-            self.op.w32(USBCMD, self.op.r32(USBCMD) | CMD_IAAD);
-            let t = crate::time::uptime_ms();
-            while self.op.r32(USBSTS) & STS_IAA == 0 && crate::time::uptime_ms() - t < 20 {
-                core::hint::spin_loop();
-            }
-            self.op.w32(USBSTS, STS_IAA);
+            self.async_doorbell();
         }
         unsafe { frame::free(qh) };
+    }
+
+    /// Eşzamansız ilerleme kapısı: denetleyici önbelleğe aldığı QH/qTD'leri
+    /// bıraksın (bundan sonra eski yapılara dokunmaz).
+    /// `sched` kilidi tutulurken çağrılmalı.
+    fn async_doorbell(&self) {
+        self.op.w32(USBSTS, STS_IAA);
+        self.op.w32(USBCMD, self.op.r32(USBCMD) | CMD_IAAD);
+        let t = crate::time::uptime_ms();
+        while self.op.r32(USBSTS) & STS_IAA == 0 && crate::time::uptime_ms() - t < 20 {
+            core::hint::spin_loop();
+        }
+        self.op.w32(USBSTS, STS_IAA);
     }
 
     /// qTD yazar. `toggle`: yalnızca kontrol uç noktalarında anlamlı.
@@ -269,7 +285,7 @@ impl Ehci {
         fence(Ordering::SeqCst);
         wr(ep.qh, 4, first as u32);
         fence(Ordering::SeqCst);
-        self.xfers.lock().insert(page, Xfer { addr: ep.addr, page, qtds });
+        self.xfers.lock().insert(page, Xfer { addr: ep.addr, qh: ep.qh, periodic: ep.periodic, page, qtds });
         page
     }
 
@@ -330,7 +346,11 @@ impl Ehci {
                 break;
             }
             if tok & TOK_ACTIVE != 0 {
-                if stopped_short {
+                // Kısa IN paketinden sonra kalan veri qTD'leri atlanır
+                // (denetleyici boş qTD'ye geçti). Kontrol aktarımında ise
+                // durum aşaması yine çalışır: o bitmeden sayfa bırakılamaz,
+                // yoksa denetleyici bırakılmış belleğe yazar.
+                if stopped_short && data {
                     result = Some(Ok(total));
                 }
                 break;
@@ -351,9 +371,57 @@ impl Ehci {
         if result.is_some()
             && let Some(x) = self.xfers.lock().remove(&token)
         {
-            unsafe { frame::free(x.page) };
+            self.retire(&x);
         }
         result
+    }
+
+    /// qTD sayfası: havuzdan, yoksa yeni çerçeve.
+    fn page_alloc(&self) -> KResult<u64> {
+        if let Some(p) = self.pool.lock().pop() {
+            unsafe { core::ptr::write_bytes(mm::phys_to_virt(p) as *mut u8, 0, 4096) };
+            return Ok(p);
+        }
+        // Bekleyen sayfalar: ilerleme kapısından sonra kullanılabilir.
+        let now = crate::time::uptime_ms();
+        if self.limbo.lock().iter().any(|&(_, t)| now >= t + 2) {
+            {
+                let _g = self.sched.lock();
+                self.async_doorbell();
+            }
+            let mut limbo = self.limbo.lock();
+            let mut pool = self.pool.lock();
+            limbo.retain(|&(p, t)| {
+                if now >= t + 2 {
+                    pool.push(p);
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(p) = pool.pop() {
+                unsafe { core::ptr::write_bytes(mm::phys_to_virt(p) as *mut u8, 0, 4096) };
+                return Ok(p);
+            }
+        }
+        frame::alloc_zeroed_dma32().ok_or(ENOMEM)
+    }
+
+    /// Biten ya da iptal edilen aktarımı emekliye ayırır: kalan qTD'ler
+    /// etkisizleşir, QH kaplaması sayfayı göstermez, sayfa `limbo`'ya girer.
+    fn retire(&self, x: &Xfer) {
+        for &(at, ..) in &x.qtds {
+            wr(at, 2, rd(at, 2) & !TOK_ACTIVE);
+        }
+        let inside = |v: u32| v & LINK_T == 0 && (v as u64 & !0x1F) >= x.page && (v as u64) < x.page + 4096;
+        if inside(rd(x.qh, 4)) {
+            wr(x.qh, 4, LINK_T);
+        }
+        if inside(rd(x.qh, 5)) {
+            wr(x.qh, 5, LINK_T);
+        }
+        fence(Ordering::SeqCst);
+        self.limbo.lock().push((x.page, crate::time::uptime_ms()));
     }
 
     fn alloc_addr(&self) -> Option<u8> {
@@ -373,7 +441,7 @@ impl Ehci {
         if let Some(d) = data_out {
             unsafe { core::ptr::copy_nonoverlapping(d.as_ptr(), mm::phys_to_virt(buf) as *mut u8, d.len()) };
         }
-        let page = frame::alloc_zeroed_dma32().ok_or(ENOMEM)?;
+        let page = self.page_alloc()?;
         // Kurulum paketi sayfanın sonunda.
         let setup_phys = page + 4096 - 8;
         unsafe { core::ptr::copy_nonoverlapping(setup.to_bytes().as_ptr(), mm::phys_to_virt(setup_phys) as *mut u8, 8) };
@@ -384,7 +452,7 @@ impl Ehci {
             let pid = if dir_in { PID_IN } else { PID_OUT };
             // Kısa IN paketinde durum aşamasına geçilsin: alt = T (sonraki izlenir).
             if let Err(e) = self.data_qtds(page, 1, pid, buf, len, ep.max_packet as usize, true, LINK_T, &mut qtds) {
-                unsafe { frame::free(page) };
+                self.pool.lock().push(page);
                 return Err(e);
             }
         }
@@ -399,12 +467,12 @@ impl Ehci {
                 return r.map(|n| if dir_in { n } else { len });
             }
             if crate::time::uptime_ms() > deadline {
-                // Aktarımı iptal et: kuyruğu boşalt.
+                // Aktarımı iptal et: kuyruğu boşalt ve denetleyicinin
+                // önbelleğindeki qTD'leri bırakmasını bekle.
                 wr(ep.qh, 4, LINK_T);
                 wr(ep.qh, 6, 0);
                 if let Some(x) = self.xfers.lock().remove(&token) {
-                    crate::task::sleep_ms(2);
-                    unsafe { frame::free(x.page) };
+                    self.retire(&x);
                 }
                 return Err(ETIMEDOUT);
             }
@@ -474,12 +542,12 @@ impl Host for Ehci {
             return Err(EIO);
         }
         let ep = self.ep(dev.slot, h)?;
-        let page = frame::alloc_zeroed_dma32().ok_or(ENOMEM)?;
+        let page = self.page_alloc()?;
         let mut qtds = Vec::new();
         let pid = if dir_in { PID_IN } else { PID_OUT };
         // Kısa pakette kuyruk boş qTD'ye gidip dursun.
         if let Err(e) = self.data_qtds(page, 0, pid, phys, len, ep.max_packet as usize, false, self.dead_qtd as u32, &mut qtds) {
-            unsafe { frame::free(page) };
+            self.pool.lock().push(page);
             return Err(e);
         }
         if let Some(last) = qtds.last() {
@@ -498,6 +566,13 @@ impl Host for Ehci {
                 return Some(r);
             }
             if crate::time::uptime_ms() >= deadline {
+                // İptal: kuyruk durdurulur (değişim biti korunur), qTD'ler
+                // emekliye ayrılır; sayfa denetleyici bırakana dek kullanılmaz.
+                if let Some(x) = self.xfers.lock().remove(&token) {
+                    wr(x.qh, 4, LINK_T);
+                    wr(x.qh, 6, rd(x.qh, 6) & TOK_TOGGLE);
+                    self.retire(&x);
+                }
                 return None;
             }
             crate::task::sleep_ms(2);
@@ -575,23 +650,24 @@ impl Host for Ehci {
     }
 
     fn release(&self, dev: &UsbDevice) {
+        // Önce bekleyen aktarımlar emekliye (QH'ler henüz geçerliyken),
+        // sonra QH'ler halkadan çıkarılıp bırakılır.
+        let gone: Vec<Xfer> = {
+            let mut x = self.xfers.lock();
+            let keys: Vec<u64> = x.iter().filter(|(_, v)| v.addr == dev.slot).map(|(k, _)| *k).collect();
+            keys.into_iter().filter_map(|k| x.remove(&k)).collect()
+        };
+        for x in &gone {
+            self.retire(x);
+        }
         let eps: Vec<((u8, u8), Ep)> = {
             let mut m = self.eps.lock();
             let keys: Vec<(u8, u8)> = m.keys().filter(|k| k.0 == dev.slot).copied().collect();
             keys.into_iter().filter_map(|k| m.remove(&k).map(|e| (k, e))).collect()
         };
         for (_, ep) in eps {
-            // Bekleyen aktarımlar: sayfaları, QH çıkarıldıktan sonra bırakılır.
             wr(ep.qh, 4, LINK_T);
             self.unlink(ep.qh, ep.periodic);
-        }
-        let pages: Vec<u64> = {
-            let mut x = self.xfers.lock();
-            let keys: Vec<u64> = x.iter().filter(|(_, v)| v.addr == dev.slot).map(|(k, _)| *k).collect();
-            keys.into_iter().filter_map(|k| x.remove(&k)).map(|v| v.page).collect()
-        };
-        for p in pages {
-            unsafe { frame::free(p) };
         }
         self.addrs.lock()[dev.slot as usize] = false;
     }
@@ -744,6 +820,8 @@ fn init_controller(dev: &'static crate::drivers::pci::Device) -> Option<()> {
         enum_lock: Mutex::new(()),
         eps: IrqMutex::new(BTreeMap::new()),
         xfers: IrqMutex::new(BTreeMap::new()),
+        pool: IrqMutex::new(Vec::new()),
+        limbo: IrqMutex::new(Vec::new()),
         addrs: IrqMutex::new([false; 128]),
     });
     let _ = c.ppc;

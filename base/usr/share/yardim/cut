@@ -1,0 +1,26 @@
+AD
+    cut - satırlardan alan ya da karakter seçer
+
+KULLANIM
+    cut -f LİSTE [-d AYRAÇ] [-s] [dosya...]
+    cut -c LİSTE [dosya...]
+    cut -b LİSTE [dosya...]
+
+AÇIKLAMA
+    Her satırdan seçilen alanları, karakterleri ya da baytları yazar.
+    LİSTE virgülle ayrılmış sayılar ve aralıklardır: `1,3`, `2-4`, `-3`, `5-`.
+
+SEÇENEKLER
+    -f LİSTE              alanlar (varsayılan ayraç sekme)
+    -d AYRAÇ              alan ayracı
+    -s                    ayraç içermeyen satırları yazma
+    -c LİSTE              karakterler
+    -b LİSTE              baytlar
+    --output-delimiter=D  çıktıda alanlar arasına D koy
+
+ÖRNEKLER
+    cut -d: -f1,7 /etc/passwd
+    echo merhaba | cut -c1-3
+
+BAKINIZ
+    tr, sed, sort

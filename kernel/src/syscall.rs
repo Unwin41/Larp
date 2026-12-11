@@ -233,6 +233,18 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             larp_abi::clock::REALTIME_NS => Ok(crate::time::now_unix_ns() as usize),
             _ => Err(EINVAL),
         },
+        nr::SETTIME => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            // 2000 ile 2200 arası makul kabul edilir.
+            let t = a[0] as u64;
+            if !(946_684_800_000_000_000..7_258_118_400_000_000_000).contains(&t) {
+                return Err(EINVAL);
+            }
+            crate::time::set_unix_ns(t, a[1] & 1 != 0);
+            Ok(0)
+        }
         nr::YIELD => {
             task::yield_now();
             Ok(0)
@@ -279,6 +291,13 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                 fs::check_access(&inode, larp_abi::mode::W)?;
             }
             inode.set_times(pick(a[2]), pick(a[3])).map(|_| 0)
+        }
+        nr::SWAPON | nr::SWAPOFF => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let path = path_arg(p, a[0], a[1])?;
+            if n == nr::SWAPON { crate::mm::swap::swapon(&path) } else { crate::mm::swap::swapoff(&path) }.map(|_| 0)
         }
         nr::RESCAN => {
             if !p.creds.lock().is_root() {
@@ -651,6 +670,8 @@ fn sys_sysinfo(ptr: u64) -> KResult<usize> {
         free_memory: st.free_bytes,
         heap_used: crate::mm::heap::used_bytes() as u64,
         cache_memory: (crate::fs::pagecache::cached_pages() * crate::fs::pagecache::PAGE) as u64,
+        swap_total: crate::mm::swap::stats().0,
+        swap_free: crate::mm::swap::stats().1,
         cpu_count: crate::smp::cpu_count() as u32,
         process_count: proc::all().len() as u32,
         thread_count: task::thread_count() as u32,

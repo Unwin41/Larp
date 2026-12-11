@@ -1,0 +1,16 @@
+AD
+    login - oturum açar
+
+KULLANIM
+    login [-f ad]
+
+AÇIKLAMA
+    Kullanıcı adı ve parola sorup kullanıcının kabuğunu başlatır. Açılışta
+    init tarafından çalıştırılır. /etc/login.conf içinde `otomatik=larp`
+    varsa parola sorulmadan o kullanıcıyla girilir (canlı sistem).
+
+SEÇENEKLER
+    -f ad    (yalnızca kök) parolasız giriş
+
+BAKINIZ
+    su, passwd, init

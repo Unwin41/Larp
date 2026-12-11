@@ -1,0 +1,16 @@
+AD
+    calc - hesap makinesi
+
+KULLANIM
+    calc [ifade]
+
+AÇIKLAMA
+    İfadeyi hesaplayıp yazar; ifade verilmezse etkileşimli çalışır (girişten
+    de okuyabilir).
+
+    İşleçler: + - * / % ^ ( ). Sabitler: pi, e, ans (son sonuç).
+    İşlevler: sqrt abs floor ceil round sin cos tan ln log exp.
+
+ÖRNEKLER
+    calc '2^10 + sqrt(16)'
+    echo '3*(4+5)' | calc

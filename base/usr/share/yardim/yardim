@@ -1,0 +1,24 @@
+AD
+    yardim - Türkçe kılavuz sayfaları
+
+KULLANIM
+    yardim [komut]
+    yardim -k sözcük
+    yardim -a sözcük
+
+AÇIKLAMA
+    Komutların kılavuz sayfalarını gösterir. Argümansız çağrılırsa bütün
+    sayfaları kısa açıklamalarıyla listeler. Sayfası olmayan komut için
+    programın kendi `--help` çıktısı gösterilir. Sayfalar
+    /usr/share/yardim altındadır; uzun sayfalar `less` ile açılır.
+
+SEÇENEKLER
+    -k sözcük    ad ya da açıklamasında sözcük geçen sayfalar
+    -a sözcük    bütün sayfaların metninde ara
+
+ÖRNEKLER
+    yardim tar
+    yardim -k disk
+
+BAKINIZ
+    lsh (help)

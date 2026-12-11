@@ -1,0 +1,18 @@
+AD
+    head - dosyanın ilk satırlarını yazar
+
+KULLANIM
+    head [-n sayı] [dosya...]
+
+AÇIKLAMA
+    Dosyaların (yoksa standart girişin) ilk satırlarını yazar; varsayılan 10.
+
+SEÇENEKLER
+    -n sayı    yazılacak satır sayısı (ör. `-n 3` ya da `-3`)
+
+ÖRNEKLER
+    head -n 5 /etc/passwd
+    ps | head -3
+
+BAKINIZ
+    tail, cat

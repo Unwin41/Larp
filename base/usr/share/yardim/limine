@@ -1,0 +1,22 @@
+AD
+    limine - Limine önyükleyici yardımcı aracı
+
+KULLANIM
+    limine bios-install aygıt
+    limine --version
+
+AÇIKLAMA
+    Limine önyükleyicisinin komut satırı aracıdır (Larp'ın C kütüphanesiyle
+    derlenmiştir). Larp kendi başına UEFI ile açılır; bu araç yalnızca eski
+    BIOS'lu bilgisayarlarda açılabilmek için diskin ilk sektörüne önyükleme
+    kodunu yazar. kur bunu kurulum sırasında kendisi çağırır; elle
+    kullanmanız gerekmez.
+
+    Dikkat: bios-install diskin önyükleme alanına yazar. Yanlış aygıtta
+    kullanmayın.
+
+ÖRNEKLER
+    limine --version
+
+BAKINIZ
+    kur, bolum

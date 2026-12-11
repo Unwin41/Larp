@@ -96,6 +96,35 @@ fn memory_test() -> bool {
     true
 }
 
+/// `stress --bellek N`: N MiB ayırıp desenle doldurur ve iki kez doğrular
+/// (bellekten büyükse sayfalar takasa gidip geri gelmelidir).
+fn big_memory(mb: usize) -> i32 {
+    const WORDS: usize = 1024 * 1024 / 8;
+    let pat = |c: usize, w: usize| ((c as u64) << 32 | w as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut chunks: Vec<Vec<u64>> = Vec::new();
+    for c in 0..mb {
+        let mut v: Vec<u64> = Vec::with_capacity(WORDS);
+        for w in 0..WORDS {
+            v.push(pat(c, w));
+        }
+        chunks.push(v);
+    }
+    for pass in 0..2 {
+        // İkinci geçiş ters sırada: en eski (takasa gitmiş) sayfalar en son.
+        let order: Vec<usize> = if pass == 0 { (0..mb).collect() } else { (0..mb).rev().collect() };
+        for c in order {
+            for (w, &x) in chunks[c].iter().enumerate() {
+                if x != pat(c, w) {
+                    println!("bellek bozuk: {c}. MiB, {w}. sözcük");
+                    return 1;
+                }
+            }
+        }
+    }
+    println!("bellek doğrulandı: {mb} MiB");
+    0
+}
+
 /// `nc` istemcisi 4 MiB'lık dosyayı TCP ile bu sürece gönderir.
 fn tcp_test() -> (bool, u64) {
     let size = 4 * 1024 * 1024usize;
@@ -440,6 +469,10 @@ fn main() -> i32 {
     if args.has_long("fpu") {
         let k = args.free.first().and_then(|s| s.parse().ok()).unwrap_or(1);
         return if fpu_spin(k) { 0 } else { 1 };
+    }
+    if args.has_long("bellek") {
+        let mb = args.free.first().and_then(|s| s.parse().ok()).unwrap_or(64usize);
+        return big_memory(mb);
     }
     if args.has_long("terk") {
         return abandon();

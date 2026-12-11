@@ -198,6 +198,13 @@ pub fn tlb_shootdown() {
     SHOOTDOWN_LOCK.store(false, Ordering::Release);
 }
 
+/// Başlatılan bütün AP'ler kendi yığınlarına geçti mi? Geçmeyen varsa
+/// Limine'nin AP yığınları hâlâ kullanımda olabilir (bootloader belleği
+/// geri alınmamalı).
+pub fn aps_settled() -> bool {
+    ONLINE.load(Ordering::Acquire) >= CPU_COUNT.load(Ordering::Acquire)
+}
+
 /// Diğer işlemcileri başlatır ve hazır olmalarını bekler.
 pub fn start_aps() {
     let Some(mp) = crate::boot::MP.response() else {
@@ -220,8 +227,8 @@ pub fn start_aps() {
     }
     CPU_COUNT.store(index, Ordering::Release);
 
-    // En fazla ~1 sn bekle.
-    let deadline = crate::time::uptime_ms() + 1000;
+    // En fazla ~3 sn bekle.
+    let deadline = crate::time::uptime_ms() + 3000;
     while ONLINE.load(Ordering::Acquire) < index && crate::time::uptime_ms() < deadline {
         core::hint::spin_loop();
     }
@@ -253,12 +260,14 @@ unsafe extern "C" fn ap_entry(info: &limine::mp::MpInfo) -> ! {
     let top = idle.kstack_top;
     drop(idle);
 
-    pc.online.store(true, Ordering::Release);
-    ONLINE.fetch_add(1, Ordering::AcqRel);
+    // Çevrimiçi bildirimi kendi yığınımıza geçtikten sonra (ap_idle): BSP
+    // bundan sonra Limine'nin AP yığınının bulunduğu belleği geri alır.
     unsafe { arch::stack::switch_to_stack(top, ap_idle) }
 }
 
 extern "C" fn ap_idle() -> ! {
+    percpu().online.store(true, Ordering::Release);
+    ONLINE.fetch_add(1, Ordering::AcqRel);
     crate::time::start_local_timer();
     interrupts::enable();
     task::idle_loop()

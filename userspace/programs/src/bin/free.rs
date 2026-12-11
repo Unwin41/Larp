@@ -37,6 +37,16 @@ fn main() -> i32 {
         larp::format!("{}", Bytes(si.free_memory)),
         larp::format!("{}", Bytes(si.free_memory + si.cache_memory))
     );
+    if si.swap_total > 0 {
+        println!(
+            "{:<12} {:>12} {:>12} {:>12} {:>12}",
+            "Takas:",
+            larp::format!("{}", Bytes(si.swap_total)),
+            larp::format!("{}", Bytes(si.swap_total - si.swap_free)),
+            "",
+            larp::format!("{}", Bytes(si.swap_free))
+        );
+    }
     println!("{:<12} {:>12}", "Çekirdek yığın:", larp::format!("{}", Bytes(si.heap_used)));
     let color = if frac > 0.85 { "31" } else if frac > 0.6 { "33" } else { "32" };
     println!("\x1b[{color}m{}\x1b[0m %{:.0}", bar(frac, 40), frac * 100.0);

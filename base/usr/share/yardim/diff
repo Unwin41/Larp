@@ -1,0 +1,33 @@
+AD
+    diff - dosyaları satır satır karşılaştırır
+
+KULLANIM
+    diff [-u | -U N] [-q] [-r] [-N] [-i] [-w] [-b] [-B] [--color] eski yeni
+
+AÇIKLAMA
+    İki dosya arasındaki en küçük farkı (Myers algoritması) yazar. İki dizin
+    verilirse aynı adlı dosyalar karşılaştırılır ve yalnızca birinde olanlar
+    bildirilir. Yollardan biri dizinse öbürünün adı o dizinde aranır. `-` adı
+    standart giriştir.
+
+    Çıkış kodu: 0 dosyalar aynı, 1 farklı, 2 hata.
+
+SEÇENEKLER
+    -u           birleşik biçim (3 satır bağlam); yama araçlarının biçimi
+    -U N         birleşik biçim, N satır bağlam
+    -q           yalnızca farklı olup olmadığını söyle
+    -r           alt dizinleri de karşılaştır
+    -N           yalnızca bir yanda olan dosyayı boş dosyayla karşılaştır
+    -i           büyük/küçük harf farkını yok say
+    -w           bütün boşlukları yok say
+    -b           boşluk miktarındaki farkları yok say
+    -B           yalnızca boş satır ekleyen/silen farkları yok say
+    --color      eklenenleri yeşil, silinenleri kırmızı göster
+
+ÖRNEKLER
+    diff eski.txt yeni.txt
+    diff -u ayar.conf ayar.conf.yedek
+    diff -rq yedek/ belgeler/
+
+BAKINIZ
+    sed, tar

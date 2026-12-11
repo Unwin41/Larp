@@ -61,8 +61,23 @@ mod bitflags_lite {
 
 pub use bitflags_lite::PageFlags;
 
-const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
+pub const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
 const ENTRIES: usize = 512;
+
+/// Takastaki sayfanın girdisi: PRESENT=0, 11. yazılım biti 1 (9 ve 10
+/// DEVICE/SHARED için kullanılır), 12..51. bitler
+/// takas yuvası kimliği.
+pub const SWAP_MARK: u64 = 1 << 11;
+
+/// Girdi takastaki bir sayfayı mı gösteriyor? Yuva kimliğini döner.
+pub fn swap_id(entry: u64) -> Option<u64> {
+    (entry & 1 == 0 && entry & SWAP_MARK != 0).then_some((entry & ADDR_MASK) >> 12)
+}
+
+/// Yuva kimliğinden takas girdisi.
+pub fn swap_entry(id: u64) -> u64 {
+    ((id << 12) & ADDR_MASK) | SWAP_MARK
+}
 
 /// Önbellek türleri (PAT ile birlikte).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,6 +237,33 @@ impl PageTable {
         }
     }
 
+    /// Son düzey girdinin ham değeri (sayfa tablosu yoksa `None`).
+    pub fn raw_entry(&self, virt: u64) -> Option<u64> {
+        self.leaf_entry(virt).map(|e| unsafe { *e })
+    }
+
+    /// Son düzey girdiyi doğrudan yazar (tablo yoksa `false`). TLB
+    /// temizliği çağıranın işidir (yerel `invlpg` yapılır).
+    pub fn set_raw(&mut self, virt: u64, value: u64) -> bool {
+        let Some(e) = self.leaf_entry(virt) else { return false };
+        unsafe { *e = value };
+        cpu::invlpg(virt);
+        true
+    }
+
+    /// Erişildi bitini okur ve temizler (takas için saat algoritması).
+    pub fn test_and_clear_accessed(&mut self, virt: u64) -> bool {
+        let Some(e) = self.leaf_entry(virt) else { return false };
+        unsafe {
+            let v = *e;
+            if v & 1 != 0 && v & PageFlags::ACCESSED.0 != 0 {
+                *e = v & !PageFlags::ACCESSED.0;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Bir sayfanın izinlerini değiştirir.
     pub fn protect(&mut self, virt: u64, flags: PageFlags) -> bool {
         let Some(entry) = self.leaf_entry(virt) else {
@@ -326,6 +368,8 @@ impl PageTable {
                             let e1 = *pt.add(i1);
                             if e1 & 1 != 0 && e1 & (PageFlags::DEVICE.0 | PageFlags::SHARED.0) == 0 {
                                 free_leaf(e1 & ADDR_MASK);
+                            } else if let Some(id) = swap_id(e1) {
+                                super::swap::release(id);
                             }
                         }
                         frame::free(e2 & ADDR_MASK);

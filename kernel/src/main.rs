@@ -105,7 +105,14 @@ extern "C" fn kmain_stage2() -> ! {
     smp::start_aps();
     // Modül listesi bootloader belleğinde: geri kazanmadan önce initrd'yi aç.
     fs::init();
-    let reclaimed = unsafe { mm::reclaim_bootloader_memory() };
+    // Yanıt vermeyen bir AP Limine'nin yığınında olabilir: o zaman geri alma.
+    let reclaimed = if smp::aps_settled() {
+        unsafe { mm::reclaim_bootloader_memory() }
+    } else {
+        warn!("Bazı işlemciler başlamadı: bootloader belleği geri alınmıyor");
+        0
+    };
+    mm::lowmem::arm();
     debug!("Bootloader belleği geri kazanıldı: {}", Bytes(reclaimed));
     let ports = drivers::ps2::init();
     if ports.keyboard {

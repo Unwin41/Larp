@@ -12,6 +12,7 @@
 pub mod frame;
 pub mod heap;
 pub mod paging;
+pub mod swap;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -104,8 +105,12 @@ pub fn init() {
             ram.1 += 1;
         }
         if e.type_ == limine::memmap::MEMMAP_USABLE && n < MAX_REGIONS {
-            regions[n] = (e.base, e.length);
-            n += 1;
+            // 1 MiB altı ayırıcıya verilmez: bekçi deseniyle izlenir.
+            let (b, l) = lowmem::clip(e.base, e.length);
+            if l > 0 {
+                regions[n] = (b, l);
+                n += 1;
+            }
         }
         if matches!(
             e.type_,
@@ -367,6 +372,10 @@ pub unsafe fn reclaim_bootloader_memory() -> u64 {
     };
     let mut total = 0;
     for &(base, len) in &regions[..n] {
+        let (base, len) = lowmem::clip(base, len);
+        if len == 0 {
+            continue;
+        }
         let end = base + len;
         // [base, end) eksi [keep.0, keep.1)
         let parts = [(base, end.min(keep.0)), (base.max(keep.1), end)];
@@ -384,3 +393,82 @@ pub unsafe fn reclaim_bootloader_memory() -> u64 {
 /// Kernel yığını ayırma sırasında kullanılan geçici tür.
 pub type PhysAddr = u64;
 pub type VirtAddr = u64;
+
+/// Hata ayıklama: 1 MiB altındaki kullanılabilir bellek ayırıcıya verilmez,
+/// bilinen bir desenle doldurulup düzenli denetlenir. Fiziksel adresi
+/// yanlış hesaplanmış (ör. 0 tabanlı) bir yazma burada yakalanır.
+pub mod lowmem {
+    use super::phys_to_virt;
+    use crate::sync::IrqMutex;
+
+    pub const END: u64 = 0x10_0000;
+    const PATTERN: u64 = 0xDB5A_DB5A_DB5A_DB5A;
+    static RANGES: IrqMutex<([(u64, u64); 16], usize)> = IrqMutex::new(([(0, 0); 16], 0));
+
+    /// Bölgeyi 1 MiB'ın üstüne kırpar; alttaki kısmı bekçiye kaydeder.
+    pub fn clip(base: u64, len: u64) -> (u64, u64) {
+        let end = base + len;
+        if base < END {
+            // Fiziksel 0. sayfa hiç kullanılmaz (boş işaretçi karışıklığı).
+            let lo = base.max(0x1000);
+            let hi = end.min(END);
+            if hi > lo {
+                let mut r = RANGES.lock();
+                let i = r.1;
+                if i < r.0.len() {
+                    r.0[i] = (lo, hi);
+                    r.1 += 1;
+                }
+            }
+        }
+        let b = base.max(END);
+        (b, end.saturating_sub(b))
+    }
+
+    /// Deseni yazar ve bekçi görevini başlatır (geri kazanımdan sonra).
+    pub fn arm() {
+        let (ranges, n) = *RANGES.lock();
+        let mut total = 0;
+        for &(lo, hi) in &ranges[..n] {
+            let p = phys_to_virt(lo) as *mut u64;
+            for i in 0..((hi - lo) / 8) as usize {
+                unsafe { p.add(i).write_volatile(PATTERN) };
+            }
+            total += hi - lo;
+        }
+        log::debug!("Düşük bellek bekçisi: {} KiB izleniyor", total / 1024);
+        crate::task::spawn("dusuk-bekci", || loop {
+            check();
+            super::frame::check_poison();
+            super::heap::check_poison();
+            crate::task::sleep_ms(20);
+        });
+    }
+
+    /// Desen bozulmuşsa yazılanı günlüğe döker ve deseni onarır.
+    pub fn check() {
+        let (ranges, n) = *RANGES.lock();
+        for &(lo, hi) in &ranges[..n] {
+            let p = phys_to_virt(lo) as *mut u64;
+            let words = ((hi - lo) / 8) as usize;
+            let mut i = 0;
+            while i < words {
+                if unsafe { p.add(i).read_volatile() } != PATTERN {
+                    let start = i & !7;
+                    let mut dump = alloc::string::String::new();
+                    for k in start..(start + 16).min(words) {
+                        let v = unsafe { p.add(k).read_volatile() };
+                        let _ = core::fmt::Write::write_fmt(&mut dump, format_args!(" {v:016x}"));
+                    }
+                    log::warn!("DÜŞÜK BELLEK YAZILDI: fiziksel {:#x}:{dump}", lo + start as u64 * 8);
+                    for k in start..(start + 16).min(words) {
+                        unsafe { p.add(k).write_volatile(PATTERN) };
+                    }
+                    i = start + 16;
+                    continue;
+                }
+                i += 1;
+            }
+        }
+    }
+}

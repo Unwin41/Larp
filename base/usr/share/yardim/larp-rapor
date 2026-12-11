@@ -1,0 +1,15 @@
+AD
+    larp-rapor - donanım raporu çıkarır
+
+KULLANIM
+    larp-rapor [dizin]
+
+AÇIKLAMA
+    Gerçek bir bilgisayarda Larp'ın neyi gördüğünü anlamak için çekirdek
+    günlüğünü, PCI/USB aygıtlarını, diskleri, ağı, ses codec dökümünü ve ACPI
+    tablolarını bir dizine yazar. Varsayılan hedef takılı USB bellektir;
+    bulunamazsa /tmp kullanılır. Kişisel dosya içermez; geliştiricilere
+    göndermek içindir. Dizin verilirse rapor oraya yazılır.
+
+BAKINIZ
+    dmesg, lspci, lsblk

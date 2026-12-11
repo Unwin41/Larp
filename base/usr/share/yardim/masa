@@ -1,0 +1,20 @@
+AD
+    masa - Larp masaüstü ortamı
+
+KULLANIM
+    masa
+
+AÇIKLAMA
+    Grafik masaüstünü başlatır: pencereler, üst panel (saat, ses, ağ, pil),
+    başlat menüsü ve masaüstü simgeleri. Uygulamalar: Terminal, Dosyalar,
+    Metin düzenleyici, Sistem izleyici, Hesap makinesi ve daha fazlası.
+
+    Kısayollar
+      Ctrl+Alt+T          terminal aç
+      Alt+Tab             pencereler arasında geç
+      Alt+F4              pencereyi kapat
+      Super               başlat menüsü
+      Ctrl+Alt+Backspace  oturumu kapat (metin kipine dön)
+
+BAKINIZ
+    lsh

@@ -33,6 +33,7 @@ const FILES: &[(&str, Generator)] = &[
     ("pci", crate::drivers::pci::describe),
     ("disks", crate::block::describe),
     ("cache", gen_cache),
+    ("takas", crate::mm::swap::report),
     ("net", crate::net::describe),
     ("sound", crate::drivers::hda::describe),
     ("codec", crate::drivers::hda::describe_codecs),

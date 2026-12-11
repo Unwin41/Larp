@@ -77,7 +77,7 @@ impl VirtioBlk {
         } else {
             &bufs
         };
-        inner.q.push(chain).ok_or(EBUSY)?;
+        let head = inner.q.push(chain).ok_or(EBUSY)?;
         inner.q.notify();
         let deadline = crate::time::uptime_ns() + 5_000_000_000;
         loop {
@@ -85,7 +85,10 @@ impl VirtioBlk {
                 || inner.q.has_used(),
                 if self.t.msix { 50_000_000 } else { 1_000_000 },
             );
-            if inner.q.pop_used().is_some() {
+            if let Some((id, _)) = inner.q.pop_used() {
+                if id != head {
+                    warn!("virtio-blk: beklenmeyen tamamlama (kimlik {id}, beklenen {head})");
+                }
                 break;
             }
             if crate::time::uptime_ns() > deadline {
@@ -95,6 +98,9 @@ impl VirtioBlk {
         }
         let status = unsafe { hdr.add(16).read_volatile() };
         if status != 0 {
+            warn!(
+                "virtio-blk: istek başarısız (durum {status:#x}, tür {kind}, sektör {sector}, {len} bayt)"
+            );
             return Err(if status == 2 { ENOSYS } else { EIO });
         }
         Ok(())

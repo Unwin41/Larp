@@ -1,0 +1,25 @@
+AD
+    stress - dayanıklılık testi
+
+KULLANIM
+    stress [-q] [-v] [-r tur] [-t testler] [--bellek MiB]
+
+AÇIKLAMA
+    Çekirdeği zorlayan testler çalıştırır: süreç oluşturma, borular, bellek,
+    iş parçacıkları, öncelikler, FPU, TCP ve UDP. Sonunda bellek sızıntısı
+    denetlenir. `--bellek N` N MiB bellek ayırıp her sayfayı doldurur ve
+    doğrular (takas sınaması için).
+
+SEÇENEKLER
+    -q          yalnızca hataları ve özeti yaz
+    -v          her turdan sonra bellek durumunu yaz
+    -r tur      tur sayısı
+    -t testler  yalnızca bunlar (virgülle): fpu,thread,oncelik,surec,boru,bellek,tcp,udp
+    --bellek N  N MiB ayırıp doğrula
+
+ÖRNEKLER
+    stress -r 5 -q
+    stress --bellek 200
+
+BAKINIZ
+    systest, free

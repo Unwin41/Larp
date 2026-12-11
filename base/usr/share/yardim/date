@@ -1,0 +1,31 @@
+AD
+    date - tarih ve saati gösterir ya da ayarlar
+
+KULLANIM
+    date [-u] [-s]
+    date -a ZAMAN [-w]
+
+AÇIKLAMA
+    Yerel tarih ve saati yazar. Saat dilimi /etc/timezone dosyasından
+    okunur (ör. `Europe/Istanbul` ya da `+03:00`).
+
+    -a ile sistem saati ayarlanır (yalnızca kök). ZAMAN yerel saatle
+    "YYYY-AA-GG SS:DD[:ss]" ya da "GG.AA.YYYY SS:DD[:ss]" biçiminde, ya da
+    "@" ile başlayan bir Unix zamanı olarak verilir. Saati ağdan eşitlemek
+    için ntp daha kolaydır.
+
+SEÇENEKLER
+    -u        UTC olarak yaz
+    -s        Unix zamanını (1970'ten beri saniye) yaz
+    -a ZAMAN  saati ayarla (kök)
+    -w        -a ile birlikte: donanım saatine (RTC) de yaz; yeniden
+              açılışta da doğru saat okunur
+
+ÖRNEKLER
+    date
+    date -u
+    su -c 'date -a "2026-12-10 21:30"'
+    su -c 'date -a @1797000000 -w'
+
+BAKINIZ
+    ntp, uptime
