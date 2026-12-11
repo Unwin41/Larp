@@ -34,7 +34,7 @@ static SLABS: [Mutex<SizeClass>; 8] = [const {
 static USED_BYTES: AtomicUsize = AtomicUsize::new(0);
 /// Hata ayıklama: bırakılan nesneler desenle doldurulur, yeniden verilirken
 /// desen bozulmuşsa (bırakıldıktan sonra yazılmış) `POISON_HIT` işaretlenir.
-const POISON: bool = true;
+const POISON: bool = super::DEBUG_MEM;
 pub static POISON_HIT: AtomicUsize = AtomicUsize::new(0);
 
 /// Desen bozulması görüldüyse çöker (kilit tutulmayan bir yerden çağrılır).

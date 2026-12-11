@@ -22,7 +22,7 @@ const META_QUAR: u8 = 0x7F;
 /// Karantina boyutu (blok). Bırakılan bloklar bu kadar bırakma sonrasına
 /// kadar yeniden verilmez: o arada ikinci kez bırakılırsa ya da üzerine
 /// yazılırsa suçlu yakalanır.
-const QUAR_CAP: usize = 2048;
+const QUAR_CAP: usize = if super::DEBUG_MEM { 2048 } else { 1 };
 const QUAR_BT: usize = 10;
 
 #[repr(C)]
@@ -52,7 +52,7 @@ unsafe impl Send for BuddyAllocator {}
 
 /// Hata ayıklama: bırakılan çerçeveler desenle doldurulur; ayrılırken desen
 /// (0 da kabul) bozulmuşsa bırakıldıktan sonra yazılmış demektir.
-const FRAME_POISON: bool = true;
+const FRAME_POISON: bool = super::DEBUG_MEM;
 const POISON_WORD: u64 = 0xA5A5_A5A5_A5A5_A5A5;
 pub static POISONED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
@@ -129,6 +129,13 @@ impl BuddyAllocator {
                 return Err(ReleaseError::Owned(p, o));
             }
         }
+        if !super::DEBUG_MEM {
+            for p in pfn..pfn + n {
+                unsafe { *self.meta.add(p) = 0 };
+            }
+            self.free(pfn, order, false);
+            return Ok(());
+        }
         for p in pfn..pfn + n {
             unsafe { *self.meta.add(p) = META_QUAR };
         }
@@ -173,7 +180,9 @@ impl BuddyAllocator {
 fn release_or_panic(phys: u64, order: usize, tag: u8) {
     let pfn = phys as usize / PAGE_SIZE;
     let mut bt = [0u64; QUAR_BT];
-    crate::debug::backtrace::collect(&mut bt);
+    if super::DEBUG_MEM {
+        crate::debug::backtrace::collect(&mut bt);
+    }
     let r = crate::arch::without_interrupts(|| ALLOCATOR.lock().release(pfn, order, tag, &bt));
     match r {
         Ok(()) => {}

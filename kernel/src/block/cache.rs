@@ -11,8 +11,21 @@ use crate::fs::KResult;
 use crate::sync::Mutex;
 
 pub const BLOCK: usize = 4096;
-/// Önbellekte tutulacak en fazla blok (16 MiB).
-const CAPACITY: usize = 4096;
+/// Önbellekte tutulacak en fazla blok: belleğin 1/32'si, 256 ile 4096
+/// (1–16 MiB) arası. Küçük bellekli makinede üst veri önbelleği dosya
+/// sayfalarına ve süreçlere yer bırakır.
+fn capacity() -> usize {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static CAP: AtomicUsize = AtomicUsize::new(0);
+    let c = CAP.load(Ordering::Relaxed);
+    if c != 0 {
+        return c;
+    }
+    let total = crate::mm::frame::stats().total_bytes as usize;
+    let c = (total / 32 / BLOCK).clamp(256, 4096);
+    CAP.store(c, Ordering::Relaxed);
+    c
+}
 
 struct Entry {
     data: Box<[u8; BLOCK]>,
@@ -53,7 +66,7 @@ impl Cache {
             self.hits += 1;
         } else {
             self.misses += 1;
-            if self.blocks.len() >= CAPACITY {
+            if self.blocks.len() >= capacity() {
                 self.evict()?;
             }
             let dev = &disk.dev;
@@ -90,7 +103,7 @@ impl Cache {
         let mut by_age: Vec<(u64, (usize, u64))> =
             self.blocks.iter().map(|(k, e)| (e.last_use, *k)).collect();
         by_age.sort_unstable();
-        for (_, key) in by_age.into_iter().take(CAPACITY / 8) {
+        for (_, key) in by_age.into_iter().take(capacity() / 8) {
             let e = self.blocks.remove(&key).unwrap();
             if e.dirty {
                 if let Some(dev) = self.devices.get(&key.0) {

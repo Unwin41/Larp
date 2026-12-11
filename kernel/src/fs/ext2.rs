@@ -827,14 +827,31 @@ impl Ext2Inode {
     }
 
     /// Önbelleğe boş sayfa ekler; bellek yetmezse önce önbelleği küçültür.
-    fn alloc_page(&self, st: &mut IState, idx: u64) -> KResult<()> {
+    /// `keep` aralığındaki sayfalar (çağıranın o an doldurduğu sayfalar)
+    /// bırakılmaz.
+    fn alloc_page(&self, st: &mut IState, idx: u64, keep: (u64, u64)) -> KResult<()> {
         if pagecache::below_reserve() {
             // Yedeğe dokunmadan önce başka dosyaların eski sayfalarını bırak
-            // (bu inode kilitli olduğundan atlanır: az önce eklenen sayfalar kalır).
+            // (bu inode kilitli olduğundan onlar atlanır).
             pagecache::shrink(64);
+            if !crate::mm::swap::can_alloc_user() {
+                // Büyük bir dosya yazılırken önbelleğin çoğu bu dosyanın kirli
+                // sayfalarıdır ve kilidi biz tuttuğumuz için başkası yazamaz:
+                // kendi sayfalarımızı yazıp eskilerini bırakırız.
+                self.shrink_self(st, 64, keep);
+            }
             if !crate::mm::swap::can_alloc_user() {
                 crate::mm::swap::reclaim_sync(32);
                 if !crate::mm::swap::can_alloc_user() {
+                    let fs = crate::mm::frame::stats();
+                    warn!(
+                        "ext2: sayfa için bellek yok: boş {} KiB / {} KiB, önbellek {} sayfa (bu dosya {}), yığın {} KiB",
+                        fs.free_bytes / 1024,
+                        fs.total_bytes / 1024,
+                        pagecache::cached_pages(),
+                        st.pages.len(),
+                        crate::mm::heap::used_bytes() / 1024
+                    );
                     return Err(ENOMEM);
                 }
             }
@@ -842,11 +859,25 @@ impl Ext2Inode {
         if st.pages.insert_zeroed(idx).is_none() {
             pagecache::shrink(256);
             if st.pages.insert_zeroed(idx).is_none() {
-                return Err(ENOMEM);
+                self.shrink_self(st, 256, keep);
+                if st.pages.insert_zeroed(idx).is_none() {
+                    return Err(ENOMEM);
+                }
             }
         }
         self.track(st);
         Ok(())
+    }
+
+    /// Kilitli inode'un kirli sayfalarını yazar ve `keep` dışındaki en çok
+    /// `n` temiz sayfasını bırakır.
+    fn shrink_self(&self, st: &mut IState, n: usize, keep: (u64, u64)) -> usize {
+        if st.pages.has_dirty() {
+            if let Err(e) = self.writeback_locked(st) {
+                warn!("ext2 {}: inode {} yazılamadı ({e})", self.fs.disk.name, self.ino);
+            }
+        }
+        st.pages.drop_clean_except(n, keep.0, keep.1)
     }
 
     /// `[first, last]` aralığındaki eksik sayfaları diskten doldurur. Ardışık
@@ -855,7 +886,7 @@ impl Ext2Inode {
         let mut missing = Vec::new();
         for idx in first..=last {
             if !st.pages.contains(idx) {
-                if let Err(e) = self.alloc_page(st, idx) {
+                if let Err(e) = self.alloc_page(st, idx, (first, last)) {
                     if missing.is_empty() || idx <= first {
                         return Err(e);
                     }
@@ -1028,7 +1059,7 @@ impl Ext2Inode {
                 let r = if !whole && idx * PG < old_size {
                     self.fill_pages(st, idx, idx)
                 } else {
-                    self.alloc_page(st, idx)
+                    self.alloc_page(st, idx, (idx, idx))
                 };
                 if let Err(e) = r {
                     result = Err(e);

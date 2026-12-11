@@ -194,7 +194,10 @@ impl<T> Mutex<T> {
     }
 
     pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
-        self.try_acquire().then_some(MutexGuard { m: self })
+        // Dikkat: `then_some(MutexGuard { .. })` olmaz; argüman her durumda
+        // oluşturulur ve kilit alınamadığında düşürülen bekçi, başka görevin
+        // tuttuğu kilidi açar.
+        if self.try_acquire() { Some(MutexGuard { m: self }) } else { None }
     }
 }
 

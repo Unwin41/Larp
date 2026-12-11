@@ -178,9 +178,18 @@ impl Pages {
     /// En çok `n` temiz sayfayı atar. Bellek tükenmişken de çalışır: hiç
     /// bellek ayırmaz (inode'lar zaten LRU sırasıyla seçilir).
     pub fn drop_clean(&mut self, n: usize) -> usize {
+        self.drop_clean_except(n, 1, 0)
+    }
+
+    /// [`Pages::drop_clean`] gibi, ama `[lo, hi]` aralığındaki sayfalara
+    /// dokunmaz (boş aralık için `lo > hi`).
+    pub fn drop_clean_except(&mut self, n: usize, lo: u64, hi: u64) -> usize {
         let mut freed = 0;
         let id = self.id;
         self.map.retain(|&k, p| {
+            if lo <= k && k <= hi {
+                return true;
+            }
             if p.map_id != id {
                 panic!("sayfa önbelleği: sayfa {k} (çerçeve {:#x}) harita {} içinde ama sahibi {} ({:p})", p.frame, id, p.map_id, p);
             }

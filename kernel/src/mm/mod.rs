@@ -24,6 +24,12 @@ use crate::util::Bytes;
 use paging::{CacheMode, PageFlags, PageTable};
 
 pub const PAGE_SIZE: usize = 4096;
+
+/// Pahalı bellek hata ayıklama denetimleri: bırakılan çerçeve ve yığın
+/// nesnelerini desenle doldurma, çerçeve karantinası (ilk bırakanın çağrı
+/// zinciriyle), 1 MiB altı bekçisi. Bellek bozulması ararken açılır; ucuz
+/// denetimler (çift bırakma, sahip etiketi, kilit sahibi) her zaman açıktır.
+pub const DEBUG_MEM: bool = false;
 const HUGE_PAGE: u64 = 2 * 1024 * 1024;
 
 pub const MMIO_BASE: u64 = 0xffff_c000_0000_0000;
@@ -427,6 +433,9 @@ pub mod lowmem {
 
     /// Deseni yazar ve bekçi görevini başlatır (geri kazanımdan sonra).
     pub fn arm() {
+        if !super::DEBUG_MEM {
+            return;
+        }
         let (ranges, n) = *RANGES.lock();
         let mut total = 0;
         for &(lo, hi) in &ranges[..n] {
