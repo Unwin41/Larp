@@ -13,9 +13,18 @@ SEÇENEKLER
     -t BAŞLIK   pencere başlığı
     -k          komut bitince pencere açık kalsın (bir tuşla kapanır)
 
+    Fareyle
+      Sürükleme      metin seçer (kenara sürükleyince geçmişte kayar)
+      Çift tıklama   sözcük seçer
+      Orta düğme     panodakini yapıştırır
+      Sağ tık        Kopyala / Yapıştır / Tümünü seç menüsü
+      Dosya bırakma  Dosyalar'dan bırakılan dosyaların yolları (gerekirse
+                     tırnaklı) komut satırına yazılır
+
     Kısayollar
-      Ctrl+Shift+C   seçili metni / ekranı panoya kopyala
-      Ctrl+Shift+V   panodakini yapıştır
+      Ctrl+Shift+C   seçili metni (seçim yoksa ekranı) panoya kopyala
+      Ctrl+Shift+V   panodakini yapıştır (Shift+Insert de olur)
+      Ctrl+Shift+A   tümünü seç (geçmiş dahil)
       Shift+PgUp/Dn  geçmişte kaydır
 
 BAKINIZ

@@ -14,6 +14,7 @@ use larp::fs::File;
 use larp::process::{self, Command};
 
 use gui::app::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, key};
+use gui::widgets::{Menu, MenuEvent, MenuItem};
 use gui::gfx::{Canvas, Font, Rect, mix};
 use gui::icons::Icon;
 use gui::theme::*;
@@ -35,7 +36,16 @@ pub struct Terminal {
     w: i32,
     h: i32,
     view_drawn: usize,
+    /// Seçim: (mutlak satır, sütun) çapası ve ucu
+    sel: Option<((usize, usize), (usize, usize))>,
+    selecting: bool,
+    menu: Menu,
+    menu_drawn: bool,
 }
+
+const M_COPY: u32 = 1;
+const M_PASTE: u32 = 2;
+const M_ALL: u32 = 3;
 
 impl Terminal {
     /// `cmd` verilirse `lsh -c cmd` çalıştırılır, yoksa etkileşimli kabuk.
@@ -53,6 +63,10 @@ impl Terminal {
             w: 0,
             h: 0,
             view_drawn: 0,
+            sel: None,
+            selecting: false,
+            menu: Menu::new(alloc::vec![]),
+            menu_drawn: false,
         };
         match t.spawn(cmd.as_deref()) {
             Ok(()) => {}
@@ -120,9 +134,93 @@ impl Terminal {
         }
     }
 
+    /// Fare konumundaki hücre (mutlak satır, sütun)
+    fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
+        let r = ((y - PAD) / LINE_H).clamp(0, self.vt.rows as i32 - 1) as usize;
+        let c = ((x - PAD + self.cw / 2) / self.cw).clamp(0, self.vt.cols as i32) as usize;
+        (self.vt.abs_of_row(r), c)
+    }
+
+    /// Sıralı seçim aralığı: [başlangıç, bitiş)
+    fn sel_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (a, b) = self.sel?;
+        let (s, e) = if a <= b { (a, b) } else { (b, a) };
+        (s != e).then_some((s, e))
+    }
+
+    fn selected(&self, abs: usize, col: usize) -> bool {
+        match self.sel_range() {
+            Some((s, e)) => (abs, col) >= s && (abs, col) < e,
+            None => false,
+        }
+    }
+
+    fn line_text(&self, abs: usize, from: usize, to: usize) -> String {
+        let mut s = String::new();
+        if let Some(line) = self.vt.line_abs(abs) {
+            for cell in line.iter().take(to.min(line.len())).skip(from) {
+                s.push(cell.ch);
+            }
+        }
+        String::from(s.trim_end())
+    }
+
+    fn selection_text(&self) -> Option<String> {
+        let ((sa, sc), (ea, ec)) = self.sel_range()?;
+        let mut out = String::new();
+        for abs in sa..=ea {
+            let from = if abs == sa { sc } else { 0 };
+            let to = if abs == ea { ec } else { usize::MAX };
+            out.push_str(&self.line_text(abs, from, to));
+            if abs != ea {
+                out.push('\n');
+            }
+        }
+        Some(out)
+    }
+
+    fn screen_text(&self) -> String {
+        let mut lines: Vec<String> = (0..self.vt.rows).map(|r| self.line_text(self.vt.abs_of_row(r), 0, usize::MAX)).collect();
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
+    fn copy(&mut self, ctx: &mut Ctx) {
+        let text = self.selection_text().unwrap_or_else(|| self.screen_text());
+        ctx.actions.push(Action::CopyText(text));
+    }
+
+    fn select_word(&mut self, abs: usize, col: usize) {
+        let Some(line) = self.vt.line_abs(abs) else { return };
+        let is_word = |c: char| !c.is_whitespace() && !"\"'()[]{}<>|;,`".contains(c);
+        let col = col.min(line.len().saturating_sub(1));
+        if !line.get(col).is_some_and(|c| is_word(c.ch)) {
+            return;
+        }
+        let mut s = col;
+        while s > 0 && is_word(line[s - 1].ch) {
+            s -= 1;
+        }
+        let mut e = col;
+        while e < line.len() && is_word(line[e].ch) {
+            e += 1;
+        }
+        self.sel = Some(((abs, s), (abs, e)));
+    }
+
+    fn clear_sel(&mut self) {
+        if self.sel.take().is_some() {
+            self.vt.mark_all();
+        }
+    }
+
     fn draw_row(&self, c: &mut Canvas, r: usize, cursor: Option<usize>) {
         let y = PAD + r as i32 * LINE_H;
         let row = self.vt.display_row(r);
+        let abs = self.vt.abs_of_row(r);
+        let any_sel = self.sel_range().is_some_and(|((sa, _), (ea, _))| abs >= sa && abs <= ea);
         // Sağdaki boşluk da arka plan rengiyle
         c.fill(Rect::new(0, y, self.w, LINE_H), TERM_BG);
         for col in 0..self.vt.cols {
@@ -134,6 +232,10 @@ impl Terminal {
             }
             if cell.attr & vt::DIM != 0 {
                 fg = mix(fg, bg, 110);
+            }
+            if any_sel && self.selected(abs, col) {
+                bg = SELECTION;
+                fg = WHITE;
             }
             let is_cursor = cursor == Some(col);
             if is_cursor && self.focused {
@@ -235,6 +337,22 @@ impl App for Terminal {
             let rr = Rect::new(0, PAD + r as i32 * LINE_H, self.w, LINE_H);
             dmg = Some(dmg.map_or(rr, |d| d.union(&rr)));
         }
+        if self.menu.open || self.menu_drawn {
+            // Menü açıkken ya da yeni kapandığında her şeyi yeniden çiz
+            if !self.menu.open {
+                self.menu_drawn = false;
+                self.vt.mark_all();
+                for r in 0..self.vt.rows {
+                    self.vt.dirty[r] = false;
+                    let cur_col = cursor.filter(|&(_, cr)| cr == r).map(|(cc, _)| cc);
+                    self.draw_row(c, r, cur_col);
+                }
+            } else {
+                self.menu_drawn = true;
+                self.menu.paint(c);
+            }
+            dmg = Some(c.bounds());
+        }
         if self.view_drawn != self.vt.view || (full && self.vt.view > 0) {
             self.view_drawn = self.vt.view;
             if self.vt.view > 0 {
@@ -259,6 +377,34 @@ impl App for Terminal {
             if self.hold {
                 ctx.actions.push(Action::Close);
             }
+            return;
+        }
+        if self.menu.open {
+            if let MenuEvent::Chosen(id) = self.menu.key(ev) {
+                self.command(id, ctx);
+            }
+            self.vt.mark_all();
+            return;
+        }
+        if ev.ctrl() && ev.shift() {
+            match ev.code {
+                0x2E => {
+                    self.copy(ctx);
+                    return;
+                }
+                0x2F => {
+                    ctx.actions.push(Action::RequestPaste);
+                    return;
+                }
+                0x1E => {
+                    self.command(M_ALL, ctx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if ev.shift() && ev.code == key::INSERT {
+            ctx.actions.push(Action::RequestPaste);
             return;
         }
         if ev.shift() && (ev.code == key::PAGE_UP || ev.code == key::PAGE_DOWN) {
@@ -291,6 +437,7 @@ impl App for Terminal {
             out.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
         }
         if !out.is_empty() {
+            self.clear_sel();
             if self.vt.view > 0 {
                 self.vt.view = 0;
                 self.vt.mark_all();
@@ -299,10 +446,96 @@ impl App for Terminal {
         }
     }
 
-    fn mouse(&mut self, ev: &MouseEv, _ctx: &mut Ctx) {
-        if let MouseKind::Wheel(d) = ev.kind {
-            self.vt.scroll_view(-(d as isize) * 3);
+    fn mouse(&mut self, ev: &MouseEv, ctx: &mut Ctx) {
+        if self.menu.open {
+            match self.menu.mouse(ev) {
+                MenuEvent::Chosen(id) => self.command(id, ctx),
+                MenuEvent::None => return,
+                _ => {}
+            }
+            self.vt.mark_all();
+            return;
         }
+        match ev.kind {
+            MouseKind::Wheel(d) => self.vt.scroll_view(-(d as isize) * 3),
+            MouseKind::Down if ev.button == 1 => {
+                let p = self.cell_at(ev.x, ev.y);
+                self.clear_sel();
+                if ev.double {
+                    self.select_word(p.0, p.1);
+                    self.selecting = false;
+                } else {
+                    self.sel = Some((p, p));
+                    self.selecting = true;
+                }
+                self.vt.mark_all();
+            }
+            MouseKind::Move if self.selecting => {
+                // Kenara sürüklenince geçmişte kaydır
+                if ev.y < PAD {
+                    self.vt.scroll_view(1);
+                } else if ev.y > self.h - PAD {
+                    self.vt.scroll_view(-1);
+                }
+                let p = self.cell_at(ev.x, ev.y);
+                if let Some((a, b)) = self.sel
+                    && b != p
+                {
+                    self.sel = Some((a, p));
+                    self.vt.mark_all();
+                }
+            }
+            MouseKind::Up if ev.button == 1 => {
+                self.selecting = false;
+                if self.sel_range().is_none() && !ev.double {
+                    self.sel = None;
+                }
+            }
+            // Orta düğme: yapıştır
+            MouseKind::Down if ev.button == 4 => ctx.actions.push(Action::RequestPaste),
+            MouseKind::Down if ev.button == 2 => {
+                let mut copy = MenuItem::new(M_COPY, "Kopyala").key("Ctrl+Shift+C");
+                if self.sel_range().is_none() {
+                    copy = MenuItem::new(M_COPY, "Ekranı kopyala").key("Ctrl+Shift+C");
+                }
+                self.menu = Menu::new(alloc::vec![
+                    copy,
+                    MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+Shift+V"),
+                    MenuItem::separator(),
+                    MenuItem::new(M_ALL, "Tümünü seç").key("Ctrl+Shift+A"),
+                ]);
+                self.menu.open_at(ev.x, ev.y, Rect::new(0, 0, self.w, self.h));
+                self.vt.mark_all();
+            }
+            _ => {}
+        }
+    }
+
+    fn paste(&mut self, text: &str, _ctx: &mut Ctx) {
+        if self.exited.is_some() || text.is_empty() {
+            return;
+        }
+        // Satır sonları Enter olarak gider
+        let data: String = text.replace("\r\n", "\r").replace('\n', "\r");
+        self.clear_sel();
+        if self.vt.view > 0 {
+            self.vt.view = 0;
+            self.vt.mark_all();
+        }
+        self.send(data.as_bytes());
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {
+        if kind != "dosya" || self.exited.is_some() {
+            return;
+        }
+        // Bırakılan dosya yollarını tırnaklı olarak yaz
+        let mut s = String::new();
+        for p in data.lines().filter(|l| !l.is_empty()) {
+            s.push_str(&quote(p));
+            s.push(' ');
+        }
+        self.send(s.as_bytes());
     }
 
     fn poll_fd(&self) -> Option<usize> {
@@ -333,6 +566,42 @@ impl App for Terminal {
         }
         self.vt.dirty[self.vt.row.min(self.vt.rows - 1)] = true;
     }
+}
+
+impl Terminal {
+    fn command(&mut self, id: u32, ctx: &mut Ctx) {
+        match id {
+            M_COPY => self.copy(ctx),
+            M_PASTE => ctx.actions.push(Action::RequestPaste),
+            M_ALL => {
+                let first = self.vt.dropped;
+                let mut last = self.vt.abs_of_row(0) + self.vt.view.min(self.vt.scrollback.len()) + self.vt.rows - 1;
+                while last > first && self.line_text(last, 0, usize::MAX).is_empty() {
+                    last -= 1;
+                }
+                self.sel = Some(((first, 0), (last, self.vt.cols)));
+                self.vt.mark_all();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Kabuk için alıntı (gerekmiyorsa olduğu gibi)
+fn quote(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=:,".contains(&b)) {
+        return String::from(s);
+    }
+    let mut o = String::from("'");
+    for ch in s.chars() {
+        if ch == '\'' {
+            o.push_str("'\\''");
+        } else {
+            o.push(ch);
+        }
+    }
+    o.push('\'');
+    o
 }
 
 larp::main!(main);

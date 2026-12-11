@@ -1055,6 +1055,41 @@ def t_files(vm):
     ok_run(vm, f"rm -r {d}")
 
 
+def t_term_clip(vm):
+    """Terminal: tümünü seç + kopyala, sonra yapıştır (tee ile dosyaya)."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"rm -f {home}/pano")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "ucbirim & sleep 1; ps", contains=["ucbirim"])
+    time.sleep(2.5)
+
+    def typek(s):
+        for ch in s:
+            vm.keys({" ": "spc"}.get(ch, ch))
+            time.sleep(0.04)
+    typek("echo xyz123")
+    vm.keys("ret")
+    time.sleep(1)
+    vm.keys("ctrl-shift-a", "ctrl-shift-c")
+    time.sleep(0.5)
+    vm.screenshot(os.path.join(vm.work, "tc_0.ppm"))
+    typek("tee pano")
+    vm.keys("ret")
+    time.sleep(0.8)
+    vm.keys("ctrl-shift-v")
+    time.sleep(0.8)
+    vm.keys("ret")
+    vm.keys("ctrl-d")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "tc_1.ppm"))
+    ok_run(vm, f"cat {home}/pano", contains=["echo xyz123", "xyz123"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/pano")
+
+
 def t_music(vm):
     """FLAC çözücü (play) ve Müzik uygulaması: çalarken ekran canlanır."""
     out = ok_run(vm, "echo H=$HOME")
@@ -1231,6 +1266,7 @@ TESTS = [
     ("saat", t_clock),
     ("oyunlar", t_games),
     ("dosyalar", t_files),
+    ("terminal-pano", t_term_clip),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),
     ("kapanış", t_shutdown),

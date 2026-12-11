@@ -76,6 +76,8 @@ pub struct Vt {
     pub view: usize,
     /// Programa geri gönderilecek yanıtlar (imleç konumu sorgusu gibi)
     pub responses: Vec<u8>,
+    /// Geri kaydırmadan atılan satır sayısı (mutlak satır numaraları için)
+    pub dropped: usize,
 }
 
 impl Vt {
@@ -107,6 +109,7 @@ impl Vt {
             utf8_need: 0,
             view: 0,
             responses: Vec::new(),
+            dropped: 0,
         }
     }
 
@@ -130,6 +133,22 @@ impl Vt {
             return &self.grid[gr * self.cols..(gr + 1) * self.cols];
         }
         &self.grid[r * self.cols..(r + 1) * self.cols]
+    }
+
+    /// Ekran satırının mutlak numarası (geçmiş + ekran boyunca sabit)
+    pub fn abs_of_row(&self, r: usize) -> usize {
+        let view = self.view.min(self.scrollback.len());
+        self.dropped + self.scrollback.len() - view + r
+    }
+
+    /// Mutlak numarası verilen satır (geçmişten atıldıysa `None`)
+    pub fn line_abs(&self, abs: usize) -> Option<&[Cell]> {
+        let idx = abs.checked_sub(self.dropped)?;
+        if idx < self.scrollback.len() {
+            return Some(&self.scrollback[idx]);
+        }
+        let gr = idx - self.scrollback.len();
+        (gr < self.rows).then(|| &self.grid[gr * self.cols..(gr + 1) * self.cols])
     }
 
     pub fn scroll_view(&mut self, delta: isize) {
@@ -186,6 +205,7 @@ impl Vt {
     fn push_scrollback(&mut self, line: Vec<Cell>) {
         if self.scrollback.len() >= SCROLLBACK {
             self.scrollback.pop_front();
+            self.dropped += 1;
         }
         self.scrollback.push_back(line);
     }
