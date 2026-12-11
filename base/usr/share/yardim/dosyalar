@@ -2,12 +2,61 @@ AD
     dosyalar - masaüstü dosya yöneticisi
 
 KULLANIM
-    dosyalar [DİZİN]
+    dosyalar [DİZİN | DOSYA]
 
 AÇIKLAMA
-    Dizinleri simgelerle gösterir. Çift tıklama dizine girer ya da dosyayı
-    açar (metin dosyaları düzenleyicide, programlar terminalde çalışır).
-    Klavye: oklar seçer, Enter açar, Backspace üst dizine çıkar.
+    Dosya ve klasörleri ızgara (resimlerde küçük önizlemeyle) ya da
+    sütunlu liste olarak gösterir. Bir dosya verilirse klasörü açılır ve
+    dosya seçili gelir.
+
+    Soldaki kenar çubuğunda Ev, Müzik, Resimler, kök klasör, programlar,
+    duvar kâğıtları, /tmp ve bağlı diskler bulunur. Üstteki yol
+    parçalarına tıklayarak üst klasörlere atlayabilir, boş yere tıklayarak
+    (ya da Ctrl+L) yolu elle yazabilirsiniz. Sağ üstteki kutu klasördeki
+    öğeleri ada göre süzer.
+
+    Çift tıklama ya da Enter, klasöre girer veya dosyayı uygun uygulamayla
+    açar: resimler Resim Görüntüleyici'de, WAV/FLAC Müzik'te, metinler Not
+    Defteri'nde açılır; programlar ve betikler terminalde çalışır.
+    Türü tanınmayan dosyalar için Not Defteri önerilir.
+
+    Liste görünümünde sütun başlıkları (Ad, Boyut, Değiştirilme) sıralar;
+    aynı başlığa yeniden tıklamak yönü çevirir.
+
+SEÇME VE TAŞIMA
+    Tıklama              tek öğe seçer
+    Ctrl+tıklama         seçime ekler/çıkarır
+    Shift+tıklama        aralık seçer
+    Boş yerde sürükleme  dikdörtgenle seçer
+    Sürükle-bırak        klasöre ya da kenar çubuğundaki bir yere bırakmak
+                         taşır; başka bir pencereye bırakmak orada açar
+                         (Müzik çalma listesine ekler, Not Defteri açar);
+                         masaüstüne bırakmak dosyayı uygulamasıyla açar
+    Başka pencereden     buraya bırakılan dosyalar bu klasöre kopyalanır
+
+    Sağ tık menüsü: Aç, Not Defteri ile aç, Terminalde aç, Kes, Kopyala,
+    Yapıştır, Yeniden adlandır, Sil, Yolu kopyala, Özellikler; boş yerde
+    Yeni klasör, Yeni metin belgesi, Liste görünümü, Gizli dosyalar.
+
+KISAYOLLAR
+    Oklar, Home, End      gezinme (Shift ile seçimi genişletir)
+    Enter                 aç
+    Backspace, Alt+↑      üst klasör
+    Alt+← / Alt+→         geri / ileri
+    Ctrl+C / Ctrl+X       kopyala / kes (yollar metin olarak da panoya gider)
+    Ctrl+V                yapıştır (panoda yol varsa onu kopyalar)
+    F2                    yeniden adlandır
+    Delete                sil (onay sorulur, kalıcıdır)
+    Ctrl+Shift+N          yeni klasör
+    Ctrl+A                tümünü seç
+    Ctrl+H                gizli dosyaları göster/gizle
+    Ctrl+F                arama kutusu
+    Ctrl+L                yolu yaz
+    F5                    yenile (klasör değişiklikleri kendiliğinden de
+                          görünür)
+    Harf yazmak           o harflerle başlayan öğeye atlar
+
+    Aynı adda bir öğe varsa yapıştırılan kopya "ad (2).uzantı" olur.
 
 BAKINIZ
-    masa, ls
+    masa, ls, cp, mv, rm

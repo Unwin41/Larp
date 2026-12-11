@@ -1005,6 +1005,56 @@ def t_games(vm):
     time.sleep(3)
 
 
+def t_files(vm):
+    """Dosyalar: kopyala/yapıştır, yeniden adlandır, sil, yeni klasör (klavyeyle)."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    d = f"{home}/dtest"
+    ok_run(vm, f"rm -r {d} 2>/dev/null; mkdir -p {d}; echo merhaba > {d}/a.txt; echo x > {d}/c.txt")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, f"dosyalar {d} & sleep 1; ps", contains=["dosyalar"])
+    time.sleep(2.5)
+    vm.screenshot(os.path.join(vm.work, "do_0.ppm"))
+    # a.txt seçili gelir (ilk öğe); kopyala-yapıştır
+    vm.keys("home", "ctrl-c", "ctrl-v")
+    time.sleep(1.5)
+    ok_run(vm, f"ls {d}", contains=["a (2).txt", "a.txt", "c.txt"])
+    # Yapıştırılan kopya seçili: yeniden adlandır
+    vm.keys("f2")
+    time.sleep(0.5)
+    for k in "bnot":
+        vm.keys(k)
+        time.sleep(0.05)
+    vm.keys("ret")
+    time.sleep(1.5)
+    out = ok_run(vm, f"ls {d}; cat {d}/bnot", contains=["bnot", "merhaba"])
+    expect("a (2).txt" not in out, "yeniden adlandırma eski adı bırakmış")
+    # Sil (onay kutusunda Enter = Sil)
+    vm.keys("delete")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "do_1.ppm"))
+    vm.keys("ret")
+    time.sleep(1.5)
+    out = ok_run(vm, f"ls {d}")
+    expect("bnot" not in out and "a.txt" in out, f"silme yanlış: {out!r}")
+    # Yeni klasör; ad kutusunda Esc varsayılan adı bırakır
+    vm.keys("ctrl-shift-n")
+    time.sleep(1)
+    vm.keys("esc")
+    time.sleep(1)
+    ok_run(vm, f"ls {d}", contains=["Yeni klasör"])
+    # Dışarıdan eklenen dosya kendiliğinden görünür (ekran değişir)
+    before = vm.screenshot(os.path.join(vm.work, "do_2.ppm"))
+    ok_run(vm, f"echo z > {d}/zz.txt")
+    time.sleep(3)
+    after = vm.screenshot(os.path.join(vm.work, "do_3.ppm"))
+    expect(after[2] != before[2], "dışarıdan eklenen dosya görünmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -r {d}")
+
+
 def t_music(vm):
     """FLAC çözücü (play) ve Müzik uygulaması: çalarken ekran canlanır."""
     out = ok_run(vm, "echo H=$HOME")
@@ -1180,6 +1230,7 @@ TESTS = [
     ("ayarlar", t_settings),
     ("saat", t_clock),
     ("oyunlar", t_games),
+    ("dosyalar", t_files),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),
     ("kapanış", t_shutdown),
