@@ -875,6 +875,60 @@ def t_desktop_apps(vm):
     expect(rc == 1 and "masaüstüne bağlanılamadı" in out, f"masaüstü yokken hesap: {rc} {out}")
 
 
+def t_desktop2(vm):
+    """Masaüstü 2.0: yeni uygulamalar, sanal masaüstleri, ekran görüntüsü,
+    kilit ekranı ve duvar kâğıdı."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    empty = vm.screenshot(os.path.join(vm.work, "m2_0.ppm"))
+    ok_run(vm, "notdefteri /home/larp/BENIOKU.txt & resim /home/larp/Resimler/kuzey.png & sleep 3; ps",
+           contains=["notdefteri", "resim"])
+    two = vm.screenshot(os.path.join(vm.work, "m2_1.ppm"))
+    expect(two[2] != empty[2], "uygulama pencereleri açılmadı")
+    # Ekran görüntüsü (PrintScreen) ~/Resimler altına PNG yazar
+    ok_run(vm, f"rm -f {home}/Resimler/ekran-*.png")
+    vm.keys("print")
+    time.sleep(3)
+    out = ok_run(vm, f"ls {home}/Resimler")
+    expect("ekran-" in out, f"ekran görüntüsü kaydedilmedi:\n{out}")
+    # Sanal masaüstü 2: boş olmalı; geri dönünce pencereler yerinde
+    vm.keys("ctrl-alt-right")
+    time.sleep(1.5)
+    d2 = vm.screenshot(os.path.join(vm.work, "m2_2.ppm"))
+    expect(d2[2] != two[2], "sanal masaüstü değişmedi")
+    vm.keys("ctrl-alt-left")
+    time.sleep(1.5)
+    # Kilit ekranı: Super+L, yanlış parola, doğru parola
+    vm.keys("meta_l-l")
+    time.sleep(1.5)
+    locked = vm.screenshot(os.path.join(vm.work, "m2_3.ppm"))
+    for k in ["y", "a", "n", "l", "i", "s", "ret"]:
+        vm.keys(k)
+    time.sleep(3)
+    vm.screenshot(os.path.join(vm.work, "m2_4.ppm"))
+    for k in ["l", "a", "r", "p", "ret"]:
+        vm.keys(k)
+    time.sleep(3)
+    unlocked = vm.screenshot(os.path.join(vm.work, "m2_5.ppm"))
+    expect(unlocked[2] != locked[2], "kilit açılmadı")
+    # Duvar kâğıdı ayarı kalıcı dosyaya yazılır
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    out = ok_run(vm, "ps")
+    expect(not any(l.split()[-1:] == ["masa"] for l in out.splitlines() if "zombi" not in l),
+           f"oturum kapanmadı (Ctrl+Alt+Backspace):\n{out}")
+    ok_run(vm, f"mkdir -p {home}/.config; echo duvar=/usr/share/duvar/gun-batimi.jpg > {home}/.config/masa.conf")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(6)
+    wall = vm.screenshot(os.path.join(vm.work, "m2_6.ppm"))
+    expect(wall[2] != empty[2], "duvar kâğıdı değişmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/.config/masa.conf")
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -1003,6 +1057,7 @@ TESTS = [
     ("takas", t_swap),
     ("masaüstü", t_desktop),
     ("uygulamalar", t_desktop_apps),
+    ("masaüstü2", t_desktop2),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),

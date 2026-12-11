@@ -124,6 +124,7 @@ pub fn run<A: App>(mut app: A) -> i32 {
     let mut focused = false;
     let mut full = true;
     let mut last_tick = larp::time::uptime_ms();
+    let mut last_frame = last_tick;
     loop {
         // Sunucudan gelenler
         let mut ctx = Ctx::default();
@@ -155,6 +156,15 @@ pub fn run<A: App>(mut app: A) -> i32 {
                 }
                 Msg::CloseRequest => app.close_requested(&mut ctx),
                 Msg::Clip(text) => app.paste(&text, &mut ctx),
+                Msg::Settings(text) => {
+                    let list: Vec<(String, String)> = text
+                        .lines()
+                        .filter_map(|l| l.split_once('=').map(|(k, v)| (String::from(k.trim()), String::from(v.trim()))))
+                        .collect();
+                    app.settings(&list, &mut ctx);
+                }
+                Msg::Captured(p) => app.captured(if p.is_empty() { None } else { Some(&p) }, &mut ctx),
+                Msg::Drop { x, y, kind, data } => app.dropped(x, y, &kind, &data, &mut ctx),
                 _ => {}
             }
         }
@@ -167,6 +177,12 @@ pub fn run<A: App>(mut app: A) -> i32 {
         if now - last_tick >= 1000 {
             last_tick = now;
             app.tick(&mut ctx);
+        }
+        if let Some(iv) = app.frame_interval()
+            && now - last_frame >= iv
+        {
+            last_frame = now;
+            app.frame(&mut ctx);
         }
 
         // İstekler
@@ -197,7 +213,10 @@ pub fn run<A: App>(mut app: A) -> i32 {
             fds.push(PollFd { fd: fd as i32, events: POLL_IN, revents: 0 });
         }
         let now = larp::time::uptime_ms();
-        let timeout = 1000u64.saturating_sub(now - last_tick).max(1);
+        let mut timeout = 1000u64.saturating_sub(now - last_tick).max(1);
+        if let Some(iv) = app.frame_interval() {
+            timeout = timeout.min(iv.saturating_sub(now - last_frame).max(1));
+        }
         larp::io::poll(&mut fds, Some(timeout));
         if fds[0].revents & (POLL_IN | POLL_HUP) != 0 && !conn.fill() {
             // Masaüstü pencereyi kapattı ya da kapandı.
@@ -226,6 +245,11 @@ fn dispatch(conn: &Conn, ctx: &mut Ctx) -> bool {
             Action::CopyText(t) => Msg::ClipSet(t),
             Action::Notify { title, body } => Msg::Notify { title, body },
             Action::RequestPaste => Msg::ClipGet,
+            Action::Setting { key, value } => Msg::Setting { key, value },
+            Action::GetSettings => Msg::GetSettings,
+            Action::Capture { mode, delay } => Msg::Capture { mode, delay },
+            Action::Launch { program, arg } => Msg::Launch { program, arg },
+            Action::DragStart { kind, data, label } => Msg::DragStart { kind, data, label },
         };
         conn.send(&m);
     }

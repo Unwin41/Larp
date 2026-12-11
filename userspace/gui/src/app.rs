@@ -16,7 +16,10 @@ pub mod key {
     pub const TAB: u16 = 0x0F;
     pub const ENTER: u16 = 0x1C;
     pub const KP_ENTER: u16 = 0x11C;
+    pub const F3: u16 = 0x3D;
     pub const F4: u16 = 0x3E;
+    pub const F5: u16 = 0x3F;
+    pub const SPACE: u16 = 0x39;
     pub const T: u16 = 0x14;
     pub const HOME: u16 = 0x147;
     pub const UP: u16 = 0x148;
@@ -49,6 +52,17 @@ impl KeyEv {
     }
     pub fn shift(&self) -> bool {
         self.mods & larp::fb::input_mods::SHIFT != 0
+    }
+    /// Ctrl ile basılan harf ('a'..'z'); Ctrl+harf denetim karakteri olarak gelir.
+    pub fn ctrl_letter(&self) -> Option<char> {
+        if !self.ctrl() || matches!(self.code, key::BACKSPACE | key::TAB | key::ENTER | key::KP_ENTER | key::ESC) {
+            return None;
+        }
+        match self.ch? {
+            c @ '\x01'..='\x1a' => Some((b'a' + c as u8 - 1) as char),
+            c if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+            _ => None,
+        }
     }
 }
 
@@ -140,6 +154,16 @@ pub enum Action {
     Notify { title: String, body: String },
     /// Panodaki metni iste; gelince [`App::paste`] çağrılır
     RequestPaste,
+    /// Masaüstü ayarını değiştir ("duvar", "ses", ...)
+    Setting { key: String, value: String },
+    /// Masaüstü ayarlarını iste; gelince [`App::settings`] çağrılır
+    GetSettings,
+    /// Ekran görüntüsü (0 tüm ekran, 1 etkin pencere, 2 bölge); bitince [`App::captured`]
+    Capture { mode: u8, delay: u8 },
+    /// Programı bir dosya yoluyla başlat
+    Launch { program: String, arg: String },
+    /// Sürükle-bırak başlat (fare düğmesi basılıyken)
+    DragStart { kind: String, data: String, label: String },
 }
 
 #[derive(Default)]
@@ -178,6 +202,30 @@ pub trait App {
     fn close_requested(&mut self, ctx: &mut Ctx) {
         ctx.actions.push(Action::Close);
     }
+    /// [`Action::GetSettings`] yanıtı: (anahtar, değer) çiftleri
+    fn settings(&mut self, _list: &[(String, String)], _ctx: &mut Ctx) {}
+    /// [`Action::Capture`] yanıtı: kaydedilen dosya (`None`: iptal/başarısız)
+    fn captured(&mut self, _path: Option<&str>, _ctx: &mut Ctx) {}
+    /// Pencereye bir şey bırakıldı (`kind` "dosya" ise `data` bir yoldur)
+    fn dropped(&mut self, _x: i32, _y: i32, _kind: &str, _data: &str, _ctx: &mut Ctx) {}
+    /// Canlandırma: `Some(ms)` dönerse [`App::frame`] bu aralıkla çağrılır
+    fn frame_interval(&self) -> Option<u64> {
+        None
+    }
+    fn frame(&mut self, _ctx: &mut Ctx) {}
+}
+
+/// Dosya uzantısına göre onu açacak program
+pub fn program_for(path: &str) -> Option<&'static str> {
+    let l = path.to_lowercase();
+    let ext = l.rsplit('.').next().unwrap_or("");
+    Some(match ext {
+        "png" | "bmp" | "jpg" | "jpeg" | "ppm" | "pgm" => "resim",
+        "wav" | "flac" => "muzik",
+        "txt" | "md" | "rs" | "c" | "h" | "lua" | "sh" | "conf" | "cfg" | "ini" | "log" | "json" | "toml" | "csv"
+        | "html" | "css" => "notdefteri",
+        _ => return None,
+    })
 }
 
 // ─────────────────────── Ortak arayüz parçaları ───────────────────────

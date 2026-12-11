@@ -1,0 +1,14 @@
+AD
+    kilitac - kilit ekranı parola denetleyicisi
+
+KULLANIM
+    kilitac
+
+AÇIKLAMA
+    Standart girdiden bir satır parola okur ve çağıran kullanıcının
+    parolasıyla karşılaştırır. Doğruysa 0, yanlışsa bir saniye bekleyip 1
+    ile çıkar. masa kilit ekranının parolayı denetlemek için kullandığı
+    setuid yardımcıdır; elle çalıştırmak gerekmez.
+
+BAKINIZ
+    masa, passwd, login

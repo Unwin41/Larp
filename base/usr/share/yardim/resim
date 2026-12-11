@@ -1,0 +1,22 @@
+AD
+    resim - resim görüntüleyici
+
+KULLANIM
+    resim [DOSYA]
+
+AÇIKLAMA
+    PNG, JPEG (temel), BMP ve PPM resimlerini gösterir. Fare tekerleğiyle
+    yakınlaştırılır, sürükleyerek kaydırılır. Aynı klasördeki diğer
+    resimler arasında gezilebilir ve resim masaüstü duvar kâğıdı yapılabilir.
+    Dosyalar penceresinden resim sürükleyip bırakmak da onu açar.
+
+    Kısayollar
+      ← / →          önceki / sonraki resim
+      + / -          yakınlaştır / uzaklaştır
+      0              pencereye sığdır
+      1              gerçek boyut (1:1)
+      R              90° döndür
+      Ctrl+O         dosya aç
+
+BAKINIZ
+    masa, dosyalar

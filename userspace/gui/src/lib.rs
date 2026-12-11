@@ -3,6 +3,8 @@
 //! - [`gfx`]: piksel tamponu ([`gfx::Canvas`]), şekiller, yazı çizimi
 //! - [`ttf`], [`text`]: TrueType okuyucu/çizici ve orantılı yazı yerleşimi
 //! - [`theme`], [`icons`]: masaüstünün renkleri, ölçüleri ve simgeleri
+//! - [`image`]: BMP/PNG/JPEG/PPM çözücüler, PNG kodlayıcı, ölçekleme
+//! - [`widgets`]: düğme, metin kutusu, düzenleyici, liste, menü, iletişim kutuları
 //! - [`app`]: pencere uygulaması arayüzü ([`app::App`]) ve olaylar
 //! - [`proto`]: masaüstü sunucusu (`masa`) ile uygulamalar arasındaki
 //!   pencere protokolü
@@ -17,10 +19,12 @@ pub mod app;
 pub mod client;
 pub mod gfx;
 pub mod icons;
+pub mod image;
 pub mod proto;
 pub mod text;
 pub mod theme;
 pub mod ttf;
+pub mod widgets;
 
 #[path = "../../../kernel/src/drivers/glyphs.rs"]
 #[allow(dead_code)]

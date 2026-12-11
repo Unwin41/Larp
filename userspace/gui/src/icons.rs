@@ -16,10 +16,19 @@ pub enum Icon {
     Logout,
     Reboot,
     Power,
+    Settings,
+    Notepad,
+    Music,
+    Clock,
+    Image,
+    Audio,
+    Screenshot,
+    Games,
+    Lock,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 11] = [
+    pub const ALL: [Icon; 20] = [
         Icon::Terminal,
         Icon::Folder,
         Icon::File,
@@ -31,6 +40,15 @@ impl Icon {
         Icon::Logout,
         Icon::Reboot,
         Icon::Power,
+        Icon::Settings,
+        Icon::Notepad,
+        Icon::Music,
+        Icon::Clock,
+        Icon::Image,
+        Icon::Audio,
+        Icon::Screenshot,
+        Icon::Games,
+        Icon::Lock,
     ];
 
     /// Protokolde taşınan numara
@@ -142,6 +160,126 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
             ring(c, x + s / 2, y + s / 2 + px(2), s * 15 / 48, lw, RED, false);
             c.line_q(qx + q(24), qy + q(6), qx + q(24), qy + q(24), lw, RED);
         }
+        Icon::Settings => {
+            // Dişli: 8 diş, gövde, ortada delik
+            let (cx, cy) = (x + s / 2, y + s / 2);
+            let col = 0x8f9bc4;
+            for i in 0..8 {
+                let a = i as f32 * core::f32::consts::PI / 4.0;
+                let (dx, dy) = (libm::cosf(a), libm::sinf(a));
+                let r0 = s as f32 * 0.22;
+                let r1 = s as f32 * 0.43;
+                c.line_q(
+                    ((cx as f32 + dx * r0) * 4.0) as i32,
+                    ((cy as f32 + dy * r0) * 4.0) as i32,
+                    ((cx as f32 + dx * r1) * 4.0) as i32,
+                    ((cy as f32 + dy * r1) * 4.0) as i32,
+                    (s * 4 * 7 / 48).max(6),
+                    col,
+                );
+            }
+            c.circle(cx, cy, s * 14 / 48, col);
+            c.circle(cx, cy, s * 6 / 48, 0x1a1b26);
+        }
+        Icon::Notepad => {
+            let body = Rect::new(x + px(8), y + px(5), s - px(16), s - px(9));
+            c.round_rect(body, px(4).max(1), 0xf4e3a1);
+            c.round_rect(Rect::new(body.x, body.y, body.w, px(9)), px(4).max(1), 0xe0af68);
+            c.fill(Rect::new(body.x, body.y + px(5), body.w, px(4)), 0xe0af68);
+            for i in 0..4 {
+                let yy = body.y + px(16) + i * px(6);
+                c.fill(Rect::new(body.x + px(5), yy, body.w - px(10), px(2).max(1)), 0xb8a77a);
+            }
+            // Kalem
+            c.line_q(qx + q(40), qy + q(14), qx + q(26), qy + q(38), lw * 3 / 2, ACCENT);
+            c.line_q(qx + q(26), qy + q(38), qx + q(25), qy + q(41), lw, 0x2a2a3a);
+        }
+        Icon::Music | Icon::Audio => {
+            if icon == Icon::Music {
+                c.round_rect(r.inset(px(3)), px(10).max(2), 0x7c4dbd);
+                c.round_rect(r.inset(px(3)).offset(0, 0), px(10).max(2), mix(0x7c4dbd, ACCENT_2, 80));
+            } else {
+                let body = Rect::new(x + px(9), y + px(4), s - px(18), s - px(8));
+                c.round_rect(body, px(4).max(1), 0xd7c8f5);
+            }
+            let ink = if icon == Icon::Music { WHITE } else { 0x5b3d99 };
+            // Çift sekizlik nota
+            c.circle(x + px(18), y + px(33), px(5).max(2), ink);
+            c.circle(x + px(32), y + px(30), px(5).max(2), ink);
+            c.line_q(qx + q(22), qy + q(33), qx + q(22), qy + q(14), lw, ink);
+            c.line_q(qx + q(36), qy + q(30), qx + q(36), qy + q(11), lw, ink);
+            c.line_q(qx + q(22), qy + q(14), qx + q(36), qy + q(11), lw * 3 / 2, ink);
+        }
+        Icon::Clock => {
+            let (cx, cy) = (x + s / 2, y + s / 2);
+            c.circle(cx, cy, s / 2 - px(3), 0xe6e9f5);
+            c.circle(cx, cy, s / 2 - px(6), 0x24283b);
+            for i in 0..12 {
+                let a = i as f32 * core::f32::consts::PI / 6.0;
+                let rr = (s / 2 - px(9)) as f32;
+                let (tx, ty) = (cx as f32 + libm::cosf(a) * rr, cy as f32 + libm::sinf(a) * rr);
+                c.circle(tx as i32, ty as i32, 1.max(px(1)), if i % 3 == 0 { WHITE } else { MUTED });
+            }
+            c.line_q(cx * 4, cy * 4, qx + q(24), qy + q(13), lw, WHITE);
+            c.line_q(cx * 4, cy * 4, qx + q(32), qy + q(28), lw, ACCENT);
+            c.circle(cx, cy, px(2).max(1), ORANGE);
+        }
+        Icon::Image => {
+            let body = Rect::new(x + px(4), y + px(8), s - px(8), s - px(16));
+            c.round_rect(body, px(5).max(1), 0x3d59a1);
+            c.round_rect(body.inset(px(2)), px(4).max(1), 0x7dcfff);
+            // Güneş ve dağlar
+            c.circle(x + px(32), y + px(17), px(4).max(1), YELLOW);
+            let base = body.bottom() - px(3);
+            for i in 0..px(18) {
+                // sol büyük dağ
+                c.fill(Rect::new(x + px(7) + px(16) - i, base - i, i * 2, 1), 0x2f8a5b);
+            }
+            for i in 0..px(11) {
+                c.fill(Rect::new(x + px(30) - i, base - i, i * 2, 1), 0x56b07a);
+            }
+        }
+        Icon::Screenshot => {
+            c.round_rect(Rect::new(x + px(4), y + px(12), s - px(8), s - px(20)), px(6).max(2), 0x3b4261);
+            c.round_rect(Rect::new(x + px(16), y + px(7), px(16), px(8)), px(3).max(1), 0x3b4261);
+            c.circle(x + s / 2, y + px(27), px(9).max(2), 0x16161e);
+            c.circle(x + s / 2, y + px(27), px(6).max(2), ACCENT);
+            c.circle(x + s / 2 - px(2), y + px(25), px(2).max(1), 0xd0dcff);
+            c.circle(x + px(36), y + px(17), px(2).max(1), RED);
+        }
+        Icon::Games => {
+            let body = Rect::new(x + px(3), y + px(14), s - px(6), px(22));
+            c.round_rect(body, px(11).max(2), 0x5a4b8c);
+            // Yön tuşları
+            c.fill(Rect::new(x + px(11), y + px(23), px(10), px(4).max(1)), 0xe6e9f5);
+            c.fill(Rect::new(x + px(14), y + px(20), px(4).max(1), px(10)), 0xe6e9f5);
+            c.circle(x + px(32), y + px(22), px(3).max(1), GREEN);
+            c.circle(x + px(38), y + px(27), px(3).max(1), RED);
+            c.circle(x + px(32), y + px(32), px(3).max(1), YELLOW);
+        }
+        Icon::Lock => {
+            ring_arc(c, x + s / 2, y + px(20), px(9), lw, TEXT_DIM);
+            c.round_rect(Rect::new(x + px(10), y + px(20), s - px(20), px(20)), px(5).max(1), YELLOW);
+            c.circle(x + s / 2, y + px(29), px(3).max(1), 0x3a2e14);
+            c.fill(Rect::new(x + s / 2 - 1.max(px(1)) / 2, y + px(29), 1.max(px(2)), px(6)), 0x3a2e14);
+        }
+    }
+}
+
+/// Üst yarım halka (kilit sapı)
+fn ring_arc(c: &mut Canvas, cx: i32, cy: i32, r: i32, w4: i32, color: u32) {
+    let n = 12;
+    for i in 0..n {
+        let a0 = core::f32::consts::PI * (1.0 + i as f32 / n as f32);
+        let a1 = core::f32::consts::PI * (1.0 + (i + 1) as f32 / n as f32);
+        c.line_q(
+            ((cx as f32 + libm::cosf(a0) * r as f32) * 4.0) as i32,
+            ((cy as f32 + libm::sinf(a0) * r as f32) * 4.0) as i32,
+            ((cx as f32 + libm::cosf(a1) * r as f32) * 4.0) as i32,
+            ((cy as f32 + libm::sinf(a1) * r as f32) * 4.0) as i32,
+            w4,
+            color,
+        );
     }
 }
 

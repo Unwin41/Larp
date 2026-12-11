@@ -1,0 +1,23 @@
+AD
+    notdefteri - masaüstü metin düzenleyici
+
+KULLANIM
+    notdefteri [DOSYA]
+
+AÇIKLAMA
+    Masaüstünde düz metin dosyalarını açıp düzenlemeye yarar. Geri alma ve
+    yineleme, arama, satır numaraları ve eş genişlikli yazı tipi seçeneği
+    vardır. Kaydedilmemiş değişiklik varken pencere kapatılırsa sorar.
+
+    Kısayollar
+      Ctrl+N         yeni belge
+      Ctrl+O         dosya aç
+      Ctrl+S         kaydet (Ctrl+Shift+S: farklı kaydet)
+      Ctrl+W         pencereyi kapat
+      Ctrl+Z / Y     geri al / yinele
+      Ctrl+X / C / V kes / kopyala / yapıştır
+      Ctrl+A         tümünü seç
+      Ctrl+F, F3     ara, sonrakini bul
+
+BAKINIZ
+    edit, masa, resim

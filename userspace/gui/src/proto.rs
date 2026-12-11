@@ -54,6 +54,19 @@ pub enum Msg {
     ClipSet(String),
     ClipGet,
     Notify { title: String, body: String },
+    /// Masaüstü ayarını değiştir (sunucu uygular ve kalıcı yapar)
+    Setting { key: String, value: String },
+    /// Masaüstü ayarlarını iste (yanıt: `Settings`)
+    GetSettings,
+    /// Ekran görüntüsü al: `mode` 0 tüm ekran, 1 etkin pencere, 2 seçilen
+    /// bölge; `delay` saniye. Yanıt: `Captured`
+    Capture { mode: u8, delay: u8 },
+    /// Programı bağımsız değişkenle başlat (`args` boşlukla ayrılmaz, tek
+    /// değişkendir: genellikle bir dosya yolu)
+    Launch { program: String, arg: String },
+    /// Sürükleme başladı (fare düğmesi basılıyken): `data` bırakılan
+    /// pencereye `Drop` ile iletilir
+    DragStart { kind: String, data: String, label: String },
 
     // ───────────── sunucu → istemci ─────────────
     Welcome { screen_w: i32, screen_h: i32 },
@@ -63,6 +76,12 @@ pub enum Msg {
     Focus(bool),
     CloseRequest,
     Clip(String),
+    /// "anahtar=değer" satırları
+    Settings(String),
+    /// Kaydedilen ekran görüntüsünün yolu (boş: iptal edildi / başarısız)
+    Captured(String),
+    /// Pencerenin üzerine bir şey bırakıldı
+    Drop { x: i32, y: i32, kind: String, data: String },
 }
 
 /// `Mouse.kind` değerleri
@@ -84,6 +103,11 @@ mod t {
     pub const CLIP_SET: u16 = 8;
     pub const CLIP_GET: u16 = 9;
     pub const NOTIFY: u16 = 10;
+    pub const SETTING: u16 = 11;
+    pub const GET_SETTINGS: u16 = 12;
+    pub const CAPTURE: u16 = 13;
+    pub const LAUNCH: u16 = 14;
+    pub const DRAG_START: u16 = 15;
     pub const WELCOME: u16 = 101;
     pub const CONFIGURE: u16 = 102;
     pub const KEY: u16 = 103;
@@ -91,6 +115,9 @@ mod t {
     pub const FOCUS: u16 = 105;
     pub const CLOSE_REQ: u16 = 106;
     pub const CLIP: u16 = 107;
+    pub const SETTINGS: u16 = 108;
+    pub const CAPTURED: u16 = 109;
+    pub const DROP: u16 = 110;
 }
 
 struct W(Vec<u8>);
@@ -238,6 +265,43 @@ impl Msg {
                 w.u16(t::CLIP);
                 w.str(s);
             }
+            Msg::Setting { key, value } => {
+                w.u16(t::SETTING);
+                w.str(key);
+                w.str(value);
+            }
+            Msg::GetSettings => w.u16(t::GET_SETTINGS),
+            Msg::Capture { mode, delay } => {
+                w.u16(t::CAPTURE);
+                w.u8(*mode);
+                w.u8(*delay);
+            }
+            Msg::Launch { program, arg } => {
+                w.u16(t::LAUNCH);
+                w.str(program);
+                w.str(arg);
+            }
+            Msg::DragStart { kind, data, label } => {
+                w.u16(t::DRAG_START);
+                w.str(kind);
+                w.str(data);
+                w.str(label);
+            }
+            Msg::Settings(s) => {
+                w.u16(t::SETTINGS);
+                w.str(s);
+            }
+            Msg::Captured(s) => {
+                w.u16(t::CAPTURED);
+                w.str(s);
+            }
+            Msg::Drop { x, y, kind, data } => {
+                w.u16(t::DROP);
+                w.i32(*x);
+                w.i32(*y);
+                w.str(kind);
+                w.str(data);
+            }
         }
         let len = (w.0.len() - 4) as u32;
         w.0[..4].copy_from_slice(&len.to_le_bytes());
@@ -282,6 +346,14 @@ impl Msg {
             t::FOCUS => Msg::Focus(r.u8()? != 0),
             t::CLOSE_REQ => Msg::CloseRequest,
             t::CLIP => Msg::Clip(r.str()?),
+            t::SETTING => Msg::Setting { key: r.str()?, value: r.str()? },
+            t::GET_SETTINGS => Msg::GetSettings,
+            t::CAPTURE => Msg::Capture { mode: r.u8()?, delay: r.u8()? },
+            t::LAUNCH => Msg::Launch { program: r.str()?, arg: r.str()? },
+            t::DRAG_START => Msg::DragStart { kind: r.str()?, data: r.str()?, label: r.str()? },
+            t::SETTINGS => Msg::Settings(r.str()?),
+            t::CAPTURED => Msg::Captured(r.str()?),
+            t::DROP => Msg::Drop { x: r.i32()?, y: r.i32()?, kind: r.str()?, data: r.str()? },
             _ => return None,
         })
     }

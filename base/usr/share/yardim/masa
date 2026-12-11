@@ -19,6 +19,8 @@ AÇIKLAMA
       dosyalar     Dosya yöneticisi
       izleyici     Sistem izleyici
       hesap        Hesap makinesi
+      notdefteri   Not Defteri
+      resim        Resim görüntüleyici
       hakkinda     Larp hakkında
 
     Kısayollar
@@ -26,7 +28,19 @@ AÇIKLAMA
       Alt+Tab             pencereler arasında geç
       Alt+F4              pencereyi kapat
       Super               başlat menüsü
+      Super+← / →         pencereyi sola / sağa yasla
+      Super+↑ / ↓         büyüt / eski boyut ya da simge durumu
+      Super+1..4          sanal masaüstüne geç
+      Ctrl+Alt+← / →      önceki / sonraki masaüstü (Shift: pencereyi taşı)
+      Super+L, Ctrl+Alt+L ekranı kilitle
+      PrintScreen         ekran görüntüsü (Alt: etkin pencere),
+                          ~/Resimler klasörüne PNG olarak kaydedilir
       Ctrl+Alt+Backspace  oturumu kapat (metin kipine dön)
 
+AYARLAR
+    Duvar kâğıdı, ses düzeyi ve kendiliğinden kilitlenme süresi
+    ~/.config/masa.conf dosyasında saklanır (duvar=, ses=, kilit_dk=).
+    Duvar kâğıtları /usr/share/duvar klasöründedir.
+
 BAKINIZ
-    ucbirim, dosyalar, izleyici, hesap, hakkinda
+    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, hakkinda

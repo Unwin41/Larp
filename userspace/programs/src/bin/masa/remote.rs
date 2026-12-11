@@ -118,6 +118,11 @@ impl Remote {
             Msg::ClipSet(t) => ctx.actions.push(Action::CopyText(t)),
             Msg::ClipGet => ctx.actions.push(Action::RequestPaste),
             Msg::Notify { title, body } => ctx.actions.push(Action::Notify { title, body }),
+            Msg::Setting { key, value } => ctx.actions.push(Action::Setting { key, value }),
+            Msg::GetSettings => ctx.actions.push(Action::GetSettings),
+            Msg::Capture { mode, delay } => ctx.actions.push(Action::Capture { mode, delay }),
+            Msg::Launch { program, arg } => ctx.actions.push(Action::Launch { program, arg }),
+            Msg::DragStart { kind, data, label } => ctx.actions.push(Action::DragStart { kind, data, label }),
             _ => {}
         }
     }
@@ -219,5 +224,24 @@ impl App for Remote {
 
     fn close_requested(&mut self, _ctx: &mut Ctx) {
         self.send(&Msg::CloseRequest);
+    }
+
+    fn settings(&mut self, list: &[(String, String)], _ctx: &mut Ctx) {
+        let mut text = String::new();
+        for (k, v) in list {
+            text.push_str(k);
+            text.push('=');
+            text.push_str(v);
+            text.push('\n');
+        }
+        self.send(&Msg::Settings(text));
+    }
+
+    fn captured(&mut self, path: Option<&str>, _ctx: &mut Ctx) {
+        self.send(&Msg::Captured(String::from(path.unwrap_or(""))));
+    }
+
+    fn dropped(&mut self, x: i32, y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {
+        self.send(&Msg::Drop { x, y, kind: String::from(kind), data: String::from(data) });
     }
 }
