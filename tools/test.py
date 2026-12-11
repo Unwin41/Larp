@@ -982,6 +982,28 @@ def t_clock(vm):
     ok_run(vm, f"rm -f {home}/.config/saat.conf")
 
 
+def t_music(vm):
+    """FLAC çözücü (play) ve Müzik uygulaması: çalarken ekran canlanır."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    out = ok_run(vm, f"ls {home}/Müzik")
+    expect(".flac" in out, f"örnek müzik yok:\n{out}")
+    code, out = vm.run(f"play '{home}/Müzik/Sabah Kahvesi.flac' & sleep 2; kill %1; wait")
+    expect("FLAC, 32000 Hz" in out and "Larp Ses Atölyesi" in out, f"play FLAC açamadı:\n{out}")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, f"muzik '{home}/Müzik/Gece Yolculuğu.flac' & sleep 3; ps", contains=["muzik"])
+    a = vm.screenshot(os.path.join(vm.work, "mu_0.ppm"))
+    time.sleep(1.5)
+    b = vm.screenshot(os.path.join(vm.work, "mu_1.ppm"))
+    expect(a[2] != b[2], "Müzik çalarken ekran değişmiyor (çalmıyor mu?)")
+    vm.keys("spc")
+    time.sleep(1.5)
+    vm.screenshot(os.path.join(vm.work, "mu_2.ppm"))
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -1113,6 +1135,7 @@ TESTS = [
     ("masaüstü2", t_desktop2),
     ("ayarlar", t_settings),
     ("saat", t_clock),
+    ("müzik", t_music),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),

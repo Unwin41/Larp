@@ -15,6 +15,7 @@
 extern crate alloc;
 
 pub mod allocator;
+pub mod audio;
 pub mod cli;
 pub mod disk;
 pub mod crypto;
