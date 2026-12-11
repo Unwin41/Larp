@@ -982,6 +982,29 @@ def t_clock(vm):
     ok_run(vm, f"rm -f {home}/.config/saat.conf")
 
 
+def t_games(vm):
+    """Oyunlar: menü açılır, Kuyruk oyunu kendi kendine ilerler."""
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "oyunlar & sleep 1; ps", contains=["oyunlar"])
+    time.sleep(2)
+    menu = vm.screenshot(os.path.join(vm.work, "oy_0.ppm"))
+    vm.keys("right")
+    vm.keys("ret")
+    time.sleep(1.5)
+    a = vm.screenshot(os.path.join(vm.work, "oy_1.ppm"))
+    expect(a[2] != menu[2], "Kuyruk oyunu açılmadı")
+    time.sleep(1.5)
+    b = vm.screenshot(os.path.join(vm.work, "oy_2.ppm"))
+    expect(b[2] != a[2], "Kuyruk oyunu ilerlemiyor")
+    vm.keys("esc")
+    time.sleep(1)
+    back = vm.screenshot(os.path.join(vm.work, "oy_3.ppm"))
+    expect(back[2] != b[2], "Esc menüye dönmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
 def t_music(vm):
     """FLAC çözücü (play) ve Müzik uygulaması: çalarken ekran canlanır."""
     out = ok_run(vm, "echo H=$HOME")
@@ -1156,6 +1179,7 @@ TESTS = [
     ("masaüstü2", t_desktop2),
     ("ayarlar", t_settings),
     ("saat", t_clock),
+    ("oyunlar", t_games),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),
     ("kapanış", t_shutdown),

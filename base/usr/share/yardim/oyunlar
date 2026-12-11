@@ -1,0 +1,42 @@
+AD
+    oyunlar - Larp için tasarlanmış üç küçük oyun
+
+KULLANIM
+    oyunlar [yildiz | kuyruk | bagla]
+
+AÇIKLAMA
+    Masaüstünde Oyunlar penceresini açar. Menüden bir oyun seçip Enter'a
+    basın ya da kartına tıklayın. Esc oyundan menüye döner. En iyi skorlar
+    ~/.config/oyunlar.conf dosyasında saklanır.
+
+    Yıldız Avı
+        Süzülen gemiyle yıldızları toplayın, göktaşlarından kaçın. Art arda
+        toplanan yıldızlar çarpanı artırır. Üç canınız vardır.
+          Oklar / WASD   uç (gemi ataletle süzülür)
+          Boşluk         kısa atılma (bekleme süresi var)
+          P              duraklat
+
+    Kuyruk
+        Meyveleri yiyerek uzayın; kendinize ya da duvarlara çarpmayın. Altın
+        meyve daha çok puan verir ama kısa süre durur. Bölüm atladıkça
+        duvarlar ve geçitler belirir.
+          Oklar / WASD   yön
+          P              duraklat
+
+    Bağla
+        Ortadaki kaynaktan akım çıkar. Boruları döndürerek her kareyi
+        kaynağa bağlayın. Her bölüm tek bir ağaçla çözülür.
+          Tıklama        saat yönünde döndür (sağ tık: ters)
+          Oklar          imleci taşı
+          Boşluk / Q     imleçteki boruyu döndür (Q: ters)
+
+SEÇENEKLER
+    yildiz      doğrudan Yıldız Avı ile başla
+    kuyruk      doğrudan Kuyruk ile başla
+    bagla       doğrudan Bağla ile başla
+
+DOSYALAR
+    ~/.config/oyunlar.conf   en iyi skorlar
+
+BAKINIZ
+    masa
