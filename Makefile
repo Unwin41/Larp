@@ -173,10 +173,10 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
 	@ln -sf gzip $(INITRD_ROOT)/bin/gunzip && ln -sf gzip $(INITRD_ROOT)/bin/zcat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
-	@# su, passwd ve kilitac setuid kök, /home/larp kullanıcının (uid 1000).
+	@# su, passwd, kilitac ve sistemayar setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
 	@find $(INITRD_ROOT)/bin -type f -exec chmod 0755 {} +
-	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd $(INITRD_ROOT)/bin/kilitac
+	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd $(INITRD_ROOT)/bin/kilitac $(INITRD_ROOT)/bin/sistemayar
 	@chmod 0700 $(INITRD_ROOT)/root
 	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow

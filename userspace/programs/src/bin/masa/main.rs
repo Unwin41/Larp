@@ -60,9 +60,12 @@ fn reap() {
     list.retain(|&pid| matches!(process::try_wait(pid), Ok(None)));
 }
 
+/// Sistem sesleri açık mı (`sistem_sesleri` ayarı)
+static SOUNDS_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
 /// Sistem sesi çalar (arka planda); `wait` ise bitmesini bekler.
 fn sound(name: &str, wait: bool) {
-    if !larp::fs::exists("/dev/dsp") {
+    if !SOUNDS_ON.load(core::sync::atomic::Ordering::Relaxed) || !larp::fs::exists("/dev/dsp") {
         return;
     }
     let path = alloc::format!("/usr/share/sounds/{name}.wav");
@@ -405,7 +408,7 @@ impl Desk {
             sw,
             sh,
             back: Canvas::new(sw, sh, 0),
-            wall: make_wallpaper(sw, sh),
+            wall: gui::theme::default_wallpaper(sw, sh),
             wins: Vec::new(),
             next_id: 1,
             focused: None,
@@ -446,12 +449,16 @@ impl Desk {
             super_held: false,
         };
         d.reload_wallpaper();
+        d.dsp = larp::sound::Dsp::open().ok();
         if let Some(v) = d.setting("ses").and_then(|v| v.parse::<i32>().ok())
             && let Some(dsp) = &d.dsp
         {
             let _ = dsp.set_volume(v.clamp(0, 100) as u32);
         }
-        d.dsp = larp::sound::Dsp::open().ok();
+        if let Some(k) = d.setting("klavye") {
+            apply_keyboard(k);
+        }
+        SOUNDS_ON.store(d.setting("sistem_sesleri") != Some("0"), core::sync::atomic::Ordering::Relaxed);
         d.vol = d.dsp.as_ref().map(|s| s.volume()).unwrap_or(0);
         d.update_status();
         d.damage_all();
@@ -508,6 +515,9 @@ impl Desk {
                     self.set_volume(v);
                 }
             }
+            "klavye" => apply_keyboard(value),
+            "sistem_sesleri" => SOUNDS_ON.store(value != "0", core::sync::atomic::Ordering::Relaxed),
+            "saat_saniye" => self.update_status(),
             _ => {}
         }
         save_config(&self.config);
@@ -522,6 +532,10 @@ impl Desk {
         if self.setting("ses").is_none() {
             s.push_str(&alloc::format!("ses={}\n", self.vol));
         }
+        if self.setting("klavye").is_none() {
+            let k = if larp::tty::keyboard_layout_global() == Ok(1) { "us" } else { "tr" };
+            s.push_str(&alloc::format!("klavye={k}\n"));
+        }
         s.push_str(&alloc::format!("ekran={}x{}\nmasaustu={}/{}\n", self.sw, self.sh, self.cur_desk + 1, DESKS));
         s
     }
@@ -529,7 +543,7 @@ impl Desk {
     fn reload_wallpaper(&mut self) {
         let path = self.setting("duvar").map(String::from);
         let mut wall = match path.as_deref() {
-            None | Some("") | Some("larp") => make_wallpaper(self.sw, self.sh),
+            None | Some("") | Some("larp") => gui::theme::default_wallpaper(self.sw, self.sh),
             Some(p) => match image::load(p) {
                 Ok(img) => {
                     let cov = img.cover(self.sw, self.sh);
@@ -539,7 +553,7 @@ impl Desk {
                 }
                 Err(e) => {
                     self.notify(String::from("Duvar kâğıdı açılamadı"), alloc::format!("{}: {e}", larp::fs::file_name(p)));
-                    make_wallpaper(self.sw, self.sh)
+                    gui::theme::default_wallpaper(self.sw, self.sh)
                 }
             },
         };
@@ -1477,7 +1491,11 @@ impl Desk {
 
     fn update_status(&mut self) {
         let t = larp::time::DateTime::now();
-        let clock = alloc::format!("{:02}:{:02}", t.hour, t.minute);
+        let clock = if self.setting("saat_saniye") == Some("1") {
+            alloc::format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)
+        } else {
+            alloc::format!("{:02}:{:02}", t.hour, t.minute)
+        };
         let date = alloc::format!("{} {} {}", t.day, &t.month_name()[..3.min(t.month_name().len())], short_day(t.weekday_name()));
         let mut stats = String::new();
         if let Ok(si) = larp::system::info() {
@@ -2189,62 +2207,6 @@ fn icon_cell(i: usize, sh: i32) -> Rect {
     Rect::new(10 + col * 118, PANEL_H + 18 + row * 96, 112, 88)
 }
 
-/// Duvar kâğıdı: çapraz renk geçişi ve yumuşak ışık halkaları; simgeler üstüne işlenir.
-fn make_wallpaper(w: i32, h: i32) -> Canvas {
-    let mut c = Canvas::new(w, h, DESK_A);
-    let glows = [
-        (w * 4 / 5, h / 5, h * 3 / 4, ACCENT_2, 60u32),
-        (w / 6, h * 9 / 10, h * 2 / 3, 0x1f6f8b, 55),
-        (w / 2, h / 2, h / 2, 0x3d59a1, 22),
-    ];
-    let span = (w * 2 + h * 3) as i64;
-    for y in 0..h {
-        for x in 0..w {
-            let t = ((x * 2 + y * 3) as i64 * 255 / span) as u32;
-            let mut col = if t < 128 { mix(DESK_A, DESK_C, t * 2) } else { mix(DESK_C, DESK_B, (t - 128) * 2) };
-            for &(gx, gy, gr, gc, ga) in &glows {
-                let (dx, dy) = ((x - gx) as i64, (y - gy) as i64);
-                let d2 = dx * dx + dy * dy;
-                let r2 = gr as i64 * gr as i64;
-                if d2 < r2 {
-                    let f = ((r2 - d2) * 256 / r2) as u32; // 0..256
-                    let a = ga * f * f / 65536;
-                    col = mix(col, gc, a);
-                }
-            }
-            c.px[(y * w + x) as usize] = col;
-        }
-    }
-    // Sağ altta silik logo ve yazı
-    let lx = w - 200;
-    let ly = h - 190;
-    let mut tmp = Canvas::new(120, 120, 0);
-    icons::logo(&mut tmp, 0, 0, 28);
-    for yy in 0..120 {
-        for xx in 0..120 {
-            let v = tmp.px[(yy * 120 + xx) as usize];
-            if v != 0 {
-                let (px, py) = (lx + xx, ly + yy);
-                if px >= 0 && py >= 0 && px < w && py < h {
-                    let i = (py * w + px) as usize;
-                    c.px[i] = mix(c.px[i], v, 40);
-                }
-            }
-        }
-    }
-    let t = "larp";
-    let tw = Font::LargeBold.width(t);
-    let saved: Vec<u32> = c.px.clone();
-    c.text(lx + 60 - tw / 2 + 10, ly + 126, t, WHITE, Font::LargeBold);
-    // Yazıyı da silikleştir
-    for (p, o) in c.px.iter_mut().zip(saved.iter()) {
-        if *p != *o {
-            *p = mix(*o, *p, 60);
-        }
-    }
-    c
-}
-
 /// Masaüstü simgelerini duvar kâğıdının üstüne işler.
 fn draw_desk_icons(c: &mut Canvas, h: i32) {
     for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {
@@ -2259,6 +2221,16 @@ fn draw_desk_icons(c: &mut Canvas, h: i32) {
 fn config_path() -> String {
     let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
     alloc::format!("{home}/.config/masa.conf")
+}
+
+/// Klavye düzenini uygular ("tr" ya da "us")
+fn apply_keyboard(v: &str) {
+    let l = match v {
+        "us" => 1,
+        "tr" => 0,
+        _ => return,
+    };
+    let _ = larp::tty::set_keyboard_layout_global(l);
 }
 
 fn load_config() -> Vec<(String, String)> {

@@ -25,10 +25,13 @@ pub enum Icon {
     Screenshot,
     Games,
     Lock,
+    Network,
+    Keyboard,
+    Globe,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 20] = [
+    pub const ALL: [Icon; 23] = [
         Icon::Terminal,
         Icon::Folder,
         Icon::File,
@@ -49,6 +52,9 @@ impl Icon {
         Icon::Screenshot,
         Icon::Games,
         Icon::Lock,
+        Icon::Network,
+        Icon::Keyboard,
+        Icon::Globe,
     ];
 
     /// Protokolde taşınan numara
@@ -262,6 +268,55 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
             c.round_rect(Rect::new(x + px(10), y + px(20), s - px(20), px(20)), px(5).max(1), YELLOW);
             c.circle(x + s / 2, y + px(29), px(3).max(1), 0x3a2e14);
             c.fill(Rect::new(x + s / 2 - 1.max(px(1)) / 2, y + px(29), 1.max(px(2)), px(6)), 0x3a2e14);
+        }
+        Icon::Network => {
+            // Üç bilgisayarı bağlayan ağ: üstte bir düğüm, altta iki
+            let node = |c: &mut Canvas, cx: i32, cy: i32| {
+                c.round_rect(Rect::new(x + px(cx - 7), y + px(cy - 5), px(14).max(3), px(10).max(2)), px(3).max(1), 0x2e4170);
+                c.round_rect(Rect::new(x + px(cx - 5), y + px(cy - 3), px(10).max(2), px(6).max(1)), px(2).max(1), CYAN);
+            };
+            c.line_q(qx + q(24), qy + q(16), qx + q(24), qy + q(26), lw, TEXT_DIM);
+            c.line_q(qx + q(12), qy + q(26), qx + q(36), qy + q(26), lw, TEXT_DIM);
+            c.line_q(qx + q(12), qy + q(26), qx + q(12), qy + q(33), lw, TEXT_DIM);
+            c.line_q(qx + q(36), qy + q(26), qx + q(36), qy + q(33), lw, TEXT_DIM);
+            node(c, 24, 11);
+            node(c, 12, 37);
+            node(c, 36, 37);
+        }
+        Icon::Keyboard => {
+            c.round_rect(Rect::new(x + px(3), y + px(13), s - px(6), px(22)), px(5).max(1), 0x3b4261);
+            for row in 0..2 {
+                for col in 0..6 {
+                    c.fill(Rect::new(x + px(8 + col * 6), y + px(17 + row * 6), px(4).max(1), px(4).max(1)), TEXT);
+                }
+            }
+            c.fill(Rect::new(x + px(14), y + px(29), px(20), px(3).max(1)), TEXT);
+        }
+        Icon::Globe => {
+            let (cx, cy, rr) = (x + s / 2, y + s / 2, px(18));
+            c.circle(cx, cy, rr, 0x2e6fb0);
+            c.circle(cx, cy, rr - 1.max(px(2)), 0x3d8fd9);
+            // Boylam ve enlem çizgileri
+            c.fill(Rect::new(cx - rr + px(2), cy - 1.max(px(1)) / 2, 2 * rr - px(4), 1.max(px(2))), 0xbfe3ff);
+            c.fill(Rect::new(cx - 1.max(px(1)) / 2, cy - rr + px(2), 1.max(px(2)), 2 * rr - px(4)), 0xbfe3ff);
+            let n = 16;
+            for i in 0..n {
+                let a0 = core::f32::consts::PI * (-0.5 + i as f32 / n as f32);
+                let a1 = core::f32::consts::PI * (-0.5 + (i + 1) as f32 / n as f32);
+                for sx in [-1.0f32, 1.0] {
+                    let ex = rr as f32 * 0.5 * sx;
+                    c.line_q(
+                        ((cx as f32 + libm::cosf(a0) * ex) * 4.0) as i32,
+                        ((cy as f32 + libm::sinf(a0) * rr as f32 * 0.92) * 4.0) as i32,
+                        ((cx as f32 + libm::cosf(a1) * ex) * 4.0) as i32,
+                        ((cy as f32 + libm::sinf(a1) * rr as f32 * 0.92) * 4.0) as i32,
+                        (lw / 2).max(3),
+                        0xbfe3ff,
+                    );
+                }
+            }
+            c.fill(Rect::new(cx - rr + px(4), cy - px(9), 2 * rr - px(8), 1.max(px(1))), 0x9fd0f5);
+            c.fill(Rect::new(cx - rr + px(4), cy + px(9), 2 * rr - px(8), 1.max(px(1))), 0x9fd0f5);
         }
     }
 }

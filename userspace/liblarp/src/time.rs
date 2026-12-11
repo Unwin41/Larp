@@ -167,19 +167,41 @@ impl core::fmt::Display for Duration {
 }
 
 /// Yerel saat farkı (saniye). `/etc/timezone` içinde "UTC+3", "+03:00" ya da "-5"
-/// biçiminde okunur; dosya yoksa 0 (UTC).
+/// biçiminde okunur; dosya yoksa 0 (UTC). Değer birkaç saniye önbellekte tutulur,
+/// böylece saat dilimi değişince çalışan programlar da kısa sürede uyar.
 pub fn tz_offset() -> i64 {
-    static CACHE: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
-    let c = CACHE.load(core::sync::atomic::Ordering::Relaxed);
-    if c != i64::MIN {
+    use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+    static CACHE: AtomicI64 = AtomicI64::new(i64::MIN);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    let now = uptime_ms();
+    let c = CACHE.load(Ordering::Relaxed);
+    if c != i64::MIN && now.wrapping_sub(AT.load(Ordering::Relaxed)) < 5000 {
         return c;
     }
     let v = crate::fs::read_to_string("/etc/timezone").ok().and_then(|s| parse_tz(s.trim())).unwrap_or(0);
-    CACHE.store(v, core::sync::atomic::Ordering::Relaxed);
+    CACHE.store(v, Ordering::Relaxed);
+    AT.store(now, Ordering::Relaxed);
     v
 }
 
-fn parse_tz(s: &str) -> Option<i64> {
+/// Saniye cinsinden saat farkını kurallı "UTC+3", "UTC+5:30", "UTC-4" ya da
+/// "UTC" biçimine çevirir.
+pub fn tz_name(off: i64) -> alloc::string::String {
+    let sign = if off < 0 { '-' } else { '+' };
+    let a = off.abs();
+    let (h, m) = (a / 3600, a % 3600 / 60);
+    if off == 0 {
+        alloc::string::String::from("UTC")
+    } else if m == 0 {
+        alloc::format!("UTC{sign}{h}")
+    } else {
+        alloc::format!("UTC{sign}{h}:{m:02}")
+    }
+}
+
+/// Saat dilimi yazısını ("UTC+3", "+03:30", "-5") saniyeye çevirir.
+/// Geçerli aralık -12:00 ile +14:00 arasıdır.
+pub fn parse_tz(s: &str) -> Option<i64> {
     let s = s.trim_start_matches("UTC").trim_start_matches("GMT");
     if s.is_empty() {
         return Some(0);
@@ -193,5 +215,12 @@ fn parse_tz(s: &str) -> Option<i64> {
         Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
         None => (rest.parse::<i64>().ok()?, 0),
     };
-    Some(sign * (h * 3600 + m * 60))
+    if !(0..60).contains(&m) || h < 0 {
+        return None;
+    }
+    let v = sign * (h * 3600 + m * 60);
+    if !(-12 * 3600..=14 * 3600).contains(&v) {
+        return None;
+    }
+    Some(v)
 }

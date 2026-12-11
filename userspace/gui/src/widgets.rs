@@ -647,6 +647,8 @@ pub struct ListView {
     pub focused: bool,
     pub bar: ScrollBar,
     hover: Option<usize>,
+    /// Arka plan rengi
+    pub bg: u32,
 }
 
 impl Default for ListView {
@@ -662,6 +664,7 @@ impl ListView {
             items: Vec::new(),
             selected: None,
             row_h: 28,
+            bg: WIN_BG,
             focused: false,
             bar: ScrollBar::new(),
             hover: None,
@@ -720,7 +723,7 @@ impl ListView {
         let r = self.rect;
         let old = c.clip;
         c.set_clip(r.intersect(&old));
-        c.fill(r, WIN_BG);
+        c.fill(r, self.bg);
         let first = (self.bar.pos / self.row_h) as usize;
         let text_w = r.w - if self.bar.needed() { ScrollBar::W + 4 } else { 0 };
         let fh = Font::Regular.height();

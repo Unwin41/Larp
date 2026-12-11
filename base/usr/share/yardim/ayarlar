@@ -1,0 +1,29 @@
+AD
+    ayarlar - masaüstü ve sistem ayarları
+
+KULLANIM
+    ayarlar
+
+AÇIKLAMA
+    Masaüstünde ayarlar penceresini açar. Sayfalar:
+
+      Görünüm         duvar kâğıdı (/usr/share/duvar, ~/Resimler ya da
+                      seçilen başka bir resim)
+      Ses             ses düzeyi, sistem seslerini açma/kapama, ses aygıtı
+      Klavye          Türkçe Q ya da ABD düzeni, deneme alanı
+      Saat ve Tarih   saat dilimi, panel saatinde saniye
+      Ağ              IPv4 adresi, ağ geçidi, DNS, MAC, trafik sayaçları
+      Ekran ve Kilit  çözünürlük, kendiliğinden kilitlenme süresi
+      Sistem          makine adı, donanım özeti, parola değiştirme
+
+    Masaüstü ayarları ~/.config/masa.conf dosyasına yazılır ve masa her
+    açılışta uygular. Saat dilimi ve makine adı sistem geneli ayarlardır;
+    sistemayar yardımcısıyla değişir (kök ya da wheel grubu gerekir).
+
+    Kısayollar
+      ↑ / ↓          sayfalar arasında gez
+      Tab            Saat ve Tarih sayfasında dilim listesine geç
+      Esc, Ctrl+W    pencereyi kapat
+
+BAKINIZ
+    masa, sistemayar, keymap, volume, passwd

@@ -1,0 +1,25 @@
+AD
+    sistemayar - saat dilimini ve makine adını değiştirir
+
+KULLANIM
+    sistemayar saatdilimi [DEĞER]
+    sistemayar makineadi [AD]
+
+AÇIKLAMA
+    Değer verilmezse geçerli ayarı yazar. Değer verilirse doğrular ve
+    /etc/timezone ya da /etc/hostname dosyasına yazar. setuid kök bir
+    programdır; yalnızca kök ve wheel grubundaki kullanıcılar değişiklik
+    yapabilir.
+
+    Saat dilimi UTC+3, UTC-5, UTC+5:30, +03:00 biçimlerinde verilebilir
+    (-12:00 ile +14:00 arası). Çalışan programlar yeni değeri en geç beş
+    saniye içinde görür.
+
+    Makine adı küçük harf, rakam ve '-' içerebilir (en çok 63 karakter).
+
+ÖRNEKLER
+    sistemayar saatdilimi UTC+3
+    sistemayar makineadi calisma-masasi
+
+BAKINIZ
+    ayarlar, date, ntp

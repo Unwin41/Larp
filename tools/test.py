@@ -929,6 +929,32 @@ def t_desktop2(vm):
     ok_run(vm, f"rm -f {home}/.config/masa.conf")
 
 
+def t_settings(vm):
+    """Ayarlar uygulaması ve sistemayar yardımcısı (saat dilimi)."""
+    code, out = vm.run("sistemayar saatdilimi UTC+99")
+    expect(code == 1 and "geçersiz" in out, f"geçersiz saat dilimi kabul edildi:\n{out}")
+    code, out = vm.run("sistemayar makineadi 'Kötü Ad'")
+    expect(code == 1, f"geçersiz makine adı kabul edildi:\n{out}")
+    ok_run(vm, "sistemayar saatdilimi +05:30; cat /etc/timezone; date", contains=["UTC+5:30"])
+    ok_run(vm, "sistemayar saatdilimi UTC+3")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    desk = vm.screenshot(os.path.join(vm.work, "ay_0.ppm"))
+    ok_run(vm, "ayarlar & sleep 4; ps", contains=["ayarlar"])
+    shot = vm.screenshot(os.path.join(vm.work, "ay_1.ppm"))
+    expect(shot[2] != desk[2], "Ayarlar penceresi açılmadı")
+    # Saat ve Tarih sayfası → Tab ile dilim listesi → bir üstteki dilim (UTC+2)
+    vm.keys("down", "down", "down")
+    time.sleep(1)
+    vm.keys("tab", "up", "ret")
+    time.sleep(2)
+    vm.screenshot(os.path.join(vm.work, "ay_2.ppm"))
+    ok_run(vm, "cat /etc/timezone", contains=["UTC+2"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, "sistemayar saatdilimi UTC+3; cat /etc/timezone", contains=["UTC+3"])
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -1058,6 +1084,7 @@ TESTS = [
     ("masaüstü", t_desktop),
     ("uygulamalar", t_desktop_apps),
     ("masaüstü2", t_desktop2),
+    ("ayarlar", t_settings),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),

@@ -77,10 +77,8 @@ fn main() -> i32 {
         return 0;
     }
     let d = DateTime::now();
-    let off = time::tz_offset();
-    let sign = if off < 0 { '-' } else { '+' };
     println!(
-        "{} {} {} {}, {} {:02}:{:02}:{:02} (UTC{sign}{})",
+        "{} {} {} {}, {} {:02}:{:02}:{:02} ({})",
         d.day,
         d.month_name(),
         d.year,
@@ -89,7 +87,7 @@ fn main() -> i32 {
         d.hour,
         d.minute,
         d.second,
-        off.abs() / 3600
+        time::tz_name(time::tz_offset())
     );
     0
 }
