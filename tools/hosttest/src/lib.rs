@@ -32,3 +32,5 @@ pub mod aml;
 mod tests;
 #[cfg(test)]
 mod aml_tests;
+#[cfg(test)]
+mod kripto_tests;

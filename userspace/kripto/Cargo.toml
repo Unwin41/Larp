@@ -1,0 +1,7 @@
+[package]
+name = "kripto"
+version = "0.1.0"
+edition = "2024"
+description = "Larp kriptografi kütüphanesi: SHA-2, HMAC/HKDF, AES-GCM, ChaCha20-Poly1305, X25519, RSA, ECDSA, X.509, TLS 1.3"
+
+[dependencies]

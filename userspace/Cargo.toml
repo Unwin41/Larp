@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["liblarp", "gui", "programs", "libc"]
+members = ["liblarp", "gui", "programs", "libc", "kripto"]
 
 [profile.dev]
 panic = "abort"

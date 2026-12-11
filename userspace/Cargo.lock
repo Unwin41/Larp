@@ -12,6 +12,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kripto"
+version = "0.1.0"
+
+[[package]]
 name = "larp-abi"
 version = "1.0.0"
 
