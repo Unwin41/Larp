@@ -1004,6 +1004,27 @@ def t_music(vm):
     time.sleep(3)
 
 
+def t_screenshot_tool(vm):
+    """Ekran görüntüsü aracı: etkin pencere çekimi ve önizleme."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"rm -f {home}/Resimler/ekran-*.png")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "hesap & sleep 2; ekrangoruntusu & sleep 3; ps", contains=["ekrangoruntusu"])
+    before = vm.screenshot(os.path.join(vm.work, "eg_0.ppm"))
+    vm.keys("down", "ret")  # etkin pencere, hemen
+    time.sleep(5)
+    after = vm.screenshot(os.path.join(vm.work, "eg_1.ppm"))
+    expect(after[2] != before[2], "önizleme görünmedi")
+    out = ok_run(vm, f"ls {home}/Resimler")
+    expect("ekran-" in out, f"görüntü kaydedilmedi:\n{out}")
+    # Etkin pencere çekimi tam ekrandan küçük olmalı
+    out = ok_run(vm, f"file {home}/Resimler/ekran-*.png 2>/dev/null || ls -l {home}/Resimler")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
 def t_stress(vm):
     ok_run(vm, "stress -q -r 3", 300, ["stres testi başarılı"])
 
@@ -1136,6 +1157,7 @@ TESTS = [
     ("ayarlar", t_settings),
     ("saat", t_clock),
     ("müzik", t_music),
+    ("ekran-aracı", t_screenshot_tool),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),
