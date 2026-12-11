@@ -6,6 +6,7 @@ description = "Larp grafik arayüz kütüphanesi: çizim, tema, bileşenler ve m
 
 [dependencies]
 liblarp = { path = "../liblarp" }
+libm = "0.2"
 
 [dependencies.noto-sans-mono-bitmap]
 version = "0.4"

@@ -2,8 +2,8 @@
 //!
 //! Tüm renkler 0xRRGGBB biçimindedir. Her `Canvas` bir kırpma dikdörtgeni
 //! taşır; çizimler onun dışına taşmaz (birleştirici yalnızca hasarlı
-//! bölgeleri yeniden çizer). Kullanıcı alanı yazılım kayan noktası kullandığından
-//! şekiller tamsayı aritmetiğiyle ve alt örneklemeyle yumuşatılır.
+//! bölgeleri yeniden çizer). Şekiller tamsayı aritmetiğiyle ve alt
+//! örneklemeyle yumuşatılır; orantılı yazı [`crate::text`] ile çizilir.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -95,34 +95,125 @@ pub fn mix(a: u32, b: u32, t: u32) -> u32 {
 
 // ─────────────────────────────── Yazı tipleri ───────────────────────────────
 
+/// Orantılı yazı tipinin biçemi
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+pub enum Style {
+    Regular = 0,
+    Bold = 1,
+    Italic = 2,
+    BoldItalic = 3,
+}
+
+/// Yazı tipi. Orantılı olanlar `/usr/share/fonts` altındaki TrueType
+/// dosyalarıyla kendi çizicimizle çizilir (dosya yoksa eşaralıklı bitmap
+/// yazı tipine düşülür); `Mono*` her zaman eşaralıklı bitmaptir (terminal).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Font {
     Regular,
     Bold,
+    Italic,
+    Small,
+    SmallBold,
+    Large,
     LargeBold,
+    Huge,
+    Mono,
+    MonoBold,
+    /// Belirli biçem ve piksel boyutu
+    Px(Style, u8),
 }
 
 impl Font {
-    fn params(self) -> (FontWeight, RasterHeight) {
-        match self {
-            Font::Regular => (FontWeight::Regular, RasterHeight::Size16),
-            Font::Bold => (FontWeight::Bold, RasterHeight::Size16),
-            Font::LargeBold => (FontWeight::Bold, RasterHeight::Size24),
-        }
+    /// Orantılı yazı tipiyse (biçem, piksel boyutu)
+    pub fn ttf(self) -> Option<(Style, u8)> {
+        Some(match self {
+            Font::Regular => (Style::Regular, 15),
+            Font::Bold => (Style::Bold, 15),
+            Font::Italic => (Style::Italic, 15),
+            Font::Small => (Style::Regular, 13),
+            Font::SmallBold => (Style::Bold, 13),
+            Font::Large => (Style::Regular, 19),
+            Font::LargeBold => (Style::Bold, 22),
+            Font::Huge => (Style::Bold, 44),
+            Font::Px(st, px) => (st, px.max(6)),
+            Font::Mono | Font::MonoBold => return None,
+        })
     }
 
-    pub fn char_w(self) -> i32 {
+    /// Bitmap karşılığı (eşaralıklı ya da yedek)
+    fn params(self) -> (FontWeight, RasterHeight) {
+        let (bold, big) = match self {
+            Font::Mono => (false, false),
+            Font::MonoBold => (true, false),
+            f => {
+                let (st, px) = f.ttf().unwrap();
+                (matches!(st, Style::Bold | Style::BoldItalic), px >= 20)
+            }
+        };
+        (
+            if bold { FontWeight::Bold } else { FontWeight::Regular },
+            if big { RasterHeight::Size24 } else { RasterHeight::Size16 },
+        )
+    }
+
+    /// Bitmap karşılığının karakter genişliği
+    pub(crate) fn bitmap_w(self) -> i32 {
         let (w, h) = self.params();
         get_raster_width(w, h) as i32
     }
 
+    /// Eşaralıklı yazı tiplerinde hücre genişliği; orantılılarda ortalama
+    /// karakter genişliği.
+    pub fn char_w(self) -> i32 {
+        if let Some((st, px)) = self.ttf() {
+            if let Some(w) = crate::text::advance_of(st, px, 'n') {
+                return (w + 0.5) as i32;
+            }
+        }
+        let (w, h) = self.params();
+        get_raster_width(w, h) as i32
+    }
+
+    /// Satır yüksekliği
     pub fn height(self) -> i32 {
+        if let Some((st, px)) = self.ttf() {
+            if let Some(h) = crate::text::line_height(st, px) {
+                return h;
+            }
+        }
         self.params().1.val() as i32
     }
 
+    /// Metnin piksel genişliği
     pub fn width(self, s: &str) -> i32 {
+        if let Some((st, px)) = self.ttf() {
+            if let Some(w) = crate::text::measure(st, px, s) {
+                return ceil_i(w);
+            }
+        }
         s.chars().count() as i32 * self.char_w()
     }
+
+    /// `x` piksel konumuna en yakın karakter sınırının (karakter sayısı
+    /// olarak) indeksi
+    pub fn hit(self, s: &str, x: i32) -> usize {
+        let mut best = 0;
+        let mut prev = 0;
+        for (i, (bi, ch)) in s.char_indices().enumerate() {
+            let w = self.width(&s[..bi + ch.len_utf8()]);
+            if x < (prev + w) / 2 {
+                return i;
+            }
+            prev = w;
+            best = i + 1;
+        }
+        best
+    }
+}
+
+fn ceil_i(v: f32) -> i32 {
+    let i = v as i32;
+    if (i as f32) < v { i + 1 } else { i }
 }
 
 /// Fontta olmayan çizim karakterleri (kutu çizgileri, bloklar, oklar) için
@@ -137,13 +228,13 @@ unsafe impl<T> Sync for Global<T> {}
 
 static SYNTH: Global<SynthCache> = Global(core::cell::UnsafeCell::new(SynthCache { items: Vec::new() }));
 
-fn synth_mask(ch: char, font: Font) -> Option<&'static [u8]> {
+fn synth_mask(ch: char, font: Font, w: i32, h: i32) -> Option<&'static [u8]> {
     let cache = unsafe { &mut *SYNTH.0.get() };
     if let Some(i) = cache.items.iter().position(|(c, f, _)| *c == ch && *f == font) {
         return Some(&cache.items[i].2);
     }
     let shape = crate::glyphs::synth(ch)?;
-    let (w, h) = (font.char_w() as usize, font.height() as usize);
+    let (w, h) = (w as usize, h as usize);
     let mut m = vec![0u8; w * h];
     for y in 0..h {
         for x in 0..w {
@@ -398,17 +489,17 @@ impl Canvas {
 
     // ─────────────────────────── Metin ───────────────────────────
 
-    /// Tek karakter çizer; genişliğini döner.
+    /// Tek karakteri eşaralıklı bitmap yazı tipiyle çizer; genişliğini döner.
     pub fn glyph(&mut self, x: i32, y: i32, ch: char, c: u32, font: Font) -> i32 {
-        let cw = font.char_w();
+        let (wt, sz) = font.params();
+        let cw = get_raster_width(wt, sz) as i32;
         if ch == ' ' {
             return cw;
         }
-        if !Rect::new(x, y, cw, font.height()).intersects(&self.clip) {
+        if !Rect::new(x, y, cw, sz.val() as i32).intersects(&self.clip) {
             return cw;
         }
         let ch = crate::glyphs::substitute(ch).unwrap_or(ch);
-        let (wt, sz) = font.params();
         match get_raster(ch, wt, sz) {
             Some(g) => {
                 for (gy, row) in g.rows().enumerate() {
@@ -420,8 +511,9 @@ impl Canvas {
                 }
             }
             None => {
-                if let Some(m) = synth_mask(ch, font) {
-                    let h = font.height();
+                let bfont = if sz == RasterHeight::Size24 { Font::LargeBold } else { Font::Mono };
+                if let Some(m) = synth_mask(ch, bfont, cw, sz.val() as i32) {
+                    let h = sz.val() as i32;
                     for gy in 0..h {
                         for gx in 0..cw {
                             let a = m[(gy * cw + gx) as usize];
@@ -442,8 +534,33 @@ impl Canvas {
         cw
     }
 
-    /// Metin çizer; genişliği döner.
+    /// 0-255 kaplama maskesini `c` rengiyle karıştırır.
+    pub fn mask(&mut self, x: i32, y: i32, w: i32, h: i32, m: &[u8], c: u32) {
+        let r = Rect::new(x, y, w, h).intersect(&self.clip);
+        if r.is_empty() {
+            return;
+        }
+        for py in r.y..r.bottom() {
+            let row = ((py - y) * w) as usize;
+            let di = (py * self.w) as usize;
+            for px in r.x..r.right() {
+                let a = m[row + (px - x) as usize] as u32;
+                if a == 0 {
+                    continue;
+                }
+                let d = &mut self.px[di + px as usize];
+                *d = if a >= 255 { c } else { mix(*d, c, a) };
+            }
+        }
+    }
+
+    /// Metin çizer (`y` satırın üstü); genişliği döner.
     pub fn text(&mut self, x: i32, y: i32, s: &str, c: u32, font: Font) -> i32 {
+        if let Some((st, px)) = font.ttf() {
+            if let Some(w) = crate::text::draw(self, x, y, s, c, st, px, font.height()) {
+                return w;
+            }
+        }
         let mut cx = x;
         for ch in s.chars() {
             if cx >= self.clip.right() {
@@ -456,21 +573,40 @@ impl Canvas {
 
     /// En fazla `max_w` genişliğe sığdırarak (gerekirse "…" ile) çizer.
     pub fn text_fit(&mut self, x: i32, y: i32, s: &str, c: u32, font: Font, max_w: i32) -> i32 {
-        let cw = font.char_w();
-        let max_chars = (max_w / cw).max(0) as usize;
-        let n = s.chars().count();
-        if n <= max_chars {
+        if font.width(s) <= max_w {
             return self.text(x, y, s, c, font);
         }
-        if max_chars == 0 {
+        let ell = font.width("…");
+        if max_w < ell {
             return 0;
         }
-        let mut cx = x;
-        for ch in s.chars().take(max_chars - 1) {
-            cx += self.glyph(cx, y, ch, c, font);
+        // En uzun sığan öneki ikili aramayla bul
+        let ends: Vec<usize> = s.char_indices().map(|(i, ch)| i + ch.len_utf8()).collect();
+        let prefix = |k: usize| if k == 0 { "" } else { &s[..ends[k - 1]] };
+        let (mut lo, mut hi) = (0usize, ends.len());
+        while lo < hi {
+            let m = (lo + hi).div_ceil(2);
+            if font.width(prefix(m)) + ell <= max_w {
+                lo = m;
+            } else {
+                hi = m - 1;
+            }
         }
-        cx += self.glyph(cx, y, '…', c, font);
-        cx - x
+        let cut = prefix(lo).len();
+        let mut t = alloc::string::String::from(s[..cut].trim_end());
+        t.push('…');
+        self.text(x, y, &t, c, font)
+    }
+
+    /// Metni `max_w` genişliğinde sözcük sınırlarından satırlara böler ve
+    /// çizer; kullanılan yüksekliği döner.
+    pub fn text_wrap(&mut self, x: i32, y: i32, s: &str, c: u32, font: Font, max_w: i32) -> i32 {
+        let lines = wrap(s, font, max_w);
+        let lh = font.height();
+        for (i, l) in lines.iter().enumerate() {
+            self.text(x, y + i as i32 * lh, l, c, font);
+        }
+        lines.len() as i32 * lh
     }
 
     /// Dikdörtgen içinde ortalanmış metin.
@@ -511,4 +647,37 @@ pub fn corner_inset(dy_from_edge: i32, r: i32) -> i32 {
         lx += 1;
     }
     r - lx
+}
+
+/// Metni sözcük sınırlarından `max_w` genişliğinde satırlara böler (açık
+/// satır sonları korunur; tek başına sığmayan sözcük karakterden bölünür).
+pub fn wrap(s: &str, font: Font, max_w: i32) -> Vec<alloc::string::String> {
+    use alloc::string::String;
+    let mut out = Vec::new();
+    for para in s.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let cand = if line.is_empty() { String::from(word) } else { alloc::format!("{line} {word}") };
+            if font.width(&cand) <= max_w || line.is_empty() && font.width(word) <= max_w {
+                line = cand;
+                continue;
+            }
+            if !line.is_empty() {
+                out.push(core::mem::take(&mut line));
+            }
+            // Sözcük tek başına sığmıyorsa karakterden böl
+            let mut cur = String::new();
+            for ch in word.chars() {
+                cur.push(ch);
+                if font.width(&cur) > max_w && cur.chars().count() > 1 {
+                    cur.pop();
+                    out.push(core::mem::take(&mut cur));
+                    cur.push(ch);
+                }
+            }
+            line = cur;
+        }
+        out.push(line);
+    }
+    out
 }

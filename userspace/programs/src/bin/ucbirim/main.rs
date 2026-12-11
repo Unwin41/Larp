@@ -49,7 +49,7 @@ impl Terminal {
             exited: None,
             focused: true,
             cursor_drawn: None,
-            cw: Font::Regular.char_w(),
+            cw: Font::Mono.char_w(),
             w: 0,
             h: 0,
             view_drawn: 0,
@@ -147,7 +147,7 @@ impl Terminal {
                 c.fill(Rect::new(x, y, self.cw, LINE_H), bg);
             }
             if cell.ch != ' ' {
-                let font = if cell.attr & vt::BOLD != 0 { Font::Bold } else { Font::Regular };
+                let font = if cell.attr & vt::BOLD != 0 { Font::MonoBold } else { Font::Mono };
                 c.glyph(x, y + 1, cell.ch, fg, font);
             }
             if cell.attr & vt::UNDERLINE != 0 {
