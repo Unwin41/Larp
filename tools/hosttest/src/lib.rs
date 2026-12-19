@@ -28,7 +28,13 @@ pub mod regex;
 #[path = "../../../kernel/src/aml/mod.rs"]
 pub mod aml;
 
+/// liblarp::crypto alt modülleri (mod.rs liblarp'a bağlı olduğundan tek tek)
+#[path = "crypto_mod.rs"]
+pub mod crypto;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod crypto_tests;
 #[cfg(test)]
 mod aml_tests;

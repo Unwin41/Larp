@@ -1,0 +1,245 @@
+//! ECDSA imza doğrulama: NIST P-256 ve P-384 (FIPS 186-4).
+//! Noktalar Jacobian koordinatlarında, alan öğeleri Montgomery biçiminde.
+
+use alloc::vec::Vec;
+
+use super::bignum::{self, Limbs, Mont};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Curve {
+    P256,
+    P384,
+}
+
+struct Params {
+    p: &'static str,
+    n: &'static str,
+    b: &'static str,
+    gx: &'static str,
+    gy: &'static str,
+}
+
+const P256: Params = Params {
+    p: "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+    n: "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+    b: "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+    gx: "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    gy: "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+};
+
+const P384: Params = Params {
+    p: "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+    n: "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+    b: "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+    gx: "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+    gy: "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
+};
+
+fn hex_limbs(s: &str, n: usize) -> Limbs {
+    let bytes: Vec<u8> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect();
+    bignum::from_be(&bytes, n).unwrap()
+}
+
+impl Curve {
+    fn params(self) -> &'static Params {
+        match self {
+            Curve::P256 => &P256,
+            Curve::P384 => &P384,
+        }
+    }
+
+    /// Koordinat bayt uzunluğu
+    pub fn size(self) -> usize {
+        match self {
+            Curve::P256 => 32,
+            Curve::P384 => 48,
+        }
+    }
+}
+
+/// Jacobian nokta (Z = 0: sonsuzdaki nokta)
+#[derive(Clone)]
+struct Pt {
+    x: Limbs,
+    y: Limbs,
+    z: Limbs,
+}
+
+struct Ctx {
+    f: Mont,
+    zero: Limbs,
+}
+
+impl Ctx {
+    fn is_inf(&self, p: &Pt) -> bool {
+        bignum::is_zero(&p.z)
+    }
+
+    fn inf(&self) -> Pt {
+        Pt { x: self.f.one.clone(), y: self.f.one.clone(), z: self.zero.clone() }
+    }
+
+    /// a = -3 için çiftleme (dbl-2001-b)
+    fn double(&self, p: &Pt) -> Pt {
+        if self.is_inf(p) || bignum::is_zero(&p.y) {
+            return self.inf();
+        }
+        let f = &self.f;
+        let delta = f.mul(&p.z, &p.z);
+        let gamma = f.mul(&p.y, &p.y);
+        let beta = f.mul(&p.x, &gamma);
+        let t = f.mul(&f.sub(&p.x, &delta), &f.add(&p.x, &delta));
+        let alpha = f.add(&f.add(&t, &t), &t);
+        let beta4 = f.add(&f.add(&beta, &beta), &f.add(&beta, &beta));
+        let beta8 = f.add(&beta4, &beta4);
+        let x3 = f.sub(&f.mul(&alpha, &alpha), &beta8);
+        let yz = f.add(&p.y, &p.z);
+        let z3 = f.sub(&f.sub(&f.mul(&yz, &yz), &gamma), &delta);
+        let g2 = f.mul(&gamma, &gamma);
+        let g8 = {
+            let g2x2 = f.add(&g2, &g2);
+            let g4 = f.add(&g2x2, &g2x2);
+            f.add(&g4, &g4)
+        };
+        let y3 = f.sub(&f.mul(&alpha, &f.sub(&beta4, &x3)), &g8);
+        Pt { x: x3, y: y3, z: z3 }
+    }
+
+    /// Genel toplama (add-2007-bl)
+    fn add(&self, p: &Pt, q: &Pt) -> Pt {
+        if self.is_inf(p) {
+            return q.clone();
+        }
+        if self.is_inf(q) {
+            return p.clone();
+        }
+        let f = &self.f;
+        let z1z1 = f.mul(&p.z, &p.z);
+        let z2z2 = f.mul(&q.z, &q.z);
+        let u1 = f.mul(&p.x, &z2z2);
+        let u2 = f.mul(&q.x, &z1z1);
+        let s1 = f.mul(&f.mul(&p.y, &q.z), &z2z2);
+        let s2 = f.mul(&f.mul(&q.y, &p.z), &z1z1);
+        let h = f.sub(&u2, &u1);
+        let r0 = f.sub(&s2, &s1);
+        if bignum::is_zero(&h) {
+            return if bignum::is_zero(&r0) { self.double(p) } else { self.inf() };
+        }
+        let h2 = f.add(&h, &h);
+        let i = f.mul(&h2, &h2);
+        let j = f.mul(&h, &i);
+        let r = f.add(&r0, &r0);
+        let v = f.mul(&u1, &i);
+        let x3 = f.sub(&f.sub(&f.mul(&r, &r), &j), &f.add(&v, &v));
+        let s1j = f.mul(&s1, &j);
+        let y3 = f.sub(&f.mul(&r, &f.sub(&v, &x3)), &f.add(&s1j, &s1j));
+        let zz = f.add(&p.z, &q.z);
+        let z3 = f.mul(&f.sub(&f.sub(&f.mul(&zz, &zz), &z1z1), &z2z2), &h);
+        Pt { x: x3, y: y3, z: z3 }
+    }
+
+    /// Afin x koordinatı (normal biçimde)
+    fn affine_x(&self, p: &Pt) -> Limbs {
+        let f = &self.f;
+        let zi = f.inv(&p.z);
+        f.from_mont(&f.mul(&p.x, &f.mul(&zi, &zi)))
+    }
+}
+
+/// İmzayı doğrular. `pubkey`: sıkıştırılmamış nokta (0x04 || X || Y),
+/// `hash`: mesaj özeti, `r` ve `s`: imza bileşenleri (büyük uçlu).
+pub fn verify(curve: Curve, pubkey: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+    let size = curve.size();
+    let k = size / 4;
+    let prm = curve.params();
+    if pubkey.len() != 1 + 2 * size || pubkey[0] != 4 {
+        return false;
+    }
+    let ctx = Ctx { f: Mont::new(hex_limbs(prm.p, k)), zero: alloc::vec![0; k] };
+    let order = Mont::new(hex_limbs(prm.n, k));
+    let (Some(r), Some(s)) = (bignum::from_be(r, k), bignum::from_be(s, k)) else { return false };
+    let lt_n = |v: &Limbs| !bignum::is_zero(v) && bignum::cmp(v, &order.m) == core::cmp::Ordering::Less;
+    if !lt_n(&r) || !lt_n(&s) {
+        return false;
+    }
+    // Açık anahtar eğri üzerinde mi: y² = x³ - 3x + b
+    let f = &ctx.f;
+    let (Some(qx), Some(qy)) = (bignum::from_be(&pubkey[1..1 + size], k), bignum::from_be(&pubkey[1 + size..], k)) else {
+        return false;
+    };
+    if bignum::cmp(&qx, &f.m) != core::cmp::Ordering::Less || bignum::cmp(&qy, &f.m) != core::cmp::Ordering::Less {
+        return false;
+    }
+    let (qx, qy) = (f.to_mont(&qx), f.to_mont(&qy));
+    let b = f.to_mont(&hex_limbs(prm.b, k));
+    let x3 = f.mul(&f.mul(&qx, &qx), &qx);
+    let three_x = f.add(&f.add(&qx, &qx), &qx);
+    let rhs = f.add(&f.sub(&x3, &three_x), &b);
+    if f.mul(&qy, &qy) != rhs {
+        return false;
+    }
+    // e: özetin soldaki en çok bits(n) biti
+    let n_bits = bignum::bits(&order.m);
+    let mut e_bytes = hash.to_vec();
+    if e_bytes.len() * 8 > n_bits {
+        e_bytes.truncate(n_bits.div_ceil(8));
+        let extra = e_bytes.len() * 8 - n_bits;
+        if extra > 0 {
+            // Sağa kaydır
+            let mut carry = 0u8;
+            for b in e_bytes.iter_mut() {
+                let nb = (*b >> extra) | carry;
+                carry = *b << (8 - extra);
+                *b = nb;
+            }
+        }
+    }
+    let e = order.reduce(&bignum::from_be(&e_bytes, k + 1).unwrap_or_default());
+    // w = s⁻¹, u1 = e·w, u2 = r·w (mod n)
+    let w = order.inv(&order.to_mont(&s));
+    let u1 = order.from_mont(&order.mul(&order.to_mont(&e), &w));
+    let u2 = order.from_mont(&order.mul(&order.to_mont(&r), &w));
+    // R = u1·G + u2·Q (Shamir hilesi)
+    let g = Pt { x: f.to_mont(&hex_limbs(prm.gx, k)), y: f.to_mont(&hex_limbs(prm.gy, k)), z: f.one.clone() };
+    let q = Pt { x: qx, y: qy, z: f.one.clone() };
+    let gq = ctx.add(&g, &q);
+    let mut acc = ctx.inf();
+    for i in (0..n_bits.max(bignum::bits(&u1)).max(bignum::bits(&u2))).rev() {
+        acc = ctx.double(&acc);
+        match (bignum::bit(&u1, i), bignum::bit(&u2, i)) {
+            (true, true) => acc = ctx.add(&acc, &gq),
+            (true, false) => acc = ctx.add(&acc, &g),
+            (false, true) => acc = ctx.add(&acc, &q),
+            _ => {}
+        }
+    }
+    if ctx.is_inf(&acc) {
+        return false;
+    }
+    let x = ctx.affine_x(&acc);
+    order.reduce(&x) == r
+}
+
+/// DER kodlu ECDSA imzasını (SEQUENCE { r INTEGER, s INTEGER }) ayırır.
+pub fn parse_der_sig(sig: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn tlv(b: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+        if b.len() < 2 || b[0] != tag {
+            return None;
+        }
+        let (len, hdr) = if b[1] < 0x80 {
+            (b[1] as usize, 2)
+        } else if b[1] == 0x81 && b.len() > 2 {
+            (b[2] as usize, 3)
+        } else {
+            return None;
+        };
+        if b.len() < hdr + len {
+            return None;
+        }
+        Some((&b[hdr..hdr + len], &b[hdr + len..]))
+    }
+    let (seq, _) = tlv(sig, 0x30)?;
+    let (r, rest) = tlv(seq, 0x02)?;
+    let (s, _) = tlv(rest, 0x02)?;
+    Some((r.to_vec(), s.to_vec()))
+}
