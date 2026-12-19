@@ -5,6 +5,7 @@
 //! bölgeleri yeniden çizer). Kullanıcı alanı yazılım kayan noktası kullandığından
 //! şekiller tamsayı aritmetiğiyle ve alt örneklemeyle yumuşatılır.
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -97,20 +98,27 @@ pub fn mix(a: u32, b: u32, t: u32) -> u32 {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Font {
+    /// Orantılı arayüz yazısı (TrueType; yüklenemezse eşaralıklı bitmap)
     Regular,
     Bold,
     Large,
+    /// İtalik (eğik çizilmiş düz yazı)
+    Italic,
+    /// Eşaralıklı (terminal, düzenleyici, metin kutuları)
+    Mono,
+    MonoBold,
 }
 
 impl Font {
     fn params(self) -> (FontWeight, RasterHeight) {
         match self {
-            Font::Regular => (FontWeight::Regular, RasterHeight::Size16),
-            Font::Bold => (FontWeight::Bold, RasterHeight::Size16),
+            Font::Regular | Font::Mono | Font::Italic => (FontWeight::Regular, RasterHeight::Size16),
+            Font::Bold | Font::MonoBold => (FontWeight::Bold, RasterHeight::Size16),
             Font::Large => (FontWeight::Regular, RasterHeight::Size24),
         }
     }
 
+    /// Eşaralıklı karakter genişliği (orantılı yazılarda ortalama değil, bitmap genişliği)
     pub fn char_w(self) -> i32 {
         let (w, h) = self.params();
         get_raster_width(w, h) as i32
@@ -120,9 +128,91 @@ impl Font {
         self.params().1.val() as i32
     }
 
-    pub fn width(self, s: &str) -> i32 {
-        s.chars().count() as i32 * self.char_w()
+    /// TrueType ile mi çiziliyor
+    fn proportional(self) -> bool {
+        !matches!(self, Font::Mono | Font::MonoBold) && ttf_faces().is_some()
     }
+
+    /// (yüz sırası, piksel boyu, eğiklik)
+    fn ttf_params(self) -> (usize, f32, f32) {
+        match self {
+            Font::Bold => (1, 13.0, 0.0),
+            Font::Large => (0, 20.0, 0.0),
+            Font::Italic => (0, 13.0, 0.2),
+            _ => (0, 13.0, 0.0),
+        }
+    }
+
+    pub fn width(self, s: &str) -> i32 {
+        if !self.proportional() {
+            return s.chars().count() as i32 * self.char_w();
+        }
+        let mut pen = 0i32;
+        let mut prev: Option<char> = None;
+        for ch in s.chars() {
+            pen += ttf_advance(self, prev, ch);
+            prev = Some(ch);
+        }
+        (pen + 32) >> 6
+    }
+}
+
+// ─────────────────────────────── TrueType ───────────────────────────────
+
+const FONT_FILES: [&str; 2] = ["/usr/share/fonts/DejaVuSans.ttf", "/usr/share/fonts/DejaVuSans-Bold.ttf"];
+
+struct TtfState {
+    loaded: bool,
+    faces: Option<[super::ttf::Face; 2]>,
+    /// (karakter, yazı tipi) → (glif, ilerleme 26.6)
+    cache: alloc::collections::BTreeMap<(char, Font), (super::ttf::Bitmap, i32)>,
+}
+
+static TTF: Global<TtfState> =
+    Global(core::cell::UnsafeCell::new(TtfState { loaded: false, faces: None, cache: alloc::collections::BTreeMap::new() }));
+
+fn ttf_state() -> &'static mut TtfState {
+    let st = unsafe { &mut *TTF.0.get() };
+    if !st.loaded {
+        st.loaded = true;
+        let load = |p: &str| crate::fs::read(p).ok().and_then(super::ttf::Face::parse);
+        if let (Some(a), Some(b)) = (load(FONT_FILES[0]), load(FONT_FILES[1])) {
+            st.faces = Some([a, b]);
+        }
+    }
+    st
+}
+
+fn ttf_faces() -> Option<&'static [super::ttf::Face; 2]> {
+    ttf_state().faces.as_ref()
+}
+
+/// Glif ve ilerlemesi (1/64 piksel), önbellekli
+fn ttf_glyph(font: Font, ch: char) -> &'static (super::ttf::Bitmap, i32) {
+    let st = ttf_state();
+    if !st.cache.contains_key(&(ch, font)) {
+        let (fi, px, skew) = font.ttf_params();
+        let face = &st.faces.as_ref().unwrap()[fi];
+        let mut g = face.glyph_index(ch);
+        let ch2 = if g == 0 { super::glyphs::substitute(ch).unwrap_or(ch) } else { ch };
+        if g == 0 {
+            g = face.glyph_index(ch2);
+        }
+        let bm = face.render(g, px, skew, 0.0);
+        let adv = (face.advance(g) as f32 * px * 64.0 / face.units_per_em as f32 + 0.5) as i32;
+        st.cache.insert((ch, font), (bm, adv));
+    }
+    st.cache.get(&(ch, font)).unwrap()
+}
+
+/// `prev`'den sonra gelen `ch`'nin ilerlemesi (aralık düzeltmesi dahil, 1/64 px)
+fn ttf_advance(font: Font, prev: Option<char>, ch: char) -> i32 {
+    let adv = ttf_glyph(font, ch).1;
+    let Some(p) = prev else { return adv };
+    let (fi, px, _) = font.ttf_params();
+    let face = &ttf_faces().unwrap()[fi];
+    let k = face.kerning(face.glyph_index(p), face.glyph_index(ch));
+    adv + (k as f32 * px * 64.0 / face.units_per_em as f32) as i32
 }
 
 /// Fontta olmayan çizim karakterleri (kutu çizgileri, bloklar, oklar) için
@@ -386,6 +476,11 @@ impl Canvas {
 
     /// Tek karakter çizer; genişliğini döner.
     pub fn glyph(&mut self, x: i32, y: i32, ch: char, c: u32, font: Font) -> i32 {
+        if font.proportional() {
+            let (bm, adv) = ttf_glyph(font, ch);
+            self.ttf_draw(x, y, bm, c, font);
+            return (adv + 32) >> 6;
+        }
         let cw = font.char_w();
         if ch == ' ' {
             return cw;
@@ -428,8 +523,46 @@ impl Canvas {
         cw
     }
 
+    /// TrueType glifini `y` satırının (yazı yüksekliği içinde ortalanmış) taban çizgisine çizer
+    fn ttf_draw(&mut self, x: i32, y: i32, bm: &super::ttf::Bitmap, c: u32, font: Font) {
+        if bm.w == 0 {
+            return;
+        }
+        let (_, px, _) = font.ttf_params();
+        // Taban çizgisi: büyük harf yüksekliği satırın ortasına gelecek biçimde
+        let base = y + (font.height() as f32 * 0.5 + px * 0.36 + 0.5) as i32;
+        let (ox, oy) = (x + bm.left, base + bm.top);
+        let r = Rect::new(ox, oy, bm.w as i32, bm.h as i32).intersect(&self.clip);
+        for py in r.y..r.bottom() {
+            let row = ((py - oy) as usize) * bm.w;
+            for px_ in r.x..r.right() {
+                let a = bm.alpha[row + (px_ - ox) as usize];
+                if a != 0 {
+                    self.blend_px(px_, py, c, a as u32);
+                }
+            }
+        }
+    }
+
     /// Metin çizer; genişliği döner.
     pub fn text(&mut self, x: i32, y: i32, s: &str, c: u32, font: Font) -> i32 {
+        if font.proportional() {
+            let mut pen = x << 6;
+            let mut prev = None;
+            for ch in s.chars() {
+                if (pen >> 6) >= self.clip.right() {
+                    break;
+                }
+                pen += ttf_advance(font, prev, ch) - ttf_glyph(font, ch).1;
+                let (bm, adv) = ttf_glyph(font, ch);
+                if ch != ' ' {
+                    self.ttf_draw((pen + 32) >> 6, y, bm, c, font);
+                }
+                pen += adv;
+                prev = Some(ch);
+            }
+            return ((pen + 32) >> 6) - x;
+        }
         let mut cx = x;
         for ch in s.chars() {
             if cx >= self.clip.right() {
@@ -442,6 +575,22 @@ impl Canvas {
 
     /// En fazla `max_w` genişliğe sığdırarak (gerekirse "…" ile) çizer.
     pub fn text_fit(&mut self, x: i32, y: i32, s: &str, c: u32, font: Font, max_w: i32) -> i32 {
+        if font.proportional() {
+            if font.width(s) <= max_w {
+                return self.text(x, y, s, c, font);
+            }
+            let ell = font.width("…");
+            let mut cut = String::new();
+            for ch in s.chars() {
+                cut.push(ch);
+                if font.width(&cut) + ell > max_w {
+                    cut.pop();
+                    break;
+                }
+            }
+            cut.push('…');
+            return self.text(x, y, &cut, c, font);
+        }
         let cw = font.char_w();
         let max_chars = (max_w / cw).max(0) as usize;
         let n = s.chars().count();

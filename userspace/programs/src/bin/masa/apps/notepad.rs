@@ -86,7 +86,7 @@ impl Notepad {
             dragging: false,
             w: 0,
             h: 0,
-            cw: Font::Regular.char_w(),
+            cw: Font::Mono.char_w(),
             dirty: true,
         };
         if let Some(p) = path {
@@ -387,7 +387,7 @@ impl App for Notepad {
             }
             let y = t.y + PAD + i as i32 * LINE_H;
             let num = alloc::format!("{:>4}", r + 1);
-            c.text(PAD / 2, y + 2, &num, if r == self.cur.0 { TEXT_DIM } else { MUTED }, Font::Regular);
+            c.text(PAD / 2, y + 2, &num, if r == self.cur.0 { TEXT_DIM } else { MUTED }, Font::Mono);
             if r == self.cur.0 && sel.is_none() {
                 c.fill(Rect::new(gw + 1, y, w - gw - 1, LINE_H), mix_line());
             }
@@ -410,7 +410,7 @@ impl App for Notepad {
             let mut x = gw + PAD;
             for ch in line.chars().skip(self.left).take(cols) {
                 if ch != ' ' {
-                    c.glyph(x, y + 2, ch, TERM_FG, Font::Regular);
+                    c.glyph(x, y + 2, ch, TERM_FG, Font::Mono);
                 }
                 x += self.cw;
             }

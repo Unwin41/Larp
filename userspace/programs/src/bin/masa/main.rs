@@ -1524,7 +1524,7 @@ impl Desk {
         }
         icons::logo(c, mb.x + 12, mb.y + 4, 4);
         c.text(mb.x + 32, mb.y + 4, "Larp", TEXT, Font::Regular);
-        c.text(mb.x + 70, mb.y + 4, "▼", MUTED, Font::Regular);
+        c.text(mb.x + 70, mb.y + 4, "▼", MUTED, Font::Mono);
         // Sanal masaüstleri: geçerli olan vurgulu, pencere olanlar dolu
         let ws_rects = self.ws_rects();
         let c = &mut self.back;

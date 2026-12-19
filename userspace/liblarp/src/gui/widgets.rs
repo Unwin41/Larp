@@ -277,7 +277,7 @@ impl TextBox {
     }
 
     fn visible_chars(&self) -> usize {
-        ((self.rect.w - 20) / Font::Regular.char_w()).max(1) as usize
+        ((self.rect.w - 20) / Font::Mono.char_w()).max(1) as usize
     }
 
     fn keep_cursor_visible(&mut self) {
@@ -300,16 +300,16 @@ impl TextBox {
         let vis = self.visible_chars();
         let shown: String = self.text.chars().skip(self.scroll).take(vis).collect();
         let ty = r.y + (r.h - 16) / 2;
-        c.text(r.x + 10, ty, &shown, TEXT, Font::Regular);
+        c.text(r.x + 10, ty, &shown, TEXT, Font::Mono);
         if focused {
-            let cx = r.x + 10 + (self.cursor - self.scroll) as i32 * Font::Regular.char_w();
+            let cx = r.x + 10 + (self.cursor - self.scroll) as i32 * Font::Mono.char_w();
             c.fill(Rect::new(cx, ty, 2, 16), ACCENT);
         }
     }
 
     pub fn mouse(&mut self, ev: &MouseEv) -> bool {
         if matches!(ev.kind, MouseKind::Down) && ev.button == 1 && self.rect.contains(ev.x, ev.y) {
-            let col = ((ev.x - self.rect.x - 10 + Font::Regular.char_w() / 2) / Font::Regular.char_w()).max(0) as usize;
+            let col = ((ev.x - self.rect.x - 10 + Font::Mono.char_w() / 2) / Font::Mono.char_w()).max(0) as usize;
             self.cursor = (self.scroll + col).min(self.len());
             return true;
         }

@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod event;
 pub mod gfx;
 pub mod theme;
+pub mod ttf;
 pub mod widgets;
 
 #[path = "../../../../kernel/src/drivers/glyphs.rs"]
