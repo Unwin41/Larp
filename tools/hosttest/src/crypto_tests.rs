@@ -236,3 +236,17 @@ fn ecdh_vectors() {
     let d = ecdsa::ecdh_secret(ecdsa::Curve::P256, &seed).unwrap();
     assert!(ecdsa::ecdh_public(ecdsa::Curve::P256, &d).is_some());
 }
+
+#[test]
+fn sha1_known_answers() {
+    use crate::crypto::sha1::Sha1;
+    assert_eq!(hx(&Sha1::digest(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert_eq!(hx(&Sha1::digest(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    let m = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    assert_eq!(hx(&Sha1::digest(m)), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+    let mut s = Sha1::new();
+    for _ in 0..1000 {
+        s.update(&[b'a'; 1000]);
+    }
+    assert_eq!(hx(&s.finish()), "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+}

@@ -135,3 +135,77 @@ impl crate::http::Io for TlsStream {
         Client::write_all(self, data).map_err(|_| ())
     }
 }
+
+/// Zımbasız iptal denetiminin sonucu
+pub enum Revocation {
+    /// Yanıtlayıcı "geçerli" dedi (imzası doğrulandı)
+    Good,
+    /// Sertifika iptal edilmiş
+    Revoked,
+    /// Denetlenemedi (adres yok, yanıtlayıcıya ulaşılamadı, yanıt bozuk)
+    Unknown(alloc::string::String),
+}
+
+/// Yaprak sertifikanın OCSP yanıtlayıcısına (AIA uzantısındaki adres)
+/// HTTP POST ile sorar ve yanıtı düzenleyiciye göre doğrular.
+/// `chain`: sunucunun gönderdiği zincir; `proxy`: HTTP vekili.
+pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Option<(&str, u16)>) -> Revocation {
+    use alloc::string::ToString;
+    let unknown = |s: &str| Revocation::Unknown(s.to_string());
+    let Some(leaf) = chain.first().and_then(|d| x509::Certificate::parse(d)) else { return unknown("sertifika yok") };
+    let Some(url) = leaf.ocsp_url else { return unknown("sertifikada OCSP adresi yok") };
+    let mut roots = load_roots(ROOTS_PATH);
+    if let Some(p) = extra_roots {
+        roots.extend(load_roots(p));
+    }
+    let refs: Vec<&[u8]> = chain.iter().map(|c| c.as_slice()).collect();
+    let Some(issuer_der) = x509::find_issuer(&leaf, &refs, &roots) else { return unknown("düzenleyici bulunamadı") };
+    let Some(issuer) = x509::Certificate::parse(&issuer_der) else { return unknown("düzenleyici çözümlenemedi") };
+    let Some(rest) = url.strip_prefix("http://") else { return unknown("OCSP adresi http değil") };
+    let (hostport, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) => match p.parse() {
+            Ok(p) => (h, p),
+            Err(_) => return unknown("OCSP adresi bozuk"),
+        },
+        None => (hostport, 80u16),
+    };
+    let (ch, cp) = proxy.unwrap_or((host, port));
+    let Ok(ip) = crate::net::resolve(ch) else { return unknown("yanıtlayıcının adı çözülemedi") };
+    let Ok(stream) = TcpStream::connect_ip(ip, cp) else { return unknown("yanıtlayıcıya bağlanılamadı") };
+    let body = x509::ocsp_request(&leaf, &issuer);
+    let target = if proxy.is_some() { alloc::format!("http://{hostport}{path}") } else { path.to_string() };
+    let req = alloc::format!(
+        "POST {target} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: larp-ocsp/1.0\r\nContent-Type: application/ocsp-request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    if stream.write_all(req.as_bytes()).is_err() || stream.write_all(&body).is_err() {
+        return unknown("istek gönderilemedi");
+    }
+    let mut r = crate::http::Reader::new(stream);
+    let head = match r.head(16 * 1024) {
+        Ok(Some(h)) => h,
+        _ => return unknown("yanıtlayıcı yanıt vermedi"),
+    };
+    if head.status_line().map(|s| s.1) != Some(200) {
+        return unknown("yanıtlayıcı hata döndü");
+    }
+    let Ok(kind) = crate::http::response_body(&head, false) else { return unknown("yanıt bozuk") };
+    let mut resp = Vec::new();
+    if r.body(kind, 64 * 1024, &mut |d| {
+        resp.extend_from_slice(d);
+        true
+    })
+    .is_err()
+    {
+        return unknown("yanıt okunamadı");
+    }
+    match x509::verify_ocsp(&resp, &leaf, &issuer, crate::time::unix_time()) {
+        Ok(()) => Revocation::Good,
+        Err(x509::ChainError::Revoked(_)) => Revocation::Revoked,
+        Err(e) => Revocation::Unknown(e.to_string()),
+    }
+}

@@ -18,3 +18,5 @@ pub mod rsa;
 pub mod sha2;
 #[path = "../../../userspace/liblarp/src/crypto/x25519.rs"]
 pub mod x25519;
+#[path = "../../../userspace/liblarp/src/crypto/sha1.rs"]
+pub mod sha1;

@@ -73,6 +73,10 @@ struct Opts<'a> {
     extra_roots: Option<&'a str>,
     proxy: Option<(String, u16)>,
     trust: String,
+    /// OCSP sorgusu için HTTP vekili
+    ocsp_proxy: Option<(String, u16)>,
+    /// İptal durumu bilinemezse bağlantıyı reddet (-R)
+    strict_revocation: bool,
 }
 
 /// Bağlantı kurar (vekil, TLS, oturum bileti)
@@ -111,6 +115,21 @@ fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
         eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
     }
     let t = tls::connect(stream, &url.host, &opts).map_err(|e| larp::format!("{}: {e}", url.host))?;
+    let mut ocsp_note = "";
+    if !o.insecure && !t.resumed && !t.ocsp_good {
+        match tls::check_revocation(&t.chain, o.extra_roots, o.ocsp_proxy.as_ref().map(|(h, p)| (h.as_str(), *p))) {
+            tls::Revocation::Good => ocsp_note = ", OCSP: geçerli (sorgulandı)",
+            tls::Revocation::Revoked => return Err(larp::format!("{}: sertifika iptal edilmiş (OCSP)", url.host)),
+            tls::Revocation::Unknown(why) => {
+                if o.strict_revocation {
+                    return Err(larp::format!("{}: iptal durumu denetlenemedi: {why} (-R)", url.host));
+                }
+                if o.info {
+                    eprintln!("OCSP: denetlenemedi ({why})");
+                }
+            }
+        }
+    }
     if o.info {
         let group = if t.group == tls::client::GROUP_P256 { "P-256" } else { "X25519" };
         let mut extra = String::new();
@@ -120,6 +139,7 @@ fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
         if t.ocsp_good {
             extra.push_str(", OCSP: geçerli");
         }
+        extra.push_str(ocsp_note);
         eprintln!("TLS 1.3, {}, {group}, sertifika: {}{extra}", t.suite_name(), t.peer_name);
     }
     Ok(Conn::Tls(t))
@@ -261,7 +281,7 @@ fn main() -> i32 {
     let args = cli::parse("ocxd");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
+            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
@@ -299,6 +319,8 @@ fn main() -> i32 {
                 extra_roots: args.value('c'),
                 proxy,
                 trust: trust.clone(),
+                ocsp_proxy: env_proxy(&["http_proxy", "HTTP_PROXY"]).and_then(|p| parse_url(&p)).filter(|u| !u.https).map(|u| (u.host, u.port)),
+                strict_revocation: args.has('R'),
             };
             if !o.quiet {
                 eprintln!("{}:{} adresine bağlanılıyor...", url.host, url.port);

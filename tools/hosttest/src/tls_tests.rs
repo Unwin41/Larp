@@ -218,7 +218,7 @@ fn real_server_via_proxy() {
     let roots_path = std::env::var("LARP_TLS_ROOTS").unwrap_or_else(|_| "/etc/ssl/certs/ca-certificates.crt".into());
     let roots = x509::parse_pem(&std::fs::read_to_string(&roots_path).unwrap());
     let proxy = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")).ok();
-    let mut tcp = match &proxy {
+    let tcp = match &proxy {
         Some(p) => {
             let addr = p.trim_start_matches("http://").trim_end_matches('/');
             let mut s = TcpStream::connect(addr).unwrap();

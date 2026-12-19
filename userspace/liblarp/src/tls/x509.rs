@@ -22,6 +22,9 @@ const OID_SAN: &[u8] = &[0x55, 0x1d, 0x11];
 const OID_BASIC: &[u8] = &[0x55, 0x1d, 0x13];
 const OID_CN: &[u8] = &[0x55, 0x04, 0x03];
 const OID_EKU: &[u8] = &[0x55, 0x1d, 0x25];
+const OID_AIA: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x01];
+const OID_AD_OCSP: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01];
+const OID_SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
 const OID_KP_OCSP_SIGNING: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x09];
 
 /// Sertifikanın açık anahtarı
@@ -59,6 +62,10 @@ pub struct Certificate<'a> {
     pub serial: &'a [u8],
     /// Genişletilmiş anahtar kullanımında OCSPSigning var mı
     pub ocsp_signing: bool,
+    /// Yetkili bilgisi erişimi (AIA) uzantısındaki OCSP adresi
+    pub ocsp_url: Option<&'a str>,
+    /// Açık anahtarın BIT STRING içeriği (OCSP CertID anahtar özeti için)
+    pub spki_key: &'a [u8],
 }
 
 fn sig_alg(oid: &[u8]) -> Option<SigAlg> {
@@ -115,7 +122,13 @@ impl<'a> Certificate<'a> {
         let not_before = der::time(&validity.next()?)?;
         let not_after = der::time(&validity.next()?)?;
         let subject = t.expect(der::SEQUENCE)?;
-        let key = parse_spki(t.expect(der::SEQUENCE)?);
+        let spki = t.expect(der::SEQUENCE)?;
+        let key = parse_spki(spki);
+        let spki_key = {
+            let mut r = spki.reader();
+            r.next();
+            r.expect(der::BIT_STRING).and_then(|b| b.bit_string()).unwrap_or(&[])
+        };
         let mut cert = Certificate {
             tbs: tbs.raw,
             sig_alg: sig_alg(sig_oid.value),
@@ -130,6 +143,8 @@ impl<'a> Certificate<'a> {
             ip_addrs: Vec::new(),
             serial,
             ocsp_signing: false,
+            ocsp_url: None,
+            spki_key,
         };
         t.optional(0x81);
         t.optional(0x82);
@@ -152,6 +167,18 @@ impl<'a> Certificate<'a> {
                                 }
                                 0x87 => cert.ip_addrs.push(n.value),
                                 _ => {}
+                            }
+                        }
+                    }
+                    OID_AIA => {
+                        let mut list = Reader::new(val.value).expect(der::SEQUENCE)?.reader();
+                        while let Some(ad) = list.next() {
+                            let mut a = ad.reader();
+                            if a.expect(der::OID).is_some_and(|o| o.value == OID_AD_OCSP)
+                                && let Some(loc) = a.next()
+                                && loc.tag == 0x86
+                            {
+                                cert.ocsp_url = core::str::from_utf8(loc.value).ok();
                             }
                         }
                     }
@@ -451,4 +478,41 @@ pub fn verify_ocsp(resp: &[u8], leaf: &Certificate, issuer: &Certificate, now: u
         };
     }
     Err(bad("yanıtta bu sertifika yok"))
+}
+
+/// DER öğesi: etiket, uzunluk, içerik
+fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut v = alloc::vec![tag];
+    let n = content.len();
+    if n < 0x80 {
+        v.push(n as u8);
+    } else if n < 0x100 {
+        v.extend_from_slice(&[0x81, n as u8]);
+    } else {
+        v.extend_from_slice(&[0x82, (n >> 8) as u8, n as u8]);
+    }
+    v.extend_from_slice(content);
+    v
+}
+
+/// OCSP isteği (RFC 6960): tek sertifika için, SHA-1 CertID ile
+/// (yanıtlayıcıların çoğu yalnızca SHA-1 CertID kabul eder).
+pub fn ocsp_request(leaf: &Certificate, issuer: &Certificate) -> Vec<u8> {
+    use crate::crypto::sha1::Sha1;
+    use crate::crypto::sha2::Hash;
+    let alg = tlv(der::SEQUENCE, &[tlv(der::OID, OID_SHA1), alloc::vec![0x05, 0x00]].concat());
+    let cert_id = tlv(
+        der::SEQUENCE,
+        &[
+            alg,
+            tlv(der::OCTET_STRING, &Sha1::digest(issuer.subject)),
+            tlv(der::OCTET_STRING, &Sha1::digest(issuer.spki_key)),
+            tlv(der::INTEGER, leaf.serial),
+        ]
+        .concat(),
+    );
+    let request = tlv(der::SEQUENCE, &cert_id);
+    let list = tlv(der::SEQUENCE, &request);
+    let tbs = tlv(der::SEQUENCE, &list);
+    tlv(der::SEQUENCE, &tbs)
 }

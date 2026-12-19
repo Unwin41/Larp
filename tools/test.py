@@ -884,6 +884,26 @@ def make_test_pki(d):
         sh(f"openssl ocsp -index index.txt -rsigner {issuer} -rkey {key} -CA {issuer} -reqin req.der -respout {out} -ndays 1")
 
 
+def make_aia_pki(d, ocsp_port):
+    """Kökün imzaladığı, AIA'sında OCSP adresi olan iki yaprak (biri iptal) ve yanıtlayıcı dizini."""
+    def sh(c):
+        subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.path.join(d, "aia.ext"), "w") as f:
+        f.write("basicConstraints=CA:FALSE\nsubjectAltName=IP:10.0.2.2,DNS:larp.test\n"
+                f"authorityInfoAccess=OCSP;URI:http://10.0.2.2:{ocsp_port}/ocsp\n")
+    rows = []
+    for name, state in [("aia-iyi", "V"), ("aia-iptal", "R")]:
+        sh(f"openssl ecparam -name prime256v1 -genkey -noout -out {name}.key")
+        sh(f"openssl req -new -key {name}.key -out {name}.csr -subj '/CN=larp.test'")
+        sh(f"openssl x509 -req -in {name}.csr -CA root.pem -CAkey root.key -CAcreateserial -out {name}.pem -days 7 -extfile aia.ext")
+        serial = subprocess.run(["openssl", "x509", "-serial", "-noout", "-in", f"{name}.pem"], cwd=d, capture_output=True,
+                                text=True).stdout.strip().split("=")[1]
+        rev = "240101000000Z" if state == "R" else ""
+        rows.append(f"{state}\t301231235959Z\t{rev}\t{serial}\tunknown\t/CN=larp.test\n")
+    with open(os.path.join(d, "aia-index.txt"), "w") as f:
+        f.writelines(rows)
+
+
 class MiniProxy:
     """Deneme vekili: CONNECT tüneli ve tam URL'li GET; konuğun 10.0.2.2'si ana makinenin 127.0.0.1'idir."""
 
@@ -960,6 +980,8 @@ def t_https(vm):
     d = os.path.join(vm.work, "pki")
     os.makedirs(d, exist_ok=True)
     make_test_pki(d)
+    ocsp_port = free_port()
+    make_aia_pki(d, ocsp_port)
     # Test sertifikaları "şimdi" başlıyor; öykünmede konuğun saati geri kalabilir:
     # Larp'ın kendi ntp'siyle ana makineye eşitle.
     clock = FakeNtp(time.time)
@@ -987,6 +1009,14 @@ def t_https(vm):
                              ["-groups", "P-256", "-status_file", "rsa-ocsp.der"])
         revoked_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256",
                                 ["-cert_chain", "int.pem", "-status_file", "ec-revoked.der"])
+        # Zımbasız: fetch AIA'daki yanıtlayıcıya kendisi sorar
+        aia_good = s_server("aia-iyi.pem", "aia-iyi.key", "TLS_AES_128_GCM_SHA256")
+        aia_revoked = s_server("aia-iptal.pem", "aia-iptal.key", "TLS_AES_128_GCM_SHA256")
+        responder = subprocess.Popen(["openssl", "ocsp", "-index", "aia-index.txt", "-port", str(ocsp_port), "-rsigner", "root.pem",
+                                      "-rkey", "root.key", "-CA", "root.pem", "-ndays", "1"], cwd=d,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        servers.append(responder)
+        time.sleep(1)  # yanıtlayıcı dinlemeye başlasın (boş bağlantı onu şaşırtır)
         # Kök sertifikayı konuğa düz HTTP ile ver
         class Quiet(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *a):
@@ -1004,6 +1034,15 @@ def t_https(vm):
         expect(rc != 0 and "iptal edilmiş" in out, f"iptal edilmiş sertifika kabul edildi:\n{out}")
         # İkinci bağlantı saklanan biletle sürdürülür
         ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60, ["oturum sürdürüldü", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -R -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60, ["OCSP: geçerli (sorgulandı)", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{aia_revoked}/", 60)
+        expect(rc != 0 and "iptal edilmiş (OCSP)" in out, f"OCSP'de iptal edilmiş sertifika kabul edildi:\n{out}")
+        # Yanıtlayıcı yoksa: öntanımlı olarak geçer, -R ile reddedilir
+        responder.kill()
+        responder.wait()
+        ok_run(vm, f"rm -rf ~/.tls-oturum ; fetch -i -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60, ["OCSP: denetlenemedi", "TLSv1.3"])
+        rc, out = vm.run(f"rm -rf ~/.tls-oturum ; fetch -R -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60)
+        expect(rc != 0 and "denetlenemedi" in out, f"-R ile denetlenemeyen sertifika kabul edildi:\n{out}")
         # Vekil üzerinden: CONNECT tüneli (-x ve https_proxy) ve düz HTTP'de tam URL
         proxy = MiniProxy()
         try:

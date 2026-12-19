@@ -222,11 +222,13 @@ page("host", "DNS ile ad çözer", "host AD...", "Ana makine adlarının IPv4 ad
 page("netstat", "bağlantıları listeler", "netstat [-a]", "Açık TCP bağlantılarını ve UDP portlarını yazar.", [("-a", "kapanmakta olanları da göster")], [], ["nc"])
 page("nc", "TCP üzerinden veri aktarır", "nc [-v] ANA_MAKİNE PORT  |  nc -l [-v] PORT", "Standart girişi bağlantıya, bağlantıdan geleni standart çıkışa aktarır.",
      [("-l", "dinle (sunucu)"), ("-v", "ayrıntılı")], ["nc -l 9000 > gelen.txt", "echo merhaba | nc 10.0.2.2 9000"], ["httpd", "fetch"])
-page("fetch", "HTTP/HTTPS ile indirir", "fetch [-o DOSYA] [-i] [-q] [-c KÖKLER.pem] [-k] [-x VEKİL] URL",
-     "HTTP/1.0 ya da TLS 1.3 üzerinden indirir. Sertifika zinciri /etc/ssl/certs.pem'deki köklere göre denetlenir; zımbalanmış OCSP yanıtı doğrulanır. "
+page("fetch", "HTTP/HTTPS ile indirir", "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-x VEKİL] [-d VERİ] URL...",
+     "HTTP/1.1 ya da TLS 1.3 üzerinden indirir, yönlendirmeleri izler. Sertifika zinciri /etc/ssl/certs.pem'deki köklere göre denetlenir. "
+     "Sunucu OCSP yanıtı zımbalamışsa o doğrulanır; zımbalamamışsa sertifikadaki OCSP yanıtlayıcısına sorulur (iptal edilmişse bağlantı reddedilir). "
      "Oturum biletleri ~/.tls-oturum altında saklanır ve aynı güven ayarıyla sonraki bağlantıda kullanılır.",
      [("-o DOSYA", "çıktıyı dosyaya yaz"), ("-i", "yanıt başlıklarını ve TLS bilgisini göster"), ("-q", "ilerleme yazma"),
-      ("-c DOSYA", "ek güvenilen kökler (PEM)"), ("-k", "sertifikayı denetleme (güvensiz)"), ("-x http://ad:port", "vekil; verilmezse https_proxy / http_proxy")],
+      ("-c DOSYA", "ek güvenilen kökler (PEM)"), ("-k", "sertifikayı denetleme (güvensiz)"),
+      ("-R", "iptal durumu denetlenemezse reddet"), ("-O", "her URL'yi kendi adıyla kaydet"), ("-d VERİ", "POST ile gönder"), ("-x http://ad:port", "vekil; verilmezse https_proxy / http_proxy")],
      ["fetch -o sayfa.html https://www.lua.org/", "fetch -i https://pypi.org/simple/"], ["httpd", "ntp"])
 page("httpd", "basit web sunucusu", "httpd [-p PORT] [DİZİN]", "DİZİN'i (öntanımlı /) HTTP ile sunar; öntanımlı port 80.", [], ["httpd -p 8080 ~/site &"], ["fetch"])
 page("ntp", "saati ağdan eşitler", "ntp [-n] [-q] [-p PORT] [SUNUCU]",

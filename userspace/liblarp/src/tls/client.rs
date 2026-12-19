@@ -430,6 +430,8 @@ pub struct Client<T: Transport> {
     pub sessions: Vec<Session>,
     /// Anahtar değişimi grubu (0x001d X25519, 0x0017 P-256)
     pub group: u16,
+    /// Sunucunun gönderdiği sertifika zinciri (DER; sürdürülen oturumda boş)
+    pub chain: Vec<Vec<u8>>,
 }
 
 /// Sunucu CertificateVerify / sertifika imzaları için desteklenen şemalar
@@ -926,6 +928,7 @@ impl<T: Transport> Client<T> {
             ocsp_good,
             sessions: Vec::new(),
             group: kx.group(),
+            chain: certs,
         })
     }
 
