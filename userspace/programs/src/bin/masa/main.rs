@@ -249,6 +249,12 @@ impl Window {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelHover {
+    MenuButton,
+    Task(u32),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Menu(Option<usize>),
@@ -291,6 +297,8 @@ struct Desk {
     buttons: u8,
     drag: Option<Drag>,
     hover_btn: Option<u32>,
+    /// Panelde imlecin üstünde olduğu öğe
+    hover_panel: Option<PanelHover>,
     menu: bool,
     menu_hover: Option<usize>,
     icon_sel: Option<usize>,
@@ -328,6 +336,7 @@ impl Desk {
             buttons: 0,
             drag: None,
             hover_btn: None,
+            hover_panel: None,
             menu: false,
             menu_hover: None,
             icon_sel: None,
@@ -765,6 +774,16 @@ impl Desk {
             }
             self.hover_btn = hb;
         }
+        let ph = match hit {
+            Hit::MenuButton => Some(PanelHover::MenuButton),
+            Hit::Task(id) => Some(PanelHover::Task(id)),
+            _ => None,
+        };
+        if ph != self.hover_panel {
+            self.hover_panel = ph;
+            let p = self.panel_rect();
+            self.damage(p);
+        }
         if self.menu {
             let mh = match hit {
                 Hit::Menu(i) => i,
@@ -1126,7 +1145,9 @@ impl Desk {
         // Menü düğmesi
         let mb = Rect::new(4, 4, 88, PANEL_H - 8);
         if self.menu {
-            c.round_rect(mb, 6, SELECTION);
+            c.round_rect(mb, 8, SELECTION);
+        } else if self.hover_panel == Some(PanelHover::MenuButton) {
+            c.round_rect(mb, 8, HOVER);
         }
         icons::logo(c, mb.x + 12, mb.y + 4, 4);
         c.text(mb.x + 32, mb.y + 4, "Larp", TEXT, Font::Regular);
@@ -1135,8 +1156,9 @@ impl Desk {
         for (id, r) in tasks {
             let Some(w) = self.wins.iter().find(|w| w.id == id) else { continue };
             let focused = self.focused == Some(id);
-            let bg = if focused { SURFACE_2 } else { SURFACE };
-            c.round_rect(r, 6, bg);
+            let hovered = self.hover_panel == Some(PanelHover::Task(id));
+            let bg = if hovered { HOVER } else if focused { SURFACE_2 } else { SURFACE };
+            c.round_rect(r, 8, bg);
             if focused {
                 c.fill(Rect::new(r.x + 8, r.bottom() - 2, r.w - 16, 2), ACCENT);
             }
@@ -1379,7 +1401,7 @@ fn make_wallpaper(w: i32, h: i32) -> Canvas {
             c.px[(y * w + x) as usize] = col;
         }
     }
-    // Sağ altta silik logo ve yazı
+    // Sağ altta silik logo
     let lx = w - 200;
     let ly = h - 190;
     let mut tmp = Canvas::new(120, 120, 0);
@@ -1394,16 +1416,6 @@ fn make_wallpaper(w: i32, h: i32) -> Canvas {
                     c.px[i] = mix(c.px[i], v, 28);
                 }
             }
-        }
-    }
-    let t = "larp";
-    let tw = Font::Large.width(t);
-    let saved: Vec<u32> = c.px.clone();
-    c.text(lx + 60 - tw / 2 + 12, ly + 128, t, TEXT, Font::Large);
-    // Yazıyı da silikleştir
-    for (p, o) in c.px.iter_mut().zip(saved.iter()) {
-        if *p != *o {
-            *p = mix(*o, *p, 40);
         }
     }
     for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {

@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
+use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, focus_ring, human, key, next_focus};
 use crate::gfx::{Canvas, Font, Rect};
 use crate::icons::{self, Icon};
 use crate::theme::*;
@@ -29,6 +29,8 @@ pub struct Files {
     dirty: bool,
     hover: Option<usize>,
     pressed_btn: Option<usize>,
+    /// Klavye odağı: 0 liste, 1-3 araç çubuğu düğmeleri
+    focus: usize,
     error: Option<String>,
 }
 
@@ -45,10 +47,27 @@ impl Files {
             dirty: true,
             hover: None,
             pressed_btn: None,
+            focus: 0,
             error: None,
         };
         f.load(path);
         f
+    }
+
+    /// Araç çubuğu düğmesi: 0 geri, 1 üst dizin, 2 ev dizini.
+    fn press(&mut self, b: usize) {
+        match b {
+            0 => {
+                if let Some(p) = self.back.pop() {
+                    self.load(&p);
+                }
+            }
+            1 => {
+                let p = self.parent();
+                self.navigate(&p);
+            }
+            _ => self.navigate("/home/larp"),
+        }
     }
 
     fn load(&mut self, path: &str) {
@@ -205,6 +224,9 @@ impl App for Files {
         c.hline(0, TOOLBAR_H - 1, w, BORDER);
         let labels = ["←", "↑", "~"];
         for (i, r) in self.buttons().iter().enumerate() {
+            if self.focus == i + 1 {
+                focus_ring(c, *r, 8, SURFACE);
+            }
             let state = if self.pressed_btn == Some(i) { 2 } else { 0 };
             button(c, *r, labels[i], state, false);
         }
@@ -262,6 +284,17 @@ impl App for Files {
             return;
         }
         let n = self.entries.len();
+        if ev.code == key::TAB {
+            self.focus = next_focus(self.focus, 4, ev);
+            self.dirty = true;
+            return;
+        }
+        if self.focus > 0 && matches!(ev.code, key::ENTER | key::KP_ENTER | key::SPACE) {
+            self.press(self.focus - 1);
+            self.dirty = true;
+            return;
+        }
+        self.focus = 0;
         match ev.code {
             key::UP => self.sel = self.sel.map(|s| s.saturating_sub(1)).or(Some(0)),
             key::DOWN => self.sel = self.sel.map(|s| (s + 1).min(n.saturating_sub(1))).or(Some(0)),
@@ -305,18 +338,7 @@ impl App for Files {
             MouseKind::Down if ev.button == 1 => {
                 if let Some(b) = self.buttons().iter().position(|r| r.contains(ev.x, ev.y)) {
                     self.pressed_btn = Some(b);
-                    match b {
-                        0 => {
-                            if let Some(p) = self.back.pop() {
-                                self.load(&p);
-                            }
-                        }
-                        1 => {
-                            let p = self.parent();
-                            self.navigate(&p);
-                        }
-                        _ => self.navigate("/home/larp"),
-                    }
+                    self.press(b);
                 } else if let Some(i) = self.row_at(ev.y) {
                     self.sel = Some(i);
                     if ev.double {

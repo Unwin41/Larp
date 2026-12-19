@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use larp::abi::ProcInfo;
 use larp::process;
 
-use super::{App, Ctx, KeyEv, MouseEv, MouseKind, button, human, key};
+use super::{App, Ctx, KeyEv, MouseEv, MouseKind, button, focus_ring, human, key, next_focus};
 use crate::gfx::{Canvas, Font, Rect, mix};
 use crate::icons::Icon;
 use crate::theme::*;
@@ -29,6 +29,8 @@ pub struct Monitor {
     dirty: bool,
     btn_down: bool,
     scroll: usize,
+    /// Klavye odağı: 0 tablo, 1 "Süreci sonlandır"
+    focus: usize,
 }
 
 impl Monitor {
@@ -46,6 +48,7 @@ impl Monitor {
             dirty: true,
             btn_down: false,
             scroll: 0,
+            focus: 0,
         };
         m.sample();
         m
@@ -204,10 +207,13 @@ impl App for Monitor {
         c.text(16, h - 32, &info, MUTED, Font::Regular);
         let enabled = sel.is_some_and(|i| self.procs[i].pid > 1);
         let kr = self.kill_rect();
+        if self.focus == 1 {
+            focus_ring(c, kr, 8, WIN_BG);
+        }
         if enabled {
             button(c, kr, "Süreci sonlandır", if self.btn_down { 2 } else { 0 }, true);
         } else {
-            c.round_rect(kr, 6, SURFACE);
+            c.round_rect(kr, 8, SURFACE);
             c.text_center(kr, "Süreci sonlandır", MUTED, Font::Regular);
         }
         Some(c.bounds())
@@ -217,7 +223,23 @@ impl App for Monitor {
         if !ev.pressed || self.procs.is_empty() {
             return;
         }
+        if ev.code == key::TAB {
+            self.focus = next_focus(self.focus, 2, ev);
+            self.dirty = true;
+            return;
+        }
         let cur = self.selected_index();
+        if self.focus == 1 && matches!(ev.code, key::ENTER | key::KP_ENTER | key::SPACE) {
+            if let Some(i) = cur
+                && self.procs[i].pid > 1
+            {
+                let _ = process::kill(self.procs[i].pid as u64);
+                self.sel_pid = None;
+                self.sample();
+                self.dirty = true;
+            }
+            return;
+        }
         let n = self.procs.len();
         let next = match ev.code {
             key::UP => cur.map(|i| i.saturating_sub(1)).unwrap_or(0),

@@ -20,6 +20,7 @@ pub mod key {
     pub const BACKSPACE: u16 = 0x0E;
     pub const TAB: u16 = 0x0F;
     pub const ENTER: u16 = 0x1C;
+    pub const SPACE: u16 = 0x39;
     pub const KP_ENTER: u16 = 0x11C;
     pub const F4: u16 = 0x3E;
     pub const T: u16 = 0x14;
@@ -147,6 +148,18 @@ pub fn button(c: &mut Canvas, r: Rect, label: &str, state: u8, accent: bool) {
     };
     c.round_rect(r, 8, bg);
     c.text_center(r, label, if accent { WHITE } else { TEXT }, Font::Regular);
+}
+
+/// Klavye odağı halkası: `r` çevresinde 2 px vurgu çizgisi. Denetimden önce çizilir;
+/// `bg` halkayla denetim arasındaki 1 px boşluğun rengidir.
+pub fn focus_ring(c: &mut Canvas, r: Rect, radius: i32, bg: u32) {
+    c.round_rect(r.inset(-3), radius + 3, ACCENT);
+    c.round_rect(r.inset(-1), radius + 1, bg);
+}
+
+/// Tab / Shift+Tab ile odak sırasında ilerler (`n` öğe).
+pub fn next_focus(cur: usize, n: usize, ev: &KeyEv) -> usize {
+    if ev.shift() { (cur + n - 1) % n } else { (cur + 1) % n }
 }
 
 /// Bayt miktarını kısa biçimde yazar.
