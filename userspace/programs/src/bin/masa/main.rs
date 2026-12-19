@@ -111,8 +111,8 @@ fn draw_speaker(c: &mut Canvas, r: Rect, vol: u32, muted: bool) {
         c.fill(Rect::new(x + 4 + i, cy - 3 - i, 1, 7 + 2 * i), col);
     }
     if vol == 0 || muted {
-        c.line(x + 13, cy - 4, x + 20, cy + 3, 2, 0xe05d5d);
-        c.line(x + 20, cy - 4, x + 13, cy + 3, 2, 0xe05d5d);
+        c.line(x + 13, cy - 4, x + 20, cy + 3, 2, RED);
+        c.line(x + 20, cy - 4, x + 13, cy + 3, 2, RED);
     } else {
         let waves = if vol > 66 { 3 } else if vol > 33 { 2 } else { 1 };
         for k in 0..waves {
@@ -1122,20 +1122,20 @@ impl Desk {
         let c = &mut self.back;
         let p = Rect::new(0, 0, self.sw, PANEL_H);
         c.blend(p, PANEL_BG, PANEL_ALPHA);
-        c.hline(0, PANEL_H - 1, self.sw, 0x272b40);
+        c.hline(0, PANEL_H - 1, self.sw, HAIRLINE);
         // Menü düğmesi
-        let mb = Rect::new(6, 3, 86, PANEL_H - 6);
+        let mb = Rect::new(4, 4, 88, PANEL_H - 8);
         if self.menu {
             c.round_rect(mb, 6, SELECTION);
         }
-        icons::logo(c, mb.x + 10, mb.y + 4, 4);
-        c.text(mb.x + 30, mb.y + 4, "Larp", WHITE, Font::Bold);
-        c.text(mb.x + 68, mb.y + 4, "▼", MUTED, Font::Regular);
+        icons::logo(c, mb.x + 12, mb.y + 4, 4);
+        c.text(mb.x + 32, mb.y + 4, "Larp", TEXT, Font::Regular);
+        c.text(mb.x + 70, mb.y + 4, "▼", MUTED, Font::Regular);
         // Görev düğmeleri
         for (id, r) in tasks {
             let Some(w) = self.wins.iter().find(|w| w.id == id) else { continue };
             let focused = self.focused == Some(id);
-            let bg = if focused { 0x2a3150 } else { 0x1a1d2c };
+            let bg = if focused { SURFACE_2 } else { SURFACE };
             c.round_rect(r, 6, bg);
             if focused {
                 c.fill(Rect::new(r.x + 8, r.bottom() - 2, r.w - 16, 2), ACCENT);
@@ -1145,9 +1145,9 @@ impl Desk {
             c.text_fit(r.x + 30, r.y + 5, &w.title, color, Font::Regular, r.w - 36);
         }
         // Sağ: durum ve saat
-        let cw = Font::Bold.width(&self.clock);
+        let cw = Font::Regular.width(&self.clock);
         let x_clock = self.sw - 12 - cw;
-        c.text(x_clock, 8, &self.clock, WHITE, Font::Bold);
+        c.text(x_clock, 8, &self.clock, TEXT, Font::Regular);
         let dw = Font::Regular.width(&self.date);
         c.text(x_clock - 12 - dw, 8, &self.date, TEXT_DIM, Font::Regular);
         let sw_ = Font::Regular.width(&self.stats);
@@ -1161,7 +1161,7 @@ impl Desk {
     }
 
     fn vol_rect(&self) -> Rect {
-        let cw = Font::Bold.width(&self.clock);
+        let cw = Font::Regular.width(&self.clock);
         let dw = Font::Regular.width(&self.date);
         vol_rect_at(self.sw - 12 - cw - 12 - dw)
     }
@@ -1193,14 +1193,14 @@ impl Desk {
         let items = self.menu_item_rects();
         let c = &mut self.back;
         shadow(c, m, 8);
-        c.round_rect(m, 10, 0x30354f);
-        c.round_rect(m.inset(1), 9, 0x191b28);
+        c.round_rect(m, 12, BORDER);
+        c.round_rect(m.inset(1), 11, WIN_BG);
         for (i, (it, r)) in MENU.iter().zip(items.iter()).enumerate() {
             match *it {
-                MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, 0x2c3049),
+                MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, HAIRLINE),
                 MenuItem::Launch(icon, label, _) | MenuItem::Quit(icon, label, _) => {
                     if self.menu_hover == Some(i) {
-                        c.round_rect(*r, 6, SELECTION);
+                        c.round_rect(*r, 8, SELECTION);
                     }
                     icons::draw(c, icon, r.x + 8, r.y + 6, 24);
                     c.text(r.x + 42, r.y + 10, label, TEXT, Font::Regular);
@@ -1225,7 +1225,7 @@ fn draw_cursor(c: &mut Canvas, x: i32, y: i32) {
     for (dy, row) in CURSOR.iter().enumerate() {
         for (dx, &p) in row.iter().enumerate() {
             let color = match p {
-                b'X' => 0x101018,
+                b'X' => PANEL_BG,
                 b'.' => WHITE,
                 _ => continue,
             };
@@ -1307,26 +1307,29 @@ fn draw_window(c: &mut Canvas, w: &Window, focused: bool, hover: bool) {
     c.clip = saved.intersect(&Rect::new(r.x, r.y, r.w, TITLE_H));
     if !c.clip.is_empty() {
         c.round_rect(inner, RADIUS - 1, if focused { TITLE_ACTIVE } else { TITLE_INACTIVE });
-        c.hline(inner.x, r.y + TITLE_H - 1, inner.w, if focused { 0x1a1d2e } else { 0x181a28 });
+        c.hline(inner.x, r.y + TITLE_H - 1, inner.w, HAIRLINE);
         icons::draw(c, w.app.icon(), r.x + 10, r.y + (TITLE_H - 20) / 2, 20);
         let tc = if focused { TEXT } else { MUTED };
-        c.text_fit(r.x + 38, r.y + (TITLE_H - 16) / 2, &w.title, tc, Font::Bold, r.w - 38 - 90);
-        let colors = [RED, GREEN, YELLOW];
+        c.text_fit(r.x + 38, r.y + (TITLE_H - 16) / 2, &w.title, tc, Font::Regular, r.w - 38 - 90);
+        // Düğmeler nötr; üzerine gelince simgeleri belirir, kapat kırmızıya döner.
         for k in 0..3 {
             let (cx, cy) = w.button_center(k);
-            let col = if focused || hover { colors[k] } else { 0x3b4261 };
+            let col = match (hover, k) {
+                (true, 0) => RED,
+                (true, _) => HOVER,
+                (false, _) if focused => BORDER_ACTIVE,
+                _ => BORDER,
+            };
             c.circle(cx, cy, 7, col);
             if hover {
-                let d = 0x3a1d26;
+                let g = if k == 0 { WHITE } else { TEXT_DIM };
                 match k {
                     0 => {
-                        c.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, d);
-                        c.line(cx + 3, cy - 3, cx - 3, cy + 3, 1, d);
+                        c.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, g);
+                        c.line(cx + 3, cy - 3, cx - 3, cy + 3, 1, g);
                     }
-                    1 => {
-                        c.outline(Rect::new(cx - 3, cy - 3, 7, 7), 0x1e3a1a);
-                    }
-                    _ => c.fill(Rect::new(cx - 3, cy, 7, 1), 0x4a3412),
+                    1 => c.outline(Rect::new(cx - 3, cy - 3, 7, 7), g),
+                    _ => c.fill(Rect::new(cx - 3, cy, 7, 1), g),
                 }
             }
         }
@@ -1348,35 +1351,30 @@ fn draw_window(c: &mut Canvas, w: &Window, focused: bool, hover: bool) {
 
 /// Masaüstü simgesinin hücresi (sol sütun, yukarıdan aşağı).
 fn icon_cell(i: usize, sh: i32) -> Rect {
-    let per_col = ((sh - PANEL_H - 20) / 96).max(1) as usize;
+    let per_col = ((sh - PANEL_H - 16) / 96).max(1) as usize;
     let col = (i / per_col) as i32;
     // Etiketler 16 karaktere sığsın diye hücre geniş tutulur.
     let row = (i % per_col) as i32;
-    Rect::new(10 + col * 118, PANEL_H + 18 + row * 96, 112, 88)
+    Rect::new(8 + col * 120, PANEL_H + 16 + row * 96, 112, 88)
 }
 
-/// Duvar kâğıdı: çapraz renk geçişi ve yumuşak ışık halkaları; simgeler üstüne işlenir.
+/// Duvar kâğıdı: tek nötrün iki tonu arasında sakin bir geçiş (sol üst biraz
+/// daha açık); simgeler üstüne işlenir.
 fn make_wallpaper(w: i32, h: i32) -> Canvas {
     let mut c = Canvas::new(w, h, DESK_A);
-    let glows = [
-        (w * 4 / 5, h / 5, h * 3 / 4, ACCENT_2, 60u32),
-        (w / 6, h * 9 / 10, h * 2 / 3, 0x1f6f8b, 55),
-        (w / 2, h / 2, h / 2, 0x3d59a1, 22),
-    ];
+    // Tonlar birbirine çok yakın; bantlanmasın diye 4×4 Bayer ile titreştirilir.
+    const BAYER: [[i64; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     let span = (w * 2 + h * 3) as i64;
+    let ch = |c: u32, s: u32| ((c >> s) & 0xff) as i64;
     for y in 0..h {
         for x in 0..w {
-            let t = ((x * 2 + y * 3) as i64 * 255 / span) as u32;
-            let mut col = if t < 128 { mix(DESK_A, DESK_C, t * 2) } else { mix(DESK_C, DESK_B, (t - 128) * 2) };
-            for &(gx, gy, gr, gc, ga) in &glows {
-                let (dx, dy) = ((x - gx) as i64, (y - gy) as i64);
-                let d2 = dx * dx + dy * dy;
-                let r2 = gr as i64 * gr as i64;
-                if d2 < r2 {
-                    let f = ((r2 - d2) * 256 / r2) as u32; // 0..256
-                    let a = ga * f * f / 65536;
-                    col = mix(col, gc, a);
-                }
+            let t = (x * 2 + y * 3) as i64 * 65536 / span;
+            let th = BAYER[(y & 3) as usize][(x & 3) as usize] * 4096 + 2048;
+            let mut col = 0u32;
+            for s in [16, 8, 0] {
+                let (a, b) = (ch(DESK_A, s), ch(DESK_B, s));
+                let v = (a * 65536 + (b - a) * t + th) >> 16;
+                col |= (v.clamp(0, 255) as u32) << s;
             }
             c.px[(y * w + x) as usize] = col;
         }
@@ -1393,19 +1391,19 @@ fn make_wallpaper(w: i32, h: i32) -> Canvas {
                 let (px, py) = (lx + xx, ly + yy);
                 if px >= 0 && py >= 0 && px < w && py < h {
                     let i = (py * w + px) as usize;
-                    c.px[i] = mix(c.px[i], v, 40);
+                    c.px[i] = mix(c.px[i], v, 28);
                 }
             }
         }
     }
     let t = "larp";
-    let tw = Font::LargeBold.width(t);
+    let tw = Font::Large.width(t);
     let saved: Vec<u32> = c.px.clone();
-    c.text(lx + 60 - tw / 2 + 10, ly + 126, t, WHITE, Font::LargeBold);
+    c.text(lx + 60 - tw / 2 + 12, ly + 128, t, TEXT, Font::Large);
     // Yazıyı da silikleştir
     for (p, o) in c.px.iter_mut().zip(saved.iter()) {
         if *p != *o {
-            *p = mix(*o, *p, 60);
+            *p = mix(*o, *p, 40);
         }
     }
     for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {

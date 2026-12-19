@@ -87,13 +87,14 @@ impl App for About {
         self.dirty = false;
         c.fill(c.bounds(), WIN_BG);
         // Sol: logo bandı
-        c.gradient_v(Rect::new(0, 0, 150, self.h), 0x1f2440, 0x241c3d);
-        icons::logo(c, 39, 40, 24);
-        c.text_center(Rect::new(0, 150, 150, 30), "Larp", WHITE, Font::LargeBold);
-        c.text_center(Rect::new(0, 178, 150, 20), "x86_64", MUTED, Font::Regular);
+        c.fill(Rect::new(0, 0, 152, self.h), SURFACE);
+        c.vline(152, 0, self.h, HAIRLINE);
+        icons::logo(c, 40, 40, 24);
+        c.text_center(Rect::new(0, 148, 152, 32), "Larp", TEXT, Font::Large);
+        c.text_center(Rect::new(0, 180, 152, 20), "x86_64", MUTED, Font::Regular);
 
         let x = 172;
-        c.text(x, 24, "Larp İşletim Sistemi", WHITE, Font::LargeBold);
+        c.text(x, 24, "Larp İşletim Sistemi", TEXT, Font::Large);
         c.text(x, 54, "Rust ile sıfırdan yazılmış bir PC işletim sistemi", TEXT_DIM, Font::Regular);
         let mut y = 92;
         for (k, v) in &self.lines {

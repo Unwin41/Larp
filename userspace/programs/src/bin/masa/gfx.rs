@@ -99,7 +99,7 @@ pub fn mix(a: u32, b: u32, t: u32) -> u32 {
 pub enum Font {
     Regular,
     Bold,
-    LargeBold,
+    Large,
 }
 
 impl Font {
@@ -107,7 +107,7 @@ impl Font {
         match self {
             Font::Regular => (FontWeight::Regular, RasterHeight::Size16),
             Font::Bold => (FontWeight::Bold, RasterHeight::Size16),
-            Font::LargeBold => (FontWeight::Bold, RasterHeight::Size24),
+            Font::Large => (FontWeight::Regular, RasterHeight::Size24),
         }
     }
 
@@ -233,20 +233,6 @@ impl Canvas {
             for p in &mut self.px[i..i + r.w as usize] {
                 *p = mix(*p, c, a);
             }
-        }
-    }
-
-    /// Dikey renk geçişi.
-    pub fn gradient_v(&mut self, r: Rect, top: u32, bottom: u32) {
-        let cr = r.intersect(&self.clip);
-        if cr.is_empty() {
-            return;
-        }
-        for y in cr.y..cr.bottom() {
-            let t = ((y - r.y) * 255 / r.h.max(1)) as u32;
-            let c = mix(top, bottom, t);
-            let i = self.idx(cr.x, y);
-            self.px[i..i + cr.w as usize].fill(c);
         }
     }
 
