@@ -1009,6 +1009,68 @@ def t_https(vm):
             p.wait()
 
 
+def t_http11(vm):
+    """httpd HTTP/1.1 (kalıcı bağlantı, ardışık istekler, chunked, CGI) ve fetch HTTP/1.1."""
+    import http.client
+    ok_run(vm, "kill httpd ; mkdir -p /tmp/site/cgi-bin /tmp/site/dir && echo '<h1>larp</h1>' > /tmp/site/index.html")
+    ok_run(vm, "seq 1 20000 > /tmp/site/buyuk.txt && echo icerik > /tmp/site/dir/a.txt && echo ikinci > /tmp/site/b.txt")
+    for line in ['echo "Content-Type: text/plain"', 'echo "X-Larp: cgi"', 'echo ""',
+                 'echo "yontem=$REQUEST_METHOD sorgu=$QUERY_STRING yol=$PATH_INFO"',
+                 'read govde', 'echo "govde=$govde"', 'for i in 1 2 3; do echo satir$i; done']:
+        ok_run(vm, f"echo '{line}' >> /tmp/site/cgi-bin/selam.sh")
+    ok_run(vm, "httpd /tmp/site > /tmp/httpd.log &")
+    time.sleep(1)
+    port = vm.http_port
+    # Aynı bağlantıda iki istek (kalıcı bağlantı) ve chunked CGI yanıtı
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    c.request("GET", "/")
+    r = c.getresponse()
+    expect(r.status == 200 and b"larp" in r.read() and r.version == 11, "GET / başarısız")
+    c.request("GET", "/cgi-bin/selam.sh/ek/yol?ad=larp")
+    r = c.getresponse()
+    body = r.read().decode()
+    expect(r.getheader("Transfer-Encoding") == "chunked" and r.getheader("X-Larp") == "cgi", f"CGI başlıkları: {r.getheaders()}")
+    expect("yontem=GET sorgu=ad=larp yol=/ek/yol" in body and "satir3" in body, f"CGI çıktısı:\n{body}")
+    # Chunked POST gövdesi CGI'ye ulaşır
+    c.request("POST", "/cgi-bin/selam.sh", body=iter([b"merhaba ", b"dunya\n"]), headers={"Transfer-Encoding": "chunked"}, encode_chunked=True)
+    r = c.getresponse()
+    body = r.read().decode()
+    expect("yontem=POST" in body and "govde=merhaba dunya" in body, f"POST:\n{body}")
+    # Büyük dosya (parça parça gönderim) aynı bağlantıda
+    c.request("GET", "/buyuk.txt")
+    r = c.getresponse()
+    data = r.read()
+    expect(len(data) == sum(len(str(i)) + 1 for i in range(1, 20001)), f"büyük dosya boyu {len(data)}")
+    c.close()
+    # Ardışık istekler (pipelining) ve HTTP/1.0'da kapanış
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(b"GET /b.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /dir/a.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    got = b""
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        got += d
+    s.close()
+    expect(got.count(b"HTTP/1.1 200 OK") == 2 and b"ikinci" in got and b"icerik" in got, f"ardışık istekler:\n{got[:600]!r}")
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(b"GET /b.txt HTTP/1.0\r\n\r\n")
+    got = b""
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        got += d
+    expect(got.startswith(b"HTTP/1.0 200") and b"Connection: close" in got, f"HTTP/1.0:\n{got[:300]!r}")
+    # Konuktan fetch: bağlantı yeniden kullanımı, yönlendirme, POST, chunked
+    ok_run(vm, "cd /tmp && fetch -O -i http://127.0.0.1/b.txt http://127.0.0.1/dir/a.txt && cat /tmp/b.txt /tmp/a.txt", 60,
+           ["bağlantı yeniden kullanılıyor", "ikinci", "icerik"])
+    ok_run(vm, "fetch -i http://127.0.0.1/dir", 60, ["301", "yönlendirme", "Dizin: /dir/"])
+    ok_run(vm, "fetch -d 'formdan geldi' 'http://127.0.0.1/cgi-bin/selam.sh?x=1'", 60,
+           ["yontem=POST sorgu=x=1", "govde=formdan geldi", "satir2"])
+    ok_run(vm, "kill httpd")
+
+
 def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
@@ -1138,6 +1200,7 @@ TESTS = [
     ("ntp", t_ntp),
     ("http-dışarıdan", t_http_host),
     ("https", t_https),
+    ("http11", t_http11),
     ("ses", t_sound),
     ("stres", t_stress),
     ("masaüstü", t_desktop),

@@ -194,3 +194,12 @@ impl IcmpSocket {
         Ok((n, a.ip))
     }
 }
+
+impl crate::http::Io for TcpStream {
+    fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, ()> {
+        TcpStream::read(self, buf).map_err(|_| ())
+    }
+    fn write_all(&mut self, data: &[u8]) -> core::result::Result<(), ()> {
+        TcpStream::write_all(self, data).map_err(|_| ())
+    }
+}

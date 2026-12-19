@@ -126,3 +126,12 @@ pub fn save_session(s: &Session, port: u16, tag: &str) {
         let _ = crate::users::chmod(&path, 0o600);
     }
 }
+
+impl crate::http::Io for TlsStream {
+    fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, ()> {
+        Client::read(self, buf).map_err(|_| ())
+    }
+    fn write_all(&mut self, data: &[u8]) -> core::result::Result<(), ()> {
+        Client::write_all(self, data).map_err(|_| ())
+    }
+}

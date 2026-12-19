@@ -1407,8 +1407,24 @@ impl Shell {
             } else {
                 match t.parse::<u64>() {
                     Ok(p) => process::signal(p, sig),
+                    // Süreç adı: o adı taşıyan, gönderme izni olan bütün süreçler (/bin/kill gibi)
+                    Err(_) if !t.is_empty() && !t.contains('/') => {
+                        let me = process::getpid();
+                        let pids: Vec<u64> = process::list()
+                            .unwrap_or_default()
+                            .iter()
+                            .filter(|i| process::proc_name(i) == t && i.pid as u64 != me)
+                            .map(|i| i.pid as u64)
+                            .collect();
+                        if pids.is_empty() {
+                            let _ = writeln!(err, "kill: {t}: böyle bir süreç yok");
+                            st = 1;
+                            continue;
+                        }
+                        pids.iter().try_for_each(|&p| process::signal(p, sig))
+                    }
                     Err(_) => {
-                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, %iş ya da -pgid)");
+                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, ad, %iş ya da -pgid)");
                         st = 1;
                         continue;
                     }

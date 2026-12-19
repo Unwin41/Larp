@@ -22,6 +22,7 @@ pub mod deflate;
 pub mod env;
 pub mod fb;
 pub mod fs;
+pub mod http;
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod io;
