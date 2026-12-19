@@ -245,7 +245,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] `liblarp::gui`: düğme, metin kutusu, liste, kaydırma çubuğu, menü gibi bileşenler — **L** ✅ (`gui` özelliğiyle açılır: çizim katmanı, palet, olaylar ve bileşenler — düğme, odak halkası, kaydırıcı, anahtar, seçenek grubu, metin kutusu, liste, kaydırma çubuğu; Dosyalar listesi ve Ayarlar bunları kullanıyor. Menü bileşeni henüz masa'nın başlat menüsünde)
 - [ ] Orantılı yazı tipi: kendi TrueType çizicimiz, birden çok boyut, kalın/italik — **L**
 - [ ] Resim çözücüler: BMP, PNG (inflate), JPEG (temel) → resim görüntüleyici, duvar kâğıdı seçimi — **L**
-- [ ] Uygulamalar: Ayarlar (klavye, ses, ağ, ekran, saat dilimi, duvar kâğıdı), Not Defteri (GUI editör), Müzik çalar (WAV, FLAC), Saat/Takvim, Ekran görüntüsü aracı — **L** — Ayarlar ✅ (görünüm/duvar kâğıdı tonu, ses, klavye, saat dilimi + NTP, ekran ölçeği; /etc'ye yazanlar `su` ile terminalde; ağ bölümü arayüz durumunu canlı gösterir ve bağlantıyı sınar — adres DHCP ile, çekirdekte elle yapılandırma yok)
+- [ ] Uygulamalar: Ayarlar (klavye, ses, ağ, ekran, saat dilimi, duvar kâğıdı), Not Defteri (GUI editör), Müzik çalar (WAV, FLAC), Saat/Takvim, Ekran görüntüsü aracı — **L** — Ayarlar ✅ (görünüm/duvar kâğıdı tonu, ses, klavye, saat dilimi + NTP, ekran ölçeği; /etc'ye yazanlar `su` ile terminalde; ağ bölümü arayüz durumunu canlı gösterir, eth0'ı DHCP ya da elle (adres/önek, ağ geçidi, DNS) yapılandırır ve bağlantıyı sınar; çekirdekte NETCONF sistem çağrısı, `ifconfig ethN ADRES/ÖNEK gw .. dns ..` / `ifconfig ethN dhcp`, açılışta `/etc/ag`)
 - [ ] Pano (kopyala/yapıştır), dosya sürükle-bırak, bildirimler, pencere yaslama (snap), sanal masaüstleri, kilit ekranı — **L**
 - [ ] Kendi tasarımımız küçük oyunlar — **M**
 

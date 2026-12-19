@@ -134,6 +134,8 @@ pub mod syscall {
     pub const RESCAN: usize = 83;
     /// (clock::REALTIME_NS, Unix nanosaniye): duvar saatini ayarlar; yalnızca kök
     pub const CLOCK_SET: usize = 84;
+    /// (arayüz, kip: 0 sabit / 1 DHCP, &net::NetConf): ağ ayarı; yalnızca kök
+    pub const NETCONF: usize = 85;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -736,6 +738,16 @@ pub mod net {
         pub ip: [u8; 4],
         pub port: u16,
         pub _pad: u16,
+    }
+
+    /// NETCONF ile verilen sabit IPv4 ayarı
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct NetConf {
+        pub ip: [u8; 4],
+        pub netmask: [u8; 4],
+        pub gateway: [u8; 4],
+        pub dns: [u8; 4],
     }
 
     #[repr(C)]

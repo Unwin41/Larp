@@ -233,6 +233,20 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             larp_abi::clock::REALTIME_NS => Ok(crate::time::now_unix_ns() as usize),
             _ => Err(EINVAL),
         },
+        nr::NETCONF => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let cfg = match a[1] {
+                0 => {
+                    let c: larp_abi::net::NetConf = crate::proc::read_user(a[2] as u64)?;
+                    Some(crate::net::IpConfig { ip: c.ip, mask: c.netmask, gateway: c.gateway, dns: c.dns })
+                }
+                1 => None,
+                _ => return Err(EINVAL),
+            };
+            crate::net::configure(a[0], cfg).map(|_| 0)
+        }
         nr::CLOCK_SET => {
             if !p.creds.lock().is_root() {
                 return Err(EPERM);

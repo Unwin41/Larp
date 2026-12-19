@@ -34,6 +34,11 @@ enum Field {
     Volume,
     Mute,
     Layout,
+    NetMode,
+    NetIp,
+    NetGw,
+    NetDns,
+    NetApply,
     NetTest,
     Tz,
     Ntp,
@@ -59,8 +64,13 @@ pub struct Settings {
     pressed: Option<Field>,
     clock: String,
     note: Option<String>,
-    /// Ağ bölümündeki düğme (arayüz sayısına göre çizimde yerleşir)
+    /// Ağ bölümündeki düğmeler (arayüz sayısına göre çizimde yerleşir)
     net_btn: Rect,
+    net_apply_btn: Rect,
+    net_mode: Radio,
+    net_ip: TextBox,
+    net_gw: TextBox,
+    net_dns: TextBox,
 }
 
 fn tz_char(c: char) -> bool {
@@ -109,10 +119,49 @@ impl Settings {
             clock: String::new(),
             note: None,
             net_btn: Rect::default(),
+            net_apply_btn: Rect::default(),
+            net_mode: Radio::new(&["DHCP (otomatik)", "Elle"], 0),
+            net_ip: TextBox::new(""),
+            net_gw: TextBox::new(""),
+            net_dns: TextBox::new(""),
         };
+        s.load_net();
         s.volume.step = 5;
         s.update_clock();
         s
+    }
+
+    /// Ağ alanlarının ilk değerleri: /etc/ag'de eth0 için elle ayar varsa o,
+    /// yoksa arayüzün şu anki (DHCP) ayarı.
+    fn load_net(&mut self) {
+        fn ipc(c: char) -> bool {
+            c.is_ascii_digit() || c == '.' || c == '/'
+        }
+        for t in [&mut self.net_ip, &mut self.net_gw, &mut self.net_dns] {
+            t.allowed = Some(ipc);
+            t.max_len = 18;
+        }
+        let ag = fs::read_to_string("/etc/ag").unwrap_or_default();
+        if let Some(line) = ag.lines().map(str::trim).find(|l| l.starts_with("eth0 ") && !l.contains("dhcp")) {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            self.net_mode.sel = 1;
+            self.net_ip.set_text(w.get(1).copied().unwrap_or(""));
+            for (k, box_) in [("gw", 0), ("dns", 1)] {
+                if let Some(i) = w.iter().position(|x| *x == k) {
+                    let v = w.get(i + 1).copied().unwrap_or("");
+                    let t = if box_ == 0 { &mut self.net_gw } else { &mut self.net_dns };
+                    t.set_text(v);
+                }
+            }
+        } else if let Ok(i) = larp::net::interface(0)
+            && i.ip != [0; 4]
+        {
+            let bits = u32::from_be_bytes(i.netmask).leading_ones();
+            let ip = larp::net::fmt_ip;
+            for (t, v) in [(&mut self.net_ip, alloc::format!("{}/{bits}", ip(&i.ip))), (&mut self.net_gw, ip(&i.gateway)), (&mut self.net_dns, ip(&i.dns))] {
+                t.set_text(&v);
+            }
+        }
     }
 
     fn section(&self) -> usize {
@@ -126,7 +175,13 @@ impl Settings {
             0 => f.push(Field::Wall),
             1 => f.extend([Field::Volume, Field::Mute]),
             2 => f.push(Field::Layout),
-            SEC_NET => f.push(Field::NetTest),
+            SEC_NET => {
+                f.push(Field::NetMode);
+                if self.net_mode.sel == 1 {
+                    f.extend([Field::NetIp, Field::NetGw, Field::NetDns]);
+                }
+                f.extend([Field::NetApply, Field::NetTest]);
+            }
             SEC_TIME => f.extend([Field::Tz, Field::Ntp, Field::SaveTime]),
             _ => f.extend([Field::Scale, Field::SaveScale]),
         }
@@ -211,6 +266,33 @@ impl Settings {
                 ctx.actions.push(Action::Run { cmd, title: String::from("Saat ayarları"), hold: true });
                 self.note = Some(String::from("Parolanızı açılan terminale yazın"));
             }
+            Field::NetApply => {
+                let cmd = if self.net_mode.sel == 0 {
+                    String::from("su -c 'ifconfig eth0 dhcp && rm -f /etc/ag' && echo 'DHCP yeniden başlatıldı.'")
+                } else {
+                    let (ip, gw, dns) = (self.net_ip.text.trim(), self.net_gw.text.trim(), self.net_dns.text.trim());
+                    let (addr, prefix) = ip.split_once('/').unwrap_or((ip, "24"));
+                    let ok = |a: &str| larp::net::parse_ip(a).is_some();
+                    if !ok(addr) || !prefix.parse::<u32>().is_ok_and(|b| (1..=32).contains(&b)) {
+                        self.note = Some(String::from("Adres 192.168.1.20/24 biçiminde olmalı"));
+                        return;
+                    }
+                    let mut spec = alloc::format!("eth0 {addr}/{prefix}");
+                    for (k, v) in [("gw", gw), ("dns", dns)] {
+                        if !v.is_empty() {
+                            if !ok(v) {
+                                self.note = Some(alloc::format!("{v}: geçersiz adres"));
+                                return;
+                            }
+                            spec.push_str(&alloc::format!(" {k} {v}"));
+                        }
+                    }
+                    // Girdiler yalnızca rakam, nokta ve / içerir: tırnağa güvenle konur
+                    alloc::format!("su -c 'ifconfig {spec} && echo \"{spec}\" > /etc/ag' && echo 'Ayar uygulandı ve /etc/ag'\''ye yazıldı.'")
+                };
+                ctx.actions.push(Action::Run { cmd, title: String::from("Ağ ayarı"), hold: true });
+                self.note = Some(String::from("Parolanızı açılan terminale yazın"));
+            }
             Field::NetTest => {
                 let gw = larp::net::interface(0).ok().map(|i| larp::net::fmt_ip(&i.gateway)).unwrap_or_default();
                 let cmd = if gw.is_empty() || gw == "0.0.0.0" {
@@ -250,7 +332,7 @@ impl App for Settings {
     }
 
     fn initial_size(&self) -> (i32, i32) {
-        (640, 480)
+        (660, 520)
     }
 
     fn min_size(&self) -> (i32, i32) {
@@ -318,8 +400,8 @@ impl App for Settings {
                 self.layout.draw(c, f == Some(Field::Layout));
             }
             SEC_NET => {
-                Self::draw_heading(c, p, "Ağ", "Adres DHCP ile otomatik alınır");
-                let mut y = p.y + 72;
+                Self::draw_heading(c, p, "Ağ", "Arayüz durumu ve eth0 yapılandırması");
+                let mut y = p.y + 64;
                 let mut n = 0;
                 while let Ok(i) = larp::net::interface(n) {
                     let (state, col) = if i.ip != [0; 4] {
@@ -332,32 +414,50 @@ impl App for Settings {
                     c.text(p.x, y, &alloc::format!("eth{n}"), TEXT, Font::Regular);
                     c.circle(p.x + 56, y + 8, 4, col);
                     c.text(p.x + 68, y, state, TEXT_DIM, Font::Regular);
-                    y += 32;
                     let ip = larp::net::fmt_ip;
-                    let rows = [
-                        ("Adres", alloc::format!("{} / {}", ip(&i.ip), ip(&i.netmask))),
-                        ("Ağ geçidi", ip(&i.gateway)),
-                        ("DNS", ip(&i.dns)),
-                        ("Donanım", larp::net::fmt_mac(&i.mac)),
-                        ("Trafik", alloc::format!("{} paket alındı, {} gönderildi", i.rx_packets, i.tx_packets)),
-                    ];
-                    for (k, v) in rows {
-                        c.text(p.x, y, k, MUTED, Font::Regular);
-                        c.text_fit(p.x + 112, y, &v, TEXT, Font::Regular, p.w - 112);
-                        y += 24;
-                    }
-                    y += 16;
+                    let bits = u32::from_be_bytes(i.netmask).leading_ones();
+                    c.text_fit(p.x + 220, y, &larp::net::fmt_mac(&i.mac), MUTED, Font::Regular, p.w - 220);
+                    y += 24;
+                    let line = alloc::format!("{}/{bits} · ağ geçidi {} · DNS {}", ip(&i.ip), ip(&i.gateway), ip(&i.dns));
+                    c.text_fit(p.x, y, &line, TEXT, Font::Regular, p.w);
+                    y += 32;
                     n += 1;
                 }
                 if n == 0 {
                     c.text(p.x, y, "Ağ kartı bulunamadı", MUTED, Font::Regular);
+                    y += 32;
                 }
-                self.net_btn = Rect::new(p.x, y + 8, 176, 32);
-                let br = self.net_btn;
-                if f == Some(Field::NetTest) {
+                // Yapılandırma
+                y += 8;
+                c.text(p.x, y, "eth0 adresi", TEXT_DIM, Font::Regular);
+                y += 24;
+                self.net_mode.rect = Rect::new(p.x, y, p.w, self.net_mode.height());
+                self.net_mode.draw(c, f == Some(Field::NetMode));
+                y += self.net_mode.height() + 8;
+                if self.net_mode.sel == 1 {
+                    let labels = ["Adres/önek", "Ağ geçidi", "DNS"];
+                    let widths = [148, 128, 128];
+                    let mut x = p.x;
+                    for (k, (t, fld)) in [(&mut self.net_ip, Field::NetIp), (&mut self.net_gw, Field::NetGw), (&mut self.net_dns, Field::NetDns)].into_iter().enumerate() {
+                        c.text(x, y, labels[k], MUTED, Font::Regular);
+                        t.rect = Rect::new(x, y + 20, widths[k], 32);
+                        t.draw(c, f == Some(fld));
+                        x += widths[k] + 12;
+                    }
+                    y += 64;
+                }
+                self.net_apply_btn = Rect::new(p.x, y + 8, 120, 32);
+                let br = self.net_apply_btn;
+                if f == Some(Field::NetApply) {
                     focus_ring(c, br, 8, WIN_BG);
                 }
-                button(c, br, "Bağlantıyı sına", if self.pressed == Some(Field::NetTest) { 2 } else { 0 }, false);
+                button(c, br, "Uygula", if self.pressed == Some(Field::NetApply) { 2 } else { 0 }, true);
+                self.net_btn = Rect::new(br.right() + 12, y + 8, 176, 32);
+                let bt = self.net_btn;
+                if f == Some(Field::NetTest) {
+                    focus_ring(c, bt, 8, WIN_BG);
+                }
+                button(c, bt, "Bağlantıyı sına", if self.pressed == Some(Field::NetTest) { 2 } else { 0 }, false);
             }
             SEC_TIME => {
                 Self::draw_heading(c, p, "Saat ve tarih", &self.clock.clone());
@@ -417,7 +517,11 @@ impl App for Settings {
             Field::Tz => self.tz.key(ev),
             Field::Ntp => self.ntp.key(ev),
             Field::Scale => self.scale.key(ev),
-            Field::SaveTime | Field::SaveScale | Field::NetTest => {
+            Field::NetMode => self.net_mode.key(ev),
+            Field::NetIp => self.net_ip.key(ev),
+            Field::NetGw => self.net_gw.key(ev),
+            Field::NetDns => self.net_dns.key(ev),
+            Field::SaveTime | Field::SaveScale | Field::NetTest | Field::NetApply => {
                 if matches!(ev.code, key::ENTER | key::KP_ENTER | key::SPACE) {
                     self.apply(f, ctx);
                     self.dirty = true;
@@ -426,9 +530,12 @@ impl App for Settings {
             }
         };
         if changed {
-            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale | Field::Nav) {
+            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale | Field::Nav | Field::NetMode | Field::NetIp | Field::NetGw | Field::NetDns) {
                 self.apply(f, ctx);
             }
+            self.dirty = true;
+        } else if matches!(f, Field::NetIp | Field::NetGw | Field::NetDns) && matches!(ev.code, key::ENTER | key::KP_ENTER) {
+            self.apply(Field::NetApply, ctx);
             self.dirty = true;
         } else if matches!(f, Field::Tz | Field::Ntp) && matches!(ev.code, key::ENTER | key::KP_ENTER) {
             self.apply(Field::SaveTime, ctx);
@@ -454,10 +561,15 @@ impl App for Settings {
                 Field::Tz => self.tz.mouse(ev),
                 Field::Ntp => self.ntp.mouse(ev),
                 Field::Scale => self.scale.mouse(ev),
-                Field::SaveTime | Field::SaveScale | Field::NetTest => {
+                Field::NetMode => self.net_mode.mouse(ev),
+                Field::NetIp => self.net_ip.mouse(ev),
+                Field::NetGw => self.net_gw.mouse(ev),
+                Field::NetDns => self.net_dns.mouse(ev),
+                Field::SaveTime | Field::SaveScale | Field::NetTest | Field::NetApply => {
                     let r = match f {
                         Field::SaveTime => self.save_time_rect(),
                         Field::NetTest => self.net_test_rect(),
+                        Field::NetApply => self.net_apply_btn,
                         _ => self.save_scale_rect(),
                     };
                     let down = matches!(ev.kind, MouseKind::Down) && ev.button == 1 && r.contains(ev.x, ev.y);
@@ -477,7 +589,7 @@ impl App for Settings {
             if matches!(ev.kind, MouseKind::Down) {
                 self.focus = fields.iter().position(|&x| x == f).unwrap_or(0);
             }
-            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale) {
+            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale | Field::NetMode | Field::NetIp | Field::NetGw | Field::NetDns) {
                 self.apply(f, ctx);
             }
             self.dirty = true;

@@ -261,6 +261,13 @@ impl TextBox {
         }
     }
 
+    /// Metni değiştirir, imleci sona taşır.
+    pub fn set_text(&mut self, text: &str) {
+        self.text = String::from(text);
+        self.cursor = self.len();
+        self.scroll = 0;
+    }
+
     fn len(&self) -> usize {
         self.text.chars().count()
     }

@@ -50,6 +50,23 @@ pub fn resolve_error(e: crate::Error) -> &'static str {
     }
 }
 
+/// `n`. arayüze sabit IPv4 ayarı verir (yalnızca kök).
+pub fn configure(n: usize, ip: Ip, netmask: Ip, gateway: Ip, dns: Ip) -> Result<()> {
+    let c = larp_abi::net::NetConf { ip, netmask, gateway, dns };
+    sys::call(sys::nr::NETCONF, &[n, 0, &c as *const _ as usize]).map(|_| ())
+}
+
+/// `n`. arayüzde DHCP'yi yeniden başlatır (yalnızca kök).
+pub fn dhcp(n: usize) -> Result<()> {
+    sys::call(sys::nr::NETCONF, &[n, 1, 0]).map(|_| ())
+}
+
+/// Önek uzunluğundan maske (24 → 255.255.255.0)
+pub fn prefix_mask(bits: u32) -> Ip {
+    let m = if bits == 0 { 0 } else { u32::MAX << (32 - bits.min(32)) };
+    m.to_be_bytes()
+}
+
 /// `n`. ağ arayüzünün bilgisi.
 pub fn interface(n: usize) -> Result<NetInfo> {
     let mut info = NetInfo::default();

@@ -759,6 +759,24 @@ def t_net(vm):
     ok_run(vm, "host localhost", contains=["127.0.0.1"])
 
 
+def t_netconf(vm):
+    """Elle ağ ayarı (NETCONF): kök gerekir, sabit adres çalışır, /etc/ag, DHCP'ye dönüş."""
+    rc, out = vm.run("ifconfig eth0 10.0.2.30/24")
+    expect(rc != 0 and "kök" in out, f"sıradan kullanıcı ağ ayarını değiştirdi:\n{out}")
+    rc, out = run_with_password(vm, "su -c 'ifconfig eth0 10.0.2.30/24 gw 10.0.2.2 dns 10.0.2.3'", ["larp"])
+    expect(rc == 0, f"sabit adres verilemedi:\n{out}")
+    ok_run(vm, "ifconfig", contains=["10.0.2.30", "maske 255.255.255.0", "ağ geçidi 10.0.2.2"])
+    ok_run(vm, "ping -c 2 10.0.2.2", 20, ["2 alındı"])
+    # /etc/ag açılış kipinde uygulanır
+    rc, out = run_with_password(vm, "su -c \"echo 'eth0 10.0.2.31/16 gw 10.0.2.2 dns 10.0.2.3' > /etc/ag && ifconfig --acilis\"", ["larp"])
+    expect(rc == 0, f"/etc/ag uygulanamadı:\n{out}")
+    ok_run(vm, "ifconfig", contains=["10.0.2.31", "maske 255.255.0.0"])
+    rc, out = run_with_password(vm, "su -c 'rm /etc/ag && ifconfig eth0 dhcp'", ["larp"])
+    expect(rc == 0, f"DHCP'ye dönülemedi:\n{out}")
+    expect(vm.wait_for(r"DHCP ile adres alındı: 10\.0\.2\.15", 20, len(vm.text()) - 4000), "DHCP adresi geri gelmedi")
+    ok_run(vm, "ifconfig", contains=["10.0.2.15"])
+
+
 def t_tcp_loopback(vm):
     ok_run(vm, "httpd -p 8081 /etc > /dev/null &")
     time.sleep(0.5)
@@ -1196,6 +1214,7 @@ TESTS = [
     ("kullanıcılar", t_users),
     ("calc", t_calc),
     ("ağ", t_net),
+    ("ağ-ayarı", t_netconf),
     ("tcp-döngü", t_tcp_loopback),
     ("ntp", t_ntp),
     ("http-dışarıdan", t_http_host),
