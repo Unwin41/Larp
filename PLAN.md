@@ -116,7 +116,7 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Blok cihaz katmanı + 4 KiB geri-yazmalı LRU önbellek (bdflush görevi), MBR/GPT bölümleri
 - [x] FAT32 (okuma + yazma, uzun dosya adları, dizinler, taşıma, küçültme), otomatik bağlama (`/mnt/<disk>`)
 - [x] Test için sürücüler: PCI/PCIe tarama, AHCI, virtio-blk (MSI/MSI-X)
-- [ ] (İleride) ext2 veya kendi dosya sistemimiz
+- [x] ext2 (okuma/yazma; ayrıntılar Aşama 17'de)
 
 ### Aşama 9 — Sürücüler ✅
 - [x] PCI/PCIe tarama (ECAM, köprüleri izleyerek), MSI/MSI-X
