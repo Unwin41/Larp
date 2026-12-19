@@ -381,3 +381,55 @@ pub fn parse(text: &str) -> Result<Vec<Node>, Error> {
     let (nodes, _) = p.block(&[])?;
     Ok(nodes)
 }
+
+impl Node {
+    /// Düğümü yeniden betik metnine çevirir (alt kabuğa işlev aktarmak için).
+    pub fn source(&self) -> String {
+        fn block(nodes: &[Node]) -> String {
+            let mut s = String::new();
+            for n in nodes {
+                s.push_str(&n.source());
+                s.push('\n');
+            }
+            s
+        }
+        match self {
+            Node::Line(l) => l.clone(),
+            Node::Group(b) => alloc::format!("{{\n{}}}", block(b)),
+            Node::Func(name, body) => alloc::format!("{name}() {{\n{}}}", block(body)),
+            Node::If(branches, els) => {
+                let mut s = String::new();
+                for (i, (c, b)) in branches.iter().enumerate() {
+                    s.push_str(if i == 0 { "if " } else { "elif " });
+                    s.push_str(&block(c));
+                    s.push_str("then\n");
+                    s.push_str(&block(b));
+                }
+                if let Some(e) = els {
+                    s.push_str("else\n");
+                    s.push_str(&block(e));
+                }
+                s.push_str("fi");
+                s
+            }
+            Node::Loop { until, cond, body } => {
+                alloc::format!("{} {}do\n{}done", if *until { "until" } else { "while" }, block(cond), block(body))
+            }
+            Node::For { var, words, body } => match words {
+                Some(w) => alloc::format!("for {var} in {w}\ndo\n{}done", block(body)),
+                None => alloc::format!("for {var}\ndo\n{}done", block(body)),
+            },
+            Node::Case { word, arms } => {
+                let mut s = alloc::format!("case {word} in\n");
+                for (pats, body) in arms {
+                    s.push_str(&pats.join("|"));
+                    s.push_str(")\n");
+                    s.push_str(&block(body));
+                    s.push_str(";;\n");
+                }
+                s.push_str("esac");
+                s
+            }
+        }
+    }
+}

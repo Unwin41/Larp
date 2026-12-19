@@ -551,6 +551,13 @@ def t_script(vm):
     out = ok_run(vm, "for i in 1 2 3 4 5; do if [ $i = 2 ]; then continue; fi; if [ $i = 4 ]; then break; fi; echo k$i; done")
     expect("k1" in out and "k3" in out and "k2" not in out and "k5" not in out, f"break/continue:\n{out}")
     ok_run(vm, 'echo "ali veli deli" | read a b; echo "$a/$b"', contains=["ali/veli deli"])
+    # İşlevler boru hattında (alt kabukta, tanımlar ve değişkenlerle)
+    out = ok_run(vm, 'up() { while read l; do echo "<$l>"; done; }; seq 1 3 | up')
+    expect("<1>" in out and "<3>" in out, f"boru sonundaki işlev:\n{out}")
+    ok_run(vm, "gen() { for i in 1 2 3 4; do echo s$i; done; }; gen | wc -l", contains=["4"])
+    out = ok_run(vm, "gen | up")
+    expect("<s1>" in out and "<s4>" in out, f"işlevden işleve boru:\n{out}")
+    ok_run(vm, "X=deger; g() { echo x=$X; }; g | cat", contains=["x=deger"])
     # Betik dosyası: konumsal parametreler, "$@", shift, local
     ok_run(vm, """echo 'say() { local n=$#; echo "adet=$n"; for a in "$@"; do echo "[$a]"; done; }' > /tmp/s.sh""")
     ok_run(vm, """echo 'say "$@"; shift; echo ilk=$1 n=${n}bos' >> /tmp/s.sh""")

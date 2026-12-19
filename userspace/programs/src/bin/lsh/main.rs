@@ -702,16 +702,25 @@ impl Shell {
                 }
                 continue;
             }
-            if is_builtin(&args[0]) {
+            // Boru hattında ya da arka planda işlev: tanımlarla birlikte alt kabukta
+            let sub_shell;
+            let (path, cmd_args): (String, Vec<String>) = if self.funcs.contains_key(&args[0]) {
+                sub_shell = self.subshell_script(&args[0]);
+                let mut a = alloc::vec![String::from("--alt-kabuk"), sub_shell];
+                a.extend(args.iter().cloned());
+                (String::from("/bin/lsh"), a)
+            } else if is_builtin(&args[0]) {
                 deferred.push((i, args, fds));
                 continue;
-            }
-            let Some(path) = resolve_command(&args[0]) else {
-                eprintln!("lsh: {}: komut bulunamadı", args[0]);
-                if i + 1 == n {
-                    last_status = Some(127);
-                }
-                continue;
+            } else {
+                let Some(path) = resolve_command(&args[0]) else {
+                    eprintln!("lsh: {}: komut bulunamadı", args[0]);
+                    if i + 1 == n {
+                        last_status = Some(127);
+                    }
+                    continue;
+                };
+                (path, args[1..].to_vec())
             };
             if fs::is_dir(&path) {
                 eprintln!("lsh: {}: bir dizin", args[0]);
@@ -721,7 +730,15 @@ impl Shell {
                 continue;
             }
             let mut c = Command::new(&path);
-            c.args(args[1..].iter().map(String::as_str));
+            c.args(cmd_args.iter().map(String::as_str));
+            if path == "/bin/lsh" && cmd_args.first().map(String::as_str) == Some("--alt-kabuk") {
+                // Alt kabuk kabuğun tüm değişkenlerini görür (bash'teki gibi)
+                for (k, v) in &self.vars {
+                    if k.chars().all(|ch| ch.is_alphanumeric() || ch == '_') && !k.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+                        c.env(k, v);
+                    }
+                }
+            }
             c.fd(0, fds.stdin).fd(1, fds.stdout).fd(2, fds.stderr);
             if self.job_control {
                 // Her iş kendi süreç grubunda; ön plandaki iş terminali alır.
@@ -1595,6 +1612,18 @@ impl Shell {
         }
     }
 
+    /// Alt kabukta işlev çağırmak için betik: tüm işlev tanımları + çağrı
+    fn subshell_script(&self, name: &str) -> String {
+        let mut s = String::new();
+        for (n, body) in &self.funcs {
+            s.push_str(&Node::Func(n.clone(), body.clone()).source());
+            s.push('\n');
+        }
+        s.push_str(name);
+        s.push_str(" \"$@\"\n");
+        s
+    }
+
     /// Komutları bu kabukta çalıştırır ve standart çıktılarını döner (sondaki
     /// satır sonları atılır). Çıktı geçici bir dosyada toplanır: boru
     /// kullanılsaydı büyük çıktıda yazan taraf okuyanı beklerken kilitlenirdi.
@@ -1751,6 +1780,13 @@ fn main() -> i32 {
         }
     }
     match args.get(1).copied() {
+        // İç kullanım: lsh --alt-kabuk BETİK AD [ARGÜMAN...] (konumsal parametrelerle)
+        Some("--alt-kabuk") if args.len() >= 4 => {
+            sh.args = args[4..].iter().map(|a| String::from(*a)).collect();
+            sh.run_text(args[2]);
+            io::flush();
+            sh.exit_requested.unwrap_or(sh.status)
+        }
         Some("-c") => {
             let cmd = args[2..].join(" ");
             sh.run_text(&cmd);
