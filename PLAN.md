@@ -238,7 +238,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**
 - [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
 - [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
-- [ ] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S**
+- [x] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S** ✅ (SNTP v4; `CLOCK_SET` sistem çağrısı RTC'ye de yazar; init açılışta `ntp --acilis` çalıştırır, `/etc/ntp` ile sunucu seçilir ya da `kapali`; test: ana makinede sahte SNTP sunucusu)
 
 ### Aşama 19 — Masaüstü 2.0
 - [ ] **Pencere protokolü**: uygulamalar ayrı süreç olur, `masa` ile paylaşılan bellek + soket üzerinden konuşur (bir uygulama çökünce masaüstü çökmez; herkes GUI programı yazabilir) — **XL**

@@ -132,6 +132,8 @@ pub mod syscall {
     pub const UTIMES: usize = 82;
     /// (aygıt adı, uzunluk): bölüm tablosunu yeniden okur
     pub const RESCAN: usize = 83;
+    /// (clock::REALTIME_NS, Unix nanosaniye): duvar saatini ayarlar; yalnızca kök
+    pub const CLOCK_SET: usize = 84;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).

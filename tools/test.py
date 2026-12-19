@@ -672,6 +672,57 @@ def t_http_host(vm):
     expect(len(big) > 100_000, f"büyük dosya eksik: {len(big)} bayt")
 
 
+class FakeNtp:
+    """Ana makinede küçük bir SNTP sunucusu: `now()` ne dönerse o saati söyler."""
+
+    def __init__(self, now):
+        self.now = now
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                req, addr = self.sock.recvfrom(512)
+            except OSError:
+                return
+            if len(req) < 48:
+                continue
+            def ts(t):
+                t += 2208988800
+                return struct.pack(">II", int(t), int((t % 1) * 2**32))
+            t = self.now()
+            resp = bytes([0x24, 2, 6, 0xEC]) + bytes(8) + b"TEST" + ts(t) + req[40:48] + ts(t) + ts(t)
+            self.sock.sendto(resp, addr)
+
+    def close(self):
+        self.sock.close()
+
+
+def t_ntp(vm):
+    """SNTP: ana makinedeki sahte sunucuya göre saati ileri al, sonra geri getir."""
+    future = 1935990489.0  # 2031-05-08 07:08:09 UTC
+    started = time.time()
+    srv = FakeNtp(lambda: future + (time.time() - started))
+    try:
+        out = ok_run(vm, f"ntp -n -p {srv.port} 10.0.2.2", 20, ["10.0.2.2", "fark +", "katman 2"])
+        rc, out = vm.run(f"ntp -p {srv.port} 10.0.2.2", 20)
+        expect(rc != 0 and "kök" in out, f"sıradan kullanıcı saati ayarladı:\n{out}")
+        rc, out = run_with_password(vm, f"su -c 'ntp -p {srv.port} 10.0.2.2'", ["larp"])
+        expect(rc == 0 and "saat ayarlandı" in out, f"ntp kök olarak çalışmadı:\n{out}")
+        ok_run(vm, "date", contains=["2031"])
+        # Saati gerçek zamana döndür (sonraki testler dosya zamanlarına bakar).
+        srv.now = time.time
+        rc, out = run_with_password(vm, f"su -c 'ntp -q -p {srv.port} 10.0.2.2'", ["larp"])
+        expect(rc == 0, f"saat geri alınamadı:\n{out}")
+        out = ok_run(vm, "date")
+        expect("2031" not in out, f"saat geri dönmedi:\n{out}")
+    finally:
+        srv.close()
+
+
 def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
@@ -784,6 +835,7 @@ TESTS = [
     ("calc", t_calc),
     ("ağ", t_net),
     ("tcp-döngü", t_tcp_loopback),
+    ("ntp", t_ntp),
     ("http-dışarıdan", t_http_host),
     ("ses", t_sound),
     ("stres", t_stress),

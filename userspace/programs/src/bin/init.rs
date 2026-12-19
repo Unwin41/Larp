@@ -20,6 +20,10 @@ fn main() -> i32 {
         return 1;
     }
     banner();
+    // Saati ağdan eşitle (arka planda; ağ gelmezse sessizce vazgeçer).
+    if fs::exists("/bin/ntp") {
+        let _ = Command::new("/bin/ntp").arg("--acilis").new_group().spawn();
+    }
 
     loop {
         let Some(shell) = SHELLS.iter().find(|s| fs::exists(s)) else {

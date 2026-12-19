@@ -18,6 +18,16 @@ pub fn unix_time() -> u64 {
     sys::call(sys::nr::CLOCK, &[clock::REALTIME]).unwrap_or(0) as u64
 }
 
+/// Unix zamanı (nanosaniye, UTC).
+pub fn unix_time_ns() -> u64 {
+    sys::call(sys::nr::CLOCK, &[clock::REALTIME_NS]).unwrap_or(0) as u64
+}
+
+/// Duvar saatini ayarlar (Unix nanosaniye). Yalnızca kök; RTC'ye de yazılır.
+pub fn set_unix_time_ns(t: u64) -> crate::Result<()> {
+    sys::call(sys::nr::CLOCK_SET, &[clock::REALTIME_NS, t as usize]).map(|_| ())
+}
+
 /// Uyur; Ctrl+C ile kesilirse `false`.
 pub fn sleep_ns(ns: u64) -> bool {
     sys::call(sys::nr::SLEEP, &[ns as usize]).is_ok()

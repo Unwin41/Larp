@@ -19,6 +19,13 @@ fn read_reg(reg: u8) -> u8 {
     }
 }
 
+fn write_reg(reg: u8, v: u8) {
+    unsafe {
+        Port8::new(0x70).write(0x80 | reg);
+        Port8::new(0x71).write(v);
+    }
+}
+
 fn update_in_progress() -> bool {
     read_reg(0x0A) & 0x80 != 0
 }
@@ -92,6 +99,35 @@ pub fn read(century_reg: u8) -> DateTime {
         minute: min,
         second: sec,
     }
+}
+
+/// Tarih/saati RTC'ye yazar (UTC). Biçim (BCD/ikili, 12/24 saat) RTC'nin
+/// kendi ayarına uyar; yazarken güncelleme durdurulur (B yazmacı, bit 7).
+pub fn write(dt: &DateTime, century_reg: u8) {
+    let status_b = read_reg(0x0B);
+    let bcd = status_b & 0x04 == 0;
+    let h24 = status_b & 0x02 != 0;
+    let enc = |v: u8| if bcd { ((v / 10) << 4) | (v % 10) } else { v };
+    let hour = if h24 {
+        enc(dt.hour)
+    } else {
+        let h12 = match dt.hour % 12 { 0 => 12, h => h };
+        enc(h12) | if dt.hour >= 12 { 0x80 } else { 0 }
+    };
+    while update_in_progress() {
+        core::hint::spin_loop();
+    }
+    write_reg(0x0B, status_b | 0x80);
+    write_reg(0x00, enc(dt.second));
+    write_reg(0x02, enc(dt.minute));
+    write_reg(0x04, hour);
+    write_reg(0x07, enc(dt.day));
+    write_reg(0x08, enc(dt.month));
+    write_reg(0x09, enc((dt.year % 100) as u8));
+    if century_reg != 0 {
+        write_reg(century_reg, enc((dt.year / 100) as u8));
+    }
+    write_reg(0x0B, status_b & !0x80);
 }
 
 impl DateTime {

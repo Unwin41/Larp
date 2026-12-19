@@ -233,6 +233,21 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             larp_abi::clock::REALTIME_NS => Ok(crate::time::now_unix_ns() as usize),
             _ => Err(EINVAL),
         },
+        nr::CLOCK_SET => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            // 2000-01-01 öncesi ya da 2200 sonrası açıkça yanlış bir değerdir.
+            const MIN: u64 = 946_684_800 * 1_000_000_000;
+            const MAX: u64 = 7_258_118_400 * 1_000_000_000;
+            match a[0] {
+                larp_abi::clock::REALTIME_NS if (MIN..MAX).contains(&(a[1] as u64)) => {
+                    crate::time::set_unix_ns(a[1] as u64);
+                    Ok(0)
+                }
+                _ => Err(EINVAL),
+            }
+        }
         nr::YIELD => {
             task::yield_now();
             Ok(0)

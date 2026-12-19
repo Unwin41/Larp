@@ -16,7 +16,10 @@ pub const HZ: u64 = 250;
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static BOOT_TSC: AtomicU64 = AtomicU64::new(0);
 static APIC_TICKS_PER_SEC: AtomicU64 = AtomicU64::new(0);
-static BOOT_UNIX: AtomicU64 = AtomicU64::new(0);
+/// Açılış anının Unix zamanı (nanosaniye); `set_unix_ns` ile düzeltilebilir.
+static BOOT_UNIX_NS: AtomicU64 = AtomicU64::new(0);
+/// FADT'deki RTC yüzyıl yazmacı (0: yok)
+static CENTURY_REG: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 /// Zamanlayıcı tıkı başına çağrılacak fonksiyon (zamanlayıcı/planlayıcı).
@@ -72,8 +75,9 @@ pub fn init() {
         .and_then(|i| i.fadt)
         .map(|f| f.century_register)
         .unwrap_or(0);
+    CENTURY_REG.store(century, Ordering::Relaxed);
     let dt = rtc::read(century);
-    BOOT_UNIX.store(dt.to_unix(), Ordering::Relaxed);
+    BOOT_UNIX_NS.store(dt.to_unix() * 1_000_000_000, Ordering::Relaxed);
     info!("Tarih        : {dt} (UTC)");
 
     pit::disable_channel0();
@@ -122,12 +126,19 @@ pub fn ticks() -> u64 {
 
 /// Unix zamanı (saniye).
 pub fn now_unix() -> u64 {
-    BOOT_UNIX.load(Ordering::Relaxed) + uptime_ns() / 1_000_000_000
+    now_unix_ns() / 1_000_000_000
 }
 
 /// Unix zamanı nanosaniye olarak
 pub fn now_unix_ns() -> u64 {
-    BOOT_UNIX.load(Ordering::Relaxed) * 1_000_000_000 + uptime_ns()
+    BOOT_UNIX_NS.load(Ordering::Relaxed) + uptime_ns()
+}
+
+/// Duvar saatini ayarlar (Unix nanosaniye) ve CMOS RTC'ye yazar.
+pub fn set_unix_ns(t: u64) {
+    BOOT_UNIX_NS.store(t.saturating_sub(uptime_ns()), Ordering::Relaxed);
+    rtc::write(&rtc::DateTime::from_unix(t / 1_000_000_000), CENTURY_REG.load(Ordering::Relaxed));
+    info!("Saat ayarlandı: {} (UTC)", now());
 }
 
 pub fn now() -> rtc::DateTime {
