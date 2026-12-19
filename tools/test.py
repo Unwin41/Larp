@@ -793,9 +793,20 @@ def t_desktop(vm):
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
     expect(img2[2] != img[2], "Ctrl+Alt+T ile terminal açılmadı")
+    # Ayarlar: menüden aç (Super, 5 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
+    vm.keys("meta_l")
+    time.sleep(0.8)
+    vm.keys(*["down"] * 5, "ret")
+    time.sleep(2.5)
+    vm.keys("tab", "down")
+    time.sleep(3)
+    img3 = vm.screenshot(os.path.join(vm.work, "masa3.ppm"))
+    expect(pixel(img3, w - 40, h - 40) != pixel(img, w - 40, h - 40), "duvar kâğıdı tonu değişmedi")
     vm.keys("ctrl-alt-backspace")
     time.sleep(3)
     ok_run(vm, "echo konsola-donuldu", contains=["konsola-donuldu"])
+    ok_run(vm, "cat ~/.masa", contains=["duvar=1"])
+    ok_run(vm, "rm ~/.masa")
 
 
 def t_stress(vm):

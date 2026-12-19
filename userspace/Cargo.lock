@@ -20,6 +20,7 @@ name = "liblarp"
 version = "1.0.0"
 dependencies = [
  "larp-abi",
+ "noto-sans-mono-bitmap",
 ]
 
 [[package]]
@@ -39,5 +40,4 @@ name = "programs"
 version = "1.0.0"
 dependencies = [
  "liblarp",
- "noto-sans-mono-bitmap",
 ]

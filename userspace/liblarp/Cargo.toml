@@ -10,3 +10,23 @@ path = "src/lib.rs"
 
 [dependencies]
 larp-abi = { path = "../../abi" }
+
+# Grafik arayüz kitaplığı (larp::gui): yalnızca grafik programlar açar,
+# böylece yazı tipi verisi C kitaplığına (libc.a) girmez.
+[features]
+gui = ["dep:noto-sans-mono-bitmap"]
+
+[dependencies.noto-sans-mono-bitmap]
+version = "0.4"
+optional = true
+default-features = false
+features = [
+    "regular",
+    "bold",
+    "size_16",
+    "size_24",
+    "unicode-basic-latin",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+]

@@ -4,6 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, focus_ring, human, key, next_focus};
+use larp::gui::widgets::ListView;
+
 use crate::gfx::{Canvas, Font, Rect};
 use crate::icons::{self, Icon};
 use crate::theme::*;
@@ -21,13 +23,12 @@ struct Entry {
 pub struct Files {
     path: String,
     entries: Vec<Entry>,
-    sel: Option<usize>,
-    scroll: usize,
+    /// Dosya listesi (seçim, kaydırma, üzerine gelme)
+    list: ListView,
     back: Vec<String>,
     w: i32,
     h: i32,
     dirty: bool,
-    hover: Option<usize>,
     pressed_btn: Option<usize>,
     /// Klavye odağı: 0 liste, 1-3 araç çubuğu düğmeleri
     focus: usize,
@@ -39,13 +40,11 @@ impl Files {
         let mut f = Files {
             path: String::new(),
             entries: Vec::new(),
-            sel: None,
-            scroll: 0,
+            list: ListView::new(ROW_H),
             back: Vec::new(),
             w: 0,
             h: 0,
             dirty: true,
-            hover: None,
             pressed_btn: None,
             focus: 0,
             error: None,
@@ -92,8 +91,9 @@ impl Files {
                 self.error = Some(alloc::format!("{path}: {}", e.describe()));
             }
         }
-        self.sel = if self.entries.is_empty() { None } else { Some(0) };
-        self.scroll = 0;
+        self.list.len = self.entries.len();
+        self.list.sel = if self.entries.is_empty() { None } else { Some(0) };
+        self.list.scroll = 0;
         self.dirty = true;
     }
 
@@ -126,19 +126,9 @@ impl Files {
         }
     }
 
-    fn visible_rows(&self) -> usize {
-        ((self.h - TOOLBAR_H - STATUS_H) / ROW_H).max(1) as usize
-    }
-
-    fn ensure_visible(&mut self) {
-        if let Some(s) = self.sel {
-            let vis = self.visible_rows();
-            if s < self.scroll {
-                self.scroll = s;
-            } else if s >= self.scroll + vis {
-                self.scroll = s + 1 - vis;
-            }
-        }
+    fn layout(&mut self) {
+        self.list.rect = Rect::new(4, TOOLBAR_H, self.w - 8, self.h - TOOLBAR_H - STATUS_H);
+        self.list.ensure_visible();
     }
 
     fn buttons(&self) -> [Rect; 3] {
@@ -147,14 +137,6 @@ impl Files {
             Rect::new(44, 8, 32, 28),
             Rect::new(80, 8, 32, 28),
         ]
-    }
-
-    fn row_at(&self, y: i32) -> Option<usize> {
-        if y < TOOLBAR_H || y >= self.h - STATUS_H {
-            return None;
-        }
-        let i = self.scroll + ((y - TOOLBAR_H) / ROW_H) as usize;
-        (i < self.entries.len()).then_some(i)
     }
 
     fn icon_for(e: &Entry, in_bin: bool) -> Icon {
@@ -207,11 +189,11 @@ impl App for Files {
     fn resize(&mut self, w: i32, h: i32) {
         self.w = w;
         self.h = h;
-        self.ensure_visible();
+        self.layout();
         self.dirty = true;
     }
 
-    fn paint(&mut self, c: &mut Canvas, _focused: bool, full: bool) -> Option<Rect> {
+    fn paint(&mut self, c: &mut Canvas, focused: bool, full: bool) -> Option<Rect> {
         if !self.dirty && !full {
             return None;
         }
@@ -237,36 +219,23 @@ impl App for Files {
         // Liste
         let list = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
         let in_bin = self.path == "/bin";
-        let vis = self.visible_rows();
         if let Some(err) = &self.error {
             c.text_fit(16, list.y + 12, err, RED, Font::Regular, w - 32);
         }
         if self.entries.is_empty() && self.error.is_none() {
             c.text_center(list, "Bu klasör boş", MUTED, Font::Regular);
         }
-        let size_x = w - 16;
-        for (row, i) in (self.scroll..self.entries.len()).take(vis).enumerate() {
-            let e = &self.entries[i];
-            let y = list.y + row as i32 * ROW_H;
-            let r = Rect::new(4, y + 1, w - 8, ROW_H - 2);
-            if self.sel == Some(i) {
-                c.round_rect(r, 5, SELECTION);
-            } else if self.hover == Some(i) {
-                c.round_rect(r, 5, SURFACE);
-            }
-            icons::draw(c, Self::icon_for(e, in_bin), 12, y + 4, 20);
+        self.layout();
+        let entries = &self.entries;
+        self.list.draw(c, focused && self.focus == 0, |c, i, r, _sel| {
+            let e = &entries[i];
+            icons::draw(c, Self::icon_for(e, in_bin), r.x + 8, r.y + 4, 20);
             let size_txt = if e.dir { String::from("klasör") } else { human(e.size) };
             let sw = Font::Regular.width(&size_txt);
-            c.text_fit(42, y + 6, &e.name, if e.dir { TEXT } else { TEXT_DIM }, Font::Regular, size_x - sw - 60);
-            c.text(size_x - sw, y + 6, &size_txt, MUTED, Font::Regular);
-        }
-        // Kaydırma çubuğu
-        if self.entries.len() > vis {
-            let track = list.h - 8;
-            let bar = (track * vis as i32 / self.entries.len() as i32).max(16);
-            let y = list.y + 4 + (track - bar) * self.scroll as i32 / (self.entries.len() - vis) as i32;
-            c.round_rect(Rect::new(w - 6, y, 4, bar), 2, MUTED);
-        }
+            let right = r.right() - 8;
+            c.text_fit(r.x + 38, r.y + 6, &e.name, if e.dir { TEXT } else { TEXT_DIM }, Font::Regular, right - sw - r.x - 60);
+            c.text(right - sw, r.y + 6, &size_txt, MUTED, Font::Regular);
+        });
 
         // Durum çubuğu
         c.fill(Rect::new(0, h - STATUS_H, w, STATUS_H), SURFACE);
@@ -283,7 +252,6 @@ impl App for Files {
         if !ev.pressed {
             return;
         }
-        let n = self.entries.len();
         if ev.code == key::TAB {
             self.focus = next_focus(self.focus, 4, ev);
             self.dirty = true;
@@ -296,14 +264,8 @@ impl App for Files {
         }
         self.focus = 0;
         match ev.code {
-            key::UP => self.sel = self.sel.map(|s| s.saturating_sub(1)).or(Some(0)),
-            key::DOWN => self.sel = self.sel.map(|s| (s + 1).min(n.saturating_sub(1))).or(Some(0)),
-            key::HOME => self.sel = Some(0),
-            key::END => self.sel = Some(n.saturating_sub(1)),
-            key::PAGE_UP => self.sel = self.sel.map(|s| s.saturating_sub(self.visible_rows())),
-            key::PAGE_DOWN => self.sel = self.sel.map(|s| (s + self.visible_rows()).min(n.saturating_sub(1))),
             key::ENTER | key::KP_ENTER => {
-                if let Some(s) = self.sel {
+                if let Some(s) = self.list.sel {
                     self.open(s, ctx);
                 }
             }
@@ -311,37 +273,26 @@ impl App for Files {
                 let p = self.parent();
                 self.navigate(&p);
             }
-            _ => return,
+            _ => {
+                if !self.list.key(ev) {
+                    return;
+                }
+            }
         }
-        if n == 0 {
-            self.sel = None;
-        }
-        self.ensure_visible();
         self.dirty = true;
     }
 
     fn mouse(&mut self, ev: &MouseEv, ctx: &mut Ctx) {
         match ev.kind {
-            MouseKind::Wheel(d) => {
-                let vis = self.visible_rows();
-                let max = self.entries.len().saturating_sub(vis);
-                self.scroll = (self.scroll as isize + d as isize * 3).clamp(0, max as isize) as usize;
-                self.dirty = true;
-            }
-            MouseKind::Move => {
-                let h = self.row_at(ev.y);
-                if h != self.hover {
-                    self.hover = h;
-                    self.dirty = true;
-                }
-            }
             MouseKind::Down if ev.button == 1 => {
                 if let Some(b) = self.buttons().iter().position(|r| r.contains(ev.x, ev.y)) {
                     self.pressed_btn = Some(b);
                     self.press(b);
-                } else if let Some(i) = self.row_at(ev.y) {
-                    self.sel = Some(i);
-                    if ev.double {
+                } else {
+                    self.list.mouse(ev);
+                    if ev.double
+                        && let Some(i) = self.list.row_at(ev.y)
+                    {
                         self.open(i, ctx);
                     }
                 }
@@ -352,7 +303,11 @@ impl App for Files {
                     self.dirty = true;
                 }
             }
-            _ => {}
+            _ => {
+                if self.list.mouse(ev) {
+                    self.dirty = true;
+                }
+            }
         }
     }
 }

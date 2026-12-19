@@ -1,0 +1,438 @@
+//! Ayarlar: görünüm, ses, klavye, saat ve ekran.
+//!
+//! Solda bölüm listesi, sağda o bölümün bileşenleri (`larp::gui::widgets`).
+//! Kullanıcıya ait ayarlar (duvar kâğıdı, ses, klavye) hemen uygulanır.
+//! Sistem dosyalarına yazan ayarlar (`/etc/timezone`, `/etc/ntp`, `/etc/ekran`)
+//! kök izni ister: "Kaydet" bunları `su -c` ile bir terminal penceresinde
+//! çalıştırır, parola orada sorulur. Girişler yalnızca güvenli karakterleri
+//! kabul eder, bu yüzden komuta tırnak ya da başka komut sızamaz.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::Ordering::Relaxed;
+
+use larp::gui::widgets::{ListView, Radio, Slider, Switch, TextBox};
+use larp::time::DateTime;
+use larp::{fs, tty};
+
+use super::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, button, focus_ring, key, next_focus};
+use crate::gfx::{Canvas, Font, Rect, mix};
+use crate::icons::Icon;
+use crate::theme::*;
+use crate::{WALL_TONES, shared};
+
+const SECTIONS: [&str; 5] = ["Görünüm", "Ses", "Klavye", "Saat ve tarih", "Ekran"];
+const NAV_W: i32 = 176;
+const PAD: i32 = 24;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Nav,
+    Wall,
+    Volume,
+    Mute,
+    Layout,
+    Tz,
+    Ntp,
+    SaveTime,
+    Scale,
+    SaveScale,
+}
+
+pub struct Settings {
+    w: i32,
+    h: i32,
+    dirty: bool,
+    nav: ListView,
+    focus: usize,
+    wall: Radio,
+    volume: Slider,
+    mute: Switch,
+    layout: Radio,
+    tz: TextBox,
+    ntp: TextBox,
+    scale: Radio,
+    /// Basılı düğme (çizim için)
+    pressed: Option<Field>,
+    clock: String,
+    note: Option<String>,
+}
+
+fn tz_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | ':')
+}
+
+fn host_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+}
+
+fn first_line(path: &str) -> Option<String> {
+    let t = fs::read_to_string(path).ok()?;
+    t.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from)
+}
+
+impl Settings {
+    pub fn new() -> Settings {
+        let mut nav = ListView::new(36);
+        nav.len = SECTIONS.len();
+        nav.sel = Some(0);
+        let mut tz = TextBox::new(&first_line("/etc/timezone").unwrap_or_default());
+        tz.allowed = Some(tz_char);
+        tz.max_len = 16;
+        let mut ntp = TextBox::new(&first_line("/etc/ntp").unwrap_or_else(|| String::from("pool.ntp.org")));
+        ntp.allowed = Some(host_char);
+        ntp.max_len = 64;
+        let scale = match fs::read_to_string("/etc/ekran").unwrap_or_default().lines().map(str::trim).find(|l| l.starts_with("olcek=")) {
+            Some("olcek=1") => 1,
+            Some("olcek=2") => 2,
+            _ => 0,
+        };
+        let mut s = Settings {
+            w: 0,
+            h: 0,
+            dirty: true,
+            nav,
+            focus: 0,
+            wall: Radio::new(&WALL_TONES.map(|t| t.0), shared::WALL_TONE.load(Relaxed) as usize),
+            volume: Slider::new(0, 100, shared::VOLUME.load(Relaxed) as i32),
+            mute: Switch::new(shared::MUTED.load(Relaxed)),
+            layout: Radio::new(&["Türkçe Q", "ABD (İngilizce)"], tty::keyboard_layout().unwrap_or(0)),
+            tz,
+            ntp,
+            scale: Radio::new(&["Otomatik (2560×1440 ve üstünde 2×)", "1× (ölçeksiz)", "2× (her şey iki kat)"], scale),
+            pressed: None,
+            clock: String::new(),
+            note: None,
+        };
+        s.volume.step = 5;
+        s.update_clock();
+        s
+    }
+
+    fn section(&self) -> usize {
+        self.nav.sel.unwrap_or(0)
+    }
+
+    /// Bu bölümde Tab ile dolaşılan alanlar (ilki her zaman bölüm listesi)
+    fn fields(&self) -> Vec<Field> {
+        let mut f = alloc::vec![Field::Nav];
+        match self.section() {
+            0 => f.push(Field::Wall),
+            1 => f.extend([Field::Volume, Field::Mute]),
+            2 => f.push(Field::Layout),
+            3 => f.extend([Field::Tz, Field::Ntp, Field::SaveTime]),
+            _ => f.extend([Field::Scale, Field::SaveScale]),
+        }
+        f
+    }
+
+    fn focused_field(&self) -> Field {
+        let f = self.fields();
+        f[self.focus.min(f.len() - 1)]
+    }
+
+    /// Sağ bölmenin içerik başlangıcı
+    fn pane(&self) -> Rect {
+        Rect::new(NAV_W + PAD, PAD, self.w - NAV_W - 2 * PAD, self.h - 2 * PAD)
+    }
+
+    /// Bileşenlerin yerlerini hesaplar.
+    fn layout(&mut self) {
+        let p = self.pane();
+        self.nav.rect = Rect::new(8, 8, NAV_W - 16, self.h - 16);
+        // Başlık (32) + alt başlık (16) + bölümler arası boşluk
+        let row = p.y + 80;
+        self.wall.rect = Rect::new(p.x, row + 24, 200, self.wall.height());
+        self.volume.rect = Rect::new(p.x, row + 24, (p.w - 64).min(360), 24);
+        self.mute.rect = Rect::new(p.x, row + 72, 36, 24);
+        self.layout.rect = Rect::new(p.x, row + 24, p.w, self.layout.height());
+        let fw = (p.w).min(320);
+        self.tz.rect = Rect::new(p.x, row + 24, fw, 32);
+        self.ntp.rect = Rect::new(p.x, row + 104, fw, 32);
+        self.scale.rect = Rect::new(p.x, row + 24, p.w, self.scale.height());
+    }
+
+    fn save_time_rect(&self) -> Rect {
+        Rect::new(self.tz.rect.x, self.ntp.rect.bottom() + 24, 176, 32)
+    }
+
+    fn save_scale_rect(&self) -> Rect {
+        Rect::new(self.scale.rect.x, self.scale.rect.bottom() + 24, 120, 32)
+    }
+
+    fn update_clock(&mut self) {
+        let now = DateTime::now();
+        let t = alloc::format!("{now}");
+        if t != self.clock {
+            self.clock = t;
+            if self.section() == 3 {
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn apply(&mut self, f: Field, ctx: &mut Ctx) {
+        match f {
+            Field::Wall => ctx.actions.push(Action::SetWallpaper(self.wall.sel)),
+            Field::Volume => {
+                if self.mute.on {
+                    self.mute.on = false;
+                }
+                ctx.actions.push(Action::SetVolume(self.volume.value as u32));
+            }
+            Field::Mute => ctx.actions.push(Action::Mute(self.mute.on)),
+            Field::Layout => {
+                self.note = match tty::set_keyboard_layout(self.layout.sel) {
+                    Ok(()) => None,
+                    Err(e) => Some(alloc::format!("Klavye düzeni değiştirilemedi: {}", e.describe())),
+                };
+            }
+            Field::SaveTime => {
+                let (tz, srv) = (self.tz.text.trim(), self.ntp.text.trim());
+                if srv.is_empty() {
+                    self.note = Some(String::from("NTP sunucusu boş olamaz"));
+                    return;
+                }
+                // Girişler tz_char / host_char ile süzüldüğünden tırnak içinde güvenle kullanılır.
+                let tz_cmd = if tz.is_empty() { String::from("rm -f /etc/timezone") } else { alloc::format!("echo {tz} > /etc/timezone") };
+                let cmd = alloc::format!("su -c '{tz_cmd}; echo {srv} > /etc/ntp; ntp {srv}'");
+                ctx.actions.push(Action::Run { cmd, title: String::from("Saat ayarları"), hold: true });
+                self.note = Some(String::from("Parolanızı açılan terminale yazın"));
+            }
+            Field::SaveScale => {
+                let v = ["otomatik", "1", "2"][self.scale.sel.min(2)];
+                let cmd = alloc::format!("su -c 'echo olcek={v} > /etc/ekran' && echo 'Masaüstünü yeniden açınca geçerli olur.'");
+                ctx.actions.push(Action::Run { cmd, title: String::from("Ekran ölçeği"), hold: true });
+                self.note = Some(String::from("Parolanızı açılan terminale yazın"));
+            }
+            _ => {}
+        }
+    }
+
+    fn draw_heading(c: &mut Canvas, p: Rect, title: &str, sub: &str) {
+        c.text(p.x, p.y, title, TEXT, Font::Large);
+        c.text(p.x, p.y + 32, sub, MUTED, Font::Regular);
+    }
+
+    fn label(c: &mut Canvas, r: Rect, text: &str) {
+        c.text(r.x, r.y - 24, text, TEXT_DIM, Font::Regular);
+    }
+}
+
+impl App for Settings {
+    fn title(&self) -> String {
+        String::from("Ayarlar")
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::Settings
+    }
+
+    fn initial_size(&self) -> (i32, i32) {
+        (640, 440)
+    }
+
+    fn min_size(&self) -> (i32, i32) {
+        (520, 380)
+    }
+
+    fn resize(&mut self, w: i32, h: i32) {
+        self.w = w;
+        self.h = h;
+        self.layout();
+        self.dirty = true;
+    }
+
+    fn paint(&mut self, c: &mut Canvas, focused: bool, full: bool) -> Option<Rect> {
+        if !self.dirty && !full {
+            return None;
+        }
+        self.dirty = false;
+        self.layout();
+        c.fill(c.bounds(), WIN_BG);
+        // Bölüm listesi
+        c.fill(Rect::new(0, 0, NAV_W, self.h), SURFACE);
+        c.vline(NAV_W, 0, self.h, HAIRLINE);
+        let f = if focused { Some(self.focused_field()) } else { None };
+        let nav_focus = f == Some(Field::Nav);
+        self.nav.draw(c, nav_focus, |c, i, r, sel| {
+            c.text(r.x + 12, r.y + (r.h - 16) / 2, SECTIONS[i], if sel { TEXT } else { TEXT_DIM }, Font::Regular);
+        });
+
+        let p = self.pane();
+        match self.section() {
+            0 => {
+                Self::draw_heading(c, p, "Görünüm", "Masaüstü duvar kâğıdının tonu");
+                Self::label(c, self.wall.rect, "Duvar kâğıdı");
+                self.wall.draw(c, f == Some(Field::Wall));
+                // Önizleme: seçili tonun küçük bir kopyası
+                let pv = Rect::new(self.wall.rect.right() + 16, self.wall.rect.y - 4, 160, 100);
+                if pv.right() < self.w - PAD {
+                    let (_, a, b) = WALL_TONES[self.wall.sel];
+                    c.round_rect(pv, 12, BORDER);
+                    for y in 1..pv.h - 1 {
+                        c.fill(Rect::new(pv.x + 1, pv.y + y, pv.w - 2, 1), mix(a, b, (y * 255 / pv.h) as u32));
+                    }
+                    c.round_rect(Rect::new(pv.x + 1, pv.y + 1, pv.w - 2, 12), 11, PANEL_BG);
+                    c.round_rect(Rect::new(pv.x + 24, pv.y + 28, 88, 52), 6, WIN_BG);
+                    c.fill(Rect::new(pv.x + 24, pv.y + 28 + 10, 88, 1), HAIRLINE);
+                }
+            }
+            1 => {
+                Self::draw_heading(c, p, "Ses", "Çıkış düzeyi; panel simgesinde tekerlek de kullanılabilir");
+                if !shared::HAS_SOUND.load(Relaxed) {
+                    c.text(p.x, p.y + 72, "Ses aygıtı bulunamadı", MUTED, Font::Regular);
+                } else {
+                    Self::label(c, self.volume.rect, "Ses düzeyi");
+                    self.volume.draw(c, f == Some(Field::Volume));
+                    let v = alloc::format!("%{}", self.volume.value);
+                    c.text(self.volume.rect.right() + 16, self.volume.rect.y + 4, &v, TEXT, Font::Regular);
+                    self.mute.draw(c, f == Some(Field::Mute));
+                    c.text(self.mute.rect.right() + 12, self.mute.rect.y + 4, "Sessiz", TEXT, Font::Regular);
+                }
+            }
+            2 => {
+                Self::draw_heading(c, p, "Klavye", "Hem masaüstünde hem metin konsolunda geçerli");
+                Self::label(c, self.layout.rect, "Düzen");
+                self.layout.draw(c, f == Some(Field::Layout));
+            }
+            3 => {
+                Self::draw_heading(c, p, "Saat ve tarih", &self.clock.clone());
+                Self::label(c, self.tz.rect, "Saat dilimi (ör. UTC+3, +03:00)");
+                self.tz.draw(c, f == Some(Field::Tz));
+                Self::label(c, self.ntp.rect, "NTP sunucusu");
+                self.ntp.draw(c, f == Some(Field::Ntp));
+                let br = self.save_time_rect();
+                if f == Some(Field::SaveTime) {
+                    focus_ring(c, br, 8, WIN_BG);
+                }
+                button(c, br, "Kaydet ve eşitle", if self.pressed == Some(Field::SaveTime) { 2 } else { 0 }, true);
+                c.text(br.right() + 12, br.y + 8, "kök parolası ister", MUTED, Font::Regular);
+            }
+            _ => {
+                let (sw, sh, sc) = (shared::SCREEN_W.load(Relaxed), shared::SCREEN_H.load(Relaxed), shared::SCALE.load(Relaxed));
+                let info = alloc::format!("Şu an {}×{}, ölçek {}×", sw * sc, sh * sc, sc);
+                Self::draw_heading(c, p, "Ekran", &info);
+                Self::label(c, self.scale.rect, "Ölçek");
+                self.scale.draw(c, f == Some(Field::Scale));
+                let br = self.save_scale_rect();
+                if f == Some(Field::SaveScale) {
+                    focus_ring(c, br, 8, WIN_BG);
+                }
+                button(c, br, "Kaydet", if self.pressed == Some(Field::SaveScale) { 2 } else { 0 }, true);
+                c.text_fit(br.x, br.bottom() + 12, "Kök parolası ister; masaüstü yeniden açılınca geçerli olur", MUTED, Font::Regular, p.w);
+            }
+        }
+        if let Some(n) = &self.note {
+            c.text(p.x, self.h - PAD - 16, n, TEXT_DIM, Font::Regular);
+        }
+        Some(c.bounds())
+    }
+
+    fn key(&mut self, ev: &KeyEv, ctx: &mut Ctx) {
+        if !ev.pressed {
+            return;
+        }
+        if ev.code == key::TAB {
+            self.focus = next_focus(self.focus, self.fields().len(), ev);
+            self.dirty = true;
+            return;
+        }
+        let f = self.focused_field();
+        let changed = match f {
+            Field::Nav => {
+                let c = self.nav.key(ev);
+                if c {
+                    self.note = None;
+                }
+                c
+            }
+            Field::Wall => self.wall.key(ev),
+            Field::Volume => self.volume.key(ev),
+            Field::Mute => self.mute.key(ev),
+            Field::Layout => self.layout.key(ev),
+            Field::Tz => self.tz.key(ev),
+            Field::Ntp => self.ntp.key(ev),
+            Field::Scale => self.scale.key(ev),
+            Field::SaveTime | Field::SaveScale => {
+                if matches!(ev.code, key::ENTER | key::KP_ENTER | key::SPACE) {
+                    self.apply(f, ctx);
+                    self.dirty = true;
+                }
+                false
+            }
+        };
+        if changed {
+            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale | Field::Nav) {
+                self.apply(f, ctx);
+            }
+            self.dirty = true;
+        } else if matches!(f, Field::Tz | Field::Ntp) && matches!(ev.code, key::ENTER | key::KP_ENTER) {
+            self.apply(Field::SaveTime, ctx);
+            self.dirty = true;
+        }
+    }
+
+    fn mouse(&mut self, ev: &MouseEv, ctx: &mut Ctx) {
+        if self.nav.mouse(ev) {
+            self.note = None;
+            self.focus = 0;
+            self.dirty = true;
+            return;
+        }
+        let fields = self.fields();
+        let mut hit: Option<(Field, bool)> = None;
+        for &f in &fields {
+            let changed = match f {
+                Field::Wall => self.wall.mouse(ev),
+                Field::Volume => self.volume.mouse(ev),
+                Field::Mute => self.mute.mouse(ev),
+                Field::Layout => self.layout.mouse(ev),
+                Field::Tz => self.tz.mouse(ev),
+                Field::Ntp => self.ntp.mouse(ev),
+                Field::Scale => self.scale.mouse(ev),
+                Field::SaveTime | Field::SaveScale => {
+                    let r = if f == Field::SaveTime { self.save_time_rect() } else { self.save_scale_rect() };
+                    let down = matches!(ev.kind, MouseKind::Down) && ev.button == 1 && r.contains(ev.x, ev.y);
+                    if down {
+                        self.pressed = Some(f);
+                    }
+                    down
+                }
+                Field::Nav => false,
+            };
+            if changed {
+                hit = Some((f, true));
+                break;
+            }
+        }
+        if let Some((f, _)) = hit {
+            if matches!(ev.kind, MouseKind::Down) {
+                self.focus = fields.iter().position(|&x| x == f).unwrap_or(0);
+            }
+            if !matches!(f, Field::Tz | Field::Ntp | Field::Scale) {
+                self.apply(f, ctx);
+            }
+            self.dirty = true;
+        }
+        if matches!(ev.kind, MouseKind::Up) && self.pressed.take().is_some() {
+            self.dirty = true;
+        }
+        if matches!(ev.kind, MouseKind::Move) && self.nav.hover.is_some() {
+            self.dirty = true;
+        }
+    }
+
+    fn tick(&mut self, _ctx: &mut Ctx) {
+        self.update_clock();
+        // Ses panelden ya da `volume` komutuyla değişmiş olabilir.
+        let (v, m) = (shared::VOLUME.load(Relaxed) as i32, shared::MUTED.load(Relaxed));
+        if self.section() == 1 && self.focused_field() != Field::Volume && (v != self.volume.value && !m || m != self.mute.on) {
+            if !m {
+                self.volume.value = v;
+            }
+            self.mute.on = m;
+            self.dirty = true;
+        }
+    }
+}

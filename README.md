@@ -55,7 +55,8 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 **Grafik masaüstü (`masa`)**
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
-- Uygulamalar: Terminal (VT100), Dosyalar, Sistem İzleyici, Hesap Makinesi, Larp Hakkında
+- Uygulamalar: Terminal (VT100), Dosyalar, Sistem İzleyici, Hesap Makinesi, Ayarlar, Larp Hakkında
+- `liblarp::gui`: çizim katmanı ve bileşenler (düğme, kaydırıcı, anahtar, seçenek grubu, metin kutusu, liste)
 
 ## Derleme ve çalıştırma
 

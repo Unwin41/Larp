@@ -13,6 +13,7 @@ pub enum Icon {
     Monitor,
     Calculator,
     About,
+    Settings,
     Logout,
     Reboot,
     Power,
@@ -99,6 +100,27 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
             c.circle(x + s / 2, y + s / 2, s / 2 - px(3), ACCENT);
             c.circle(x + s / 2, y + px(15), px(3).max(1), WIN_BG);
             c.round_rect(Rect::new(x + s / 2 - px(3), y + px(21), px(6).max(2), px(16)), px(2).max(1), WIN_BG);
+        }
+        Icon::Settings => {
+            let tile = 0x3a3d45;
+            c.round_rect(r.inset(px(2)), px(8).max(2), tile);
+            let (cx, cy) = (x + s / 2, y + s / 2);
+            // Sekiz diş: merkezden dışa kalın çizgiler
+            const DIRS: [(i32, i32); 8] =
+                [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
+            let (r1, r2) = (s * 10 / 48, s * 16 / 48);
+            for (dx, dy) in DIRS {
+                c.line_q(
+                    cx * 4 + dx * r1 * 4 / 1000,
+                    cy * 4 + dy * r1 * 4 / 1000,
+                    cx * 4 + dx * r2 * 4 / 1000,
+                    cy * 4 + dy * r2 * 4 / 1000,
+                    lw * 2,
+                    TEXT,
+                );
+            }
+            c.circle(cx, cy, s * 12 / 48, TEXT);
+            c.circle(cx, cy, (s * 5 / 48).max(1), tile);
         }
         Icon::Logout => {
             c.line_q(qx + q(10), qy + q(10), qx + q(26), qy + q(10), lw, TEXT_DIM);

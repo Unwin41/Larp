@@ -4,79 +4,18 @@ pub mod about;
 pub mod calc;
 pub mod files;
 pub mod monitor;
+pub mod settings;
 pub mod terminal;
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::gfx::{Canvas, Font, Rect};
+use crate::gfx::{Canvas, Rect};
 use crate::icons::Icon;
-use crate::theme::*;
 
-/// Tuş kodları (PS/2 set 1; E0 önekliler `0x100 |`).
-pub mod key {
-    pub const ESC: u16 = 0x01;
-    pub const BACKSPACE: u16 = 0x0E;
-    pub const TAB: u16 = 0x0F;
-    pub const ENTER: u16 = 0x1C;
-    pub const SPACE: u16 = 0x39;
-    pub const KP_ENTER: u16 = 0x11C;
-    pub const F4: u16 = 0x3E;
-    pub const T: u16 = 0x14;
-    pub const HOME: u16 = 0x147;
-    pub const UP: u16 = 0x148;
-    pub const PAGE_UP: u16 = 0x149;
-    pub const LEFT: u16 = 0x14B;
-    pub const RIGHT: u16 = 0x14D;
-    pub const END: u16 = 0x14F;
-    pub const DOWN: u16 = 0x150;
-    pub const PAGE_DOWN: u16 = 0x151;
-    pub const INSERT: u16 = 0x152;
-    pub const DELETE: u16 = 0x153;
-    pub const LSUPER: u16 = 0x15B;
-    pub const RSUPER: u16 = 0x15C;
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct KeyEv {
-    pub code: u16,
-    pub ch: Option<char>,
-    pub mods: u8,
-    pub pressed: bool,
-}
-
-impl KeyEv {
-    pub fn ctrl(&self) -> bool {
-        self.mods & larp::fb::input_mods::CTRL != 0
-    }
-    pub fn alt(&self) -> bool {
-        self.mods & larp::fb::input_mods::ALT != 0
-    }
-    pub fn shift(&self) -> bool {
-        self.mods & larp::fb::input_mods::SHIFT != 0
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MouseKind {
-    Down,
-    Up,
-    Move,
-    Wheel(i32),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct MouseEv {
-    /// İstemci alanına göre konum
-    pub x: i32,
-    pub y: i32,
-    pub kind: MouseKind,
-    /// Basılan/bırakılan düğme (1 sol, 2 sağ, 4 orta)
-    pub button: u8,
-    /// Çift tıklama mı
-    pub double: bool,
-}
+pub use larp::gui::event::*;
+pub use larp::gui::widgets::{button, focus_ring, next_focus};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AppKind {
@@ -84,6 +23,7 @@ pub enum AppKind {
     Files,
     Monitor,
     Calculator,
+    Settings,
     About,
 }
 
@@ -94,6 +34,12 @@ pub enum Action {
     Run { cmd: String, title: String, hold: bool },
     /// Bu pencereyi kapat
     Close,
+    /// Ses düzeyi (0-100)
+    SetVolume(u32),
+    /// Sesi kapat / aç
+    Mute(bool),
+    /// Duvar kâğıdı tonu (`WALL_TONES` sırası)
+    SetWallpaper(usize),
 }
 
 #[derive(Default)]
@@ -131,36 +77,12 @@ pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
         AppKind::Files => Box::new(files::Files::new("/home/larp")),
         AppKind::Monitor => Box::new(monitor::Monitor::new()),
         AppKind::Calculator => Box::new(calc::Calc::new()),
+        AppKind::Settings => Box::new(settings::Settings::new()),
         AppKind::About => Box::new(about::About::new(w, h)),
     }
 }
 
 // ─────────────────────── Ortak arayüz parçaları ───────────────────────
-
-/// Düz bir düğme çizer. `state`: 0 normal, 1 üzerinde, 2 basılı/vurgulu.
-pub fn button(c: &mut Canvas, r: Rect, label: &str, state: u8, accent: bool) {
-    let bg = match (accent, state) {
-        (true, 0) => ACCENT_STRONG,
-        (true, _) => ACCENT_HOVER,
-        (false, 0) => SURFACE_2,
-        (false, 1) => HOVER,
-        (false, _) => SELECTION,
-    };
-    c.round_rect(r, 8, bg);
-    c.text_center(r, label, if accent { WHITE } else { TEXT }, Font::Regular);
-}
-
-/// Klavye odağı halkası: `r` çevresinde 2 px vurgu çizgisi. Denetimden önce çizilir;
-/// `bg` halkayla denetim arasındaki 1 px boşluğun rengidir.
-pub fn focus_ring(c: &mut Canvas, r: Rect, radius: i32, bg: u32) {
-    c.round_rect(r.inset(-3), radius + 3, ACCENT);
-    c.round_rect(r.inset(-1), radius + 1, bg);
-}
-
-/// Tab / Shift+Tab ile odak sırasında ilerler (`n` öğe).
-pub fn next_focus(cur: usize, n: usize, ev: &KeyEv) -> usize {
-    if ev.shift() { (cur + n - 1) % n } else { (cur + 1) % n }
-}
 
 /// Bayt miktarını kısa biçimde yazar.
 pub fn human(bytes: u64) -> String {

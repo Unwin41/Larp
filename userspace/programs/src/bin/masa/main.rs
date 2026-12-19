@@ -19,9 +19,6 @@ mod icons;
 mod theme;
 mod vt;
 
-#[path = "../../../../../kernel/src/drivers/glyphs.rs"]
-#[allow(dead_code)]
-mod glyphs;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -43,6 +40,52 @@ larp::main!(main);
 struct Global<T>(UnsafeCell<T>);
 // Süreç tek iş parçacıklıdır.
 unsafe impl<T> Sync for Global<T> {}
+
+/// Masaüstü durumunun uygulamalarla paylaşılan kısmı (Ayarlar okur).
+pub mod shared {
+    use core::sync::atomic::{AtomicBool, AtomicU32};
+    pub static VOLUME: AtomicU32 = AtomicU32::new(0);
+    pub static MUTED: AtomicBool = AtomicBool::new(false);
+    pub static HAS_SOUND: AtomicBool = AtomicBool::new(false);
+    pub static WALL_TONE: AtomicU32 = AtomicU32::new(0);
+    /// Mantıksal ekran boyutu ve ölçek
+    pub static SCREEN_W: AtomicU32 = AtomicU32::new(0);
+    pub static SCREEN_H: AtomicU32 = AtomicU32::new(0);
+    pub static SCALE: AtomicU32 = AtomicU32::new(1);
+}
+
+/// Duvar kâğıdı tonları: (ad, sol üst, sağ alt). Hepsi nötr; fark yalnızca ısıda.
+pub const WALL_TONES: [(&str, u32, u32); 3] =
+    [("Grafit", DESK_A, DESK_B), ("Mürekkep", 0x131722, 0x090b10), ("Sıcak", 0x1b1916, 0x100f0d)];
+
+/// Kullanıcının masaüstü ayarları: `~/.masa` (satır başına `ad=değer`).
+pub fn conf_path() -> String {
+    let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
+    larp::fs::join(&home, ".masa")
+}
+
+pub fn conf_get(key: &str) -> Option<String> {
+    let text = larp::fs::read_to_string(&conf_path()).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=').map(|v| String::from(v.trim())))
+}
+
+pub fn conf_set(key: &str, value: &str) {
+    let path = conf_path();
+    let old = larp::fs::read_to_string(&path).unwrap_or_default();
+    let mut out = String::new();
+    for l in old.lines() {
+        if l.trim().strip_prefix(key).is_some_and(|r| r.starts_with('=')) {
+            continue;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str(key);
+    out.push('=');
+    out.push_str(value);
+    out.push('\n');
+    let _ = larp::fs::write(&path, out.as_bytes());
+}
 
 static REAP: Global<Vec<u64>> = Global(UnsafeCell::new(Vec::new()));
 
@@ -165,11 +208,12 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 9] = [
+const MENU: [MenuItem; 10] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
     MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
+    MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
     MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
     MenuItem::Sep,
     MenuItem::Quit(Icon::Logout, "Oturumu kapat", Quit::Logout),
@@ -326,7 +370,7 @@ impl Desk {
             sw,
             sh,
             back: Canvas::new(sw, sh, 0),
-            wall: make_wallpaper(sw, sh),
+            wall: Canvas::new(1, 1, 0),
             wins: Vec::new(),
             next_id: 1,
             focused: None,
@@ -353,8 +397,15 @@ impl Desk {
             vol: 0,
             unmute_to: None,
         };
+        let tone = conf_get("duvar").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(WALL_TONES.len() - 1);
+        d.wall = make_wallpaper(sw, sh, tone);
+        shared::WALL_TONE.store(tone as u32, core::sync::atomic::Ordering::Relaxed);
+        shared::SCREEN_W.store(sw as u32, core::sync::atomic::Ordering::Relaxed);
+        shared::SCREEN_H.store(sh as u32, core::sync::atomic::Ordering::Relaxed);
+        shared::SCALE.store(d.fb.scale() as u32, core::sync::atomic::Ordering::Relaxed);
         d.dsp = larp::sound::Dsp::open().ok();
         d.vol = d.dsp.as_ref().map(|s| s.volume()).unwrap_or(0);
+        d.sync_shared();
         d.update_status();
         d.damage_all();
         d
@@ -542,6 +593,19 @@ impl Desk {
                     if let Some(id) = id {
                         self.close(id);
                     }
+                }
+                Action::SetVolume(v) => self.set_volume(v as i32),
+                Action::Mute(m) => {
+                    if m != self.unmute_to.is_some() {
+                        self.toggle_mute();
+                    }
+                }
+                Action::SetWallpaper(t) => {
+                    let t = t.min(WALL_TONES.len() - 1);
+                    self.wall = make_wallpaper(self.sw, self.sh, t);
+                    shared::WALL_TONE.store(t as u32, core::sync::atomic::Ordering::Relaxed);
+                    conf_set("duvar", &alloc::format!("{t}"));
+                    self.damage_all();
                 }
             }
         }
@@ -1027,6 +1091,7 @@ impl Desk {
                 if v > 0 {
                     self.unmute_to = None;
                 }
+                self.sync_shared();
                 self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
             }
         }
@@ -1188,6 +1253,14 @@ impl Desk {
         vol_rect_at(self.sw - 12 - cw - 12 - dw)
     }
 
+    /// Ses durumunu uygulamaların okuyacağı yere yazar.
+    fn sync_shared(&self) {
+        use core::sync::atomic::Ordering::Relaxed;
+        shared::VOLUME.store(self.vol, Relaxed);
+        shared::MUTED.store(self.unmute_to.is_some(), Relaxed);
+        shared::HAS_SOUND.store(self.dsp.is_some(), Relaxed);
+    }
+
     fn set_volume(&mut self, v: i32) {
         let v = v.clamp(0, 100) as u32;
         if let Some(d) = &self.dsp {
@@ -1195,6 +1268,7 @@ impl Desk {
         }
         self.vol = v;
         self.unmute_to = None;
+        self.sync_shared();
         self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
     }
 
@@ -1205,6 +1279,7 @@ impl Desk {
                 let old = self.vol.max(10);
                 self.set_volume(0);
                 self.unmute_to = Some(old);
+                self.sync_shared();
                 self.damage(Rect::new(self.sw - STATUS_W, 0, STATUS_W, PANEL_H));
             }
         }
@@ -1382,8 +1457,9 @@ fn icon_cell(i: usize, sh: i32) -> Rect {
 
 /// Duvar kâğıdı: tek nötrün iki tonu arasında sakin bir geçiş (sol üst biraz
 /// daha açık); simgeler üstüne işlenir.
-fn make_wallpaper(w: i32, h: i32) -> Canvas {
-    let mut c = Canvas::new(w, h, DESK_A);
+fn make_wallpaper(w: i32, h: i32, tone: usize) -> Canvas {
+    let (_, top, bottom) = WALL_TONES[tone];
+    let mut c = Canvas::new(w, h, top);
     // Tonlar birbirine çok yakın; bantlanmasın diye 4×4 Bayer ile titreştirilir.
     const BAYER: [[i64; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     let span = (w * 2 + h * 3) as i64;
@@ -1394,7 +1470,7 @@ fn make_wallpaper(w: i32, h: i32) -> Canvas {
             let th = BAYER[(y & 3) as usize][(x & 3) as usize] * 4096 + 2048;
             let mut col = 0u32;
             for s in [16, 8, 0] {
-                let (a, b) = (ch(DESK_A, s), ch(DESK_B, s));
+                let (a, b) = (ch(top, s), ch(bottom, s));
                 let v = (a * 65536 + (b - a) * t + th) >> 16;
                 col |= (v.clamp(0, 255) as u32) << s;
             }

@@ -21,6 +21,8 @@ pub mod crypto;
 pub mod env;
 pub mod fb;
 pub mod fs;
+#[cfg(feature = "gui")]
+pub mod gui;
 pub mod io;
 pub mod math;
 pub mod mem;
