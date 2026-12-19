@@ -1,4 +1,4 @@
-//! Ayarlar: görünüm, ses, klavye, saat ve ekran.
+//! Ayarlar: görünüm, ses, klavye, ağ, saat ve ekran.
 //!
 //! Solda bölüm listesi, sağda o bölümün bileşenleri (`larp::gui::widgets`).
 //! Kullanıcıya ait ayarlar (duvar kâğıdı, ses, klavye) hemen uygulanır.
@@ -21,7 +21,9 @@ use crate::icons::Icon;
 use crate::theme::*;
 use crate::{WALL_TONES, shared};
 
-const SECTIONS: [&str; 5] = ["Görünüm", "Ses", "Klavye", "Saat ve tarih", "Ekran"];
+const SECTIONS: [&str; 6] = ["Görünüm", "Ses", "Klavye", "Ağ", "Saat ve tarih", "Ekran"];
+const SEC_NET: usize = 3;
+const SEC_TIME: usize = 4;
 const NAV_W: i32 = 176;
 const PAD: i32 = 24;
 
@@ -32,6 +34,7 @@ enum Field {
     Volume,
     Mute,
     Layout,
+    NetTest,
     Tz,
     Ntp,
     SaveTime,
@@ -56,6 +59,8 @@ pub struct Settings {
     pressed: Option<Field>,
     clock: String,
     note: Option<String>,
+    /// Ağ bölümündeki düğme (arayüz sayısına göre çizimde yerleşir)
+    net_btn: Rect,
 }
 
 fn tz_char(c: char) -> bool {
@@ -103,6 +108,7 @@ impl Settings {
             pressed: None,
             clock: String::new(),
             note: None,
+            net_btn: Rect::default(),
         };
         s.volume.step = 5;
         s.update_clock();
@@ -120,7 +126,8 @@ impl Settings {
             0 => f.push(Field::Wall),
             1 => f.extend([Field::Volume, Field::Mute]),
             2 => f.push(Field::Layout),
-            3 => f.extend([Field::Tz, Field::Ntp, Field::SaveTime]),
+            SEC_NET => f.push(Field::NetTest),
+            SEC_TIME => f.extend([Field::Tz, Field::Ntp, Field::SaveTime]),
             _ => f.extend([Field::Scale, Field::SaveScale]),
         }
         f
@@ -156,6 +163,10 @@ impl Settings {
         Rect::new(self.tz.rect.x, self.ntp.rect.bottom() + 24, 176, 32)
     }
 
+    fn net_test_rect(&self) -> Rect {
+        self.net_btn
+    }
+
     fn save_scale_rect(&self) -> Rect {
         Rect::new(self.scale.rect.x, self.scale.rect.bottom() + 24, 120, 32)
     }
@@ -165,7 +176,8 @@ impl Settings {
         let t = alloc::format!("{now}");
         if t != self.clock {
             self.clock = t;
-            if self.section() == 3 {
+            // Saat ve ağ sayaçları her saniye yenilenir
+            if matches!(self.section(), SEC_NET | SEC_TIME) {
                 self.dirty = true;
             }
         }
@@ -199,6 +211,15 @@ impl Settings {
                 ctx.actions.push(Action::Run { cmd, title: String::from("Saat ayarları"), hold: true });
                 self.note = Some(String::from("Parolanızı açılan terminale yazın"));
             }
+            Field::NetTest => {
+                let gw = larp::net::interface(0).ok().map(|i| larp::net::fmt_ip(&i.gateway)).unwrap_or_default();
+                let cmd = if gw.is_empty() || gw == "0.0.0.0" {
+                    String::from("ifconfig")
+                } else {
+                    alloc::format!("ifconfig && ping -c 3 {gw} && host pool.ntp.org")
+                };
+                ctx.actions.push(Action::Run { cmd, title: String::from("Bağlantı sınaması"), hold: true });
+            }
             Field::SaveScale => {
                 let v = ["otomatik", "1", "2"][self.scale.sel.min(2)];
                 let cmd = alloc::format!("su -c 'echo olcek={v} > /etc/ekran' && echo 'Masaüstünü yeniden açınca geçerli olur.'");
@@ -229,7 +250,7 @@ impl App for Settings {
     }
 
     fn initial_size(&self) -> (i32, i32) {
-        (640, 440)
+        (640, 480)
     }
 
     fn min_size(&self) -> (i32, i32) {
@@ -296,7 +317,49 @@ impl App for Settings {
                 Self::label(c, self.layout.rect, "Düzen");
                 self.layout.draw(c, f == Some(Field::Layout));
             }
-            3 => {
+            SEC_NET => {
+                Self::draw_heading(c, p, "Ağ", "Adres DHCP ile otomatik alınır");
+                let mut y = p.y + 72;
+                let mut n = 0;
+                while let Ok(i) = larp::net::interface(n) {
+                    let (state, col) = if i.ip != [0; 4] {
+                        ("bağlı", GREEN)
+                    } else if i.up != 0 {
+                        ("adres bekleniyor", YELLOW)
+                    } else {
+                        ("kapalı", MUTED)
+                    };
+                    c.text(p.x, y, &alloc::format!("eth{n}"), TEXT, Font::Regular);
+                    c.circle(p.x + 56, y + 8, 4, col);
+                    c.text(p.x + 68, y, state, TEXT_DIM, Font::Regular);
+                    y += 32;
+                    let ip = larp::net::fmt_ip;
+                    let rows = [
+                        ("Adres", alloc::format!("{} / {}", ip(&i.ip), ip(&i.netmask))),
+                        ("Ağ geçidi", ip(&i.gateway)),
+                        ("DNS", ip(&i.dns)),
+                        ("Donanım", larp::net::fmt_mac(&i.mac)),
+                        ("Trafik", alloc::format!("{} paket alındı, {} gönderildi", i.rx_packets, i.tx_packets)),
+                    ];
+                    for (k, v) in rows {
+                        c.text(p.x, y, k, MUTED, Font::Regular);
+                        c.text_fit(p.x + 112, y, &v, TEXT, Font::Regular, p.w - 112);
+                        y += 24;
+                    }
+                    y += 16;
+                    n += 1;
+                }
+                if n == 0 {
+                    c.text(p.x, y, "Ağ kartı bulunamadı", MUTED, Font::Regular);
+                }
+                self.net_btn = Rect::new(p.x, y + 8, 176, 32);
+                let br = self.net_btn;
+                if f == Some(Field::NetTest) {
+                    focus_ring(c, br, 8, WIN_BG);
+                }
+                button(c, br, "Bağlantıyı sına", if self.pressed == Some(Field::NetTest) { 2 } else { 0 }, false);
+            }
+            SEC_TIME => {
                 Self::draw_heading(c, p, "Saat ve tarih", &self.clock.clone());
                 Self::label(c, self.tz.rect, "Saat dilimi (ör. UTC+3, +03:00)");
                 self.tz.draw(c, f == Some(Field::Tz));
@@ -354,7 +417,7 @@ impl App for Settings {
             Field::Tz => self.tz.key(ev),
             Field::Ntp => self.ntp.key(ev),
             Field::Scale => self.scale.key(ev),
-            Field::SaveTime | Field::SaveScale => {
+            Field::SaveTime | Field::SaveScale | Field::NetTest => {
                 if matches!(ev.code, key::ENTER | key::KP_ENTER | key::SPACE) {
                     self.apply(f, ctx);
                     self.dirty = true;
@@ -391,8 +454,12 @@ impl App for Settings {
                 Field::Tz => self.tz.mouse(ev),
                 Field::Ntp => self.ntp.mouse(ev),
                 Field::Scale => self.scale.mouse(ev),
-                Field::SaveTime | Field::SaveScale => {
-                    let r = if f == Field::SaveTime { self.save_time_rect() } else { self.save_scale_rect() };
+                Field::SaveTime | Field::SaveScale | Field::NetTest => {
+                    let r = match f {
+                        Field::SaveTime => self.save_time_rect(),
+                        Field::NetTest => self.net_test_rect(),
+                        _ => self.save_scale_rect(),
+                    };
                     let down = matches!(ev.kind, MouseKind::Down) && ev.button == 1 && r.contains(ev.x, ev.y);
                     if down {
                         self.pressed = Some(f);
