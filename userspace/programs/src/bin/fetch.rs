@@ -79,10 +79,13 @@ struct Opts<'a> {
     strict_revocation: bool,
     /// İstemci sertifikası (-E, -K)
     client_auth: Option<&'a tls::ClientAuth>,
+    /// GET isteğini sürdürülen oturumda 0-RTT verisi olarak gönder (-0)
+    early: bool,
 }
 
 /// Bağlantı kurar (vekil, TLS, oturum bileti)
-fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
+/// `early`: 0-RTT ile gönderilecek istek; ikinci değer sunucunun onu kabul edip etmediği.
+fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), String> {
     let (ch, cp) = o.proxy.clone().unwrap_or((url.host.clone(), url.port));
     if (o.info || !o.quiet) && o.proxy.is_some() {
         eprintln!("vekil: {ch}:{cp}");
@@ -109,10 +112,10 @@ fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
         }
     }
     if !url.https {
-        return Ok(Conn::Plain(stream));
+        return Ok((Conn::Plain(stream), false));
     }
     let saved = if o.insecure { None } else { tls::load_session(&url.host, url.port, &o.trust) };
-    let opts = tls::Options { extra_roots: o.extra_roots, insecure: o.insecure, session: saved.as_ref(), alpn: Some("http/1.1"), client_auth: o.client_auth, ..Default::default() };
+    let opts = tls::Options { extra_roots: o.extra_roots, insecure: o.insecure, session: saved.as_ref(), alpn: Some("http/1.1"), client_auth: o.client_auth, early_data: early, ..Default::default() };
     if o.insecure {
         eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
     }
@@ -141,10 +144,16 @@ fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
         if t.ocsp_good {
             extra.push_str(", OCSP: geçerli");
         }
+        if t.early_accepted {
+            extra.push_str(", 0-RTT kabul edildi");
+        } else if early.is_some() && t.resumed {
+            extra.push_str(", 0-RTT reddedildi");
+        }
         extra.push_str(ocsp_note);
         eprintln!("TLS 1.3, {}, {group}, sertifika: {}{extra}", t.suite_name(), t.peer_name);
     }
-    Ok(Conn::Tls(t))
+    let accepted = t.early_accepted;
+    Ok((Conn::Tls(t), accepted))
 }
 
 /// Açık bağlantı (yeniden kullanım için) ve anahtarı
@@ -177,18 +186,6 @@ struct Outcome {
 /// Bir istek gönderir, yanıt gövdesini `out`a yazar.
 fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Opts, out: &mut dyn FnMut(&[u8]) -> bool, follow: bool) -> Result<Outcome, String> {
     let key = larp::format!("{}://{}:{}", if url.https { "https" } else { "http" }, url.host, url.port);
-    let mut reused = false;
-    if pool.key != key || pool.reader.is_none() {
-        pool.close(&o.trust);
-        pool.reader = Some(Reader::new(connect(url, o)?));
-        pool.key = key;
-        pool.port = url.port;
-    } else {
-        reused = true;
-        if o.info {
-            eprintln!("(bağlantı yeniden kullanılıyor)");
-        }
-    }
     let default_port = if url.https { 443 } else { 80 };
     let host_hdr = if url.port == default_port { url.host.clone() } else { larp::format!("{}:{}", url.host, url.port) };
     let target = if o.proxy.is_some() && !url.https { larp::format!("http://{}{}", host_hdr, url.path) } else { url.path.clone() };
@@ -197,8 +194,28 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
         req.push_str(&larp::format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", d.len()));
     }
     req.push_str("\r\n");
+    let mut reused = false;
+    let mut early_sent = false;
+    if pool.key != key || pool.reader.is_none() {
+        pool.close(&o.trust);
+        // 0-RTT yalnızca gövdesiz GET için (yeniden oynatılabilir)
+        let early = (o.early && url.https && method == "GET" && data.is_none()).then_some(req.as_bytes());
+        let (conn, accepted) = connect(url, o, early)?;
+        early_sent = accepted;
+        pool.reader = Some(Reader::new(conn));
+        pool.key = key;
+        pool.port = url.port;
+    } else {
+        reused = true;
+        if o.info {
+            eprintln!("(bağlantı yeniden kullanılıyor)");
+        }
+    }
     let r = pool.reader.as_mut().unwrap();
     let mut send = || -> Result<(), ()> {
+        if early_sent {
+            return Ok(());
+        }
         r.io.write_all(req.as_bytes())?;
         if let Some(d) = data {
             r.io.write_all(d)?;
@@ -283,7 +300,7 @@ fn main() -> i32 {
     let args = cli::parse("ocxdEK");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
+            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -0  saklı oturumla GET isteğini 0-RTT (erken veri) olarak gönder\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
@@ -336,6 +353,7 @@ fn main() -> i32 {
                 ocsp_proxy: env_proxy(&["http_proxy", "HTTP_PROXY"]).and_then(|p| parse_url(&p)).filter(|u| !u.https).map(|u| (u.host, u.port)),
                 strict_revocation: args.has('R'),
                 client_auth: client_auth.as_ref(),
+                early: args.has('0'),
             };
             if !o.quiet {
                 eprintln!("{}:{} adresine bağlanılıyor...", url.host, url.port);

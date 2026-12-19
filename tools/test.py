@@ -1073,11 +1073,48 @@ def t_https(vm):
         rc, out = vm.run(f"fetch https://10.0.2.2:{ec_port}/", 60)
         expect(rc != 0 and "güvenilmeyen düzenleyici" in out, f"bilinmeyen kök kabul edildi:\n{out}")
         ok_run(vm, f"fetch -k https://10.0.2.2:{ec_port}/", 60, ["uyarı", "TLSv1.3"])
+        t_early_data(vm, d)
         httpd.shutdown()
     finally:
         for p in servers:
             p.kill()
             p.wait()
+
+
+def t_early_data(vm, d):
+    """fetch -0: saklı biletle GET isteği 0-RTT verisi olarak gider. s_server -early_data -www'yi
+    desteklemez: sunucu aldığını stdout'a yazar, yanıtı stdin'den gönderir."""
+    port = free_port()
+    p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", "ec.pem", "-key", "ec.key", "-cert_chain",
+                          "int.pem", "-tls1_3", "-early_data", "-naccept", "2"], cwd=d, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    log = []
+    try:
+        for line in p.stdout:
+            if "ACCEPT" in line:
+                break
+        threading.Thread(target=lambda: [log.append(l) for l in p.stdout], daemon=True).start()
+
+        def serve(marker, body):
+            end = time.time() + 60
+            while not any(marker in l for l in log):
+                expect(time.time() < end, f"sunucu isteği görmedi ({marker}):\n{''.join(log)}")
+                time.sleep(0.2)
+            p.stdin.write(f"HTTP/1.0 200 OK\r\nContent-Length: {len(body) + 1}\r\n\r\n{body}\n")
+            p.stdin.flush()
+
+        ok_run(vm, f"rm -rf ~/.tls-oturum ; fetch -q -c /tmp/kok.pem https://10.0.2.2:{port}/bir > /tmp/e1 &")
+        serve("GET /bir", "birinci")
+        time.sleep(2)
+        ok_run(vm, f"fetch -i -0 -c /tmp/kok.pem https://10.0.2.2:{port}/iki > /tmp/e2 2> /tmp/e2.err &")
+        serve("GET /iki", "erken-tamam")
+        time.sleep(2)
+        out = ok_run(vm, "cat /tmp/e1 /tmp/e2 /tmp/e2.err")
+        expect("birinci" in out and "erken-tamam" in out and "0-RTT kabul edildi" in out, f"0-RTT:\n{out}")
+        expect(any("Early data received" in l for l in log), f"sunucu erken veri görmedi:\n{''.join(log)}")
+    finally:
+        p.kill()
+        p.wait()
 
 
 def t_http11(vm):

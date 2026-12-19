@@ -168,12 +168,14 @@ pub struct Session {
     /// Biletin alındığı Unix zamanı ve geçerlilik süresi (saniye)
     pub issued: u64,
     pub lifetime: u32,
+    /// Bu biletle gönderilebilecek en çok 0-RTT verisi (0: izin yok)
+    pub max_early_data: u32,
 }
 
 impl Session {
     /// Yalın ikili biçim: alanlar sırayla, değişken uzunluklular 2 baytlık uzunlukla
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut v = alloc::vec![1u8];
+        let mut v = alloc::vec![2u8];
         v.extend_from_slice(&self.suite.to_be_bytes());
         for f in [self.server_name.as_bytes(), self.peer_name.as_bytes(), &self.ticket, &self.psk] {
             v.extend_from_slice(&(f.len() as u16).to_be_bytes());
@@ -182,11 +184,13 @@ impl Session {
         v.extend_from_slice(&self.age_add.to_be_bytes());
         v.extend_from_slice(&self.issued.to_be_bytes());
         v.extend_from_slice(&self.lifetime.to_be_bytes());
+        v.extend_from_slice(&self.max_early_data.to_be_bytes());
         v
     }
 
     pub fn from_bytes(b: &[u8]) -> Option<Session> {
-        if b.first() != Some(&1) {
+        let version = *b.first()?;
+        if version != 1 && version != 2 {
             return None;
         }
         let mut i = 1;
@@ -204,11 +208,12 @@ impl Session {
         let age_add = u32::from_be_bytes(take(4)?.try_into().ok()?);
         let issued = u64::from_be_bytes(take(8)?.try_into().ok()?);
         let lifetime = u32::from_be_bytes(take(4)?.try_into().ok()?);
+        let max_early_data = if version >= 2 { u32::from_be_bytes(take(4)?.try_into().ok()?) } else { 0 };
         let psk = fields.pop()?;
         let ticket = fields.pop()?;
         let peer_name = String::from_utf8(fields.pop()?).ok()?;
         let server_name = String::from_utf8(fields.pop()?).ok()?;
-        Some(Session { suite, server_name, peer_name, ticket, psk, age_add, issued, lifetime })
+        Some(Session { suite, server_name, peer_name, ticket, psk, age_add, issued, lifetime, max_early_data })
     }
 
     /// Bu ad için şu an kullanılabilir mi
@@ -234,6 +239,9 @@ pub struct Config<'a> {
     pub session: Option<&'a Session>,
     /// Sunucu isterse gönderilecek istemci sertifikası ve anahtarı
     pub client_auth: Option<&'a ClientAuth>,
+    /// 0-RTT: oturum izin veriyorsa ClientHello'nun hemen ardından gönderilecek
+    /// veri. Yeniden oynatılabilir: yalnızca yan etkisiz istekler için.
+    pub early_data: Option<&'a [u8]>,
 }
 
 /// İstemci kimliği: sertifika zinciri (DER, yaprak önce) ve gizli anahtar
@@ -488,6 +496,8 @@ pub struct Client<T: Transport> {
     pub resumed: bool,
     /// Zımbalanmış OCSP yanıtı geldi ve "iyi" dedi mi
     pub ocsp_good: bool,
+    /// 0-RTT verisi sunucuca kabul edildi mi (edilmediyse yeniden gönderilmeli)
+    pub early_accepted: bool,
     /// Bu bağlantıda alınan oturum biletleri
     pub sessions: Vec<Session>,
     /// Anahtar değişimi grubu (0x001d X25519, 0x0017 P-256)
@@ -517,6 +527,7 @@ fn client_hello(
     share: (u16, &[u8]),
     cookie: Option<&[u8]>,
     psk: Option<&PskOffer>,
+    early: bool,
 ) -> (Vec<u8>, Option<usize>) {
     let mut b = Vec::with_capacity(512);
     b.extend_from_slice(&[3, 3]);
@@ -578,6 +589,10 @@ fn client_hello(
     ext(&mut e, 51, &ks);
     // psk_key_exchange_modes: her zaman (yoksa sunucu bilet göndermemeli, RFC 8446 §4.6.1)
     ext(&mut e, 45, &[1, 1]); // psk_dhe_ke
+    // early_data (0-RTT; yalnızca PSK ile)
+    if early && psk.is_some() {
+        ext(&mut e, 42, &[]);
+    }
     // pre_shared_key (son uzantı olmalı)
     let mut binder_at = None;
     if let Some(p) = psk {
@@ -739,9 +754,11 @@ impl<T: Transport> Client<T> {
         });
 
         // ClientHello'yu oluştur, PSK bağlayıcısını (binder) önceki dökümle doldur
-        let build = |kx: &KeyExchange, cookie: Option<&[u8]>, prefix: &[u8]| -> Vec<u8> {
+        // 0-RTT: oturum izin veriyor ve veri sınırı aşmıyorsa
+        let early_data = cfg.early_data.filter(|d| session.is_some_and(|s| !d.is_empty() && d.len() <= s.max_early_data as usize));
+        let build = |kx: &KeyExchange, cookie: Option<&[u8]>, prefix: &[u8], early: bool| -> Vec<u8> {
             let pubkey = kx.public();
-            let (mut ch, binder_at) = client_hello(cfg, &client_random, &session_id, (kx.group(), &pubkey), cookie, psk_offer.as_ref());
+            let (mut ch, binder_at) = client_hello(cfg, &client_random, &session_id, (kx.group(), &pubkey), cookie, psk_offer.as_ref(), early);
             if let (Some(at), Some(p)) = (binder_at, &psk_offer) {
                 let hk = HashKind::of(p.session.suite);
                 let early = hk.extract(&[], &p.session.psk);
@@ -755,8 +772,23 @@ impl<T: Transport> Client<T> {
             ch
         };
 
-        let ch = build(&kx, None, &[]);
+        let ch = build(&kx, None, &[], early_data.is_some());
         send_handshake_record(&mut t, &ch)?;
+        // 0-RTT verisi: PSK'den türetilen "c e traffic" anahtarıyla, hemen
+        let mut early_keys = None;
+        let mut ccs_sent = false;
+        if let (Some(d), Some(p)) = (early_data, &psk_offer) {
+            let ehk = HashKind::of(p.session.suite);
+            let ets = ehk.derive_secret(&ehk.extract(&[], &p.session.psk), "c e traffic", &ehk.digest(&ch));
+            let mut keys = Keys::new(p.session.suite, &ets);
+            let mut out = alloc::vec![CT_CCS, 3, 3, 0, 1, 1];
+            for part in d.chunks(16384) {
+                out.extend_from_slice(&encrypt_record(&mut keys, CT_APPDATA, part));
+            }
+            t.write_all(&out).map_err(|_| Error::Io)?;
+            ccs_sent = true;
+            early_keys = Some(keys);
+        }
         let mut transcript: Vec<u8> = ch;
 
         let mut rd = Reader { t: &mut t, buf: Vec::new() };
@@ -785,7 +817,9 @@ impl<T: Transport> Client<T> {
             transcript = alloc::vec![254, 0, 0, hk.len() as u8];
             transcript.extend_from_slice(&first_hash);
             transcript.extend_from_slice(&msg);
-            let ch2 = build(&kx, sh.cookie.as_deref(), &transcript);
+            // HRR'den sonra 0-RTT verisi geçersizdir (sunucu onu atar)
+            early_keys = None;
+            let ch2 = build(&kx, sh.cookie.as_deref(), &transcript, false);
             send_handshake_record(rd.t, &ch2)?;
             transcript.extend_from_slice(&ch2);
             let hrr_suite = sh.suite;
@@ -839,6 +873,7 @@ impl<T: Transport> Client<T> {
         let mut verified_cv = false;
         let mut peer_name = psk_offer.as_ref().filter(|_| resumed).map(|p| p.session.peer_name.clone()).unwrap_or_default();
         let mut ocsp_good = false;
+        let mut early_accepted = false;
         if !hs.is_empty() {
             return Err(Error::Protocol("ServerHello'dan sonra şifresiz veri"));
         }
@@ -861,6 +896,12 @@ impl<T: Transport> Client<T> {
                             let l = u16be(body, i + 2).unwrap();
                             if ty == 16 && let Some(d) = body.get(i + 4..i + 4 + l) && d.len() > 3 {
                                 alpn = core::str::from_utf8(&d[3..]).ok().map(String::from);
+                            }
+                            if ty == 42 {
+                                if early_keys.is_none() || !resumed {
+                                    return Err(perr("sunucu sunulmayan 0-RTT verisini kabul etti"));
+                                }
+                                early_accepted = true;
                             }
                             i += 4 + l;
                         }
@@ -961,7 +1002,13 @@ impl<T: Transport> Client<T> {
         let s_ap = hk.derive_secret(&master, "s ap traffic", &server_finished_th);
 
         // İstemci: ChangeCipherSpec (uyumluluk), [boş Certificate], Finished
-        let mut out = alloc::vec![CT_CCS, 3, 3, 0, 1, 1];
+        let mut out = if ccs_sent { Vec::new() } else { alloc::vec![CT_CCS, 3, 3, 0, 1, 1] };
+        // 0-RTT kabul edildiyse erken verinin sonu, erken anahtarla
+        if early_accepted && let Some(keys) = early_keys.as_mut() {
+            let eoed = handshake_msg(5, &[]);
+            transcript.extend_from_slice(&eoed);
+            out.extend_from_slice(&encrypt_record(keys, CT_HANDSHAKE, &eoed));
+        }
         if let Some((ctx, schemes)) = &cert_request {
             // Anahtarımızın şemasını sunucu kabul ediyorsa sertifikayı gönder, yoksa boş liste
             let auth = cfg.client_auth.filter(|a| schemes.contains(&a.scheme()));
@@ -1012,6 +1059,7 @@ impl<T: Transport> Client<T> {
             peer_name,
             resumed,
             ocsp_good,
+            early_accepted,
             sessions: Vec::new(),
             group: kx.group(),
             chain: certs,
@@ -1100,6 +1148,20 @@ impl<T: Transport> Client<T> {
                     let nonce = body.get(9..9 + nl).ok_or(bad.clone())?;
                     let tl = u16be(body, 9 + nl).ok_or(bad.clone())?;
                     let ticket = body.get(11 + nl..11 + nl + tl).ok_or(bad)?;
+                    // Bilet uzantıları: early_data (en çok 0-RTT boyu)
+                    let mut max_early_data = 0;
+                    let xs = 11 + nl + tl;
+                    if let Some(xl) = u16be(body, xs) {
+                        let mut j = xs + 2;
+                        while j + 4 <= (xs + 2 + xl).min(body.len()) {
+                            let ty = u16be(body, j).unwrap();
+                            let l = u16be(body, j + 2).unwrap();
+                            if ty == 42 && let Some(v) = body.get(j + 4..j + 8) {
+                                max_early_data = u32::from_be_bytes(v.try_into().unwrap());
+                            }
+                            j += 4 + l;
+                        }
+                    }
                     if lifetime > 0 {
                         self.sessions.push(Session {
                             suite: self.suite,
@@ -1110,6 +1172,7 @@ impl<T: Transport> Client<T> {
                             age_add,
                             issued: self.now,
                             lifetime,
+                            max_early_data,
                         });
                     }
                 }

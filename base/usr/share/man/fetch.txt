@@ -2,7 +2,7 @@ AD
     fetch — HTTP/HTTPS ile indirir
 
 KULLANIM
-    fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...
+    fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...
 
 AÇIKLAMA
     HTTP/1.1 ya da TLS 1.3 üzerinden indirir, yönlendirmeleri izler.
@@ -21,6 +21,7 @@ SEÇENEKLER
     -R                 iptal durumu denetlenemezse reddet
     -E DOSYA           sunucu isterse gönderilecek istemci sertifikası (PEM)
     -K DOSYA           istemci sertifikasının gizli anahtarı (verilmezse -E dosyasında aranır)
+    -0                 saklı oturum izin veriyorsa GET isteğini 0-RTT erken veri olarak gönder (yeniden oynatılabilir)
     -O                 her URL'yi kendi adıyla kaydet
     -d VERİ            POST ile gönder
     -x http://ad:port  vekil; verilmezse https_proxy / http_proxy

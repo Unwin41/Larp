@@ -47,6 +47,8 @@ pub struct Options<'a> {
     pub session: Option<&'a Session>,
     /// İstemci sertifikası (sunucu isterse)
     pub client_auth: Option<&'a ClientAuth>,
+    /// 0-RTT verisi (bkz. `Config::early_data`)
+    pub early_data: Option<&'a [u8]>,
 }
 
 impl Default for Options<'_> {
@@ -58,6 +60,7 @@ impl Default for Options<'_> {
             alpn: None,
             session: None,
             client_auth: None,
+            early_data: None,
         }
     }
 }
@@ -87,6 +90,7 @@ pub fn connect(stream: TcpStream, host: &str, opts: &Options) -> Result<TlsStrea
         alpn: opts.alpn,
         session: opts.session,
         client_auth: opts.client_auth,
+        early_data: opts.early_data,
     };
     Client::connect(stream, &cfg, &mut rng)
 }

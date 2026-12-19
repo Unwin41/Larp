@@ -156,7 +156,7 @@ fn rng() -> impl FnMut(&mut [u8]) {
 
 /// Bir bağlantı: GET / gönderir, yanıtı okur. (istemci bilgisi, gövde)
 fn get_once(port: u16, roots: &[Vec<u8>], host: &str, offer: &[u16], session: Option<&client::Session>) -> Result<(Client<Tcp>, String), client::Error> {
-    let cfg = Config { server_name: host, roots, now: now(), verify: true, suites: offer, alpn: None, session, client_auth: None };
+    let cfg = Config { server_name: host, roots, now: now(), verify: true, suites: offer, alpn: None, session, client_auth: None, early_data: None };
     let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng())?;
@@ -245,6 +245,7 @@ fn real_server_via_proxy() {
         alpn: Some("http/1.1"),
         session: None,
         client_auth: None,
+        early_data: None,
     };
     let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng()).unwrap_or_else(|e| panic!("{host}: {e}"));
     c.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
@@ -411,7 +412,7 @@ fn client_certificate_against_openssl() {
     let offer = [client::TLS_AES_128_GCM_SHA256];
     let connect = |auth: Option<&client::ClientAuth>| -> Result<String, client::Error> {
         let (_srv, port) = s_server_ex(&dir, "ec.pem", "ec.key", Some("int.pem"), "TLS_AES_128_GCM_SHA256", &["-Verify", "1", "-CAfile", "root.pem"], 1);
-        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &offer, alpn: None, session: None, client_auth: auth };
+        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &offer, alpn: None, session: None, client_auth: auth, early_data: None };
         let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng())?;
@@ -438,5 +439,87 @@ fn client_certificate_against_openssl() {
     // Sertifikasız: sunucu certificate_required (116) ile reddeder
     let r = connect(None);
     assert!(matches!(r, Err(client::Error::Alert(116))), "{r:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn early_data_against_openssl() {
+    if !have_openssl() {
+        return;
+    }
+    use std::sync::{Arc, Mutex};
+    let dir = make_pki("0rtt");
+    let roots = pem(&dir, "root.pem");
+    let offer = [client::TLS_AES_128_GCM_SHA256];
+    // -early_data -www ile birlikte kullanılamaz: sunucu aldığını stdout'a yazar
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut srv = Server(
+        Command::new("openssl")
+            .args(["s_server", "-accept", &port.to_string(), "-cert", "ec.pem", "-key", "ec.key", "-cert_chain", "int.pem", "-tls1_3"])
+            .args(["-ciphersuites", "TLS_AES_128_GCM_SHA256", "-early_data", "-naccept", "2"])
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .stdin(Stdio::piped()) // stdin kapanırsa s_server bağlantıyı bitirir
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let log = Arc::new(Mutex::new(String::new()));
+    let mut out = std::io::BufReader::new(srv.0.stdout.take().unwrap());
+    let mut line = String::new();
+    while std::io::BufRead::read_line(&mut out, &mut line).unwrap_or(0) > 0 && !line.contains("ACCEPT") {
+        line.clear();
+    }
+    let l2 = log.clone();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while std::io::BufRead::read_line(&mut out, &mut line).unwrap_or(0) > 0 {
+            l2.lock().unwrap().push_str(&line);
+            line.clear();
+        }
+    });
+    let connect = |session: Option<&client::Session>, early: Option<&[u8]>| {
+        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &offer, alpn: None, session, client_auth: None, early_data: early };
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+        let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng()).unwrap();
+        if c.write_all(b"handshake sonrasi\n").is_err() {
+            std::thread::sleep(Duration::from_millis(300));
+            panic!("yazılamadı (erken kabul: {}); sunucu:\n{}", c.early_accepted, log.lock().unwrap());
+        }
+        // Bileti (NewSessionTicket) işlemek için oku; sunucu yanıt vermez, zaman aşımı beklenir
+        let mut buf = [0u8; 256];
+        let _ = c.read(&mut buf);
+        c
+    };
+    let first = connect(None, None);
+    let session = first.sessions.last().cloned().expect("bilet yok");
+    assert!(session.max_early_data > 0, "sunucu 0-RTT'ye izin vermedi");
+    assert_eq!(client::Session::from_bytes(&session.to_bytes()).as_ref(), Some(&session));
+    let mut first = first;
+    first.close();
+    let c = connect(Some(&session), Some(b"GET /erken HTTP/1.0\r\n\r\n"));
+    assert!(c.resumed && c.early_accepted, "0-RTT kabul edilmedi (sürdürüldü: {})", c.resumed);
+    drop(c);
+    std::thread::sleep(Duration::from_millis(300));
+    let text = log.lock().unwrap().clone();
+    assert!(text.contains("Early data received") && text.contains("GET /erken"), "sunucu çıktısı:\n{text}");
+    // Bileti tanımayan sunucu: PSK ve 0-RTT reddedilir, sunucu erken kaydı atlar, el sıkışma sürer
+    let (_srv2, port2) = s_server(&dir, "ec.pem", "ec.key", Some("int.pem"), "TLS_AES_128_GCM_SHA256");
+    let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &offer, alpn: None, session: Some(&session), client_auth: None, early_data: Some(b"GET / HTTP/1.0\r\n\r\n") };
+    let tcp = TcpStream::connect(("127.0.0.1", port2)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng()).unwrap();
+    assert!(!c.resumed && !c.early_accepted);
+    c.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+    let mut body = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = c.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
+    assert!(String::from_utf8_lossy(&body).contains("200 ok"));
     let _ = std::fs::remove_dir_all(&dir);
 }
