@@ -58,6 +58,9 @@ pub mod shared {
 pub const WALL_TONES: [(&str, u32, u32); 3] =
     [("Grafit", DESK_A, DESK_B), ("Mürekkep", 0x131722, 0x090b10), ("Sıcak", 0x1b1916, 0x100f0d)];
 
+/// Hazır duvar kâğıtları
+pub const WALLPAPER_DIR: &str = "/usr/share/duvar";
+
 /// Kullanıcının masaüstü ayarları: `~/.masa` (satır başına `ad=değer`).
 pub fn conf_path() -> String {
     let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
@@ -208,11 +211,12 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 10] = [
+const MENU: [MenuItem; 11] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
     MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
+    MenuItem::Launch(Icon::Image, "Resimler", AppKind::Images),
     MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
     MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
     MenuItem::Sep,
@@ -398,7 +402,7 @@ impl Desk {
             unmute_to: None,
         };
         let tone = conf_get("duvar").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(WALL_TONES.len() - 1);
-        d.wall = make_wallpaper(sw, sh, tone);
+        d.wall = make_wallpaper(sw, sh, tone, conf_get("duvar_resmi").as_deref());
         shared::WALL_TONE.store(tone as u32, core::sync::atomic::Ordering::Relaxed);
         shared::SCREEN_W.store(sw as u32, core::sync::atomic::Ordering::Relaxed);
         shared::SCREEN_H.store(sh as u32, core::sync::atomic::Ordering::Relaxed);
@@ -577,6 +581,30 @@ impl Desk {
         self.raise(id);
     }
 
+    /// Ekranın görüntüsünü ~/Resimler/ekran-YYYYAAGG-SSDDss.png olarak kaydeder
+    fn screenshot(&mut self) {
+        let img = larp::image::Image {
+            width: self.sw as usize,
+            height: self.sh as usize,
+            pixels: self.back.px.iter().map(|p| p | 0xff00_0000).collect(),
+        };
+        let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
+        let dir = larp::fs::join(&home, "Resimler");
+        if !larp::fs::is_dir(&dir) {
+            let _ = larp::fs::create_dir(&dir);
+        }
+        let t = larp::time::DateTime::now();
+        let name = alloc::format!(
+            "ekran-{:04}{:02}{:02}-{:02}{:02}{:02}.png",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        );
+        let path = larp::fs::join(&dir, &name);
+        let ok = larp::fs::write(&path, &larp::image::png::encode(&img)).is_ok();
+        if ok {
+            sound("bildirim", false);
+        }
+    }
+
     fn launch(&mut self, l: Launch) {
         match l {
             Launch::App(k) => self.open(k),
@@ -602,10 +630,20 @@ impl Desk {
                 }
                 Action::SetWallpaper(t) => {
                     let t = t.min(WALL_TONES.len() - 1);
-                    self.wall = make_wallpaper(self.sw, self.sh, t);
+                    self.wall = make_wallpaper(self.sw, self.sh, t, conf_get("duvar_resmi").as_deref());
                     shared::WALL_TONE.store(t as u32, core::sync::atomic::Ordering::Relaxed);
                     conf_set("duvar", &alloc::format!("{t}"));
                     self.damage_all();
+                }
+                Action::SetWallpaperImage(p) => {
+                    conf_set("duvar_resmi", p.as_deref().unwrap_or(""));
+                    let t = shared::WALL_TONE.load(core::sync::atomic::Ordering::Relaxed) as usize;
+                    self.wall = make_wallpaper(self.sw, self.sh, t, p.as_deref());
+                    self.damage_all();
+                }
+                Action::OpenImage(p) => {
+                    let app = Box::new(apps::viewer::Viewer::new(&p));
+                    self.add_window(app);
                 }
             }
         }
@@ -997,6 +1035,10 @@ impl Desk {
         }
         if ev.pressed {
             self.super_down = false;
+            if ev.code == key::PRINT_SCREEN {
+                self.screenshot();
+                return;
+            }
             if ev.alt() && ev.code == key::TAB {
                 self.cycle();
                 return;
@@ -1457,9 +1499,29 @@ fn icon_cell(i: usize, sh: i32) -> Rect {
 
 /// Duvar kâğıdı: tek nötrün iki tonu arasında sakin bir geçiş (sol üst biraz
 /// daha açık); simgeler üstüne işlenir.
-fn make_wallpaper(w: i32, h: i32, tone: usize) -> Canvas {
+fn make_wallpaper(w: i32, h: i32, tone: usize, image: Option<&str>) -> Canvas {
     let (_, top, bottom) = WALL_TONES[tone];
     let mut c = Canvas::new(w, h, top);
+    // Resim seçiliyse ekranı kaplayacak biçimde ölçeklenir (çözülemezse tona dönülür)
+    let pic = image
+        .filter(|p| !p.is_empty())
+        .and_then(|p| larp::fs::read(p).ok())
+        .and_then(|d| larp::image::decode(&d).ok())
+        .map(|img| img.cover(w as usize, h as usize));
+    if let Some(pic) = pic {
+        for (o, p) in c.px.iter_mut().zip(pic.pixels.iter()) {
+            *o = mix(top, p & 0xff_ffff, p >> 24);
+        }
+        for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {
+            let cell = icon_cell(i, h);
+            icons::draw(&mut c, *icon, cell.x + (cell.w - 48) / 2, cell.y + 6, 48);
+            // Açık resimlerde de okunsun diye etiketin altına hafif gölge
+            let lr = Rect::new(cell.x, cell.y + 58, cell.w, 22);
+            icons::label(&mut c, lr.offset(1, 1), label, 0x000000);
+            icons::label(&mut c, lr, label, WHITE);
+        }
+        return c;
+    }
     // Tonlar birbirine çok yakın; bantlanmasın diye 4×4 Bayer ile titreştirilir.
     const BAYER: [[i64; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     let span = (w * 2 + h * 3) as i64;

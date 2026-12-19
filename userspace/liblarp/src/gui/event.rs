@@ -22,6 +22,7 @@ pub mod key {
     pub const DELETE: u16 = 0x153;
     pub const LSUPER: u16 = 0x15B;
     pub const RSUPER: u16 = 0x15C;
+    pub const PRINT_SCREEN: u16 = 0x137;
 }
 
 #[derive(Clone, Copy, Debug)]

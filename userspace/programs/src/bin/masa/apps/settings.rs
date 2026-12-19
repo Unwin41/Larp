@@ -31,6 +31,7 @@ const PAD: i32 = 24;
 enum Field {
     Nav,
     Wall,
+    WallImg,
     Volume,
     Mute,
     Layout,
@@ -54,6 +55,11 @@ pub struct Settings {
     nav: ListView,
     focus: usize,
     wall: Radio,
+    /// Duvar kâğıdı resmi: "Yok" + hazır resimler (+ başka yerden seçilmiş olan)
+    wall_img: Radio,
+    wall_paths: Vec<Option<String>>,
+    /// Seçili resmin önizlemesi (yol, küçük tuval)
+    preview: Option<(String, Canvas)>,
     volume: Slider,
     mute: Switch,
     layout: Radio,
@@ -109,6 +115,9 @@ impl Settings {
             nav,
             focus: 0,
             wall: Radio::new(&WALL_TONES.map(|t| t.0), shared::WALL_TONE.load(Relaxed) as usize),
+            wall_img: Radio::new(&[], 0),
+            wall_paths: Vec::new(),
+            preview: None,
             volume: Slider::new(0, 100, shared::VOLUME.load(Relaxed) as i32),
             mute: Switch::new(shared::MUTED.load(Relaxed)),
             layout: Radio::new(&["Türkçe Q", "ABD (İngilizce)"], tty::keyboard_layout().unwrap_or(0)),
@@ -126,9 +135,59 @@ impl Settings {
             net_dns: TextBox::new(""),
         };
         s.load_net();
+        s.load_wallpapers();
         s.volume.step = 5;
         s.update_clock();
         s
+    }
+
+    /// Hazır duvar kâğıtları (`/usr/share/duvar`) ve şu an seçili olan
+    fn load_wallpapers(&mut self) {
+        let current = crate::conf_get("duvar_resmi").filter(|p| !p.is_empty());
+        let mut names: Vec<String> = fs::read_dir(crate::WALLPAPER_DIR)
+            .map(|l| l.into_iter().filter(|e| larp::image::is_image_name(&e.name)).map(|e| e.name).collect())
+            .unwrap_or_default();
+        names.sort();
+        let mut labels = alloc::vec![String::from("Yok (yalnızca ton)")];
+        let mut paths = alloc::vec![None];
+        for n in names {
+            let stem = n.rsplit_once('.').map_or(n.as_str(), |x| x.0);
+            // Dosya adları ASCII; görünen ad Türkçe karakterlerle
+            let label = match stem {
+                "kiyi" => String::from("Kıyı"),
+                _ => {
+                    let mut c = stem.chars();
+                    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                }
+            };
+            labels.push(label);
+            paths.push(Some(fs::join(crate::WALLPAPER_DIR, &n)));
+        }
+        if let Some(cur) = &current
+            && !paths.iter().any(|p| p.as_deref() == Some(cur.as_str()))
+        {
+            labels.push(String::from(cur.rsplit('/').next().unwrap_or(cur)));
+            paths.push(Some(cur.clone()));
+        }
+        let sel = paths.iter().position(|p| *p == current).unwrap_or(0);
+        let refs: Vec<&str> = labels.iter().map(|l| l.as_str()).collect();
+        self.wall_img = Radio::new(&refs, sel);
+        self.wall_paths = paths;
+    }
+
+    /// Seçili resmin önizleme tuvali (gerekirse çözülür)
+    fn preview_of(&mut self, w: i32, h: i32) -> Option<&Canvas> {
+        let path = self.wall_paths.get(self.wall_img.sel)?.clone()?;
+        if self.preview.as_ref().is_none_or(|p| p.0 != path) {
+            let img = fs::read(&path).ok().and_then(|d| larp::image::decode(&d).ok())?;
+            let small = img.cover(w as usize, h as usize);
+            let mut c = Canvas::new(w, h, 0);
+            for (o, p) in c.px.iter_mut().zip(small.pixels.iter()) {
+                *o = p & 0xff_ffff;
+            }
+            self.preview = Some((path, c));
+        }
+        self.preview.as_ref().map(|p| &p.1)
     }
 
     /// Ağ alanlarının ilk değerleri: /etc/ag'de eth0 için elle ayar varsa o,
@@ -172,7 +231,7 @@ impl Settings {
     fn fields(&self) -> Vec<Field> {
         let mut f = alloc::vec![Field::Nav];
         match self.section() {
-            0 => f.push(Field::Wall),
+            0 => f.extend([Field::Wall, Field::WallImg]),
             1 => f.extend([Field::Volume, Field::Mute]),
             2 => f.push(Field::Layout),
             SEC_NET => {
@@ -205,6 +264,7 @@ impl Settings {
         // Başlık (32) + alt başlık (16) + bölümler arası boşluk
         let row = p.y + 80;
         self.wall.rect = Rect::new(p.x, row + 24, 200, self.wall.height());
+        self.wall_img.rect = Rect::new(p.x, self.wall.rect.bottom() + 48, 200, self.wall_img.height());
         self.volume.rect = Rect::new(p.x, row + 24, (p.w - 64).min(360), 24);
         self.mute.rect = Rect::new(p.x, row + 72, 36, 24);
         self.layout.rect = Rect::new(p.x, row + 24, p.w, self.layout.height());
@@ -241,6 +301,7 @@ impl Settings {
     fn apply(&mut self, f: Field, ctx: &mut Ctx) {
         match f {
             Field::Wall => ctx.actions.push(Action::SetWallpaper(self.wall.sel)),
+            Field::WallImg => ctx.actions.push(Action::SetWallpaperImage(self.wall_paths.get(self.wall_img.sel).cloned().flatten())),
             Field::Volume => {
                 if self.mute.on {
                     self.mute.on = false;
@@ -365,16 +426,22 @@ impl App for Settings {
         let p = self.pane();
         match self.section() {
             0 => {
-                Self::draw_heading(c, p, "Görünüm", "Masaüstü duvar kâğıdının tonu");
-                Self::label(c, self.wall.rect, "Duvar kâğıdı");
+                Self::draw_heading(c, p, "Görünüm", "Masaüstü duvar kâğıdının tonu ve resmi");
+                Self::label(c, self.wall.rect, "Ton");
                 self.wall.draw(c, f == Some(Field::Wall));
-                // Önizleme: seçili tonun küçük bir kopyası
+                Self::label(c, self.wall_img.rect, "Resim");
+                self.wall_img.draw(c, f == Some(Field::WallImg));
+                // Önizleme: seçili resim ya da tonun küçük bir kopyası
                 let pv = Rect::new(self.wall.rect.right() + 16, self.wall.rect.y - 4, 160, 100);
                 if pv.right() < self.w - PAD {
                     let (_, a, b) = WALL_TONES[self.wall.sel];
                     c.round_rect(pv, 12, BORDER);
-                    for y in 1..pv.h - 1 {
-                        c.fill(Rect::new(pv.x + 1, pv.y + y, pv.w - 2, 1), mix(a, b, (y * 255 / pv.h) as u32));
+                    if let Some(img) = self.preview_of(pv.w - 2, pv.h - 2) {
+                        c.blit(img, 0, 0, pv.inset(1));
+                    } else {
+                        for y in 1..pv.h - 1 {
+                            c.fill(Rect::new(pv.x + 1, pv.y + y, pv.w - 2, 1), mix(a, b, (y * 255 / pv.h) as u32));
+                        }
                     }
                     c.round_rect(Rect::new(pv.x + 1, pv.y + 1, pv.w - 2, 12), 11, PANEL_BG);
                     c.round_rect(Rect::new(pv.x + 24, pv.y + 28, 88, 52), 6, WIN_BG);
@@ -511,6 +578,7 @@ impl App for Settings {
                 c
             }
             Field::Wall => self.wall.key(ev),
+            Field::WallImg => self.wall_img.key(ev),
             Field::Volume => self.volume.key(ev),
             Field::Mute => self.mute.key(ev),
             Field::Layout => self.layout.key(ev),
@@ -555,6 +623,7 @@ impl App for Settings {
         for &f in &fields {
             let changed = match f {
                 Field::Wall => self.wall.mouse(ev),
+                Field::WallImg => self.wall_img.mouse(ev),
                 Field::Volume => self.volume.mouse(ev),
                 Field::Mute => self.mute.mouse(ev),
                 Field::Layout => self.layout.mouse(ev),

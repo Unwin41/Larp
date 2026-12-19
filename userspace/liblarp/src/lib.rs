@@ -23,6 +23,7 @@ pub mod env;
 pub mod fb;
 pub mod fs;
 pub mod http;
+pub mod image;
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod io;

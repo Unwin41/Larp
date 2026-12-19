@@ -1,0 +1,21 @@
+AD
+    resim — resim bilgisi ve PNG'ye dönüştürme
+
+KULLANIM
+    resim DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ
+
+AÇIKLAMA
+    PNG (her renk türü, 1-16 bit, aralamalı), JPEG (temel ve aşamalı,
+    Huffman) ve BMP okur. Argümanlarla biçimi ve boyutu yazar; -o ile resmi
+    PNG olarak kaydeder.
+
+SEÇENEKLER
+    -o DOSYA    PNG olarak yaz
+    -b GENxYÜK  oranı koruyarak bu kutuya sığacak biçimde küçült
+
+ÖRNEKLER
+    resim /usr/share/duvar/*.jpg
+    resim -o kucuk.png -b 320x200 /usr/share/duvar/sis.jpg
+
+BAKINIZ
+    masaustu

@@ -14,6 +14,7 @@ pub enum Icon {
     Calculator,
     About,
     Settings,
+    Image,
     Logout,
     Reboot,
     Power,
@@ -70,6 +71,21 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
                     c.line_q(qx + q(21), qy + q(31), qx + q(17), qy + q(34), lw * 3 / 4, GREEN);
                 }
                 _ => {}
+            }
+        }
+        Icon::Image => {
+            // Çerçeve, tepe ve güneş
+            c.round_rect(r.inset(px(4)), px(6).max(2), 0x3b4261);
+            let inner = Rect::new(x + px(7), y + px(9), s - px(14), s - px(18));
+            c.round_rect(inner, px(3).max(1), 0x1f2433);
+            c.circle(x + px(31), y + px(18), px(4).max(1), YELLOW);
+            for i in 0..px(14) {
+                // Arka tepe (geniş) ve ön tepe (dar)
+                let yy = inner.bottom() - 1 - i;
+                let half = (px(14) - i) * 3 / 2;
+                c.fill(Rect::new(x + px(18) - half, yy, 2 * half, 1).intersect(&inner), 0x4a6aa8);
+                let half2 = px(14) - i;
+                c.fill(Rect::new(x + px(30) - half2, yy, 2 * half2, 1).intersect(&inner), ACCENT);
             }
         }
         Icon::Monitor => {

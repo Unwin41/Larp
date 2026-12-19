@@ -6,6 +6,7 @@ pub mod files;
 pub mod monitor;
 pub mod settings;
 pub mod terminal;
+pub mod viewer;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -25,6 +26,7 @@ pub enum AppKind {
     Calculator,
     Settings,
     About,
+    Images,
 }
 
 pub enum Action {
@@ -40,6 +42,10 @@ pub enum Action {
     Mute(bool),
     /// Duvar kâğıdı tonu (`WALL_TONES` sırası)
     SetWallpaper(usize),
+    /// Duvar kâğıdı resmi (None: yalnızca ton)
+    SetWallpaperImage(Option<String>),
+    /// Resmi görüntüleyicide aç
+    OpenImage(String),
 }
 
 #[derive(Default)]
@@ -79,6 +85,7 @@ pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
         AppKind::Calculator => Box::new(calc::Calc::new()),
         AppKind::Settings => Box::new(settings::Settings::new()),
         AppKind::About => Box::new(about::About::new(w, h)),
+        AppKind::Images => Box::new(viewer::Viewer::new(&pictures_dir())),
     }
 }
 
@@ -100,4 +107,11 @@ pub fn human(bytes: u64) -> String {
     } else {
         alloc::format!("{} {}", v / 10, U[i])
     }
+}
+
+/// Kullanıcının resim klasörü (`~/Resimler`; yoksa hazır duvar kâğıtları)
+pub fn pictures_dir() -> String {
+    let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
+    let p = larp::fs::join(&home, "Resimler");
+    if larp::fs::is_dir(&p) { p } else { String::from(crate::WALLPAPER_DIR) }
 }

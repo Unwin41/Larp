@@ -1117,6 +1117,31 @@ def t_early_data(vm, d):
         p.wait()
 
 
+def t_image(vm):
+    """resim: konukta JPEG/PNG/BMP çözme, PNG yazma; sonuç ana makinede Pillow ile karşılaştırılır."""
+    from PIL import Image
+    import io, urllib.request
+    ok_run(vm, "resim /usr/share/duvar/sis.jpg", contains=["JPEG 1920x1200"])
+    ok_run(vm, "kill httpd ; rm -rf /tmp/rs ; mkdir -p /tmp/rs && resim -o /tmp/rs/sis.png /usr/share/duvar/sis.jpg && "
+               "resim -o /tmp/rs/kucuk.png -b 320x320 /usr/share/duvar/gece.jpg && resim /tmp/rs/kucuk.png",
+           60, ["PNG 320x200"])
+    ok_run(vm, "httpd /tmp/rs > /dev/null &")
+    time.sleep(1)
+    get = lambda n: Image.open(io.BytesIO(urllib.request.urlopen(f"http://127.0.0.1:{vm.http_port}/{n}", timeout=30).read()))
+    got = get("sis.png").convert("RGB")
+    want = Image.open(os.path.join(ROOT, "base/usr/share/duvar/sis.jpg")).convert("RGB")
+    expect(got.size == want.size, f"boyut {got.size}")
+    a, b = got.tobytes(), want.tobytes()
+    mean = sum(abs(x - y) for x, y in zip(a[::97], b[::97])) / len(a[::97])
+    expect(mean < 1.0, f"Larp'ın JPEG çözümü Pillow'dan farklı (ortalama {mean:.2f})")
+    expect(get("kucuk.png").size == (320, 200), "küçültme boyutu")
+    # Bozuk dosya: hata iletisi, çökme yok
+    rc, out = vm.run("head -c 5000 /usr/share/duvar/kiyi.jpg > /tmp/rs/kesik.jpg ; echo merhaba > /tmp/rs/x.png ; "
+                     "resim /tmp/rs/x.png", 30)
+    expect(rc != 0 and "resim:" in out, f"bozuk dosya:\n{out}")
+    ok_run(vm, "resim /tmp/rs/kesik.jpg ; kill httpd ; echo bitti", 30, ["bitti"])
+
+
 def t_http11(vm):
     """httpd HTTP/1.1 (kalıcı bağlantı, ardışık istekler, chunked, CGI) ve fetch HTTP/1.1."""
     import http.client
@@ -1201,20 +1226,30 @@ def t_desktop(vm):
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
     expect(img2[2] != img[2], "Ctrl+Alt+T ile terminal açılmadı")
-    # Ayarlar: menüden aç (Super, 5 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
+    # Ayarlar: menüden aç (Super, 6 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
     vm.keys("meta_l")
     time.sleep(0.8)
-    vm.keys(*["down"] * 5, "ret")
+    vm.keys(*["down"] * 6, "ret")
     time.sleep(2.5)
     vm.keys("tab", "down")
     time.sleep(3)
     img3 = vm.screenshot(os.path.join(vm.work, "masa3.ppm"))
     expect(pixel(img3, w - 40, h - 40) != pixel(img, w - 40, h - 40), "duvar kâğıdı tonu değişmedi")
+    # Resim seçeneği: bir sonraki alan, ilk hazır resim (gece.jpg) — ekran çok renkli olur
+    vm.keys("tab", "down")
+    time.sleep(5)
+    img4 = vm.screenshot(os.path.join(vm.work, "masa4.ppm"))
+    expect(pixel(img4, w - 40, h - 40) != pixel(img3, w - 40, h - 40), "duvar kâğıdı resmi uygulanmadı")
+    # Print Screen: ekran görüntüsü ~/Resimler'e
+    vm.keys("print")
+    time.sleep(4)
     vm.keys("ctrl-alt-backspace")
     time.sleep(3)
     ok_run(vm, "echo konsola-donuldu", contains=["konsola-donuldu"])
-    ok_run(vm, "cat ~/.masa", contains=["duvar=1"])
-    ok_run(vm, "rm ~/.masa")
+    ok_run(vm, "cat ~/.masa", contains=["duvar=1", "duvar_resmi=/usr/share/duvar/gece.jpg"])
+    out = ok_run(vm, "resim ~/Resimler/ekran-*.png")
+    expect(f"PNG {w}x{h}" in out, f"ekran görüntüsü:\n{out}")
+    ok_run(vm, "rm -r ~/.masa ~/Resimler")
 
 
 def t_stress(vm):
@@ -1310,6 +1345,7 @@ TESTS = [
     ("http-dışarıdan", t_http_host),
     ("https", t_https),
     ("http11", t_http11),
+    ("resim", t_image),
     ("ses", t_sound),
     ("stres", t_stress),
     ("masaüstü", t_desktop),

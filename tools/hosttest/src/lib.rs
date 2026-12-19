@@ -33,6 +33,8 @@ pub mod aml;
 pub mod http;
 #[path = "../../../userspace/liblarp/src/deflate.rs"]
 pub mod deflate;
+#[path = "../../../userspace/liblarp/src/image/mod.rs"]
+pub mod image;
 #[path = "crypto_mod.rs"]
 pub mod crypto;
 
@@ -44,6 +46,8 @@ pub mod tls;
 mod tests;
 #[cfg(test)]
 mod crypto_tests;
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod tls_tests;
 #[cfg(test)]

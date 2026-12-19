@@ -280,8 +280,15 @@ page("betik", "lsh betik dili", "",
      ["lsh", "test"])
 page("masaustu", "grafik masaüstü (masa)", "masa",
      "Pencereli masaüstü. Kısayollar: Super başlat menüsü, Ctrl+Alt+T terminal, Alt+Tab pencere değiştir, Alt+F4 kapat, "
-     "Ctrl+Alt+Backspace oturumu kapat. Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi, Ayarlar, Larp Hakkında. "
-     "Ayarlar ~/.masa dosyasına yazılır.", [], ["masa"], ["lsh", "keymap"])
+     "Ctrl+Alt+Backspace oturumu kapat, Print Screen ekran görüntüsünü ~/Resimler'e PNG olarak kaydet. "
+     "Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi, Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, "
+     "1:1 ve sığdır, duvar kâğıdı yapma), Ayarlar, Larp Hakkında. Dosyalar'da resme çift tıklamak onu Resimler'de açar. "
+     "Hazır duvar kâğıtları /usr/share/duvar altındadır. Ayarlar ~/.masa dosyasına yazılır.", [], ["masa"], ["lsh", "keymap", "resim"])
+page("resim", "resim bilgisi ve PNG'ye dönüştürme", "resim DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ",
+     "PNG (her renk türü, 1-16 bit, aralamalı), JPEG (temel ve aşamalı, Huffman) ve BMP okur. Argümanlarla biçimi ve boyutu yazar; "
+     "-o ile resmi PNG olarak kaydeder.",
+     [("-o DOSYA", "PNG olarak yaz"), ("-b GENxYÜK", "oranı koruyarak bu kutuya sığacak biçimde küçült")],
+     ["resim /usr/share/duvar/*.jpg", "resim -o kucuk.png -b 320x200 /usr/share/duvar/sis.jpg"], ["masaustu"])
 page("masa", "grafik masaüstü", "masa", "Bkz. yardim masaustu.", [], [], ["masaustu"])
 page("giris", "Larp'a giriş", "yardim KONU",
      "Larp, Rust ile sıfırdan yazılmış bir işletim sistemidir. Her komutun bir sayfası vardır: yardim ls. "

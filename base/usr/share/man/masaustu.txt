@@ -7,11 +7,15 @@ KULLANIM
 AÇIKLAMA
     Pencereli masaüstü. Kısayollar: Super başlat menüsü, Ctrl+Alt+T
     terminal, Alt+Tab pencere değiştir, Alt+F4 kapat, Ctrl+Alt+Backspace
-    oturumu kapat. Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap
-    Makinesi, Ayarlar, Larp Hakkında. Ayarlar ~/.masa dosyasına yazılır.
+    oturumu kapat, Print Screen ekran görüntüsünü ~/Resimler'e PNG olarak
+    kaydet. Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap
+    Makinesi, Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, 1:1 ve
+    sığdır, duvar kâğıdı yapma), Ayarlar, Larp Hakkında. Dosyalar'da resme
+    çift tıklamak onu Resimler'de açar. Hazır duvar kâğıtları
+    /usr/share/duvar altındadır. Ayarlar ~/.masa dosyasına yazılır.
 
 ÖRNEKLER
     masa
 
 BAKINIZ
-    lsh, keymap
+    lsh, keymap, resim

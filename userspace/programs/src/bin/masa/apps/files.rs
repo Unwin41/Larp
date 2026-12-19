@@ -118,6 +118,8 @@ impl Files {
         let full = larp::fs::join(&self.path, &e.name);
         if e.dir {
             self.navigate(&full);
+        } else if larp::image::is_image_name(&e.name) {
+            ctx.actions.push(Action::OpenImage(full));
         } else if self.path == "/bin" {
             ctx.actions.push(Action::Run { cmd: quote(&full), title: e.name.clone(), hold: true });
         } else {
@@ -146,6 +148,9 @@ impl Files {
             Icon::Program
         } else {
             let lower = e.name.to_lowercase();
+            if larp::image::is_image_name(&lower) {
+                return Icon::Image;
+            }
             if [".txt", ".sh", ".md", ".rs", ".conf", "rc"].iter().any(|s| lower.ends_with(s)) || !lower.contains('.') {
                 Icon::TextFile
             } else {
