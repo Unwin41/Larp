@@ -280,10 +280,14 @@ page("betik", "lsh betik dili", "",
      ["lsh", "test"])
 page("masaustu", "grafik masaüstü (masa)", "masa",
      "Pencereli masaüstü. Kısayollar: Super başlat menüsü, Ctrl+Alt+T terminal, Alt+Tab pencere değiştir, Alt+F4 kapat, "
-     "Ctrl+Alt+Backspace oturumu kapat, Print Screen ekran görüntüsünü ~/Resimler'e PNG olarak kaydet. "
+     "Ctrl+Alt+Backspace oturumu kapat, Print Screen ekran görüntüsünü ~/Resimler'e PNG olarak kaydet, Super+L kilitle, "
+     "Super+←/→ pencereyi ekranın yarısına, Super+↑ tamamına yasla (Super+↓ geri al; pencereyi ekran kenarına sürüklemek de yaslar), "
+     "Ctrl+Alt+←/→ sanal masaüstü değiştir (dört masaüstü; Shift ile odaktaki pencereyi de götür; paneldeki kutulara tıklanabilir). "
+     "Dosyalar'dan bir dosyayı sürükleyip Not Defteri, Resimler, Müzik ya da Terminal penceresine bırakmak onu orada açar "
+     "(terminale yolunu yazar); başka bir Dosyalar penceresine bırakmak o klasöre kopyalar. "
      "Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi, Not Defteri (Ctrl+S kaydet, Ctrl+O aç, Ctrl+F bul, "
      "Ctrl+Z/Y geri al/yinele, Shift+ok ve fareyle seçim), Saat ve Takvim (paneldeki saate tıklayarak da açılır), "
-     "Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, 1:1 ve sığdır, duvar kâğıdı yapma), Müzik (WAV/FLAC; ~/Müzik ya da "
+     "Solucan ve Eşle (oyunlar), Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, 1:1 ve sığdır, duvar kâğıdı yapma), Müzik (WAV/FLAC; ~/Müzik ya da "
      "/usr/share/muzik; boşluk çal/duraklat, ←/→ 10 sn atla), Ayarlar, Larp Hakkında. Dosyalar resimleri, sesleri ve metinleri "
      "ilgili uygulamada açar. Pano: Ctrl+C/X/V (Not Defteri, metin kutuları); terminalde fareyle seçilen metin panoya kopyalanır, "
      "Ctrl+Shift+V ya da orta tık yapıştırır. "
@@ -294,6 +298,13 @@ page("resim", "resim bilgisi ve PNG'ye dönüştürme", "resim DOSYA... | resim 
      [("-o DOSYA", "PNG olarak yaz"), ("-b GENxYÜK", "oranı koruyarak bu kutuya sığacak biçimde küçült")],
      ["resim /usr/share/duvar/*.jpg", "resim -o kucuk.png -b 320x200 /usr/share/duvar/sis.jpg"], ["masaustu"])
 page("masa", "grafik masaüstü", "masa", "Bkz. yardim masaustu.", [], [], ["masaustu"])
+page("bildir", "masaüstünde bildirim gösterir", "bildir MESAJ...",
+     "İletiyi ~/.bildirimler dosyasına ekler; açık masaüstü her saniye okur ve sağ üst köşede birkaç saniye gösterir.",
+     [], ["uzun-is ; bildir 'İş bitti'"], ["masaustu"])
+page("dogrula", "kendi parolanı doğrular", "dogrula",
+     "Standart girişten bir satır parola okur ve çağıran kullanıcının parolasıyla karşılaştırır (setuid kök; başka hesabın "
+     "parolası denenemez, yanlışta 2 saniye bekler). Çıkış kodu 0 doğru, 1 yanlış. Masaüstünün kilit ekranı kullanır.",
+     [], [], ["masaustu", "su"])
 page("giris", "Larp'a giriş", "yardim KONU",
      "Larp, Rust ile sıfırdan yazılmış bir işletim sistemidir. Her komutun bir sayfası vardır: yardim ls. "
      "Konular: lsh (kabuk), betik (betik dili), masaustu (grafik arayüz). Bütün sayfalar: yardim. Arama: yardim -k sözcük.",

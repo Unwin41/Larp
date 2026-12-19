@@ -368,6 +368,15 @@ impl App for Terminal {
         }
     }
 
+    /// Bırakılan dosyanın yolu (tırnaklı) komut satırına yazılır
+    fn drop_file(&mut self, path: &str, _ctx: &mut Ctx) -> bool {
+        let mut q = String::from("'");
+        q.push_str(&path.replace('\'', "'\\''"));
+        q.push_str("' ");
+        self.send(q.as_bytes());
+        true
+    }
+
     fn mouse(&mut self, ev: &MouseEv, _ctx: &mut Ctx) {
         match ev.kind {
             MouseKind::Wheel(d) => self.vt.scroll_view(-(d as isize) * 3),

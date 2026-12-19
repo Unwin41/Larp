@@ -119,6 +119,9 @@ fn sound(name: &str, wait: bool) {
 
 /// Panelin sağındaki durum alanının genişliği
 const STATUS_W: i32 = 560;
+const WORKSPACES: u8 = 4;
+const TOAST_W: i32 = 320;
+const TOAST_H: i32 = 48;
 
 /// /proc/pil'den kısa pil özeti: "Pil %85", şarjdaysa "Pil %85 (şarjda)". Pil yoksa boş.
 fn battery_summary() -> String {
@@ -199,6 +202,7 @@ const DESK_ICONS: [(Icon, &str, Launch); 6] = [
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quit {
+    Lock,
     Logout,
     Reboot,
     Shutdown,
@@ -211,7 +215,7 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 14] = [
+const MENU: [MenuItem; 17] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
@@ -220,9 +224,12 @@ const MENU: [MenuItem; 14] = [
     MenuItem::Launch(Icon::Clock, "Saat ve Takvim", AppKind::Clock),
     MenuItem::Launch(Icon::Image, "Resimler", AppKind::Images),
     MenuItem::Launch(Icon::Music, "Müzik", AppKind::Music),
+    MenuItem::Launch(Icon::Game, "Solucan", AppKind::Worm),
+    MenuItem::Launch(Icon::Game, "Eşle", AppKind::Pairs),
     MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
     MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
     MenuItem::Sep,
+    MenuItem::Quit(Icon::Lock, "Kilitle", Quit::Lock),
     MenuItem::Quit(Icon::Logout, "Oturumu kapat", Quit::Logout),
     MenuItem::Quit(Icon::Reboot, "Yeniden başlat", Quit::Reboot),
     MenuItem::Quit(Icon::Power, "Bilgisayarı kapat", Quit::Shutdown),
@@ -261,6 +268,10 @@ struct Window {
     app: Box<dyn App>,
     canvas: Canvas,
     minimized: bool,
+    /// Sanal masaüstü (0-3)
+    ws: u8,
+    /// Son canlandırma karesi (ms)
+    last_frame: u64,
     /// Büyütülmüşse eski konum
     restore: Option<Rect>,
     full: bool,
@@ -311,6 +322,7 @@ enum Hit {
     Menu(Option<usize>),
     MenuButton,
     Task(u32),
+    Workspace(u8),
     Panel,
     Volume,
     Icon(usize),
@@ -367,6 +379,14 @@ struct Desk {
     vol: u32,
     /// Sessize alınmadan önceki düzey
     unmute_to: Option<u32>,
+    /// Geçerli sanal masaüstü
+    ws: u8,
+    /// Bildirimler: (metin, bitiş zamanı ms)
+    toasts: Vec<(String, u64)>,
+    /// Kilit ekranı açıksa girilen parola ve son deneme yanlış mıydı
+    lock: Option<(String, bool)>,
+    /// Sürüklenen dosya (Dosyalar'dan)
+    drag_file: Option<String>,
 }
 
 impl Desk {
@@ -403,6 +423,10 @@ impl Desk {
             dsp: None,
             vol: 0,
             unmute_to: None,
+            ws: 0,
+            toasts: Vec::new(),
+            lock: None,
+            drag_file: None,
         };
         let tone = conf_get("duvar").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(WALL_TONES.len() - 1);
         d.wall = make_wallpaper(sw, sh, tone, conf_get("duvar_resmi").as_deref());
@@ -470,6 +494,8 @@ impl Desk {
             rect,
             canvas: Canvas::new(1, 1, WIN_BG),
             minimized: false,
+            ws: self.ws,
+            last_frame: 0,
             restore: None,
             full: true,
             title: app.title(),
@@ -503,6 +529,105 @@ impl Desk {
         }
     }
 
+    fn lock_screen(&mut self) {
+        self.set_menu(false);
+        self.lock = Some((String::new(), false));
+        self.damage_all();
+    }
+
+    fn lock_key(&mut self, ev: &KeyEv) {
+        if !ev.pressed {
+            return;
+        }
+        let Some((pw, wrong)) = self.lock.as_mut() else { return };
+        match ev.code {
+            key::ENTER | key::KP_ENTER => {
+                let ok = check_own_password(pw);
+                if ok {
+                    self.lock = None;
+                    for w in self.wins.iter_mut() {
+                        w.full = true;
+                    }
+                } else {
+                    pw.clear();
+                    *wrong = true;
+                }
+            }
+            key::BACKSPACE => {
+                pw.pop();
+            }
+            key::ESC => pw.clear(),
+            _ => {
+                if let Some(ch) = ev.ch.filter(|c| !c.is_control())
+                    && pw.len() < 128
+                {
+                    pw.push(ch);
+                    *wrong = false;
+                }
+            }
+        }
+        self.damage_all();
+    }
+
+    /// Pencere şu an görünmüyor mu (simge durumunda ya da başka masaüstünde)
+    fn hidden(&self, w: &Window) -> bool {
+        w.minimized || w.ws != self.ws
+    }
+
+    /// Sanal masaüstüne geç; `carry`: odaktaki pencereyi de götür
+    fn switch_ws(&mut self, n: u8, carry: bool) {
+        let n = n % WORKSPACES;
+        if n == self.ws {
+            return;
+        }
+        if carry && let Some(i) = self.focused.and_then(|id| self.index(id)) {
+            self.wins[i].ws = n;
+        }
+        self.ws = n;
+        for w in self.wins.iter_mut() {
+            if w.ws == n {
+                w.full = true;
+            }
+        }
+        self.update_focus();
+        self.notify(alloc::format!("Masaüstü {}", n + 1));
+        self.damage_all();
+    }
+
+    /// Pencereyi ekranın yarısına ya da tamamına yasla (Super+ok, kenara sürükleme)
+    fn snap(&mut self, id: u32, side: i8) {
+        let Some(i) = self.index(id) else { return };
+        let area = Rect::new(0, PANEL_H, self.sw, self.sh - PANEL_H);
+        let target = match side {
+            -1 => Rect::new(0, area.y, area.w / 2, area.h),
+            1 => Rect::new(area.w / 2, area.y, area.w - area.w / 2, area.h),
+            2 => area,
+            _ => match self.wins[i].restore.take() {
+                Some(r) => r,
+                None => return,
+            },
+        };
+        if side != 0 && self.wins[i].restore.is_none() {
+            self.wins[i].restore = Some(self.wins[i].rect);
+        }
+        self.set_rect(i, target);
+    }
+
+    /// Sağ üstte birkaç saniyelik bildirim
+    fn notify(&mut self, text: String) {
+        let until = larp::time::uptime_ms() + 3500;
+        self.toasts.retain(|t| t.0 != text);
+        self.toasts.push((text, until));
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+        self.damage(self.toast_area());
+    }
+
+    fn toast_area(&self) -> Rect {
+        Rect::new(self.sw - TOAST_W - 24, PANEL_H, TOAST_W + 24, 4 * (TOAST_H + 8) + 24)
+    }
+
     /// Pencereyi en üste taşır ve görünür yapar.
     fn raise(&mut self, id: u32) {
         if let Some(i) = self.index(id) {
@@ -510,6 +635,15 @@ impl Desk {
             if w.minimized {
                 w.minimized = false;
                 w.full = true;
+            }
+            if w.ws != self.ws {
+                // Başka masaüstündeki pencere öne getirilirken o masaüstüne geçilir
+                self.ws = w.ws;
+                for o in self.wins.iter_mut() {
+                    o.full = true;
+                }
+                w.full = true;
+                self.damage_all();
             }
             self.damage(w.outer());
             self.wins.push(w);
@@ -557,7 +691,7 @@ impl Desk {
 
     /// Odak en üstteki görünür penceredir; değiştiyse ilgili pencereleri bilgilendir.
     fn update_focus(&mut self) {
-        let top = self.wins.iter().rev().find(|w| !w.minimized).map(|w| w.id);
+        let top = self.wins.iter().rev().find(|w| !self.hidden(w)).map(|w| w.id);
         if top == self.focused {
             return;
         }
@@ -605,6 +739,9 @@ impl Desk {
         let ok = larp::fs::write(&path, &larp::image::png::encode(&img)).is_ok();
         if ok {
             sound("bildirim", false);
+            self.notify(alloc::format!("Ekran görüntüsü: Resimler/{name}"));
+        } else {
+            self.notify(String::from("Ekran görüntüsü kaydedilemedi"));
         }
     }
 
@@ -645,6 +782,8 @@ impl Desk {
                     self.damage_all();
                 }
                 Action::OpenAudio(p) => self.add_window(Box::new(apps::music::Music::new(Some(&p)))),
+                Action::DragFile(p) => self.drag_file = Some(p),
+                Action::Notify(t) => self.notify(t),
                 Action::OpenText(p) => self.add_window(Box::new(apps::notepad::Notepad::new(Some(&p)))),
                 Action::OpenImage(p) => {
                     let app = Box::new(apps::viewer::Viewer::new(&p));
@@ -660,16 +799,21 @@ impl Desk {
         Rect::new(6, 3, 86, PANEL_H - 6)
     }
 
+    /// Paneldeki sanal masaüstü göstergesi (4 küçük kutu)
+    fn ws_rects(&self) -> [Rect; WORKSPACES as usize] {
+        core::array::from_fn(|i| Rect::new(102 + i as i32 * 16, 10, 12, PANEL_H - 20))
+    }
+
     fn task_rects(&self) -> Vec<(u32, Rect)> {
-        let start = 104;
+        let start = 102 + WORKSPACES as i32 * 16 + 8;
         let end = self.sw - STATUS_W;
-        let n = self.wins.len() as i32;
+        let n = self.wins.iter().filter(|w| w.ws == self.ws).count() as i32;
         if n == 0 {
             return Vec::new();
         }
         let w = ((end - start) / n).min(190).max(40);
-        // Görev çubuğunda açılış sırası (kimliğe göre)
-        let mut ids: Vec<u32> = self.wins.iter().map(|w| w.id).collect();
+        // Görev çubuğunda açılış sırası (kimliğe göre); yalnızca bu masaüstünün pencereleri
+        let mut ids: Vec<u32> = self.wins.iter().filter(|w| w.ws == self.ws).map(|w| w.id).collect();
         ids.sort();
         ids.iter().enumerate().map(|(i, &id)| (id, Rect::new(start + i as i32 * (w + 4), 3, w, PANEL_H - 6))).collect()
     }
@@ -709,6 +853,9 @@ impl Desk {
             if self.menu_button_rect().contains(x, y) {
                 return Hit::MenuButton;
             }
+            if let Some(i) = self.ws_rects().iter().position(|r| r.inset(-2).contains(x, y)) {
+                return Hit::Workspace(i as u8);
+            }
             for (id, r) in self.task_rects() {
                 if r.contains(x, y) {
                     return Hit::Task(id);
@@ -720,7 +867,7 @@ impl Desk {
             return Hit::Panel;
         }
         for w in self.wins.iter().rev() {
-            if w.minimized {
+            if self.hidden(w) {
                 continue;
             }
             let r = w.rect;
@@ -861,6 +1008,9 @@ impl Desk {
             }
             Some(Drag::App { id }) => {
                 self.send_mouse(id, MouseKind::Move, 0, false);
+                if self.drag_file.is_some() {
+                    self.damage(Rect::new(mx - 120, my - 120, 520, 260));
+                }
                 return;
             }
             Some(Drag::Button { .. }) => return,
@@ -922,6 +1072,7 @@ impl Desk {
         self.set_menu(false);
         match MENU[i] {
             MenuItem::Launch(_, _, k) => self.open(k),
+            MenuItem::Quit(_, _, Quit::Lock) => self.lock_screen(),
             MenuItem::Quit(_, _, q) => self.quit = Some(q),
             MenuItem::Sep => {}
         }
@@ -1007,6 +1158,7 @@ impl Desk {
                 self.send_mouse(id, MouseKind::Down, bit, double);
             }
             Hit::Volume if bit == 1 => self.toggle_mute(),
+            Hit::Workspace(n) => self.switch_ws(n, false),
             // Paneldeki saat ve tarih: Saat ve Takvim
             Hit::Panel if bit == 1 && self.mx > self.sw - 180 => self.open(AppKind::Clock),
             Hit::Menu(_) | Hit::Panel | Hit::Volume | Hit::Desktop => {}
@@ -1024,12 +1176,50 @@ impl Desk {
                     }
                 }
             }
-            Some(Drag::App { id }) => self.send_mouse(id, MouseKind::Up, bit, false),
+            Some(Drag::App { id }) => {
+                self.send_mouse(id, MouseKind::Up, bit, false);
+                if let Some(path) = self.drag_file.take() {
+                    self.drop_file(id, &path);
+                }
+            }
+            Some(Drag::Move { id, .. }) => {
+                // Kenara bırakılan pencere yaslanır
+                if self.mx <= 1 {
+                    self.snap(id, -1);
+                } else if self.mx >= self.sw - 2 {
+                    self.snap(id, 1);
+                } else if self.my <= PANEL_H + 1 {
+                    self.snap(id, 2);
+                }
+            }
             _ => {}
         }
     }
 
+    /// Sürüklenen dosya bir pencereye bırakıldı
+    fn drop_file(&mut self, from: u32, path: &str) {
+        let r = cursor_rect(self.mx, self.my);
+        self.damage(r.inset(-300));
+        let target = match self.hit(self.mx, self.my) {
+            Hit::Client(id) | Hit::Title(id) => Some(id),
+            _ => None,
+        };
+        let Some(id) = target.filter(|&t| t != from) else { return };
+        if let Some(i) = self.index(id) {
+            let mut ctx = Ctx::default();
+            let handled = self.wins[i].app.drop_file(path, &mut ctx);
+            self.handle_actions(Some(id), ctx);
+            if !handled {
+                self.notify(String::from("Bu pencere dosya kabul etmiyor"));
+            }
+        }
+    }
+
     fn key(&mut self, ev: KeyEv) {
+        if self.lock.is_some() {
+            self.lock_key(&ev);
+            return;
+        }
         if ev.code == key::LSUPER || ev.code == key::RSUPER {
             if ev.pressed {
                 self.super_down = true;
@@ -1044,6 +1234,34 @@ impl Desk {
             self.super_down = false;
             if ev.code == key::PRINT_SCREEN {
                 self.screenshot();
+                return;
+            }
+            let sup = ev.mods & larp::fb::input_mods::SUPER != 0;
+            if sup {
+                match ev.code {
+                    key::LEFT | key::RIGHT | key::UP | key::DOWN => {
+                        if let Some(id) = self.focused {
+                            let side = match ev.code {
+                                key::LEFT => -1,
+                                key::RIGHT => 1,
+                                key::UP => 2,
+                                _ => 0,
+                            };
+                            self.snap(id, side);
+                        }
+                        return;
+                    }
+                    0x26 => {
+                        // Super+L: kilitle
+                        self.lock_screen();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if ev.ctrl() && ev.alt() && matches!(ev.code, key::LEFT | key::RIGHT) {
+                let d = if ev.code == key::LEFT { WORKSPACES - 1 } else { 1 };
+                self.switch_ws((self.ws + d) % WORKSPACES, ev.shift());
                 return;
             }
             if ev.alt() && ev.code == key::TAB {
@@ -1116,6 +1334,19 @@ impl Desk {
             let mem = if si.total_memory > 0 { (si.total_memory - si.free_memory) * 100 / si.total_memory } else { 0 };
             stats = alloc::format!("İşlemci %{}   Bellek %{}", cpu.min(100), mem);
         }
+        // Süresi dolan bildirimler; başka programların `bildir` ile bıraktıkları
+        let now_ms = larp::time::uptime_ms();
+        if self.toasts.iter().any(|t| t.1 <= now_ms) {
+            self.toasts.retain(|t| t.1 > now_ms);
+            self.damage(self.toast_area());
+        }
+        let inbox = larp::fs::join(&larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp")), ".bildirimler");
+        if let Ok(text) = larp::fs::read_to_string(&inbox) {
+            let _ = larp::fs::remove(&inbox);
+            for l in text.lines().filter(|l| !l.trim().is_empty()) {
+                self.notify(String::from(l.trim()));
+            }
+        }
         // Pil (ACPI): 20 saniyede bir okunur.
         let now = larp::time::uptime_ms();
         if self.battery_at == 0 || now - self.battery_at > 20_000 {
@@ -1164,6 +1395,7 @@ impl Desk {
         let focused = self.focused;
         let mut dmg = Vec::new();
         let mut panel = false;
+        let ws = self.ws;
         for w in self.wins.iter_mut() {
             let t = w.app.title();
             if t != w.title {
@@ -1171,7 +1403,7 @@ impl Desk {
                 dmg.push(w.title_bar());
                 panel = true;
             }
-            if w.minimized {
+            if w.minimized || w.ws != ws {
                 continue;
             }
             let full = core::mem::take(&mut w.full);
@@ -1234,8 +1466,14 @@ impl Desk {
             c.round_rect_alpha(ir.inset(1), 9, ACCENT, 40);
         }
         let focused = self.focused;
+        if let Some((pw, wrong)) = &self.lock {
+            draw_lock(c, self.sw, self.sh, &self.clock, &self.date, pw.chars().count(), *wrong);
+            draw_cursor(&mut self.back, self.mx, self.my);
+            self.fb.blit(&self.back.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
+            return;
+        }
         for w in &self.wins {
-            if w.minimized || !w.outer().intersects(&r) {
+            if w.minimized || w.ws != self.ws || !w.outer().intersects(&r) {
                 continue;
             }
             draw_window(c, w, focused == Some(w.id), self.hover_btn == Some(w.id));
@@ -1245,6 +1483,27 @@ impl Desk {
         }
         if self.menu && self.menu_rect().inset(-SHADOW).intersects(&r) {
             self.draw_menu();
+        }
+        let show_toasts = !self.toasts.is_empty() && self.toast_area().intersects(&r);
+        let c = &mut self.back;
+        if show_toasts {
+            let mut y = PANEL_H + 12;
+            for (t, _) in &self.toasts {
+                let tr = Rect::new(self.sw - TOAST_W - 12, y, TOAST_W, TOAST_H);
+                c.round_rect_alpha(tr.offset(0, 3), 12, 0x000000, 70);
+                c.round_rect(tr, 12, BORDER);
+                c.round_rect(tr.inset(1), 11, SURFACE);
+                c.fill(Rect::new(tr.x + 14, tr.y + 14, 3, TOAST_H - 28), ACCENT);
+                c.text_fit(tr.x + 28, tr.y + (TOAST_H - 16) / 2, t, TEXT, Font::Regular, TOAST_W - 40);
+                y += TOAST_H + 8;
+            }
+        }
+        if let Some(f) = &self.drag_file {
+            let name = f.rsplit('/').next().unwrap_or(f);
+            let tr = Rect::new(self.mx + 14, self.my + 10, Font::Regular.width(name).min(240) + 44, 30);
+            c.round_rect(tr, 8, ACCENT_STRONG);
+            icons::draw(c, Icon::File, tr.x + 6, tr.y + 5, 20);
+            c.text_fit(tr.x + 32, tr.y + 7, name, WHITE, Font::Regular, 240);
         }
         draw_cursor(&mut self.back, self.mx, self.my);
         self.fb.blit(&self.back.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
@@ -1266,6 +1525,18 @@ impl Desk {
         icons::logo(c, mb.x + 12, mb.y + 4, 4);
         c.text(mb.x + 32, mb.y + 4, "Larp", TEXT, Font::Regular);
         c.text(mb.x + 70, mb.y + 4, "▼", MUTED, Font::Regular);
+        // Sanal masaüstleri: geçerli olan vurgulu, pencere olanlar dolu
+        let ws_rects = self.ws_rects();
+        let c = &mut self.back;
+        for (i, r) in ws_rects.iter().enumerate() {
+            let cur = i as u8 == self.ws;
+            let used = self.wins.iter().any(|w| w.ws == i as u8);
+            let col = if cur { ACCENT } else if used { TEXT_DIM } else { HAIRLINE };
+            c.round_rect(*r, 3, col);
+            if !cur && !used {
+                c.round_rect(r.inset(1), 2, PANEL_BG);
+            }
+        }
         // Görev düğmeleri
         for (id, r) in tasks {
             let Some(w) = self.wins.iter().find(|w| w.id == id) else { continue };
@@ -1607,7 +1878,13 @@ fn main() -> i32 {
             }
         }
         let now = larp::time::uptime_ms();
-        let timeout = 1000u64.saturating_sub(now - last_tick).max(1);
+        let mut timeout = 1000u64.saturating_sub(now - last_tick).max(1);
+        // Canlandırılan (görünür) pencereler daha sık uyandırır
+        for w in &desk.wins {
+            if let Some(iv) = w.app.frame_ms().filter(|_| !w.minimized && w.ws == desk.ws && desk.lock.is_none()) {
+                timeout = timeout.min((w.last_frame + iv).saturating_sub(now).max(1));
+            }
+        }
         larp::io::poll(&mut fds, Some(timeout));
 
         if fds[0].revents & POLL_IN != 0
@@ -1641,6 +1918,21 @@ fn main() -> i32 {
             last_tick = now;
             desk.tick();
         }
+        let due: Vec<u32> = desk
+            .wins
+            .iter()
+            .filter(|w| !w.minimized && w.ws == desk.ws && desk.lock.is_none())
+            .filter(|w| w.app.frame_ms().is_some_and(|iv| now >= w.last_frame + iv))
+            .map(|w| w.id)
+            .collect();
+        for id in due {
+            if let Some(i) = desk.index(id) {
+                desk.wins[i].last_frame = now;
+                let mut ctx = Ctx::default();
+                desk.wins[i].app.frame(&mut ctx);
+                desk.handle_actions(Some(id), ctx);
+            }
+        }
         desk.paint_apps();
         desk.present();
     }
@@ -1654,7 +1946,7 @@ fn main() -> i32 {
     drop(input);
     let _ = larp::tty::set_console_active(true);
     match quit {
-        Quit::Logout => {}
+        Quit::Logout | Quit::Lock => {}
         Quit::Reboot => {
             larp::fs::sync();
             let _ = larp::system::reboot();
@@ -1666,4 +1958,42 @@ fn main() -> i32 {
     }
     larp::print!("\x1b[2J\x1b[H");
     0
+}
+
+/// Kilit ekranı parolasını setuid `dogrula` yardımcısıyla denetler (yalnızca
+/// kendi hesabımız; /etc/shadow'u masa okuyamaz).
+fn check_own_password(pw: &str) -> bool {
+    let Ok((r, w)) = larp::fs::pipe() else { return false };
+    let child = process::Command::new("/bin/dogrula").fd(0, r.fd()).spawn();
+    drop(r);
+    let Ok(child) = child else { return false };
+    let mut line = String::from(pw);
+    line.push('\n');
+    let _ = w.write_all(line.as_bytes());
+    drop(w);
+    child.wait().is_ok_and(|code| code == 0)
+}
+
+/// Kilit ekranı: duvar kâğıdının koyulaştırılmışı, saat, tarih ve parola noktaları
+fn draw_lock(c: &mut Canvas, sw: i32, sh: i32, clock: &str, date: &str, n: usize, wrong: bool) {
+    c.blend(Rect::new(0, 0, sw, sh), 0x05060a, 190);
+    let cy = sh / 2 - 80;
+    let big = alloc::format!("{clock}");
+    c.text_center(Rect::new(0, cy, sw, 40), &big, WHITE, Font::Large);
+    c.text_center(Rect::new(0, cy + 44, sw, 20), date, TEXT_DIM, Font::Regular);
+    let user = larp::users::current_user_name();
+    c.text_center(Rect::new(0, cy + 104, sw, 20), &user, TEXT, Font::Regular);
+    let field = Rect::new(sw / 2 - 140, cy + 132, 280, 40);
+    c.round_rect(field, 10, if wrong { RED } else { BORDER });
+    c.round_rect(field.inset(1), 9, INSET);
+    if n == 0 {
+        c.text_center(field, "Parola", MUTED, Font::Regular);
+    } else {
+        let total = n.min(20) as i32 * 16;
+        for i in 0..n.min(20) as i32 {
+            c.circle(field.x + (field.w - total) / 2 + i * 16 + 8, field.y + 20, 4, TEXT);
+        }
+    }
+    let hint = if wrong { "Parola yanlış" } else { "Kilidi açmak için parolanızı yazıp Enter'a basın" };
+    c.text_center(Rect::new(0, field.bottom() + 14, sw, 20), hint, if wrong { RED } else { MUTED }, Font::Regular);
 }

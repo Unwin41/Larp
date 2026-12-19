@@ -325,6 +325,11 @@ impl Notepad {
 }
 
 impl App for Notepad {
+    fn drop_file(&mut self, path: &str, _ctx: &mut Ctx) -> bool {
+        self.open(path);
+        true
+    }
+
     fn title(&self) -> String {
         let name = self.path.as_deref().map(|p| p.rsplit('/').next().unwrap_or(p)).unwrap_or("Adsız");
         alloc::format!("{}{name} — Not Defteri", if self.modified { "• " } else { "" })

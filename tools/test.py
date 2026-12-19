@@ -1246,10 +1246,10 @@ def t_desktop(vm):
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
     expect(img2[2] != img[2], "Ctrl+Alt+T ile terminal açılmadı")
-    # Ayarlar: menüden aç (Super, 9 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
+    # Ayarlar: menüden aç (Super, 11 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
     vm.keys("meta_l")
     time.sleep(0.8)
-    vm.keys(*["down"] * 9, "ret")
+    vm.keys(*["down"] * 11, "ret")
     time.sleep(2.5)
     vm.keys("tab", "down")
     time.sleep(3)
@@ -1270,6 +1270,27 @@ def t_desktop(vm):
     time.sleep(1)
     vm.keys(*"notlar", "ret")
     time.sleep(1)
+    # Sanal masaüstü: Ctrl+Alt+→ boş masaüstüne geçer, Ctrl+Alt+← geri getirir
+    base = vm.screenshot(os.path.join(vm.work, "masa5.ppm"))
+    vm.keys("ctrl-alt-right")
+    time.sleep(1.5)
+    ws2 = vm.screenshot(os.path.join(vm.work, "masa6.ppm"))
+    grid = [(x, y) for x in range(20, w, 53) for y in range(60, h, 47)]
+    changed = sum(1 for p in grid if pixel(ws2, *p) != pixel(base, *p))
+    expect(changed > len(grid) // 10, f"ikinci masaüstüne geçilmedi ({changed}/{len(grid)} nokta değişti)")
+    vm.keys("ctrl-alt-left")
+    time.sleep(1.5)
+    # Kilit ekranı: Super+L, yanlış parola kilitli tutar, doğrusu açar
+    vm.keys("meta_l-l")
+    time.sleep(1)
+    vm.keys(*"yanlis", "ret")
+    time.sleep(4)
+    locked = vm.screenshot(os.path.join(vm.work, "kilit.ppm"))
+    expect(sum(pixel(locked, w - 40, h - 40)) < sum(pixel(base, w - 40, h - 40)), "kilit ekranı açılmadı")
+    vm.keys(*"larp", "ret")
+    time.sleep(4)
+    opened = vm.screenshot(os.path.join(vm.work, "kilit2.ppm"))
+    expect(pixel(opened, w - 40, h - 40) == pixel(base, w - 40, h - 40), "doğru parolayla kilit açılmadı")
     # Print Screen: ekran görüntüsü ~/Resimler'e
     vm.keys("print")
     time.sleep(4)

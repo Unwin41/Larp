@@ -1,0 +1,14 @@
+AD
+    dogrula — kendi parolanı doğrular
+
+KULLANIM
+    dogrula
+
+AÇIKLAMA
+    Standart girişten bir satır parola okur ve çağıran kullanıcının
+    parolasıyla karşılaştırır (setuid kök; başka hesabın parolası denenemez,
+    yanlışta 2 saniye bekler). Çıkış kodu 0 doğru, 1 yanlış. Masaüstünün
+    kilit ekranı kullanır.
+
+BAKINIZ
+    masaustu, su

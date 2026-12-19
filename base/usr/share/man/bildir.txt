@@ -1,0 +1,15 @@
+AD
+    bildir — masaüstünde bildirim gösterir
+
+KULLANIM
+    bildir MESAJ...
+
+AÇIKLAMA
+    İletiyi ~/.bildirimler dosyasına ekler; açık masaüstü her saniye okur ve
+    sağ üst köşede birkaç saniye gösterir.
+
+ÖRNEKLER
+    uzun-is ; bildir 'İş bitti'
+
+BAKINIZ
+    masaustu

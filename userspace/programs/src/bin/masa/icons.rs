@@ -17,6 +17,8 @@ pub enum Icon {
     Image,
     Clock,
     Music,
+    Lock,
+    Game,
     Logout,
     Reboot,
     Power,
@@ -74,6 +76,21 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
                 }
                 _ => {}
             }
+        }
+        Icon::Game => {
+            // Oyun kolu: gövde, yön haçı, iki düğme
+            c.round_rect(Rect::new(x + px(5), y + px(14), s - px(10), px(22)), px(10).max(2), 0x3b4261);
+            c.fill(Rect::new(x + px(12), y + px(23), px(10), px(3).max(1)), TEXT);
+            c.fill(Rect::new(x + px(15), y + px(20), px(3).max(1), px(10)), TEXT);
+            c.circle(x + px(32), y + px(22), px(3).max(1), GREEN);
+            c.circle(x + px(37), y + px(28), px(3).max(1), RED);
+        }
+        Icon::Lock => {
+            let col = TEXT_DIM;
+            for (a, b) in [((17, 23), (17, 16)), ((17, 16), (20, 11)), ((20, 11), (28, 11)), ((28, 11), (31, 16)), ((31, 16), (31, 23))] {
+                c.line_q(qx + q(a.0), qy + q(a.1), qx + q(b.0), qy + q(b.1), lw, col);
+            }
+            c.round_rect(Rect::new(x + px(12), y + px(22), px(24), px(18)), px(3).max(1), col);
         }
         Icon::Music => {
             // Nota: iki sap, bağ ve iki baş

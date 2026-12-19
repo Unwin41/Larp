@@ -33,6 +33,8 @@ pub struct Files {
     /// Klavye odağı: 0 liste, 1-3 araç çubuğu düğmeleri
     focus: usize,
     error: Option<String>,
+    /// Sürükleme başlangıcı: (x, y, satır); 8 pikselden fazla kayınca dosya sürüklenir
+    press: Option<(i32, i32, usize)>,
 }
 
 impl Files {
@@ -48,6 +50,7 @@ impl Files {
             pressed_btn: None,
             focus: 0,
             error: None,
+            press: None,
         };
         f.load(path);
         f
@@ -176,6 +179,23 @@ fn quote(s: &str) -> String {
 }
 
 impl App for Files {
+    /// Başka bir Dosyalar penceresinden bırakılan dosyayı bu klasöre kopyalar
+    fn drop_file(&mut self, path: &str, ctx: &mut Ctx) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let dest = larp::fs::join(&self.path, name);
+        if dest == path {
+            return true;
+        }
+        let msg = match larp::fs::read(path).and_then(|d| larp::fs::write(&dest, &d)) {
+            Ok(()) => alloc::format!("Kopyalandı: {name}"),
+            Err(e) => alloc::format!("Kopyalanamadı: {}", e.describe()),
+        };
+        ctx.actions.push(Action::Notify(msg));
+        let p = self.path.clone();
+        self.load(&p);
+        true
+    }
+
     fn title(&self) -> String {
         alloc::format!("Dosyalar — {}", self.path)
     }
@@ -300,13 +320,25 @@ impl App for Files {
                         && let Some(i) = self.list.row_at(ev.y)
                     {
                         self.open(i, ctx);
+                    } else if let Some(i) = self.list.row_at(ev.y) {
+                        self.press = Some((ev.x, ev.y, i));
                     }
                 }
                 self.dirty = true;
             }
             MouseKind::Up => {
+                self.press = None;
                 if self.pressed_btn.take().is_some() {
                     self.dirty = true;
+                }
+            }
+            MouseKind::Move if self.press.is_some() => {
+                let (x0, y0, i) = self.press.unwrap();
+                if (ev.x - x0).abs() + (ev.y - y0).abs() > 8 {
+                    self.press = None;
+                    if let Some(e) = self.entries.get(i).filter(|e| !e.dir) {
+                        ctx.actions.push(Action::DragFile(larp::fs::join(&self.path, &e.name)));
+                    }
                 }
             }
             _ => {

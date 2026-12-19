@@ -237,6 +237,23 @@ impl Drop for Music {
 }
 
 impl App for Music {
+    fn drop_file(&mut self, path: &str, _ctx: &mut Ctx) -> bool {
+        if !is_audio(path) {
+            return false;
+        }
+        let (d, n) = path.rsplit_once('/').unwrap_or((".", path));
+        if d != self.dir {
+            return false;
+        }
+        match self.tracks.iter().position(|t| t == n) {
+            Some(i) => {
+                self.play(i);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn title(&self) -> String {
         match self.current {
             Some(i) => alloc::format!("{} — Müzik", self.tracks[i]),

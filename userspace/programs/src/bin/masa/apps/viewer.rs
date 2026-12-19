@@ -162,6 +162,14 @@ impl Viewer {
 }
 
 impl App for Viewer {
+    fn drop_file(&mut self, path: &str, _ctx: &mut Ctx) -> bool {
+        if !image::is_image_name(path) {
+            return false;
+        }
+        *self = Viewer { w: self.w, h: self.h, ..Viewer::new(path) };
+        true
+    }
+
     fn title(&self) -> String {
         match self.names.get(self.cur) {
             Some(n) => alloc::format!("{n} — Resimler"),

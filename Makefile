@@ -172,10 +172,10 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@cp $(LIMINE)/LICENSE $(INITRD_ROOT)/usr/share/larp/LIMINE-LISANS
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
-	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
+	@# su, passwd ve dogrula (kilit ekranı) setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
 	@find $(INITRD_ROOT)/bin -type f -exec chmod 0755 {} +
-	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd
+	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd $(INITRD_ROOT)/bin/dogrula
 	@chmod 0700 $(INITRD_ROOT)/root
 	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow

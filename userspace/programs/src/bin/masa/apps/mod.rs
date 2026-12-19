@@ -4,6 +4,7 @@ pub mod about;
 pub mod calc;
 pub mod clock;
 pub mod files;
+pub mod games;
 pub mod monitor;
 pub mod music;
 pub mod notepad;
@@ -33,6 +34,8 @@ pub enum AppKind {
     Notepad,
     Clock,
     Music,
+    Worm,
+    Pairs,
 }
 
 pub enum Action {
@@ -56,6 +59,10 @@ pub enum Action {
     OpenText(String),
     /// Ses dosyasını Müzik'te çal
     OpenAudio(String),
+    /// Dosya sürüklemeye başla (Dosyalar)
+    DragFile(String),
+    /// Bildirim göster
+    Notify(String),
 }
 
 #[derive(Default)]
@@ -85,6 +92,16 @@ pub trait App {
     /// Saniyede bir çağrılır.
     fn tick(&mut self, _ctx: &mut Ctx) {}
     fn focus_changed(&mut self, _focused: bool) {}
+    /// Canlandırma aralığı (ms); None: yalnızca olaylarda ve saniyede bir
+    fn frame_ms(&self) -> Option<u64> {
+        None
+    }
+    /// `frame_ms` aralığıyla çağrılır
+    fn frame(&mut self, _ctx: &mut Ctx) {}
+    /// Başka pencereden sürüklenip bırakılan dosya; kabul edildiyse true
+    fn drop_file(&mut self, _path: &str, _ctx: &mut Ctx) -> bool {
+        false
+    }
 }
 
 pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
@@ -95,6 +112,8 @@ pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
         AppKind::Calculator => Box::new(calc::Calc::new()),
         AppKind::Settings => Box::new(settings::Settings::new()),
         AppKind::About => Box::new(about::About::new(w, h)),
+        AppKind::Worm => Box::new(games::Worm::new()),
+        AppKind::Pairs => Box::new(games::Pairs::new()),
         AppKind::Music => Box::new(music::Music::new(None)),
         AppKind::Clock => Box::new(clock::Clock::new()),
         AppKind::Notepad => Box::new(notepad::Notepad::new(None)),
