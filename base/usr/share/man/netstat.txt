@@ -1,0 +1,14 @@
+AD
+    netstat — bağlantıları listeler
+
+KULLANIM
+    netstat [-a]
+
+AÇIKLAMA
+    Açık TCP bağlantılarını ve UDP portlarını yazar.
+
+SEÇENEKLER
+    -a  kapanmakta olanları da göster
+
+BAKINIZ
+    nc

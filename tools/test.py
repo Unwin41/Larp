@@ -630,6 +630,17 @@ def t_tools(vm):
     ok_run(vm, "echo watch-bitti", contains=["watch-bitti"])
 
 
+def t_manual(vm):
+    """yardim: sayfa gösterme, arama, öneri; /bin'deki her programın sayfası var."""
+    ok_run(vm, "yardim tar", contains=["SEÇENEKLER", "tar -czf yedek.tgz belgeler"])
+    ok_run(vm, "yardim", contains=["sed", "akış düzenleyici", "betik"])
+    ok_run(vm, "yardim -k arşiv", contains=["tar"])
+    rc, out = vm.run("yardim tra")
+    expect(rc == 1 and "tar" in out, f"öneri yok:\n{out}")
+    out = ok_run(vm, "for p in $(ls -1 /bin); do [ -f /usr/share/man/$p.txt ] || echo EKSIK $p; done; echo tamam")
+    expect("EKSIK" not in out and "tamam" in out, f"sayfası olmayan programlar:\n{out}")
+
+
 def t_jobs(vm):
     """İş denetimi: Ctrl+Z, jobs, fg, Ctrl+C, arka plan işi, SIGTTIN, kill %n."""
     start = len(vm.text())
@@ -1118,6 +1129,7 @@ TESTS = [
     ("kabuk", t_shell),
     ("betik", t_script),
     ("araçlar", t_tools),
+    ("yardım", t_manual),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
     ("calc", t_calc),

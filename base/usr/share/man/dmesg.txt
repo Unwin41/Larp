@@ -1,0 +1,11 @@
+AD
+    dmesg — çekirdek günlüğü
+
+KULLANIM
+    dmesg
+
+AÇIKLAMA
+    Çekirdeğin açılıştan beri yazdığı iletileri gösterir.
+
+ÖRNEKLER
+    dmesg | grep usb

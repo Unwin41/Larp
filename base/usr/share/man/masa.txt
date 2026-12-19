@@ -1,0 +1,11 @@
+AD
+    masa — grafik masaüstü
+
+KULLANIM
+    masa
+
+AÇIKLAMA
+    Bkz. yardim masaustu.
+
+BAKINIZ
+    masaustu

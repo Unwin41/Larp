@@ -1,0 +1,15 @@
+AD
+    mount — dosya sistemi bağlar
+
+KULLANIM
+    mount [AYGIT DİZİN]
+
+AÇIKLAMA
+    Argümansız bağlı sistemleri listeler. FAT32 ve ext2 tanınır; USB
+    bellekler /mnt altına kendiliğinden bağlanır.
+
+ÖRNEKLER
+    mount sda1 /mnt/disk
+
+BAKINIZ
+    umount, lsblk

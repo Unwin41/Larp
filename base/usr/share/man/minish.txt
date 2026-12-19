@@ -1,0 +1,12 @@
+AD
+    minish — küçük yedek kabuk
+
+KULLANIM
+    minish
+
+AÇIKLAMA
+    lsh bulunamazsa kullanılan çok küçük kabuk: cd, pwd, exit ve program
+    çalıştırma.
+
+BAKINIZ
+    lsh

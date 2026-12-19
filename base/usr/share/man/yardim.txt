@@ -1,0 +1,20 @@
+AD
+    yardim — kılavuz sayfalarını gösterir
+
+KULLANIM
+    yardim [KONU]  |  yardim -k SÖZCÜK
+
+AÇIKLAMA
+    Argümansız bütün sayfaları kısa açıklamalarıyla listeler. KONU bir komut
+    adı ya da lsh, betik, masaustu, giris olabilir. Sayfalar /usr/share/man
+    altındadır; terminalde less ile gösterilir.
+
+SEÇENEKLER
+    -k SÖZCÜK  sayfalarda ara
+
+ÖRNEKLER
+    yardim tar
+    yardim -k ağ
+
+BAKINIZ
+    giris

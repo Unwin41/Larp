@@ -1,0 +1,14 @@
+AD
+    host — DNS ile ad çözer
+
+KULLANIM
+    host AD...
+
+AÇIKLAMA
+    Ana makine adlarının IPv4 adresini yazar.
+
+ÖRNEKLER
+    host larp.org
+
+BAKINIZ
+    ping

@@ -1,0 +1,18 @@
+AD
+    stress — dayanıklılık testi
+
+KULLANIM
+    stress [-q] [-v] [-r TUR] [-t TESTLER]
+
+AÇIKLAMA
+    Süreç, boru, bellek ve ağ dayanıklılık testleri; sonunda bellek
+    sızıntısı denetimi.
+
+SEÇENEKLER
+    -q          yalnızca hataları yaz
+    -v          ayrıntılı
+    -r TUR      tur sayısı
+    -t TESTLER  virgülle seçili testler
+
+BAKINIZ
+    systest

@@ -1,0 +1,17 @@
+AD
+    chown — dosya sahibini değiştirir
+
+KULLANIM
+    chown [-R] KULLANICI[:GRUP] DOSYA...
+
+AÇIKLAMA
+    Dosyanın sahibini ve grubunu değiştirir. Yalnızca kök kullanabilir.
+
+SEÇENEKLER
+    -R  dizinlerde özyinelemeli
+
+ÖRNEKLER
+    chown larp:larp /home/larp/dosya
+
+BAKINIZ
+    chmod, id

@@ -1,0 +1,17 @@
+AD
+    uname — sistem adı ve sürümü
+
+KULLANIM
+    uname [-a] [-n] [-r] [-m]
+
+SEÇENEKLER
+    -a  hepsi
+    -n  ana makine adı
+    -r  çekirdek sürümü
+    -m  mimari
+
+ÖRNEKLER
+    uname -a
+
+BAKINIZ
+    larpfetch

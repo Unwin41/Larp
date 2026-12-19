@@ -1,0 +1,27 @@
+AD
+    tar — arşiv oluşturur, açar, listeler
+
+KULLANIM
+    tar -c|-x|-t [-z] [-v] -f ARŞİV [-C DİZİN] [YOL...]
+
+AÇIKLAMA
+    USTAR biçiminde arşiv. Uzun adlar USTAR önekiyle ya da GNU uzun ad
+    kaydıyla saklanır. Açarken gzip kendiliğinden tanınır; mutlak yollar ve
+    .. içeren yollar güvenlik için açılmaz.
+
+SEÇENEKLER
+    -c        oluştur
+    -x        aç
+    -t        listele
+    -z        gzip ile sıkıştır
+    -v        ayrıntılı
+    -f ARŞİV  arşiv dosyası (- : standart giriş/çıkış)
+    -C DİZİN  bu dizinde çalış
+
+ÖRNEKLER
+    tar -czf yedek.tgz belgeler
+    tar -tzf yedek.tgz
+    tar -xf yedek.tgz -C /tmp
+
+BAKINIZ
+    gzip

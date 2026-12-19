@@ -1,0 +1,12 @@
+AD
+    ifconfig — ağ arayüzlerini gösterir
+
+KULLANIM
+    ifconfig
+
+AÇIKLAMA
+    Adres, maske, ağ geçidi, DNS ve trafik sayaçlarını yazar. Adres DHCP ile
+    alınır.
+
+BAKINIZ
+    ping, netstat

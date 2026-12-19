@@ -1,0 +1,16 @@
+AD
+    mv — dosya taşır ya da yeniden adlandırır
+
+KULLANIM
+    mv KAYNAK... HEDEF
+
+AÇIKLAMA
+    Dosyaları taşır. Aynı dosya sisteminde yeniden adlandırma anında
+    yapılır; farklı sistemler arasında kopyalayıp siler.
+
+ÖRNEKLER
+    mv eski.txt yeni.txt
+    mv *.wav muzik/
+
+BAKINIZ
+    cp, rm

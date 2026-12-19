@@ -1,0 +1,14 @@
+AD
+    gunzip — gzip dosyasını açar
+
+KULLANIM
+    gunzip [-c] [-k] [-f] DOSYA.gz...
+
+AÇIKLAMA
+    gzip -d ile aynıdır.
+
+ÖRNEKLER
+    gunzip kayit.txt.gz
+
+BAKINIZ
+    gzip

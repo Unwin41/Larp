@@ -1,0 +1,14 @@
+AD
+    httpd — basit web sunucusu
+
+KULLANIM
+    httpd [-p PORT] [DİZİN]
+
+AÇIKLAMA
+    DİZİN'i (öntanımlı /) HTTP ile sunar; öntanımlı port 80.
+
+ÖRNEKLER
+    httpd -p 8080 ~/site &
+
+BAKINIZ
+    fetch

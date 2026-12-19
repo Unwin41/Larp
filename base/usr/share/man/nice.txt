@@ -1,0 +1,15 @@
+AD
+    nice — komutu değiştirilmiş öncelikle çalıştırır
+
+KULLANIM
+    nice [-n N] KOMUT [ARG...]
+
+AÇIKLAMA
+    N öntanımlı 10'dur; -20 en yüksek, 19 en düşük önceliktir. Argümansız
+    çağrılırsa geçerli önceliği yazar.
+
+ÖRNEKLER
+    nice -n 15 stress
+
+BAKINIZ
+    renice

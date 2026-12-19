@@ -1,0 +1,11 @@
+AD
+    renice — çalışan sürecin önceliğini değiştirir
+
+KULLANIM
+    renice N PID...  |  renice N -t TID...
+
+ÖRNEKLER
+    renice 5 42
+
+BAKINIZ
+    nice

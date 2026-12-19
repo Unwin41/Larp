@@ -1,0 +1,15 @@
+AD
+    seq — sayı dizisi yazar
+
+KULLANIM
+    seq [İLK [ARTIŞ]] SON
+
+AÇIKLAMA
+    İLK'ten (öntanımlı 1) SON'a kadar sayıları yazar.
+
+ÖRNEKLER
+    seq 5
+    seq 0 5 100
+
+BAKINIZ
+    yes

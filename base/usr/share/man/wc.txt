@@ -1,0 +1,20 @@
+AD
+    wc — satır, sözcük ve bayt sayar
+
+KULLANIM
+    wc [-l] [-w] [-c] [-m] [DOSYA...]
+
+AÇIKLAMA
+    Seçenek verilmezse satır, sözcük ve bayt sayısını yazar.
+
+SEÇENEKLER
+    -l  satır
+    -w  sözcük
+    -c  bayt
+    -m  karakter
+
+ÖRNEKLER
+    wc -l *.rs
+
+BAKINIZ
+    cat

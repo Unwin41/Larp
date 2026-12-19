@@ -1,0 +1,18 @@
+AD
+    date — tarih ve saat
+
+KULLANIM
+    date [-u] [-s]
+
+AÇIKLAMA
+    Yerel saati (/etc/timezone'a göre) yazar.
+
+SEÇENEKLER
+    -u  UTC olarak
+    -s  Unix zamanı (saniye)
+
+ÖRNEKLER
+    date
+
+BAKINIZ
+    ntp

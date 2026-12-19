@@ -1,0 +1,14 @@
+AD
+    stat — dosya bilgisini gösterir
+
+KULLANIM
+    stat YOL...
+
+AÇIKLAMA
+    Boyut, tür, kip, sahip, bağ sayısı, inode ve zamanları yazar.
+
+ÖRNEKLER
+    stat /etc/passwd
+
+BAKINIZ
+    ls

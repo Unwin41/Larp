@@ -1,0 +1,19 @@
+AD
+    watch — komutu aralıklarla yeniden çalıştırır
+
+KULLANIM
+    watch [-n SANİYE] [-t] KOMUT...
+
+AÇIKLAMA
+    Ekranı temizleyip KOMUT'u (lsh ile) her SANİYE'de bir (öntanımlı 2)
+    çalıştırır. Ctrl+C ile çıkılır.
+
+SEÇENEKLER
+    -n SANİYE  aralık (ondalık olabilir)
+    -t         başlık satırını gösterme
+
+ÖRNEKLER
+    watch -n 1 'netstat'
+
+BAKINIZ
+    top

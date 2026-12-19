@@ -1,0 +1,11 @@
+AD
+    lspci — PCI aygıtları
+
+KULLANIM
+    lspci
+
+AÇIKLAMA
+    PCI veri yolundaki aygıtları ve sürücülerini listeler.
+
+BAKINIZ
+    lsblk

@@ -51,6 +51,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, `read`, `test`/`[`
 - `edit` (sözdizimi renklendirme, arama/değiştirme, geri alma), `less`, `top`
 - 60'tan fazla araç: `ls`, `cat`, `cp`, `mv`, `rm`, `grep` (düzenli ifade), `find`, `sort`, `ps`, `kill`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
+- `yardim`: her komut için Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
 - `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, terminal, ağ, ses, matematik)
 
 **Grafik masaüstü (`masa`)**

@@ -1,0 +1,15 @@
+AD
+    volume — ses düzeyi
+
+KULLANIM
+    volume [DÜZEY | +N | -N]
+
+AÇIKLAMA
+    Ses düzeyini (0-100) gösterir ya da ayarlar.
+
+ÖRNEKLER
+    volume 60
+    volume +10
+
+BAKINIZ
+    play

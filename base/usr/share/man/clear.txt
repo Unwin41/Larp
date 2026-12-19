@@ -1,0 +1,8 @@
+AD
+    clear — ekranı temizler
+
+KULLANIM
+    clear
+
+AÇIKLAMA
+    Terminali temizler (Ctrl+L de olur).

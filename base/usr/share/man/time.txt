@@ -1,0 +1,16 @@
+AD
+    time — komutun süresini ölçer
+
+KULLANIM
+    time KOMUT [ARG...]
+
+AÇIKLAMA
+    Komutun gerçek (duvar saati) ve işlemci süresini yazar. lsh'nin yerleşik
+    time öneki yalnızca gerçek süreyi yazar; bu program için /bin/time
+    yazın.
+
+ÖRNEKLER
+    /bin/time sort buyuk.txt
+
+BAKINIZ
+    watch

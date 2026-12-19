@@ -1,0 +1,14 @@
+AD
+    which — komutun yolunu bulur
+
+KULLANIM
+    which KOMUT...
+
+AÇIKLAMA
+    PATH içinde komutu arar.
+
+ÖRNEKLER
+    which lua
+
+BAKINIZ
+    lsh

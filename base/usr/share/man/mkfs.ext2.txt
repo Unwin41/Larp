@@ -1,0 +1,5 @@
+AD
+    mkfs.ext2 — bkz. mkfs
+
+BAKINIZ
+    mkfs

@@ -1,0 +1,8 @@
+AD
+    whoami — etkin kullanıcının adı
+
+KULLANIM
+    whoami
+
+BAKINIZ
+    id

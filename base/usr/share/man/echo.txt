@@ -1,0 +1,19 @@
+AD
+    echo — argümanları yazar
+
+KULLANIM
+    echo [-n] [-e] [METİN...]
+
+AÇIKLAMA
+    Argümanları aralarına boşluk koyarak yazar. lsh'nin yerleşik echo'su da
+    aynı seçenekleri tanır.
+
+SEÇENEKLER
+    -n  sonda satır sonu yazma
+    -e  \n \t \\ kaçışlarını yorumla
+
+ÖRNEKLER
+    echo -e 'a\tb'
+
+BAKINIZ
+    lsh

@@ -1215,7 +1215,8 @@ impl Shell {
                      \x20      case SÖZCÜK in desen) ...;; esac, ad() {{ ...; }}\n\
                      Kısayollar: ↑/↓ geçmiş, Tab tamamla,\n\
                      Ctrl+A/E satır başı/sonu, Ctrl+U/K/W sil, Ctrl+L ekranı temizle, Ctrl+C iptal, Ctrl+D çık\n\
-                     İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır"
+                     İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır\n\
+                     Kılavuz: yardim KOMUT (ör. yardim betik, yardim tar)"
                 );
                 0
             }

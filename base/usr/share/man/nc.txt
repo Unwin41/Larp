@@ -1,0 +1,19 @@
+AD
+    nc — TCP üzerinden veri aktarır
+
+KULLANIM
+    nc [-v] ANA_MAKİNE PORT  |  nc -l [-v] PORT
+
+AÇIKLAMA
+    Standart girişi bağlantıya, bağlantıdan geleni standart çıkışa aktarır.
+
+SEÇENEKLER
+    -l  dinle (sunucu)
+    -v  ayrıntılı
+
+ÖRNEKLER
+    nc -l 9000 > gelen.txt
+    echo merhaba | nc 10.0.2.2 9000
+
+BAKINIZ
+    httpd, fetch

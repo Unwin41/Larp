@@ -1,0 +1,11 @@
+AD
+    ctest — C kitaplığı testleri
+
+KULLANIM
+    ctest
+
+AÇIKLAMA
+    liblarp-c'nin (stdio, string, malloc...) testlerini çalıştırır.
+
+BAKINIZ
+    systest

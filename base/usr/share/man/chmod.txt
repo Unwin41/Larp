@@ -1,0 +1,19 @@
+AD
+    chmod — dosya izinlerini değiştirir
+
+KULLANIM
+    chmod [-R] KİP DOSYA...
+
+AÇIKLAMA
+    İzinleri sayısal (755) ya da simgesel (u+x, go-w, a=r) kiple değiştirir.
+    Yalnızca dosyanın sahibi ya da kök değiştirebilir.
+
+SEÇENEKLER
+    -R  dizinlerde özyinelemeli
+
+ÖRNEKLER
+    chmod 644 notlar.txt
+    chmod u+x betik.sh
+
+BAKINIZ
+    chown, ls, stat

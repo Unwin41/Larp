@@ -1,0 +1,14 @@
+AD
+    basename — yolun son bileşenini yazar
+
+KULLANIM
+    basename YOL [SONEK]
+
+AÇIKLAMA
+    Yolun dosya adı kısmını, istenirse soneki atarak yazar.
+
+ÖRNEKLER
+    basename /a/b/muzik.wav .wav
+
+BAKINIZ
+    dirname

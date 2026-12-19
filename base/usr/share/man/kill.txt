@@ -1,0 +1,21 @@
+AD
+    kill — süreçlere sinyal gönderir
+
+KULLANIM
+    kill [-SİNYAL] PID|AD|-PGID...  |  kill -l
+
+AÇIKLAMA
+    Öntanımlı sinyal TERM'dir. lsh içinde %1 gibi iş numaraları da
+    kullanılabilir.
+
+SEÇENEKLER
+    -SİNYAL  ör. -9, -KILL, -STOP, -CONT
+    -l       sinyalleri listele
+
+ÖRNEKLER
+    kill 42
+    kill -STOP 42
+    kill %1
+
+BAKINIZ
+    ps, lsh

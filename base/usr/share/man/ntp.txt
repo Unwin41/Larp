@@ -1,0 +1,22 @@
+AD
+    ntp — saati ağdan eşitler
+
+KULLANIM
+    ntp [-n] [-q] [-p PORT] [SUNUCU]
+
+AÇIKLAMA
+    SNTP ile saat farkını ölçer ve duvar saatini (ve RTC'yi) ayarlar;
+    ayarlamak kök ister. Açılışta init çalıştırır; sunucu /etc/ntp'den
+    okunur, 'kapali' yazılırsa eşitleme yapılmaz.
+
+SEÇENEKLER
+    -n       yalnızca farkı göster
+    -q       sessiz
+    -p PORT  sunucu portu
+
+ÖRNEKLER
+    ntp -n
+    su -c ntp
+
+BAKINIZ
+    date

@@ -1,0 +1,21 @@
+AD
+    sort — satırları sıralar
+
+KULLANIM
+    sort [-n] [-r] [-u] [-f] [-k ALAN] [DOSYA...]
+
+AÇIKLAMA
+    Satırları sıralayıp yazar.
+
+SEÇENEKLER
+    -n       sayısal
+    -r       ters
+    -u       yinelenenleri at
+    -f       büyük/küçük harf duyarsız
+    -k ALAN  boşlukla ayrılmış ALAN. sütuna göre
+
+ÖRNEKLER
+    ps | sort -n -k5 -r | head -5
+
+BAKINIZ
+    uniq, wc

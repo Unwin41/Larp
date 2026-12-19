@@ -1,0 +1,22 @@
+AD
+    lsh — Larp kabuğu
+
+KULLANIM
+    lsh [BETİK [ARG...]]  |  lsh -c KOMUT
+
+AÇIKLAMA
+    Satır düzenleme (↑/↓ geçmiş, Tab tamamlama, Ctrl+A/E/U/K/W/L), boru
+    hatları (|), yönlendirme (> >> < 2> 2>&1 &>), koşullu çalıştırma (&&
+    ||), arka plan işleri (& Ctrl+Z fg bg jobs kill %1), değişkenler, joker
+    karakterler (* ?) ve takma adlar. Betik dili için: yardim betik.
+    Açılışta /etc/lshrc ve ~/.lshrc okunur.
+
+SEÇENEKLER
+    -c KOMUT  tek komut satırı çalıştır
+
+ÖRNEKLER
+    lsh ornek.sh bir iki
+    lsh -c 'ls | wc -l'
+
+BAKINIZ
+    betik, env

@@ -1,0 +1,17 @@
+AD
+    beep — bip sesi
+
+KULLANIM
+    beep [-f HZ] [-l MS] [-r SAYI] [-d MS]
+
+SEÇENEKLER
+    -f HZ    frekans (880)
+    -l MS    süre (150)
+    -r SAYI  tekrar
+    -d MS    tekrarlar arası
+
+ÖRNEKLER
+    beep -f 440 -l 500
+
+BAKINIZ
+    play

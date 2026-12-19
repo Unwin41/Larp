@@ -1,0 +1,12 @@
+AD
+    hello — örnek program
+
+KULLANIM
+    hello [ARG...]
+
+AÇIKLAMA
+    Argümanlarını ve birkaç terminal özelliğini gösteren örnek Rust
+    programı.
+
+BAKINIZ
+    merhaba

@@ -1,0 +1,15 @@
+AD
+    fstest — dosya sistemi testi
+
+KULLANIM
+    fstest DİZİN
+
+AÇIKLAMA
+    Verilen dizinde dosya işlemlerini sınar (ör. bir FAT32 ya da ext2
+    diskinde).
+
+ÖRNEKLER
+    fstest /mnt/vda1
+
+BAKINIZ
+    systest

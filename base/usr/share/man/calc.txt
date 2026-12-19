@@ -1,0 +1,13 @@
+AD
+    calc — hesap makinesi
+
+KULLANIM
+    calc [İFADE]
+
+AÇIKLAMA
+    İşleçler + - * / % ^ ( ), sabitler pi e ans; işlevler sqrt abs floor
+    ceil round sin cos tan ln log exp. İfade yoksa etkileşimli çalışır.
+
+ÖRNEKLER
+    calc '2*(3+4)'
+    calc 'sqrt(2)'

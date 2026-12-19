@@ -1,0 +1,11 @@
+AD
+    systest — sistem çağrısı testleri
+
+KULLANIM
+    systest
+
+AÇIKLAMA
+    Çekirdeğin sistem çağrılarını sınar (geliştirme için).
+
+BAKINIZ
+    stress, fstest

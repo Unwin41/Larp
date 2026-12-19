@@ -1,0 +1,11 @@
+AD
+    merhaba — örnek C programı
+
+KULLANIM
+    merhaba
+
+AÇIKLAMA
+    C ile yazılmış, Larp'ın C kitaplığıyla derlenmiş örnek.
+
+BAKINIZ
+    hello, tcc

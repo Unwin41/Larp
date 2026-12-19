@@ -1,0 +1,21 @@
+AD
+    cut — satırlardan alan ya da karakter seçer
+
+KULLANIM
+    cut -f LİSTE [-d AYRAÇ] [-s] [DOSYA...]  |  cut -c LİSTE [DOSYA...]
+
+AÇIKLAMA
+    LİSTE 1,3,5-7,9- gibi 1 tabanlı konumlardır.
+
+SEÇENEKLER
+    -f LİSTE  alanlar (öntanımlı ayraç sekme)
+    -d AYRAÇ  alan ayracı
+    -s        ayraç içermeyen satırları atla
+    -c LİSTE  karakterler
+
+ÖRNEKLER
+    cut -d: -f1,7 /etc/passwd
+    echo abcdef | cut -c2-4
+
+BAKINIZ
+    tr, sed

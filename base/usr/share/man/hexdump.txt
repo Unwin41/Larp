@@ -1,0 +1,17 @@
+AD
+    hexdump — dosyanın onaltılık dökümünü yazar
+
+KULLANIM
+    hexdump [-n BAYT] [DOSYA]
+
+AÇIKLAMA
+    Baytları onaltılık ve ASCII olarak, 16'şar bayt yazar.
+
+SEÇENEKLER
+    -n BAYT  yalnızca ilk BAYT bayt
+
+ÖRNEKLER
+    hexdump -n 64 /bin/hello
+
+BAKINIZ
+    cat

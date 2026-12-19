@@ -1,0 +1,11 @@
+AD
+    lsblk — diskler ve bölümler
+
+KULLANIM
+    lsblk
+
+AÇIKLAMA
+    Diskleri, bölümleri, boyutlarını ve bağlama noktalarını gösterir.
+
+BAKINIZ
+    mount, bolum

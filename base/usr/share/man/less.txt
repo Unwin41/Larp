@@ -1,0 +1,16 @@
+AD
+    less — sayfalayıcı
+
+KULLANIM
+    less [DOSYA]
+
+AÇIKLAMA
+    Metni sayfa sayfa gösterir. Tuşlar: ↑/↓ satır, Boşluk/PgDn sayfa, b/PgUp
+    geri, g/G baş/son, /desen ara, n sonraki eşleşme, q çıkış.
+
+ÖRNEKLER
+    less /home/larp/BENIOKU.txt
+    dmesg | less
+
+BAKINIZ
+    more, cat, head

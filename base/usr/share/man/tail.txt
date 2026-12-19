@@ -1,0 +1,18 @@
+AD
+    tail — son satırları yazar
+
+KULLANIM
+    tail [-n N] [-f] [DOSYA]
+
+AÇIKLAMA
+    Son N (öntanımlı 10) satırı yazar.
+
+SEÇENEKLER
+    -n N  satır sayısı
+    -f    dosya büyüdükçe yeni satırları yazmayı sürdür (Ctrl+C ile çık)
+
+ÖRNEKLER
+    tail -f /tmp/gunluk
+
+BAKINIZ
+    head, less

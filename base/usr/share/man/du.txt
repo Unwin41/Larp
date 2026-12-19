@@ -1,0 +1,19 @@
+AD
+    du — disk kullanımını gösterir
+
+KULLANIM
+    du [-s] [-h] [-d DERİNLİK] [YOL...]
+
+AÇIKLAMA
+    Dizinlerin kapladığı alanı yazar.
+
+SEÇENEKLER
+    -s    yalnızca toplam
+    -h    okunabilir boyutlar
+    -d N  bu derinliğe kadar alt dizinleri ayrıca yaz
+
+ÖRNEKLER
+    du -sh /home/larp
+
+BAKINIZ
+    df

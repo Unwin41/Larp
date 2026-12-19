@@ -1,0 +1,19 @@
+AD
+    uniq — ardışık tekrarları birleştirir
+
+KULLANIM
+    uniq [-c] [-d] [-u] [DOSYA]
+
+AÇIKLAMA
+    Art arda gelen aynı satırları teke indirir (önce sort kullanın).
+
+SEÇENEKLER
+    -c  tekrar sayısını yaz
+    -d  yalnızca tekrarlananlar
+    -u  yalnızca tekrarlanmayanlar
+
+ÖRNEKLER
+    sort sozcukler.txt | uniq -c
+
+BAKINIZ
+    sort

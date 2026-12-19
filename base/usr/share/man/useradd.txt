@@ -1,0 +1,20 @@
+AD
+    useradd — kullanıcı ekler
+
+KULLANIM
+    useradd [-c AÇIKLAMA] [-G GRUP,...] [-s KABUK] [-p PAROLA] AD
+
+AÇIKLAMA
+    Yeni kullanıcı ve ev dizini oluşturur. Yalnızca kök.
+
+SEÇENEKLER
+    -c  açıklama
+    -G  ek gruplar
+    -s  kabuk
+    -p  parola
+
+ÖRNEKLER
+    su -c 'useradd -p gizli ali'
+
+BAKINIZ
+    passwd, id

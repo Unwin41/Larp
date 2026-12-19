@@ -1,0 +1,17 @@
+AD
+    masaustu — grafik masaüstü (masa)
+
+KULLANIM
+    masa
+
+AÇIKLAMA
+    Pencereli masaüstü. Kısayollar: Super başlat menüsü, Ctrl+Alt+T
+    terminal, Alt+Tab pencere değiştir, Alt+F4 kapat, Ctrl+Alt+Backspace
+    oturumu kapat. Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap
+    Makinesi, Ayarlar, Larp Hakkında. Ayarlar ~/.masa dosyasına yazılır.
+
+ÖRNEKLER
+    masa
+
+BAKINIZ
+    lsh, keymap

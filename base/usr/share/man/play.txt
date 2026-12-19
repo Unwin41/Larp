@@ -1,0 +1,18 @@
+AD
+    play — WAV çalar
+
+KULLANIM
+    play [-v SES] [-q] DOSYA.wav...
+
+AÇIKLAMA
+    PCM 8/16/24/32 bit ve kayan nokta, her örnekleme hızı.
+
+SEÇENEKLER
+    -v SES  bu çalma için ses düzeyi (0-100)
+    -q      sessiz
+
+ÖRNEKLER
+    play acilis.wav
+
+BAKINIZ
+    volume, beep

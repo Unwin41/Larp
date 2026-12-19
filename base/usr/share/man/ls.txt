@@ -1,0 +1,24 @@
+AD
+    ls — dizin içeriğini listeler
+
+KULLANIM
+    ls [-l] [-a] [-d] [-1] [-H] [YOL...]
+
+AÇIKLAMA
+    Dizinlerin içeriğini ya da dosyaların bilgisini yazar. Yol verilmezse
+    çalışma dizini listelenir. Dizinler mavi, çalıştırılabilir dosyalar
+    yeşil, sembolik bağlar camgöbeği gösterilir.
+
+SEÇENEKLER
+    -l  ayrıntılı: kip, bağ sayısı, sahip, grup, boyut, tarih
+    -a  nokta ile başlayan gizli dosyaları da göster
+    -d  dizinin içini değil kendisini göster
+    -1  satır başına bir ad
+    -H  boyutları okunabilir yaz (KB, MB)
+
+ÖRNEKLER
+    ls -l /etc
+    ls -la ~
+
+BAKINIZ
+    tree, find, stat

@@ -1,0 +1,17 @@
+AD
+    bolum — bölüm tablosu aracı (GPT)
+
+KULLANIM
+    bolum [DİSK [gpt | ekle BOYUT TÜR [AD] | sil N]]
+
+AÇIKLAMA
+    Diskleri ve GPT bölümlerini gösterir, oluşturur, siler. Boyut 64M, 2G ya
+    da kalan olabilir; türler efi, linux, veri, takas, bios.
+
+ÖRNEKLER
+    bolum
+    bolum vdb gpt
+    bolum vdb ekle kalan linux veri
+
+BAKINIZ
+    mkfs, lsblk, kur

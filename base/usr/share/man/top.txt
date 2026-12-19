@@ -1,0 +1,12 @@
+AD
+    top — canlı süreç izleyici
+
+KULLANIM
+    top
+
+AÇIKLAMA
+    İşlemci ve bellek kullanımını ve süreçleri saniyede bir yeniler. q ile
+    çıkılır.
+
+BAKINIZ
+    ps

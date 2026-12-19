@@ -1,0 +1,11 @@
+AD
+    uptime — açık kalma süresi
+
+KULLANIM
+    uptime
+
+AÇIKLAMA
+    Açılıştan beri geçen süreyi ve işlemci yükünü yazar.
+
+BAKINIZ
+    top

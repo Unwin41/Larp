@@ -1,0 +1,20 @@
+AD
+    ln — bağ oluşturur
+
+KULLANIM
+    ln [-s] [-f] HEDEF [BAĞ]
+
+AÇIKLAMA
+    Sabit bağ (aynı dosyaya ikinci ad) ya da -s ile sembolik bağ (yola
+    işaret eden özel dosya) oluşturur.
+
+SEÇENEKLER
+    -s  sembolik bağ
+    -f  bağ adı varsa üzerine yaz
+
+ÖRNEKLER
+    ln -s /mnt/usb0p1 usb
+    ln veri.txt veri-bag.txt
+
+BAKINIZ
+    readlink, ls

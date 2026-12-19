@@ -1,0 +1,11 @@
+AD
+    login — oturum açar
+
+KULLANIM
+    login
+
+AÇIKLAMA
+    Kullanıcı adı ve parola sorar, kullanıcının kabuğunu başlatır.
+
+BAKINIZ
+    su, passwd

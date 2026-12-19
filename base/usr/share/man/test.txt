@@ -1,0 +1,16 @@
+AD
+    test — koşul sınar
+
+KULLANIM
+    test İFADE  |  [ İFADE ]
+
+AÇIKLAMA
+    Betikler için koşul sınaması. lsh'de test ve [ yerleşiktir; bu program
+    başka kabuklar içindir. İfadeler: -e/-f/-d/-s yol, -z/-n dize, a = b, a
+    != b, a -eq/-ne/-lt/-le/-gt/-ge b, ! ifade.
+
+ÖRNEKLER
+    test -f /etc/motd && echo var
+
+BAKINIZ
+    lsh, betik

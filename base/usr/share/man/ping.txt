@@ -1,0 +1,16 @@
+AD
+    ping — ICMP yankı gönderir
+
+KULLANIM
+    ping [-c SAYI] [-i MS] [-s BOYUT] HEDEF
+
+SEÇENEKLER
+    -c SAYI   istek sayısı (öntanımlı 4, 0 = sonsuz)
+    -i MS     aralık
+    -s BOYUT  yük boyu
+
+ÖRNEKLER
+    ping -c 3 10.0.2.2
+
+BAKINIZ
+    host

@@ -1,0 +1,20 @@
+AD
+    su — başka kullanıcı olarak çalıştırır
+
+KULLANIM
+    su [-] [KULLANICI] [-c KOMUT]
+
+AÇIKLAMA
+    Hedef kullanıcının (öntanımlı kök) parolasını doğrulayıp kabuk ya da
+    komut çalıştırır.
+
+SEÇENEKLER
+    -         oturum kabuğu: kullanıcının ev dizinine geç
+    -c KOMUT  yalnızca bu komutu çalıştır
+
+ÖRNEKLER
+    su -c 'ntp'
+    su - ali
+
+BAKINIZ
+    id, passwd

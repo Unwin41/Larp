@@ -1,0 +1,14 @@
+AD
+    lua — Lua 5.4 yorumlayıcısı
+
+KULLANIM
+    lua [BETİK [ARG...]]
+
+AÇIKLAMA
+    Lua betiği çalıştırır; argümansız etkileşimli.
+
+ÖRNEKLER
+    lua -e 'print(2^10)'
+
+BAKINIZ
+    luac, tcc

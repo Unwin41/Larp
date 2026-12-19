@@ -1,0 +1,16 @@
+AD
+    edit — metin düzenleyici
+
+KULLANIM
+    edit [DOSYA]
+
+AÇIKLAMA
+    Sözdizimi renklendirmeli tam ekran düzenleyici. Ctrl+S kaydet, Ctrl+Q
+    çık, Ctrl+F bul, Ctrl+R değiştir, Ctrl+G satıra git, Ctrl+K kes, Ctrl+C
+    kopyala, Ctrl+U yapıştır, Ctrl+Z geri al, Ctrl+Y yinele.
+
+ÖRNEKLER
+    edit notlar.txt
+
+BAKINIZ
+    less

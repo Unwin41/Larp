@@ -1,0 +1,11 @@
+AD
+    luac — Lua derleyicisi
+
+KULLANIM
+    luac [-o ÇIKTI] DOSYA.lua
+
+AÇIKLAMA
+    Lua betiğini bayt koduna derler.
+
+BAKINIZ
+    lua

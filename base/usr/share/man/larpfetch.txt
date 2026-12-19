@@ -1,0 +1,11 @@
+AD
+    larpfetch — logolu sistem özeti
+
+KULLANIM
+    larpfetch
+
+AÇIKLAMA
+    Sürüm, işlemci, bellek, disk ve ağ özetini logoyla yazar.
+
+BAKINIZ
+    uname

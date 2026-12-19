@@ -1,0 +1,8 @@
+AD
+    reboot — sistemi yeniden başlatır
+
+KULLANIM
+    reboot
+
+BAKINIZ
+    shutdown

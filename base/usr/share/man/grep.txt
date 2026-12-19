@@ -1,0 +1,28 @@
+AD
+    grep — desene uyan satırları bulur
+
+KULLANIM
+    grep [-i] [-v] [-n] [-c] [-l] [-r] [-q] [-e DESEN] DESEN [DOSYA...]
+
+AÇIKLAMA
+    Düzenli ifadeye (genişletilmiş sözdizimi) uyan satırları yazar.
+    İfadeler: . [..] [^..] [[:alpha:]] * + ? {m,n} ( ) | ^ $ \b \d \w \s ve
+    \1..\9.
+
+SEÇENEKLER
+    -i        büyük/küçük harf duyarsız
+    -v        uymayanları yaz
+    -n        satır numarası
+    -c        yalnızca sayı
+    -l        yalnızca dosya adları
+    -r        dizinlerde özyinelemeli
+    -q        hiçbir şey yazma, yalnızca çıkış kodu
+    -e DESEN  deseni açıkça ver (- ile başlayan desenler için)
+
+ÖRNEKLER
+    grep -n hata /var/log/*
+    dmesg | grep -i usb
+    grep -r 'fn main' /usr/include
+
+BAKINIZ
+    sed, find

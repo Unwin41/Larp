@@ -1,0 +1,24 @@
+AD
+    betik — lsh betik dili
+
+AÇIKLAMA
+    Koşul: if KOMUT; then ...; elif KOMUT; then ...; else ...; fi
+    Döngüler: while KOMUT; do ...; done   until KOMUT; do ...; done   for AD
+    in SÖZCÜKLER; do ...; done
+    Seçim: case SÖZCÜK in desen1|desen2) ...;; *) ...;; esac
+    İşlev: ad() { ...; }  —  içinde $1 $2 ... $# "$@", local AD=değer,
+    return KOD
+    Genişletme: $AD ${AD} $(komut) `komut` $((1 + 2 * x)) ~ ve * ?
+    jokerleri; tırnaksız genişletmeler boşluklardan bölünür
+    Yerleşikler: read AD..., test / [ ], break N, continue N, shift N,
+    export, unset, alias, source, true, false
+    Etkileşimli kipte kapanmamış blokta '> ' devam istemi çıkar; Ctrl+C
+    döngüyü keser. Boru hattındaki işlevler alt kabukta çalışır.
+
+ÖRNEKLER
+    for f in *.txt; do wc -l $f; done
+    kare() { echo $(( $1 * $1 )); }; kare 12
+    seq 10 | while read n; do [ $((n % 3)) = 0 ] && echo $n; done
+
+BAKINIZ
+    lsh, test

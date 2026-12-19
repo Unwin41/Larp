@@ -1,0 +1,14 @@
+AD
+    yes — aynı satırı sürekli yazar
+
+KULLANIM
+    yes [METİN]
+
+AÇIKLAMA
+    Durdurulana dek METİN'i (öntanımlı y) yazar.
+
+ÖRNEKLER
+    yes | head -3
+
+BAKINIZ
+    seq

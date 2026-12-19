@@ -1,0 +1,11 @@
+AD
+    more — sayfalayıcı (less ile aynı)
+
+KULLANIM
+    more [DOSYA]
+
+AÇIKLAMA
+    less programının diğer adı.
+
+BAKINIZ
+    less

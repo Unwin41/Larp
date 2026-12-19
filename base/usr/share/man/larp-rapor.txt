@@ -1,0 +1,12 @@
+AD
+    larp-rapor — donanım raporu
+
+KULLANIM
+    larp-rapor
+
+AÇIKLAMA
+    Gerçek donanımda hata bildirimi için ACPI, PCI, disk ve ağ bilgisini
+    toplar.
+
+BAKINIZ
+    lspci, lsblk

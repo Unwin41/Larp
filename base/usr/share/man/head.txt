@@ -1,0 +1,17 @@
+AD
+    head — ilk satırları yazar
+
+KULLANIM
+    head [-n N] [DOSYA...]
+
+AÇIKLAMA
+    Dosyaların ilk N (öntanımlı 10) satırını yazar.
+
+SEÇENEKLER
+    -n N  satır sayısı
+
+ÖRNEKLER
+    head -n 3 /etc/passwd
+
+BAKINIZ
+    tail, less

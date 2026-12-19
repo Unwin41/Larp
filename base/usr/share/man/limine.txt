@@ -1,0 +1,11 @@
+AD
+    limine — önyükleyici aracı
+
+KULLANIM
+    limine bios-install DİSK
+
+AÇIKLAMA
+    Limine önyükleyicisini diske kurar (kur kullanır).
+
+BAKINIZ
+    kur

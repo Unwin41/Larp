@@ -1,0 +1,11 @@
+AD
+    free — bellek kullanımı
+
+KULLANIM
+    free
+
+AÇIKLAMA
+    Toplam, kullanılan ve boş belleği yazar.
+
+BAKINIZ
+    top

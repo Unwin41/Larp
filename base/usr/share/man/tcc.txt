@@ -1,0 +1,20 @@
+AD
+    tcc — C derleyicisi (TinyCC)
+
+KULLANIM
+    tcc [-o ÇIKTI] [-run] DOSYA.c...
+
+AÇIKLAMA
+    Larp üzerinde C derler: -o statik çalıştırılabilir üretir, -run bellekte
+    çalıştırır. Başlıklar /usr/include ve /usr/lib/tcc'de.
+
+SEÇENEKLER
+    -o    çıktı dosyası
+    -run  derleyip hemen çalıştır
+
+ÖRNEKLER
+    tcc -o merhaba merhaba.c
+    tcc -run deneme.c
+
+BAKINIZ
+    lua

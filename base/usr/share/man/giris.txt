@@ -1,0 +1,18 @@
+AD
+    giris — Larp'a giriş
+
+KULLANIM
+    yardim KONU
+
+AÇIKLAMA
+    Larp, Rust ile sıfırdan yazılmış bir işletim sistemidir. Her komutun bir
+    sayfası vardır: yardim ls. Konular: lsh (kabuk), betik (betik dili),
+    masaustu (grafik arayüz). Bütün sayfalar: yardim. Arama: yardim -k
+    sözcük.
+
+ÖRNEKLER
+    yardim ls
+    yardim -k disk
+
+BAKINIZ
+    lsh, betik, masaustu

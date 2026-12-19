@@ -1,0 +1,12 @@
+AD
+    init — ilk kullanıcı süreci
+
+KULLANIM
+    init
+
+AÇIKLAMA
+    Çekirdek tarafından başlatılır: karşılama, saat eşitleme (ntp), login ve
+    sahipsiz süreçleri toplama.
+
+BAKINIZ
+    login, ntp

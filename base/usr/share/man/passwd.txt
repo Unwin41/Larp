@@ -1,0 +1,19 @@
+AD
+    passwd — parola değiştirir
+
+KULLANIM
+    passwd [-d|-l] [KULLANICI]
+
+AÇIKLAMA
+    Kendi parolanızı değiştirir (eskisi sorulur). Kök başka
+    kullanıcılarınkini değiştirebilir.
+
+SEÇENEKLER
+    -d  (kök) parolayı kaldır
+    -l  (kök) hesabı kilitle
+
+ÖRNEKLER
+    passwd
+
+BAKINIZ
+    su, useradd

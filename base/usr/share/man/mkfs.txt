@@ -1,0 +1,20 @@
+AD
+    mkfs — bölümü biçimlendirir
+
+KULLANIM
+    mkfs [-t ext2|fat] [-L ETİKET] [-f] AYGIT
+
+AÇIKLAMA
+    Bölümde yeni dosya sistemi oluşturur; içindeki her şey silinir.
+    mkfs.ext2 ve mkfs.fat adlarıyla da çağrılabilir.
+
+SEÇENEKLER
+    -t  dosya sistemi türü
+    -L  etiket
+    -f  onay sorma
+
+ÖRNEKLER
+    mkfs -t ext2 -L veri vdb1
+
+BAKINIZ
+    bolum, mount

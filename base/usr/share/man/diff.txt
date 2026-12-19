@@ -1,0 +1,22 @@
+AD
+    diff — iki dosyayı karşılaştırır
+
+KULLANIM
+    diff [-u] [-U N] [-q] [-r] ESKİ YENİ
+
+AÇIKLAMA
+    Farkları birleşik (unified) biçimde yazar. Çıkış kodu: 0 aynı, 1 farklı,
+    2 hata.
+
+SEÇENEKLER
+    -u    birleşik biçim (öntanımlı)
+    -U N  bağlam satırı sayısı (öntanımlı 3)
+    -q    yalnızca farklı olup olmadığını söyle
+    -r    dizinleri özyinelemeli karşılaştır
+
+ÖRNEKLER
+    diff -u eski.c yeni.c
+    diff -r yedek/ calisma/
+
+BAKINIZ
+    sed, cmp

@@ -1,0 +1,22 @@
+AD
+    find — dizin ağacında dosya arar
+
+KULLANIM
+    find [YOL...] [-name DESEN] [-iname DESEN] [-type f|d] [-maxdepth N]
+
+AÇIKLAMA
+    Verilen dizinlerin altında koşula uyan yolları yazar. Desenlerde * ve ?
+    kullanılabilir.
+
+SEÇENEKLER
+    -name DESEN   ada göre (büyük/küçük harf duyarlı)
+    -iname DESEN  ada göre (duyarsız)
+    -type f|d     yalnızca dosyalar ya da dizinler
+    -maxdepth N   en çok N düzey in
+
+ÖRNEKLER
+    find / -name '*.conf'
+    find ~ -type d -maxdepth 1
+
+BAKINIZ
+    ls, grep, xargs

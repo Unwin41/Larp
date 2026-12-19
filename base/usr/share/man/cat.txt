@@ -1,0 +1,19 @@
+AD
+    cat — dosyaları birleştirip yazar
+
+KULLANIM
+    cat [-n] [DOSYA...]
+
+AÇIKLAMA
+    Dosyaların içeriğini sırayla standart çıkışa yazar. Dosya verilmezse ya
+    da '-' verilirse standart giriş okunur.
+
+SEÇENEKLER
+    -n  satırları numaralandır
+
+ÖRNEKLER
+    cat /etc/motd
+    cat a.txt b.txt > ikisi.txt
+
+BAKINIZ
+    less, head, tail

@@ -1,0 +1,11 @@
+AD
+    sleep — bekler
+
+KULLANIM
+    sleep SANİYE
+
+AÇIKLAMA
+    Belirtilen süre kadar bekler; ondalık olabilir (1.5).
+
+ÖRNEKLER
+    sleep 0.5

@@ -1,0 +1,15 @@
+AD
+    kur — Larp'ı diske kurar
+
+KULLANIM
+    kur DİSK
+
+AÇIKLAMA
+    GPT, EFI ve BIOS önyükleme bölümleri ile ext2 kök oluşturup sistemi
+    kopyalar. Diskteki her şey silinir; onay istenir.
+
+ÖRNEKLER
+    kur vda
+
+BAKINIZ
+    bolum, mkfs

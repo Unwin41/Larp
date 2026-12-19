@@ -1,0 +1,11 @@
+AD
+    sync — önbelleği diske yazar
+
+KULLANIM
+    sync
+
+AÇIKLAMA
+    Bekleyen bütün yazmaları disklere gönderir.
+
+BAKINIZ
+    umount

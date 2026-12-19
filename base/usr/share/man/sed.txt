@@ -1,0 +1,29 @@
+AD
+    sed — akış düzenleyici
+
+KULLANIM
+    sed [-n] [-E] [-i[SONEK]] [-s] [-e BETİK]... [-f DOSYA] [BETİK] [DOSYA...]
+
+AÇIKLAMA
+    Girdiyi satır satır betikteki komutlarla düzenler. Adresler: N, $,
+    /ifade/, ilk~adım, A1,A2 aralığı, ! ile tersi. Komutlar:
+    s/ifade/yerine/bayraklar (g p i N), d D p P q Q a i c y = l n N h H g G
+    x { } :etiket b t T. Yerine koymada & bütün eşleşme, \1..\9 gruplardır.
+    Öntanımlı temel sözdiziminde gruplar \( \) ile yazılır; -E ile ( ).
+
+SEÇENEKLER
+    -n         yalnızca p ile istenenleri yaz
+    -E         genişletilmiş düzenli ifade
+    -i[SONEK]  dosyayı yerinde düzenle (SONEK verilirse yedek al)
+    -s         dosyaları ayrı ayrı işle
+    -e BETİK   betik ekle (birden çok kez)
+    -f DOSYA   betiği dosyadan oku
+
+ÖRNEKLER
+    sed 's/eski/yeni/g' a.txt
+    sed -n '10,20p' uzun.txt
+    sed -E 's/([0-9]+)-([0-9]+)/\2-\1/' tarih.txt
+    sed -i.yedek '/^#/d' ayar.conf
+
+BAKINIZ
+    grep, tr, cut

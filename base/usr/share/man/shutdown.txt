@@ -1,0 +1,11 @@
+AD
+    shutdown — sistemi kapatır
+
+KULLANIM
+    shutdown
+
+AÇIKLAMA
+    Diskleri eşitleyip ACPI ile kapatır.
+
+BAKINIZ
+    reboot

@@ -1,0 +1,24 @@
+AD
+    xargs — girişteki öğelerle komut çalıştırır
+
+KULLANIM
+    xargs [-n N] [-I YER] [-0] [-d AYRAÇ] [-t] [-r] [KOMUT [ARG...]]
+
+AÇIKLAMA
+    Standart girişten okunan öğeleri KOMUT'a argüman olarak verir. Komut
+    yoksa echo kullanılır.
+
+SEÇENEKLER
+    -n N      her çalıştırmada en çok N öğe
+    -I YER    her satır için bir kez çalıştır, YER yerine satırı koy
+    -0        öğeler NUL ile ayrılmış
+    -d AYRAÇ  öğe ayracı
+    -t        çalıştırmadan önce komutu yaz
+    -r        girdi boşsa çalıştırma
+
+ÖRNEKLER
+    find . -name '*.tmp' | xargs rm
+    ls *.wav | xargs -I {} play {}
+
+BAKINIZ
+    find

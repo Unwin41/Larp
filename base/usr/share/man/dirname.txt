@@ -1,0 +1,14 @@
+AD
+    dirname — yolun dizin kısmını yazar
+
+KULLANIM
+    dirname YOL
+
+AÇIKLAMA
+    Yolun son bileşen dışındaki kısmını yazar.
+
+ÖRNEKLER
+    dirname /a/b/c.txt
+
+BAKINIZ
+    basename

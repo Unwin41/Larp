@@ -1,0 +1,14 @@
+AD
+    keymap — klavye düzeni
+
+KULLANIM
+    keymap [tr|us]
+
+AÇIKLAMA
+    Türkçe Q ya da ABD düzenine geçer; argümansız geçerli düzeni yazar.
+
+ÖRNEKLER
+    keymap us
+
+BAKINIZ
+    masaustu

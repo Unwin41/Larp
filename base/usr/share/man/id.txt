@@ -1,0 +1,20 @@
+AD
+    id — kimlikleri gösterir
+
+KULLANIM
+    id [-u|-g|-G] [-n]
+
+AÇIKLAMA
+    Kullanıcı ve grup kimliklerini yazar.
+
+SEÇENEKLER
+    -u  kullanıcı kimliği
+    -g  grup kimliği
+    -G  tüm gruplar
+    -n  sayı yerine ad
+
+ÖRNEKLER
+    id
+
+BAKINIZ
+    whoami

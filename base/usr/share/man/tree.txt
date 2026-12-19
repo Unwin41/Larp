@@ -1,0 +1,18 @@
+AD
+    tree — dizin ağacını çizer
+
+KULLANIM
+    tree [-a] [-L DÜZEY] [YOL]
+
+AÇIKLAMA
+    Dizinleri ve dosyaları ağaç biçiminde gösterir.
+
+SEÇENEKLER
+    -a        gizli dosyaları da göster
+    -L DÜZEY  en çok bu kadar derin
+
+ÖRNEKLER
+    tree -L 2 /usr
+
+BAKINIZ
+    ls, find

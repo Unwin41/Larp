@@ -1,0 +1,23 @@
+AD
+    gzip — gzip ile sıkıştırır ya da açar
+
+KULLANIM
+    gzip [-d] [-c] [-k] [-f] [-1..-9] [DOSYA...]
+
+AÇIKLAMA
+    DOSYA'yı DOSYA.gz olarak sıkıştırır ve özgününü siler. Dosya verilmezse
+    standart girişten standart çıkışa çalışır.
+
+SEÇENEKLER
+    -d      aç (gunzip)
+    -c      standart çıkışa yaz, dosyaları değiştirme
+    -k      özgün dosyayı silme
+    -f      var olan çıktının üzerine yaz
+    -1..-9  sıkıştırma düzeyi (öntanımlı 6)
+
+ÖRNEKLER
+    gzip -9 kayit.txt
+    gzip -dc arsiv.gz | less
+
+BAKINIZ
+    gunzip, tar

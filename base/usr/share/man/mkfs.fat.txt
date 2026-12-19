@@ -1,0 +1,5 @@
+AD
+    mkfs.fat — bkz. mkfs
+
+BAKINIZ
+    mkfs
