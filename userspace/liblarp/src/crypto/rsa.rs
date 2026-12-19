@@ -135,6 +135,55 @@ impl PublicKey<'_> {
     }
 }
 
+/// RSA gizli anahtarı (büyük uçlu modül ve gizli üs)
+pub struct PrivateKey<'a> {
+    pub n: &'a [u8],
+    pub d: &'a [u8],
+}
+
+impl PrivateKey<'_> {
+    /// RSASSA-PSS imzası (MGF1 aynı özetle, tuz uzunluğu = özet uzunluğu).
+    /// Gizli üs sabit zamanlı üs almayla, modülün tam bit uzunluğunda uygulanır.
+    pub fn sign_pss(&self, alg: HashAlg, msg: &[u8], salt: &[u8]) -> Option<Vec<u8>> {
+        let n = trim(self.n);
+        let k = n.len();
+        let pk = PublicKey { n, e: &[] };
+        let mod_bits = pk.bits();
+        let em_bits = mod_bits - 1;
+        let em_len = em_bits.div_ceil(8);
+        let h_len = alg.len();
+        if salt.len() != h_len || em_len < 2 * h_len + 2 || k < 128 {
+            return None;
+        }
+        let mut m2 = alloc::vec![0u8; 8];
+        m2.extend_from_slice(&alg.digest(msg));
+        m2.extend_from_slice(salt);
+        let hh = alg.digest(&m2);
+        let db_len = em_len - h_len - 1;
+        let mut db = alloc::vec![0u8; db_len - h_len - 1];
+        db.push(1);
+        db.extend_from_slice(salt);
+        let mask = mgf1(alg, &hh, db_len);
+        for (a, b) in db.iter_mut().zip(mask.iter()) {
+            *a ^= b;
+        }
+        let top_bits = 8 * em_len - em_bits;
+        if top_bits > 0 {
+            db[0] &= 0xff >> top_bits;
+        }
+        let mut em = db;
+        em.extend_from_slice(&hh);
+        em.push(0xbc);
+        let limbs = k.div_ceil(4);
+        let nl = bignum::from_be(n, limbs)?;
+        let d = bignum::from_be(trim(self.d), limbs)?;
+        let m = Mont::new(nl);
+        let x = bignum::from_be(&em, limbs)?;
+        let s = m.from_mont(&m.pow_ct(&m.to_mont(&x), &d, limbs * 32));
+        Some(bignum::to_be(&s, k))
+    }
+}
+
 fn mgf1(alg: HashAlg, seed: &[u8], len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(len + 64);
     let mut c = 0u32;

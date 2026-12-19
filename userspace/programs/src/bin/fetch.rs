@@ -77,6 +77,8 @@ struct Opts<'a> {
     ocsp_proxy: Option<(String, u16)>,
     /// İptal durumu bilinemezse bağlantıyı reddet (-R)
     strict_revocation: bool,
+    /// İstemci sertifikası (-E, -K)
+    client_auth: Option<&'a tls::ClientAuth>,
 }
 
 /// Bağlantı kurar (vekil, TLS, oturum bileti)
@@ -110,7 +112,7 @@ fn connect(url: &Url, o: &Opts) -> Result<Conn, String> {
         return Ok(Conn::Plain(stream));
     }
     let saved = if o.insecure { None } else { tls::load_session(&url.host, url.port, &o.trust) };
-    let opts = tls::Options { extra_roots: o.extra_roots, insecure: o.insecure, session: saved.as_ref(), alpn: Some("http/1.1"), ..Default::default() };
+    let opts = tls::Options { extra_roots: o.extra_roots, insecure: o.insecure, session: saved.as_ref(), alpn: Some("http/1.1"), client_auth: o.client_auth, ..Default::default() };
     if o.insecure {
         eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
     }
@@ -278,10 +280,10 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
 }
 
 fn main() -> i32 {
-    let args = cli::parse("ocxd");
+    let args = cli::parse("ocxdEK");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
+            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
@@ -291,7 +293,19 @@ fn main() -> i32 {
     let env_proxy = |names: &[&str]| names.iter().find_map(|n| larp::env::var(n).filter(|v| !v.is_empty()));
     let save_each = args.has('O');
     let to_file = args.value('o').is_some() || save_each;
-    let trust = tls::trust_tag(args.value('c'));
+    let mut trust = tls::trust_tag(args.value('c'));
+    let client_auth = match args.value('E') {
+        Some(cert) => match tls::load_client_auth(cert, args.value('K')) {
+            Ok(a) => {
+                // İstemci kimliğiyle kurulan oturum yalnızca aynı kimlikle sürdürülsün
+                trust.push_str(&larp::format!("-e{}", &larp::crypto::hex(&larp::crypto::sha256(&a.chain[0]))[..12]));
+                Some(a)
+            }
+            Err(e) => cli::fail(e),
+        },
+        None if args.value('K').is_some() => cli::fail("-K yalnızca -E ile kullanılır"),
+        None => None,
+    };
     let data = args.value('d').map(|d| d.as_bytes().to_vec());
     let method = if data.is_some() { "POST" } else { "GET" };
     let mut pool = Pool { key: String::new(), reader: None, port: 0 };
@@ -321,6 +335,7 @@ fn main() -> i32 {
                 trust: trust.clone(),
                 ocsp_proxy: env_proxy(&["http_proxy", "HTTP_PROXY"]).and_then(|p| parse_url(&p)).filter(|u| !u.https).map(|u| (u.host, u.port)),
                 strict_revocation: args.has('R'),
+                client_auth: client_auth.as_ref(),
             };
             if !o.quiet {
                 eprintln!("{}:{} adresine bağlanılıyor...", url.host, url.port);

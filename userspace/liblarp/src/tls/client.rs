@@ -232,6 +232,68 @@ pub struct Config<'a> {
     pub alpn: Option<&'a str>,
     /// Sürdürülecek oturum (varsa ve uygunsa PSK olarak sunulur)
     pub session: Option<&'a Session>,
+    /// Sunucu isterse gönderilecek istemci sertifikası ve anahtarı
+    pub client_auth: Option<&'a ClientAuth>,
+}
+
+/// İstemci kimliği: sertifika zinciri (DER, yaprak önce) ve gizli anahtar
+pub struct ClientAuth {
+    pub chain: Vec<Vec<u8>>,
+    pub key: x509::PrivateKey,
+}
+
+impl ClientAuth {
+    /// Anahtarın kullanabileceği imza şeması (TLS 1.3 SignatureScheme)
+    fn scheme(&self) -> u16 {
+        match &self.key {
+            x509::PrivateKey::Ec { curve: Curve::P256, .. } => 0x0403,
+            x509::PrivateKey::Ec { curve: Curve::P384, .. } => 0x0503,
+            x509::PrivateKey::Rsa { .. } => 0x0804,
+        }
+    }
+
+    /// CertificateVerify imzası
+    fn sign(&self, transcript_hash: &[u8], rng: &mut dyn FnMut(&mut [u8])) -> Option<Vec<u8>> {
+        let mut msg = alloc::vec![0x20u8; 64];
+        msg.extend_from_slice(b"TLS 1.3, client CertificateVerify\0");
+        msg.extend_from_slice(transcript_hash);
+        match &self.key {
+            x509::PrivateKey::Ec { curve, d } => {
+                let h = match curve {
+                    Curve::P256 => Sha256::digest(&msg),
+                    Curve::P384 => Sha384::digest(&msg),
+                };
+                let (r, s) = ecdsa::sign(*curve, d, &h)?;
+                Some(ecdsa::der_sig(&r, &s))
+            }
+            x509::PrivateKey::Rsa { n, d } => {
+                let mut salt = [0u8; 32];
+                rng(&mut salt);
+                crate::crypto::rsa::PrivateKey { n, d }.sign_pss(HashAlg::Sha256, &msg, &salt)
+            }
+        }
+    }
+}
+
+/// CertificateRequest: bağlam ve sunucunun kabul ettiği imza şemaları
+fn parse_cert_request(body: &[u8]) -> Option<(Vec<u8>, Vec<u16>)> {
+    let cl = *body.first()? as usize;
+    let ctx = body.get(1..1 + cl)?.to_vec();
+    let mut i = 1 + cl;
+    let end = i + 2 + u16be(body, i)?;
+    i += 2;
+    let mut schemes = Vec::new();
+    while i + 4 <= end.min(body.len()) {
+        let ty = u16be(body, i)?;
+        let l = u16be(body, i + 2)?;
+        if ty == 13 {
+            let d = body.get(i + 4..i + 4 + l)?;
+            let n = u16be(d, 0)?;
+            schemes = (0..n / 2).filter_map(|j| u16be(d, 2 + 2 * j).map(|v| v as u16)).collect();
+        }
+        i += 4 + l;
+    }
+    Some((ctx, schemes))
 }
 
 /// Bir yöndeki trafik anahtarları
@@ -772,7 +834,7 @@ impl<T: Transport> Client<T> {
         // Şifreli el sıkışma iletileri
         let mut certs: Vec<Vec<u8>> = Vec::new();
         let mut ocsp: Option<Vec<u8>> = None;
-        let mut cert_requested = false;
+        let mut cert_request: Option<(Vec<u8>, Vec<u16>)> = None;
         let mut alpn = None;
         let mut verified_cv = false;
         let mut peer_name = psk_offer.as_ref().filter(|_| resumed).map(|p| p.session.peer_name.clone()).unwrap_or_default();
@@ -803,7 +865,9 @@ impl<T: Transport> Client<T> {
                             i += 4 + l;
                         }
                     }
-                    HS_CERTIFICATE_REQUEST => cert_requested = true,
+                    HS_CERTIFICATE_REQUEST => {
+                        cert_request = Some(parse_cert_request(body).ok_or(perr("CertificateRequest çözümlenemedi"))?)
+                    }
                     HS_CERTIFICATE if resumed => return Err(perr("sürdürülen oturumda sertifika gönderildi")),
                     HS_CERTIFICATE => {
                         let ctx_len = *body.first().ok_or(perr("Certificate boş"))? as usize;
@@ -898,10 +962,32 @@ impl<T: Transport> Client<T> {
 
         // İstemci: ChangeCipherSpec (uyumluluk), [boş Certificate], Finished
         let mut out = alloc::vec![CT_CCS, 3, 3, 0, 1, 1];
-        if cert_requested {
-            let empty_cert = handshake_msg(HS_CERTIFICATE, &[0, 0, 0, 0]);
-            transcript.extend_from_slice(&empty_cert);
-            out.extend_from_slice(&encrypt_record(&mut c_keys, CT_HANDSHAKE, &empty_cert));
+        if let Some((ctx, schemes)) = &cert_request {
+            // Anahtarımızın şemasını sunucu kabul ediyorsa sertifikayı gönder, yoksa boş liste
+            let auth = cfg.client_auth.filter(|a| schemes.contains(&a.scheme()));
+            let mut body = alloc::vec![ctx.len() as u8];
+            body.extend_from_slice(ctx);
+            let mut list = Vec::new();
+            for c in auth.map(|a| a.chain.as_slice()).unwrap_or(&[]) {
+                list.extend_from_slice(&(c.len() as u32).to_be_bytes()[1..]);
+                list.extend_from_slice(c);
+                list.extend_from_slice(&[0, 0]);
+            }
+            body.extend_from_slice(&(list.len() as u32).to_be_bytes()[1..]);
+            body.extend_from_slice(&list);
+            let cert_msg = handshake_msg(HS_CERTIFICATE, &body);
+            transcript.extend_from_slice(&cert_msg);
+            out.extend_from_slice(&encrypt_record(&mut c_keys, CT_HANDSHAKE, &cert_msg));
+            if let Some(a) = auth {
+                let sig = a.sign(&hk.digest(&transcript), rng).ok_or(Error::Protocol("istemci imzası üretilemedi"))?;
+                let mut cv = Vec::new();
+                cv.extend_from_slice(&a.scheme().to_be_bytes());
+                push_u16(&mut cv, sig.len());
+                cv.extend_from_slice(&sig);
+                let cv_msg = handshake_msg(HS_CERTIFICATE_VERIFY, &cv);
+                transcript.extend_from_slice(&cv_msg);
+                out.extend_from_slice(&encrypt_record(&mut c_keys, CT_HANDSHAKE, &cv_msg));
+            }
         }
         let fin = handshake_msg(HS_FINISHED, &hk.finished(&c_hs, &hk.digest(&transcript)));
         transcript.extend_from_slice(&fin);

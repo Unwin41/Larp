@@ -1032,6 +1032,20 @@ def t_https(vm):
                ["TLS_AES_256_GCM_SHA384", "P-256", "OCSP: geçerli", "TLSv1.3"])
         rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{revoked_port}/", 60)
         expect(rc != 0 and "iptal edilmiş" in out, f"iptal edilmiş sertifika kabul edildi:\n{out}")
+        # İstemci sertifikası: sunucu ister (-Verify), fetch -E/-K ile gönderir
+        sh = lambda c: subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(d, "client.ext"), "w") as f:
+            f.write("basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n")
+        sh("openssl ecparam -name prime256v1 -genkey -noout -out istemci.key")
+        sh("openssl req -new -key istemci.key -out istemci.csr -subj '/CN=larp-istemci'")
+        sh("openssl x509 -req -in istemci.csr -CA root.pem -CAkey root.key -CAcreateserial -out istemci.pem -days 7 -extfile client.ext")
+        mtls_port = s_server("rsa.pem", "rsa.key", "TLS_AES_128_GCM_SHA256", ["-Verify", "1", "-CAfile", "root.pem"])
+        ok_run(vm, f"fetch -q -o /tmp/istemci.pem http://10.0.2.2:{httpd.server_address[1]}/istemci.pem && "
+                   f"fetch -q -o /tmp/istemci.key http://10.0.2.2:{httpd.server_address[1]}/istemci.key")
+        ok_run(vm, f"fetch -E /tmp/istemci.pem -K /tmp/istemci.key -c /tmp/kok.pem https://10.0.2.2:{mtls_port}/", 60,
+               ["larp-istemci", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{mtls_port}/", 60)
+        expect(rc != 0, f"sertifikasız istemci kabul edildi:\n{out}")
         # İkinci bağlantı saklanan biletle sürdürülür
         ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60, ["oturum sürdürüldü", "TLSv1.3"])
         ok_run(vm, f"fetch -i -R -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60, ["OCSP: geçerli (sorgulandı)", "TLSv1.3"])

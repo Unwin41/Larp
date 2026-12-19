@@ -318,23 +318,8 @@ pub fn verify(curve: Curve, pubkey: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> b
     if f.mul(&qy, &qy) != rhs {
         return false;
     }
-    // e: özetin soldaki en çok bits(n) biti
     let n_bits = bignum::bits(&order.m);
-    let mut e_bytes = hash.to_vec();
-    if e_bytes.len() * 8 > n_bits {
-        e_bytes.truncate(n_bits.div_ceil(8));
-        let extra = e_bytes.len() * 8 - n_bits;
-        if extra > 0 {
-            // Sağa kaydır
-            let mut carry = 0u8;
-            for b in e_bytes.iter_mut() {
-                let nb = (*b >> extra) | carry;
-                carry = *b << (8 - extra);
-                *b = nb;
-            }
-        }
-    }
-    let e = order.reduce(&bignum::from_be(&e_bytes, k + 1).unwrap_or_default());
+    let e = order.reduce(&bits2int(hash, n_bits, k));
     // w = s⁻¹, u1 = e·w, u2 = r·w (mod n)
     let w = order.inv(&order.to_mont(&s));
     let u1 = order.from_mont(&order.mul(&order.to_mont(&e), &w));
@@ -382,4 +367,118 @@ pub fn parse_der_sig(sig: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let (r, rest) = tlv(seq, 0x02)?;
     let (s, _) = tlv(rest, 0x02)?;
     Some((r.to_vec(), s.to_vec()))
+}
+
+/// Özetin soldaki en çok `n_bits` biti, tamsayı olarak (FIPS 186-4, RFC 6979 bits2int)
+fn bits2int(hash: &[u8], n_bits: usize, k: usize) -> Limbs {
+    let mut e_bytes = hash.to_vec();
+    if e_bytes.len() * 8 > n_bits {
+        e_bytes.truncate(n_bits.div_ceil(8));
+        let extra = e_bytes.len() * 8 - n_bits;
+        if extra > 0 {
+            let mut carry = 0u8;
+            for b in e_bytes.iter_mut() {
+                let nb = (*b >> extra) | carry;
+                carry = *b << (8 - extra);
+                *b = nb;
+            }
+        }
+    }
+    bignum::from_be(&e_bytes, k + 1).unwrap_or_default()
+}
+
+/// RFC 6979 belirlenimci nonce üreteci (HMAC-DRBG): aynı anahtar ve özet
+/// her zaman aynı k'yi verir; rastgelelik kaynağına güvenmek gerekmez.
+fn rfc6979<'a, H: super::sha2::Hash + 'a>(x: &[u8], h1: &[u8], order: &'a Mont, size: usize) -> alloc::boxed::Box<dyn FnMut() -> Limbs + 'a> {
+    use super::hmac::hmac;
+    let k = size / 4;
+    let n_bits = bignum::bits(&order.m);
+    let h = bignum::to_be(&order.reduce(&bits2int(h1, n_bits, k)), size);
+    let hlen = H::OUT;
+    let mut v = alloc::vec![1u8; hlen];
+    let mut key = alloc::vec![0u8; hlen];
+    for sep in [0u8, 1] {
+        let mut m = v.clone();
+        m.push(sep);
+        m.extend_from_slice(x);
+        m.extend_from_slice(&h);
+        key = hmac::<H>(&key, &m);
+        v = hmac::<H>(&key, &v);
+    }
+    let mut first = true;
+    alloc::boxed::Box::new(move || loop {
+        if !first {
+            let mut m = v.clone();
+            m.push(0);
+            key = hmac::<H>(&key, &m);
+            v = hmac::<H>(&key, &v);
+        }
+        first = false;
+        let mut t = Vec::new();
+        while t.len() < size {
+            v = hmac::<H>(&key, &v);
+            t.extend_from_slice(&v);
+        }
+        let cand = bits2int(&t[..size], n_bits, k);
+        if !bignum::is_zero(&cand) && bignum::cmp(&cand[..k], &order.m) == core::cmp::Ordering::Less && cand[k] == 0 {
+            return cand[..k].to_vec();
+        }
+    })
+}
+
+/// ECDSA imzası (r, s), büyük uçlu ve eğri boyunda. `secret`: gizli skaler d,
+/// `hash`: mesaj özeti. Nonce RFC 6979'a göre belirlenimci; k·G sabit
+/// zamanlı merdivenle hesaplanır.
+pub fn sign(curve: Curve, secret: &[u8], hash: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let size = curve.size();
+    let k = size / 4;
+    let order = Mont::new(hex_limbs(curve.params().n, k));
+    let d = bignum::from_be(secret, k)?;
+    if bignum::is_zero(&d) || bignum::cmp(&d, &order.m) != core::cmp::Ordering::Less {
+        return None;
+    }
+    let x = bignum::to_be(&d, size);
+    let mut next = match curve {
+        Curve::P256 => rfc6979::<super::sha2::Sha256>(&x, hash, &order, size),
+        Curve::P384 => rfc6979::<super::sha2::Sha384>(&x, hash, &order, size),
+    };
+    let e = order.reduce(&bits2int(hash, bignum::bits(&order.m), k));
+    for _ in 0..64 {
+        let nonce = next();
+        let point = ecdh_public(curve, &bignum::to_be(&nonce, size))?;
+        let rx = bignum::from_be(&point[1..1 + size], k)?;
+        let r = order.reduce(&rx);
+        if bignum::is_zero(&r) {
+            continue;
+        }
+        let kinv = order.inv(&order.to_mont(&nonce));
+        let rd = order.mul(&order.to_mont(&r), &order.to_mont(&d));
+        let s = order.from_mont(&order.mul(&order.add(&order.to_mont(&e), &rd), &kinv));
+        if bignum::is_zero(&s) {
+            continue;
+        }
+        return Some((bignum::to_be(&r, size), bignum::to_be(&s, size)));
+    }
+    None
+}
+
+/// (r, s) imzasının DER kodlaması (TLS CertificateVerify için)
+pub fn der_sig(r: &[u8], s: &[u8]) -> Vec<u8> {
+    fn int(v: &[u8]) -> Vec<u8> {
+        let mut b: Vec<u8> = v.iter().copied().skip_while(|&x| x == 0).collect();
+        if b.is_empty() || b[0] & 0x80 != 0 {
+            b.insert(0, 0);
+        }
+        let mut out = alloc::vec![0x02, b.len() as u8];
+        out.extend_from_slice(&b);
+        out
+    }
+    let body = [int(r), int(s)].concat();
+    let mut out = alloc::vec![0x30u8];
+    if body.len() >= 0x80 {
+        out.push(0x81);
+    }
+    out.push(body.len() as u8);
+    out.extend_from_slice(&body);
+    out
 }

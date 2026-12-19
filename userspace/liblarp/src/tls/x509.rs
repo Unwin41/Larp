@@ -347,13 +347,20 @@ pub fn verify_chain(chain: &[&[u8]], roots: &[Vec<u8>], host: &str, now: u64) ->
 
 /// PEM metnindeki "CERTIFICATE" bloklarını DER olarak döner.
 pub fn parse_pem(text: &str) -> Vec<Vec<u8>> {
+    pem_blocks(text, "CERTIFICATE")
+}
+
+/// PEM metnindeki `-----BEGIN ETİKET-----` bloklarının DER içerikleri
+pub fn pem_blocks(text: &str, label: &str) -> Vec<Vec<u8>> {
+    let begin = alloc::format!("-----BEGIN {label}-----");
+    let end = alloc::format!("-----END {label}-----");
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
     for line in text.lines() {
         let l = line.trim();
-        if l == "-----BEGIN CERTIFICATE-----" {
+        if l == begin {
             cur = Some(String::new());
-        } else if l == "-----END CERTIFICATE-----" {
+        } else if l == end {
             if let Some(b64) = cur.take()
                 && let Some(d) = base64(&b64)
             {
@@ -515,4 +522,63 @@ pub fn ocsp_request(leaf: &Certificate, issuer: &Certificate) -> Vec<u8> {
     let list = tlv(der::SEQUENCE, &request);
     let tbs = tlv(der::SEQUENCE, &list);
     tlv(der::SEQUENCE, &tbs)
+}
+
+/// İstemci sertifikası için gizli anahtar
+pub enum PrivateKey {
+    Ec { curve: Curve, d: Vec<u8> },
+    Rsa { n: Vec<u8>, d: Vec<u8> },
+}
+
+
+fn curve_of(oid: &[u8]) -> Option<Curve> {
+    match oid {
+        OID_P256 => Some(Curve::P256),
+        OID_P384 => Some(Curve::P384),
+        _ => None,
+    }
+}
+
+/// SEC1 ECPrivateKey: SEQUENCE { 1, OCTET STRING d, [0] eğri OID'si, [1] açık anahtar }
+fn parse_sec1(der_: &[u8], curve: Option<Curve>) -> Option<PrivateKey> {
+    let mut r = Reader::new(der_).expect(der::SEQUENCE)?.reader();
+    r.expect(der::INTEGER)?;
+    let d = r.expect(der::OCTET_STRING)?.value.to_vec();
+    let curve = match r.optional(0xa0) {
+        Some(p) => curve_of(p.reader().expect(der::OID)?.value)?,
+        None => curve?,
+    };
+    Some(PrivateKey::Ec { curve, d })
+}
+
+/// PKCS#1 RSAPrivateKey: SEQUENCE { 0, n, e, d, ... }
+fn parse_pkcs1(der_: &[u8]) -> Option<PrivateKey> {
+    let mut r = Reader::new(der_).expect(der::SEQUENCE)?.reader();
+    r.expect(der::INTEGER)?;
+    let n = r.expect(der::INTEGER)?.unsigned()?.to_vec();
+    r.expect(der::INTEGER)?;
+    let d = r.expect(der::INTEGER)?.unsigned()?.to_vec();
+    Some(PrivateKey::Rsa { n, d })
+}
+
+/// PEM gizli anahtarı: "EC PRIVATE KEY" (SEC1), "RSA PRIVATE KEY" (PKCS#1)
+/// ya da şifresiz "PRIVATE KEY" (PKCS#8).
+pub fn parse_private_key(text: &str) -> Option<PrivateKey> {
+    if let Some(d) = pem_blocks(text, "EC PRIVATE KEY").first() {
+        return parse_sec1(d, None);
+    }
+    if let Some(d) = pem_blocks(text, "RSA PRIVATE KEY").first() {
+        return parse_pkcs1(d);
+    }
+    let d = pem_blocks(text, "PRIVATE KEY").into_iter().next()?;
+    let mut r = Reader::new(&d).expect(der::SEQUENCE)?.reader();
+    r.expect(der::INTEGER)?;
+    let mut alg = r.expect(der::SEQUENCE)?.reader();
+    let oid = alg.expect(der::OID)?.value;
+    let inner = r.expect(der::OCTET_STRING)?.value;
+    match oid {
+        OID_RSA => parse_pkcs1(inner),
+        OID_EC => parse_sec1(inner, curve_of(alg.expect(der::OID)?.value)),
+        _ => None,
+    }
 }

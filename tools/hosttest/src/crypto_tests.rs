@@ -250,3 +250,17 @@ fn sha1_known_answers() {
     }
     assert_eq!(hx(&s.finish()), "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
 }
+
+#[test]
+fn ecdsa_sign_rfc6979() {
+    // RFC 6979 A.2.5: P-256, SHA-256, mesaj "sample"
+    let d = h("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721");
+    let (r, s) = ecdsa::sign(ecdsa::Curve::P256, &d, &sha2::sha256(b"sample")).unwrap();
+    assert_eq!(hx(&r), "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716");
+    assert_eq!(hx(&s), "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8");
+    // A.2.6: P-384, SHA-384, "sample"
+    let d = h("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5");
+    let (r, s) = ecdsa::sign(ecdsa::Curve::P384, &d, &Sha384::digest(b"sample")).unwrap();
+    assert_eq!(hx(&r), "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46");
+    assert_eq!(hx(&s), "99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8");
+}

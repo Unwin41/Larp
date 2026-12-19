@@ -156,7 +156,7 @@ fn rng() -> impl FnMut(&mut [u8]) {
 
 /// Bir bağlantı: GET / gönderir, yanıtı okur. (istemci bilgisi, gövde)
 fn get_once(port: u16, roots: &[Vec<u8>], host: &str, offer: &[u16], session: Option<&client::Session>) -> Result<(Client<Tcp>, String), client::Error> {
-    let cfg = Config { server_name: host, roots, now: now(), verify: true, suites: offer, alpn: None, session };
+    let cfg = Config { server_name: host, roots, now: now(), verify: true, suites: offer, alpn: None, session, client_auth: None };
     let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng())?;
@@ -244,6 +244,7 @@ fn real_server_via_proxy() {
         suites: &[client::TLS_CHACHA20_POLY1305_SHA256, client::TLS_AES_128_GCM_SHA256, client::TLS_AES_256_GCM_SHA384],
         alpn: Some("http/1.1"),
         session: None,
+        client_auth: None,
     };
     let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng()).unwrap_or_else(|e| panic!("{host}: {e}"));
     c.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
@@ -348,5 +349,94 @@ fn ocsp_stapling() {
     assert!(matches!(r, Err(client::Error::Certificate(ChainError::BadOcsp(_)))), "{r:?}");
     // Zımba yoksa bağlantı kabul edilir (tarayıcılardaki gibi yumuşak denetim)
     assert_eq!(run("ec.pem", "ec.key", Some("int.pem"), None), Ok(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn client_key_signatures_verified_by_openssl() {
+    if !have_openssl() {
+        return;
+    }
+    use crate::crypto::{ecdsa, rsa};
+    let dir = std::env::temp_dir().join(format!("larp-sign-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    sh(&dir, "openssl genrsa -out rsa.key 2048");
+    sh(&dir, "openssl rsa -in rsa.key -traditional -out rsa1.key");
+    sh(&dir, "openssl ecparam -name secp384r1 -genkey -noout -out ec384.key");
+    sh(&dir, "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ec256.key");
+    let msg = b"Larp istemci sertifikasi imza denemesi";
+    std::fs::write(dir.join("msg"), msg).unwrap();
+    for (name, hash) in [("rsa.key", "sha256"), ("rsa1.key", "sha384"), ("ec384.key", "sha384"), ("ec256.key", "sha256")] {
+        sh(&dir, &format!("openssl pkey -in {name} -pubout -out pub.pem"));
+        let key = x509::parse_private_key(&std::fs::read_to_string(dir.join(name)).unwrap()).expect(name);
+        let (alg, digest) = match hash {
+            "sha256" => (rsa::HashAlg::Sha256, crate::crypto::sha2::sha256(msg).to_vec()),
+            _ => (rsa::HashAlg::Sha384, rsa::HashAlg::Sha384.digest(msg)),
+        };
+        let (sig, opts) = match &key {
+            x509::PrivateKey::Ec { curve, d } => {
+                let (r, s) = ecdsa::sign(*curve, d, &digest).unwrap();
+                (ecdsa::der_sig(&r, &s), String::new())
+            }
+            x509::PrivateKey::Rsa { n, d } => {
+                let salt = vec![0x5a; alg.len()];
+                let sig = rsa::PrivateKey { n, d }.sign_pss(alg, msg, &salt).unwrap();
+                (sig, format!("-sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:{}", alg.len()))
+            }
+        };
+        std::fs::write(dir.join("sig"), &sig).unwrap();
+        sh(&dir, &format!("openssl dgst -{hash} {opts} -verify pub.pem -signature sig msg"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn client_certificate_against_openssl() {
+    if !have_openssl() {
+        return;
+    }
+    let dir = make_pki("cc");
+    std::fs::write(dir.join("client.ext"), "basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n").unwrap();
+    for (name, keygen) in [
+        ("cc-ec", "openssl ecparam -name prime256v1 -genkey -noout -out cc-ec.key"),
+        ("cc-p384", "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out cc-p384.key"),
+        ("cc-rsa", "openssl genrsa -out cc-rsa.key 2048"),
+    ] {
+        sh(&dir, keygen);
+        sh(&dir, &format!("openssl req -new -key {name}.key -out {name}.csr -subj '/CN=istemci-{name}'"));
+        sh(&dir, &format!("openssl x509 -req -in {name}.csr -CA root.pem -CAkey root.key -CAcreateserial -out {name}.pem -days 30 -extfile client.ext"));
+    }
+    let roots = pem(&dir, "root.pem");
+    let offer = [client::TLS_AES_128_GCM_SHA256];
+    let connect = |auth: Option<&client::ClientAuth>| -> Result<String, client::Error> {
+        let (_srv, port) = s_server_ex(&dir, "ec.pem", "ec.key", Some("int.pem"), "TLS_AES_128_GCM_SHA256", &["-Verify", "1", "-CAfile", "root.pem"], 1);
+        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &offer, alpn: None, session: None, client_auth: auth };
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng())?;
+        c.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+        let mut body = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = c.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n]);
+        }
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    };
+    for name in ["cc-ec", "cc-p384", "cc-rsa"] {
+        let auth = client::ClientAuth {
+            chain: pem(&dir, &format!("{name}.pem")),
+            key: x509::parse_private_key(&std::fs::read_to_string(dir.join(format!("{name}.key"))).unwrap()).unwrap(),
+        };
+        let body = connect(Some(&auth)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(body.contains(&format!("istemci-{name}")), "{name}: sunucu istemci sertifikasını görmedi:\n{body}");
+    }
+    // Sertifikasız: sunucu certificate_required (116) ile reddeder
+    let r = connect(None);
+    assert!(matches!(r, Err(client::Error::Alert(116))), "{r:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

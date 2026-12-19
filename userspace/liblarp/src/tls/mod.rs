@@ -10,7 +10,7 @@ pub mod x509;
 
 use alloc::vec::Vec;
 
-pub use client::{Client, Config, Error, Session, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256};
+pub use client::{Client, ClientAuth, Config, Error, Session, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256};
 
 use crate::net::TcpStream;
 
@@ -45,6 +45,8 @@ pub struct Options<'a> {
     pub alpn: Option<&'a str>,
     /// Sürdürülecek oturum
     pub session: Option<&'a Session>,
+    /// İstemci sertifikası (sunucu isterse)
+    pub client_auth: Option<&'a ClientAuth>,
 }
 
 impl Default for Options<'_> {
@@ -55,6 +57,7 @@ impl Default for Options<'_> {
             suites: &[TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384],
             alpn: None,
             session: None,
+            client_auth: None,
         }
     }
 }
@@ -83,6 +86,7 @@ pub fn connect(stream: TcpStream, host: &str, opts: &Options) -> Result<TlsStrea
         suites: opts.suites,
         alpn: opts.alpn,
         session: opts.session,
+        client_auth: opts.client_auth,
     };
     Client::connect(stream, &cfg, &mut rng)
 }
@@ -208,4 +212,21 @@ pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Opt
         Err(x509::ChainError::Revoked(_)) => Revocation::Revoked,
         Err(e) => Revocation::Unknown(e.to_string()),
     }
+}
+
+/// PEM dosyalarından istemci kimliği: sertifika zinciri ve gizli anahtar
+/// (anahtar sertifika dosyasında da olabilir).
+pub fn load_client_auth(cert_path: &str, key_path: Option<&str>) -> Result<ClientAuth, alloc::string::String> {
+    use alloc::string::ToString;
+    let text = crate::fs::read_to_string(cert_path).map_err(|e| alloc::format!("{cert_path}: {e}"))?;
+    let chain = x509::parse_pem(&text);
+    if chain.is_empty() {
+        return Err(alloc::format!("{cert_path}: sertifika yok"));
+    }
+    let key_text = match key_path {
+        Some(p) => crate::fs::read_to_string(p).map_err(|e| alloc::format!("{p}: {e}"))?,
+        None => text,
+    };
+    let key = x509::parse_private_key(&key_text).ok_or_else(|| "gizli anahtar okunamadı (şifresiz PEM: EC, RSA ya da PKCS#8)".to_string())?;
+    Ok(ClientAuth { chain, key })
 }
