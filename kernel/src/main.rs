@@ -312,12 +312,10 @@ fn draw_header() {
         let w = c.width();
         let fb = c.framebuffer();
         fb.fill_gradient_v(0, 0, w, HEADER_H, palette::SURFACE, palette::BACKGROUND);
-        // Alt kenarda mavi→mor vurgu çizgisi
+        // Alt kenarda sakin bir ayırıcı: yazı renginin ~%10'u (masaüstü paneliyle aynı)
+        let line = palette::BACKGROUND.blend(palette::FOREGROUND, 26);
         for x in 0..w {
-            let t = ((x * 255) / w.max(1)) as u8;
-            let col = palette::ACCENT.blend(palette::ACCENT_2, t);
-            fb.put_pixel(x, HEADER_H - 2, col);
-            fb.put_pixel(x, HEADER_H - 1, col);
+            fb.put_pixel(x, HEADER_H - 1, line);
         }
 
         let title = TextStyle {

@@ -23,7 +23,6 @@ pub mod palette {
     pub const FOREGROUND: Color = Color::hex(0xd8dee9);
     pub const MUTED: Color = Color::hex(0x6c7a96);
     pub const ACCENT: Color = Color::hex(0x7aa2f7);
-    pub const ACCENT_2: Color = Color::hex(0xbb9af7);
 
     /// ANSI 16 renk (normal + parlak).
     pub const ANSI: [Color; 16] = [
