@@ -885,6 +885,14 @@ def t_https(vm):
     d = os.path.join(vm.work, "pki")
     os.makedirs(d, exist_ok=True)
     make_test_pki(d)
+    # Test sertifikaları "şimdi" başlıyor; öykünmede konuğun saati geri kalabilir:
+    # Larp'ın kendi ntp'siyle ana makineye eşitle.
+    clock = FakeNtp(time.time)
+    try:
+        rc, out = run_with_password(vm, f"su -c 'ntp -q -p {clock.port} 10.0.2.2'", ["larp"])
+        expect(rc == 0, f"saat eşitlenemedi:\n{out}")
+    finally:
+        clock.close()
     servers = []
     try:
         def s_server(cert, key, suites, extra=()):
