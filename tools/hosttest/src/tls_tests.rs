@@ -193,3 +193,56 @@ fn handshake_against_openssl() {
     assert!(matches!(r, Err(client::Error::Alert(40))), "{r:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// İsteğe bağlı: HTTPS_PROXY üzerinden (CONNECT) gerçek bir sunucuya bağlanır.
+/// `LARP_TLS_HOST=github.com LARP_TLS_ROOTS=/etc/ssl/certs/ca-certificates.crt
+///  cargo test --target <ana makine> -- --ignored real_server`
+#[test]
+#[ignore]
+fn real_server_via_proxy() {
+    let host = std::env::var("LARP_TLS_HOST").unwrap_or_else(|_| "github.com".into());
+    let roots_path = std::env::var("LARP_TLS_ROOTS").unwrap_or_else(|_| "/etc/ssl/certs/ca-certificates.crt".into());
+    let roots = x509::parse_pem(&std::fs::read_to_string(&roots_path).unwrap());
+    let proxy = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")).ok();
+    let mut tcp = match &proxy {
+        Some(p) => {
+            let addr = p.trim_start_matches("http://").trim_end_matches('/');
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(s, "CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n").unwrap();
+            let mut resp = Vec::new();
+            let mut b = [0u8; 1];
+            while !resp.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                resp.push(b[0]);
+            }
+            let line = String::from_utf8_lossy(&resp);
+            assert!(line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"), "vekil: {line}");
+            s
+        }
+        None => TcpStream::connect((host.as_str(), 443)).unwrap(),
+    };
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let cfg = Config {
+        server_name: &host,
+        roots: &roots,
+        now: now(),
+        verify: true,
+        suites: &[client::TLS_CHACHA20_POLY1305_SHA256, client::TLS_AES_128_GCM_SHA256],
+        alpn: Some("http/1.1"),
+    };
+    let mut random = [0u8; 96];
+    std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut random).unwrap();
+    let mut c = Client::connect(Tcp(tcp), &cfg, &random).unwrap_or_else(|e| panic!("{host}: {e}"));
+    c.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+    let mut body = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = c.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&body);
+    println!("{host}: {} · sertifika {} · ALPN {:?} · {} bayt\n{}", c.suite_name(), c.peer_name, c.alpn, body.len(), text.lines().next().unwrap_or(""));
+    assert!(text.starts_with("HTTP/1.1 "), "{text}");
+}
