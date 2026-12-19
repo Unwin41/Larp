@@ -340,6 +340,30 @@ impl TextBox {
                 self.text.remove(b);
             }
             key::ENTER | key::KP_ENTER | key::TAB | key::ESC => return false,
+            // Pano: metin kutusunda seçim yok; Ctrl+C/X bütün metni alır
+            key::C if ev.ctrl() => {
+                super::clipboard::set(&self.text);
+                return false;
+            }
+            key::X if ev.ctrl() => {
+                super::clipboard::set(&self.text);
+                self.text.clear();
+                self.cursor = 0;
+            }
+            key::V if ev.ctrl() => {
+                let clip = super::clipboard::get();
+                let mut added = false;
+                for ch in clip.chars().filter(|c| !c.is_control()) {
+                    if self.len() >= self.max_len || self.allowed.is_some_and(|f| !f(ch)) {
+                        continue;
+                    }
+                    let b = self.byte_at(self.cursor);
+                    self.text.insert(b, ch);
+                    self.cursor += 1;
+                    added = true;
+                }
+                return added;
+            }
             _ => {
                 let Some(ch) = ev.ch.filter(|c| !c.is_control()) else { return false };
                 if ev.ctrl() || n >= self.max_len || self.allowed.is_some_and(|f| !f(ch)) {

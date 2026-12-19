@@ -1208,6 +1208,26 @@ def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
     ok_run(vm, "beep -f 1000 -l 400", 20)
+    # FLAC: ana makinede ffmpeg ile 660 Hz ton (44.1 kHz, 16 bit) → konukta play
+    if shutil.which("ffmpeg"):
+        import http.server, functools
+        d = os.path.join(vm.work, "ses")
+        os.makedirs(d, exist_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=660:duration=0.8:sample_rate=44100",
+                        "-af", "volume=4", "-c:a", "flac", os.path.join(d, "ton.flac")], check=True)
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=d))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            ok_run(vm, f"fetch -q -o /tmp/ton.flac http://10.0.2.2:{srv.server_address[1]}/ton.flac")
+        finally:
+            srv.shutdown()
+        time.sleep(0.5)
+        ok_run(vm, "play /tmp/ton.flac", 30, ["FLAC, 44100 Hz", "mono", "çalındı"])
+        time.sleep(3)  # QEMU'nun ses kaydı dosyasına yazması için
 
 
 def t_desktop(vm):
@@ -1226,10 +1246,10 @@ def t_desktop(vm):
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
     expect(img2[2] != img[2], "Ctrl+Alt+T ile terminal açılmadı")
-    # Ayarlar: menüden aç (Super, 6 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
+    # Ayarlar: menüden aç (Super, 9 aşağı, Enter), Tab ile duvar kâğıdı seçeneğine geç, bir alta in.
     vm.keys("meta_l")
     time.sleep(0.8)
-    vm.keys(*["down"] * 6, "ret")
+    vm.keys(*["down"] * 9, "ret")
     time.sleep(2.5)
     vm.keys("tab", "down")
     time.sleep(3)
@@ -1240,6 +1260,16 @@ def t_desktop(vm):
     time.sleep(5)
     img4 = vm.screenshot(os.path.join(vm.work, "masa4.ppm"))
     expect(pixel(img4, w - 40, h - 40) != pixel(img3, w - 40, h - 40), "duvar kâğıdı resmi uygulanmadı")
+    # Not Defteri (menüde 5.): yaz, hepsini seç, kopyala, sona git, yapıştır, Ctrl+S ile ~/notlar'a kaydet
+    vm.keys("meta_l")
+    time.sleep(0.8)
+    vm.keys(*["down"] * 5, "ret")
+    time.sleep(2)
+    vm.keys(*"merhaba")
+    vm.keys("ctrl-a", "ctrl-c", "ctrl-end", "ctrl-v", "ctrl-s")
+    time.sleep(1)
+    vm.keys(*"notlar", "ret")
+    time.sleep(1)
     # Print Screen: ekran görüntüsü ~/Resimler'e
     vm.keys("print")
     time.sleep(4)
@@ -1249,7 +1279,8 @@ def t_desktop(vm):
     ok_run(vm, "cat ~/.masa", contains=["duvar=1", "duvar_resmi=/usr/share/duvar/gece.jpg"])
     out = ok_run(vm, "resim ~/Resimler/ekran-*.png")
     expect(f"PNG {w}x{h}" in out, f"ekran görüntüsü:\n{out}")
-    ok_run(vm, "rm -r ~/.masa ~/Resimler")
+    ok_run(vm, "cat ~/notlar", contains=["merhabamerhaba"])
+    ok_run(vm, "rm -r ~/.masa ~/Resimler ~/notlar")
 
 
 def t_stress(vm):
@@ -1298,6 +1329,14 @@ def t_sound_file(vm):
     zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
     freq = zc / 2 / (len(seg) / rate)
     expect(900 < freq < 1100, f"bip frekansı {freq:.0f} Hz (1000 bekleniyordu)")
+    if shutil.which("ffmpeg"):
+        # Bipten sonraki ilk duyulur bölüm: FLAC'tan çalınan 660 Hz ton
+        later = [i for i in loud if i > a + rate // 2]
+        expect(later, "FLAC çalınmadı (bipten sonra ses yok)")
+        seg = s[later[0] + rate // 20:later[0] + rate // 20 + rate // 4]
+        zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
+        freq = zc / 2 / (len(seg) / rate)
+        expect(620 < freq < 700, f"FLAC tonu {freq:.0f} Hz (660 bekleniyordu)")
 
 
 def t_kernel_log(vm):

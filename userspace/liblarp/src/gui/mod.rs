@@ -2,6 +2,7 @@
 //! bileşenler (düğme, kaydırıcı, anahtar, seçenek grubu, metin kutusu, liste,
 //! kaydırma çubuğu). `masa` ve onun uygulamaları bunu kullanır.
 
+pub mod clipboard;
 pub mod event;
 pub mod gfx;
 pub mod theme;

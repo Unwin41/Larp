@@ -28,6 +28,9 @@ pub struct Terminal {
     w: i32,
     h: i32,
     view_drawn: usize,
+    /// Fareyle seçim: (sabit uç, hareketli uç) ekran (satır, sütun) olarak
+    sel: Option<((usize, usize), (usize, usize))>,
+    selecting: bool,
 }
 
 impl Terminal {
@@ -46,6 +49,8 @@ impl Terminal {
             w: 0,
             h: 0,
             view_drawn: 0,
+            sel: None,
+            selecting: false,
         };
         match t.spawn(cmd.as_deref()) {
             Ok(()) => {}
@@ -113,7 +118,57 @@ impl Terminal {
         }
     }
 
+    /// Sıralı seçim aralığı
+    fn sel_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (a, b) = self.sel?;
+        if a == b {
+            return None;
+        }
+        Some(if a < b { (a, b) } else { (b, a) })
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let (s, e) = self.sel_range()?;
+        let mut out = String::new();
+        for r in s.0..=e.0 {
+            let row = self.vt.display_row(r);
+            let from = if r == s.0 { s.1 } else { 0 };
+            let to = if r == e.0 { e.1 } else { self.vt.cols };
+            let line: String = (from..to).map(|c| row.get(c).map_or(' ', |cell| cell.ch)).collect();
+            out.push_str(line.trim_end());
+            if r != e.0 {
+                out.push('\n');
+            }
+        }
+        Some(out)
+    }
+
+    fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
+        let r = ((y - PAD).max(0) / LINE_H).min(self.vt.rows as i32 - 1) as usize;
+        let c = ((x - PAD + self.cw / 2).max(0) / self.cw).min(self.vt.cols as i32) as usize;
+        (r, c)
+    }
+
+    fn mark_sel_rows(&mut self) {
+        if let Some((a, b)) = self.sel {
+            for r in a.0.min(b.0)..=a.0.max(b.0) {
+                if r < self.vt.rows {
+                    self.vt.dirty[r] = true;
+                }
+            }
+        }
+    }
+
+    fn paste(&mut self) {
+        let t = larp::gui::clipboard::get();
+        if !t.is_empty() {
+            let t = t.replace("\r\n", "\n").replace('\n', "\r");
+            self.send(t.as_bytes());
+        }
+    }
+
     fn draw_row(&self, c: &mut Canvas, r: usize, cursor: Option<usize>) {
+        let sel = self.sel_range();
         let y = PAD + r as i32 * LINE_H;
         let row = self.vt.display_row(r);
         // Sağdaki boşluk da arka plan rengiyle
@@ -135,6 +190,12 @@ impl Terminal {
                     bg = TERM_FG;
                     fg = TERM_BG;
                 }
+            }
+            if let Some((s, e)) = sel
+                && (r, col) >= s
+                && (r, col) < e
+            {
+                bg = SELECTION;
             }
             if bg != TERM_BG {
                 c.fill(Rect::new(x, y, self.cw, LINE_H), bg);
@@ -254,6 +315,21 @@ impl App for Terminal {
             }
             return;
         }
+        // Ctrl+Shift+C / Ctrl+Shift+V: pano (Ctrl+C kabuğa kesme olarak gider)
+        if ev.ctrl() && ev.shift() && ev.code == key::C {
+            if let Some(t) = self.selected_text() {
+                larp::gui::clipboard::set(&t);
+            }
+            return;
+        }
+        if (ev.ctrl() && ev.shift() && ev.code == key::V) || (ev.shift() && ev.code == key::INSERT) {
+            self.paste();
+            return;
+        }
+        if self.sel.is_some() {
+            self.mark_sel_rows();
+            self.sel = None;
+        }
         if ev.shift() && (ev.code == key::PAGE_UP || ev.code == key::PAGE_DOWN) {
             let step = (self.vt.rows / 2) as isize;
             self.vt.scroll_view(if ev.code == key::PAGE_UP { step } else { -step });
@@ -293,8 +369,34 @@ impl App for Terminal {
     }
 
     fn mouse(&mut self, ev: &MouseEv, _ctx: &mut Ctx) {
-        if let MouseKind::Wheel(d) = ev.kind {
-            self.vt.scroll_view(-(d as isize) * 3);
+        match ev.kind {
+            MouseKind::Wheel(d) => self.vt.scroll_view(-(d as isize) * 3),
+            MouseKind::Down if ev.button == 1 => {
+                self.mark_sel_rows();
+                let p = self.cell_at(ev.x, ev.y);
+                self.sel = Some((p, p));
+                self.selecting = true;
+            }
+            MouseKind::Down if ev.button == 4 => self.paste(),
+            MouseKind::Move if self.selecting => {
+                let p = self.cell_at(ev.x, ev.y);
+                if let Some((a, b)) = self.sel
+                    && b != p
+                {
+                    self.mark_sel_rows();
+                    self.sel = Some((a, p));
+                    self.mark_sel_rows();
+                }
+            }
+            MouseKind::Up if self.selecting => {
+                self.selecting = false;
+                // Seçilen metin hemen panoya (X'teki gibi)
+                match self.selected_text() {
+                    Some(t) => larp::gui::clipboard::set(&t),
+                    None => self.sel = None,
+                }
+            }
+            _ => {}
         }
     }
 

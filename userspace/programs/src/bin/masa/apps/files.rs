@@ -118,13 +118,14 @@ impl Files {
         let full = larp::fs::join(&self.path, &e.name);
         if e.dir {
             self.navigate(&full);
+        } else if [".wav", ".flac"].iter().any(|x| e.name.to_ascii_lowercase().ends_with(x)) {
+            ctx.actions.push(Action::OpenAudio(full));
         } else if larp::image::is_image_name(&e.name) {
             ctx.actions.push(Action::OpenImage(full));
         } else if self.path == "/bin" {
             ctx.actions.push(Action::Run { cmd: quote(&full), title: e.name.clone(), hold: true });
         } else {
-            let cmd = alloc::format!("edit {}", quote(&full));
-            ctx.actions.push(Action::Run { cmd, title: alloc::format!("{} — edit", e.name), hold: false });
+            ctx.actions.push(Action::OpenText(full));
         }
     }
 

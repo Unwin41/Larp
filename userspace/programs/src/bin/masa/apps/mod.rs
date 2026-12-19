@@ -2,8 +2,11 @@
 
 pub mod about;
 pub mod calc;
+pub mod clock;
 pub mod files;
 pub mod monitor;
+pub mod music;
+pub mod notepad;
 pub mod settings;
 pub mod terminal;
 pub mod viewer;
@@ -27,6 +30,9 @@ pub enum AppKind {
     Settings,
     About,
     Images,
+    Notepad,
+    Clock,
+    Music,
 }
 
 pub enum Action {
@@ -46,6 +52,10 @@ pub enum Action {
     SetWallpaperImage(Option<String>),
     /// Resmi görüntüleyicide aç
     OpenImage(String),
+    /// Metin dosyasını Not Defteri'nde aç
+    OpenText(String),
+    /// Ses dosyasını Müzik'te çal
+    OpenAudio(String),
 }
 
 #[derive(Default)]
@@ -85,6 +95,9 @@ pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
         AppKind::Calculator => Box::new(calc::Calc::new()),
         AppKind::Settings => Box::new(settings::Settings::new()),
         AppKind::About => Box::new(about::About::new(w, h)),
+        AppKind::Music => Box::new(music::Music::new(None)),
+        AppKind::Clock => Box::new(clock::Clock::new()),
+        AppKind::Notepad => Box::new(notepad::Notepad::new(None)),
         AppKind::Images => Box::new(viewer::Viewer::new(&pictures_dir())),
     }
 }

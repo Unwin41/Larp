@@ -15,6 +15,8 @@ pub enum Icon {
     About,
     Settings,
     Image,
+    Clock,
+    Music,
     Logout,
     Reboot,
     Power,
@@ -72,6 +74,24 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
                 }
                 _ => {}
             }
+        }
+        Icon::Music => {
+            // Nota: iki sap, bağ ve iki baş
+            c.round_rect(r.inset(px(4)), px(8).max(2), 0x2b2f45);
+            let col = ACCENT;
+            c.fill(Rect::new(x + px(19), y + px(12), px(3).max(1), px(20)), col);
+            c.fill(Rect::new(x + px(33), y + px(10), px(3).max(1), px(20)), col);
+            c.line_q(qx + q(20), qy + q(13), qx + q(35), qy + q(10), lw * 3 / 2, col);
+            c.circle(x + px(17), y + px(33), px(5).max(2), col);
+            c.circle(x + px(31), y + px(31), px(5).max(2), col);
+        }
+        Icon::Clock => {
+            c.circle(x + s / 2, y + s / 2, px(20), 0x3b4261);
+            c.circle(x + s / 2, y + s / 2, px(17), 0xdfe3f0);
+            let (cx, cy) = (qx + q(24), qy + q(24));
+            c.line_q(cx, cy, qx + q(24), qy + q(13), lw, 0x2e3c64);
+            c.line_q(cx, cy, qx + q(32), qy + q(28), lw, 0x2e3c64);
+            c.circle(x + s / 2, y + s / 2, px(2).max(1), ACCENT);
         }
         Icon::Image => {
             // Çerçeve, tepe ve güneş

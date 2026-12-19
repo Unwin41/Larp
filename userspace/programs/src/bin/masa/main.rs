@@ -211,12 +211,15 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 11] = [
+const MENU: [MenuItem; 14] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
     MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
+    MenuItem::Launch(Icon::TextFile, "Not Defteri", AppKind::Notepad),
+    MenuItem::Launch(Icon::Clock, "Saat ve Takvim", AppKind::Clock),
     MenuItem::Launch(Icon::Image, "Resimler", AppKind::Images),
+    MenuItem::Launch(Icon::Music, "Müzik", AppKind::Music),
     MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
     MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
     MenuItem::Sep,
@@ -608,7 +611,7 @@ impl Desk {
     fn launch(&mut self, l: Launch) {
         match l {
             Launch::App(k) => self.open(k),
-            Launch::Readme => self.run(String::from("edit /home/larp/BENIOKU.txt"), String::from("BENİOKU — edit"), false),
+            Launch::Readme => self.add_window(Box::new(apps::notepad::Notepad::new(Some("/home/larp/BENIOKU.txt")))),
         }
     }
 
@@ -641,6 +644,8 @@ impl Desk {
                     self.wall = make_wallpaper(self.sw, self.sh, t, p.as_deref());
                     self.damage_all();
                 }
+                Action::OpenAudio(p) => self.add_window(Box::new(apps::music::Music::new(Some(&p)))),
+                Action::OpenText(p) => self.add_window(Box::new(apps::notepad::Notepad::new(Some(&p)))),
                 Action::OpenImage(p) => {
                     let app = Box::new(apps::viewer::Viewer::new(&p));
                     self.add_window(app);
@@ -1002,6 +1007,8 @@ impl Desk {
                 self.send_mouse(id, MouseKind::Down, bit, double);
             }
             Hit::Volume if bit == 1 => self.toggle_mute(),
+            // Paneldeki saat ve tarih: Saat ve Takvim
+            Hit::Panel if bit == 1 && self.mx > self.sw - 180 => self.open(AppKind::Clock),
             Hit::Menu(_) | Hit::Panel | Hit::Volume | Hit::Desktop => {}
         }
     }
@@ -1096,7 +1103,7 @@ impl Desk {
     fn update_status(&mut self) {
         let t = larp::time::DateTime::now();
         let clock = alloc::format!("{:02}:{:02}", t.hour, t.minute);
-        let date = alloc::format!("{} {} {}", t.day, &t.month_name()[..3.min(t.month_name().len())], short_day(t.weekday_name()));
+        let date = alloc::format!("{} {} {}", t.day, &t.month_name()[..3.min(t.month_name().len())], ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"][t.weekday as usize % 7]);
         let mut stats = String::new();
         if let Ok(si) = larp::system::info() {
             let (b, tt) = (si.cpu_busy_ticks, si.cpu_total_ticks);
@@ -1350,11 +1357,6 @@ impl Desk {
 }
 
 // ───────────────────────────── Çizim yardımcıları ─────────────────────────────
-
-fn short_day(name: &str) -> &str {
-    let end = name.char_indices().nth(3).map(|(i, _)| i).unwrap_or(name.len());
-    &name[..end]
-}
 
 fn cursor_rect(x: i32, y: i32) -> Rect {
     Rect::new(x, y, 12, 19)

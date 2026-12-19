@@ -10,6 +10,17 @@ pub mod key {
     pub const KP_ENTER: u16 = 0x11C;
     pub const F4: u16 = 0x3E;
     pub const T: u16 = 0x14;
+    /// Harf tuşları (konum kodları; Q düzeninde aynı yerde)
+    pub const A: u16 = 0x1E;
+    pub const C: u16 = 0x2E;
+    pub const F: u16 = 0x21;
+    pub const N: u16 = 0x31;
+    pub const O: u16 = 0x18;
+    pub const S: u16 = 0x1F;
+    pub const V: u16 = 0x2F;
+    pub const X: u16 = 0x2D;
+    pub const Y: u16 = 0x15;
+    pub const Z: u16 = 0x2C;
     pub const HOME: u16 = 0x147;
     pub const UP: u16 = 0x148;
     pub const PAGE_UP: u16 = 0x149;

@@ -238,8 +238,8 @@ page("ntp", "saati ağdan eşitler", "ntp [-n] [-q] [-p PORT] [SUNUCU]",
      [("-n", "yalnızca farkı göster"), ("-q", "sessiz"), ("-p PORT", "sunucu portu")], ["ntp -n", "su -c ntp"], ["date"])
 
 # ───────────────────────────── Ses ve donanım ─────────────────────────────
-page("play", "WAV çalar", "play [-v SES] [-q] DOSYA.wav...", "PCM 8/16/24/32 bit ve kayan nokta, her örnekleme hızı.",
-     [("-v SES", "bu çalma için ses düzeyi (0-100)"), ("-q", "sessiz")], ["play acilis.wav"], ["volume", "beep"])
+page("play", "WAV ve FLAC çalar", "play [-v SES] [-q] DOSYA...", "WAV (PCM 8/16/24/32 bit ve kayan nokta) ve FLAC; her örnekleme hızı 48 kHz'e çevrilir.",
+     [("-v SES", "bu çalma için ses düzeyi (0-100)"), ("-q", "sessiz")], ["play /usr/share/sounds/acilis.wav", "play /usr/share/muzik/sabah.flac"], ["volume", "beep", "masaustu"])
 page("beep", "bip sesi", "beep [-f HZ] [-l MS] [-r SAYI] [-d MS]", "",
      [("-f HZ", "frekans (880)"), ("-l MS", "süre (150)"), ("-r SAYI", "tekrar"), ("-d MS", "tekrarlar arası")], ["beep -f 440 -l 500"], ["play"])
 page("volume", "ses düzeyi", "volume [DÜZEY | +N | -N]", "Ses düzeyini (0-100) gösterir ya da ayarlar.", [], ["volume 60", "volume +10"], ["play"])
@@ -281,8 +281,12 @@ page("betik", "lsh betik dili", "",
 page("masaustu", "grafik masaüstü (masa)", "masa",
      "Pencereli masaüstü. Kısayollar: Super başlat menüsü, Ctrl+Alt+T terminal, Alt+Tab pencere değiştir, Alt+F4 kapat, "
      "Ctrl+Alt+Backspace oturumu kapat, Print Screen ekran görüntüsünü ~/Resimler'e PNG olarak kaydet. "
-     "Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi, Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, "
-     "1:1 ve sığdır, duvar kâğıdı yapma), Ayarlar, Larp Hakkında. Dosyalar'da resme çift tıklamak onu Resimler'de açar. "
+     "Uygulamalar: Terminal, Dosyalar, Sistem İzleyici, Hesap Makinesi, Not Defteri (Ctrl+S kaydet, Ctrl+O aç, Ctrl+F bul, "
+     "Ctrl+Z/Y geri al/yinele, Shift+ok ve fareyle seçim), Saat ve Takvim (paneldeki saate tıklayarak da açılır), "
+     "Resimler (PNG/JPEG/BMP görüntüleyici; ←/→ ile geçiş, 1:1 ve sığdır, duvar kâğıdı yapma), Müzik (WAV/FLAC; ~/Müzik ya da "
+     "/usr/share/muzik; boşluk çal/duraklat, ←/→ 10 sn atla), Ayarlar, Larp Hakkında. Dosyalar resimleri, sesleri ve metinleri "
+     "ilgili uygulamada açar. Pano: Ctrl+C/X/V (Not Defteri, metin kutuları); terminalde fareyle seçilen metin panoya kopyalanır, "
+     "Ctrl+Shift+V ya da orta tık yapıştırır. "
      "Hazır duvar kâğıtları /usr/share/duvar altındadır. Ayarlar ~/.masa dosyasına yazılır.", [], ["masa"], ["lsh", "keymap", "resim"])
 page("resim", "resim bilgisi ve PNG'ye dönüştürme", "resim DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ",
      "PNG (her renk türü, 1-16 bit, aralamalı), JPEG (temel ve aşamalı, Huffman) ve BMP okur. Argümanlarla biçimi ve boyutu yazar; "
