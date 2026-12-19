@@ -771,6 +771,71 @@ def t_ntp(vm):
         srv.close()
 
 
+def make_test_pki(d):
+    """Kök (RSA) → ara (ECDSA P-384) → yaprak (ECDSA P-256) ve RSA yaprak; ad: 10.0.2.2."""
+    def sh(c):
+        subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.path.join(d, "ca.ext"), "w") as f:
+        f.write("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
+    with open(os.path.join(d, "leaf.ext"), "w") as f:
+        f.write("basicConstraints=CA:FALSE\nsubjectAltName=IP:10.0.2.2,DNS:larp.test\n")
+    sh("openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.pem -days 7 -subj '/CN=Larp Test Kok'"
+       " -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign")
+    sh("openssl ecparam -name secp384r1 -genkey -noout -out int.key")
+    sh("openssl req -new -key int.key -out int.csr -subj '/CN=Larp Test Ara'")
+    sh("openssl x509 -req -in int.csr -CA root.pem -CAkey root.key -CAcreateserial -out int.pem -days 7 -sha384 -extfile ca.ext")
+    sh("openssl ecparam -name prime256v1 -genkey -noout -out ec.key")
+    sh("openssl req -new -key ec.key -out ec.csr -subj '/CN=larp.test'")
+    sh("openssl x509 -req -in ec.csr -CA int.pem -CAkey int.key -CAcreateserial -out ec.pem -days 7 -extfile leaf.ext")
+    sh("openssl genrsa -out rsa.key 2048")
+    sh("openssl req -new -key rsa.key -out rsa.csr -subj '/CN=larp.test'")
+    sh("openssl x509 -req -in rsa.csr -CA root.pem -CAkey root.key -CAcreateserial -out rsa.pem -days 7 -extfile leaf.ext")
+
+
+def t_https(vm):
+    """fetch https://: ana makinedeki openssl s_server'a TLS 1.3 (ECDSA zinciri ve RSA)."""
+    if not shutil.which("openssl"):
+        print("    (openssl yok, atlandı)")
+        return
+    import http.server, functools
+    d = os.path.join(vm.work, "pki")
+    os.makedirs(d, exist_ok=True)
+    make_test_pki(d)
+    servers = []
+    try:
+        def s_server(cert, key, suites, extra=()):
+            port = free_port()
+            p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", cert, "-key", key, "-tls1_3",
+                                  "-ciphersuites", suites, "-www", *extra], cwd=d,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            servers.append(p)
+            for line in p.stdout:
+                if "ACCEPT" in line:
+                    break
+            return port
+        ec_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256", ["-cert_chain", "int.pem"])
+        rsa_port = s_server("rsa.pem", "rsa.key", "TLS_AES_128_GCM_SHA256")
+        # Kök sertifikayı konuğa düz HTTP ile ver
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        handler = functools.partial(Quiet, directory=d)
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        ok_run(vm, f"fetch -q -o /tmp/kok.pem http://10.0.2.2:{httpd.server_address[1]}/root.pem")
+        out = ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
+                     ["TLS_CHACHA20_POLY1305_SHA256", "sertifika: larp.test", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/", 60, ["TLS_AES_128_GCM_SHA256", "TLSv1.3"])
+        rc, out = vm.run(f"fetch https://10.0.2.2:{ec_port}/", 60)
+        expect(rc != 0 and "güvenilmeyen düzenleyici" in out, f"bilinmeyen kök kabul edildi:\n{out}")
+        ok_run(vm, f"fetch -k https://10.0.2.2:{ec_port}/", 60, ["uyarı", "TLSv1.3"])
+        httpd.shutdown()
+    finally:
+        for p in servers:
+            p.kill()
+            p.wait()
+
+
 def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
@@ -897,6 +962,7 @@ TESTS = [
     ("tcp-döngü", t_tcp_loopback),
     ("ntp", t_ntp),
     ("http-dışarıdan", t_http_host),
+    ("https", t_https),
     ("ses", t_sound),
     ("stres", t_stress),
     ("masaüstü", t_desktop),

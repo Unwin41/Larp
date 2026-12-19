@@ -32,9 +32,15 @@ pub mod aml;
 #[path = "crypto_mod.rs"]
 pub mod crypto;
 
+/// liblarp::tls'in Larp'tan bağımsız parçaları
+#[path = "tls_mod.rs"]
+pub mod tls;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod crypto_tests;
+#[cfg(test)]
+mod tls_tests;
 #[cfg(test)]
 mod aml_tests;

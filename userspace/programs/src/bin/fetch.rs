@@ -1,23 +1,28 @@
-//! /bin/fetch — HTTP/1.0 ile dosya indirir.
+//! /bin/fetch — HTTP/1.0 ile dosya indirir; https:// için TLS 1.3.
 
 #![no_std]
 #![no_main]
 
 use larp::fs::File;
 use larp::net::TcpStream;
+use larp::tls::{self, TlsStream};
 use larp::{String, cli, eprint, eprintln, io, println, time};
 
 larp::main!(main);
 
 struct Url<'a> {
+    https: bool,
     host: &'a str,
     port: u16,
     path: &'a str,
 }
 
 fn parse_url(s: &str) -> Option<Url<'_>> {
-    let rest = s.strip_prefix("http://").unwrap_or(s);
-    if s.starts_with("https://") {
+    let (https, rest) = match s.strip_prefix("https://") {
+        Some(r) => (true, r),
+        None => (false, s.strip_prefix("http://").unwrap_or(s)),
+    };
+    if rest.contains("://") {
         return None;
     }
     let (hostport, path) = match rest.find('/') {
@@ -26,12 +31,34 @@ fn parse_url(s: &str) -> Option<Url<'_>> {
     };
     let (host, port) = match hostport.rfind(':') {
         Some(i) => (&hostport[..i], hostport[i + 1..].parse().ok()?),
-        None => (hostport, 80),
+        None => (hostport, if https { 443 } else { 80 }),
     };
     if host.is_empty() {
         return None;
     }
-    Some(Url { host, port, path })
+    Some(Url { https, host, port, path })
+}
+
+/// Düz TCP ya da TLS bağlantısı
+enum Conn {
+    Plain(TcpStream),
+    Tls(TlsStream),
+}
+
+impl Conn {
+    fn write_all(&mut self, data: &[u8]) -> Result<(), larp::String> {
+        match self {
+            Conn::Plain(s) => s.write_all(data).map_err(|e| larp::format!("{e}")),
+            Conn::Tls(t) => t.write_all(data).map_err(|e| larp::format!("{e}")),
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, larp::String> {
+        match self {
+            Conn::Plain(s) => s.read(buf).map_err(|e| larp::format!("{e}")),
+            Conn::Tls(t) => t.read(buf).map_err(|e| larp::format!("{e}")),
+        }
+    }
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -39,10 +66,10 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn main() -> i32 {
-    let args = cli::parse("o");
+    let args = cli::parse("oc");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA] [-i] [-q] URL\n  HTTP ile indirir (https desteklenmez).\n  -o  çıktıyı dosyaya yaz (varsayılan: standart çıktı)\n  -i  yanıt başlıklarını da göster\n  -q  ilerleme yazma",
+            "fetch [-o DOSYA] [-i] [-q] [-c KÖKLER.pem] [-k] URL\n  HTTP ya da HTTPS (TLS 1.3) ile indirir.\n  -o  çıktıyı dosyaya yaz (varsayılan: standart çıktı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
@@ -62,7 +89,25 @@ fn main() -> i32 {
         Ok(s) => s,
         Err(e) => cli::fail(larp::format!("{}: {e}", url.host)),
     };
-    let host_hdr = if url.port == 80 { String::from(url.host) } else { larp::format!("{}:{}", url.host, url.port) };
+    let mut stream = if url.https {
+        let opts = tls::Options { extra_roots: args.value('c'), insecure: args.has('k'), ..Default::default() };
+        if opts.insecure {
+            eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
+        }
+        match tls::connect(stream, url.host, &opts) {
+            Ok(t) => {
+                if args.has('i') {
+                    eprintln!("TLS 1.3, {}, sertifika: {}", t.suite_name(), t.peer_name);
+                }
+                Conn::Tls(t)
+            }
+            Err(e) => cli::fail(larp::format!("{}: {e}", url.host)),
+        }
+    } else {
+        Conn::Plain(stream)
+    };
+    let default_port = if url.https { 443 } else { 80 };
+    let host_hdr = if url.port == default_port { String::from(url.host) } else { larp::format!("{}:{}", url.host, url.port) };
     let req = larp::format!(
         "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: larp-fetch/1.0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
         url.path, host_hdr

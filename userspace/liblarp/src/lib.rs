@@ -37,6 +37,7 @@ pub mod system;
 pub mod term;
 pub mod thread;
 pub mod time;
+pub mod tls;
 pub mod tty;
 pub mod users;
 

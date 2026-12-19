@@ -250,8 +250,8 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [ ] Kendi tasarımımız küçük oyunlar — **M**
 
 ### Aşama 20 — İnternet
-- [ ] Kriptografi: SHA-256, HMAC, X25519, ChaCha20-Poly1305, AES-GCM, RSA/ECDSA doğrulama — **L**
-- [ ] TLS 1.3 istemcisi + sertifika doğrulama → `fetch https://...` — **XL**
+- [x] Kriptografi: SHA-256, HMAC, X25519, ChaCha20-Poly1305, AES-GCM, RSA/ECDSA doğrulama — **L** ✅ (`liblarp::crypto`: SHA-256/384/512, HMAC, HKDF, ChaCha20-Poly1305, AES-128-GCM, X25519, RSA PKCS#1 v1.5 ve PSS, ECDSA P-256/P-384; `make unit`: RFC örnekleri + python3-cryptography vektörleri)
+- [x] TLS 1.3 istemcisi + sertifika doğrulama → `fetch https://...` — **XL** ✅ (`liblarp::tls`: X25519, ChaCha20-Poly1305 / AES-128-GCM, ECDSA ve RSA-PSS sunucu imzaları, X.509 zinciri, geçerlilik tarihleri, SAN/joker ad denetimi, KeyUpdate; kökler `/etc/ssl/certs.pem` (Mozilla). Testler: ana makinede ve QEMU'da `openssl s_server`'a karşı. Eksik: oturum sürdürme, P-256 anahtar değişimi (HelloRetryRequest), AES-256-GCM, iptal (OCSP/CRL) denetimi)
 - [ ] HTTP/1.1 (kalıcı bağlantı, chunked), `httpd`'de CGI benzeri betikler — **M**
 - [ ] Metin tabanlı web tarayıcısı (`gez`: HTML → biçimli metin, bağlantılar) ve sonra grafik sürümü — **XL**
 - [ ] IPv6 (SLAAC, ICMPv6, ND) — **L**

@@ -1,0 +1,344 @@
+//! X.509 sertifikaları: ayrıştırma, imza zinciri, geçerlilik ve ad denetimi.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::der::{self, Reader, Tlv};
+use crate::crypto::ecdsa::{self, Curve};
+use crate::crypto::rsa::{self, HashAlg};
+
+// OID'ler (DER içeriği)
+const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+const OID_SHA256_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+const OID_SHA384_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
+const OID_SHA512_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+const OID_EC: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+const OID_ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+const OID_ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
+const OID_SAN: &[u8] = &[0x55, 0x1d, 0x11];
+const OID_BASIC: &[u8] = &[0x55, 0x1d, 0x13];
+const OID_CN: &[u8] = &[0x55, 0x04, 0x03];
+
+/// Sertifikanın açık anahtarı
+#[derive(Clone, Debug)]
+pub enum PublicKey<'a> {
+    Rsa { n: &'a [u8], e: &'a [u8] },
+    Ec { curve: Curve, point: &'a [u8] },
+}
+
+/// Sertifika imza algoritması
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigAlg {
+    RsaPkcs1(HashAlg),
+    Ecdsa(HashAlg),
+}
+
+#[derive(Clone, Debug)]
+pub struct Certificate<'a> {
+    /// İmzalanan kısım (TBSCertificate, başlık dahil)
+    pub tbs: &'a [u8],
+    pub sig_alg: Option<SigAlg>,
+    pub signature: &'a [u8],
+    /// Ham DER adları (zincir eşleştirme için)
+    pub issuer: &'a [u8],
+    pub subject: &'a [u8],
+    pub not_before: u64,
+    pub not_after: u64,
+    pub key: Option<PublicKey<'a>>,
+    pub is_ca: bool,
+    /// subjectAltName dNSName girdileri
+    pub dns_names: Vec<&'a str>,
+    /// subjectAltName iPAddress girdileri
+    pub ip_addrs: Vec<&'a [u8]>,
+}
+
+fn sig_alg(oid: &[u8]) -> Option<SigAlg> {
+    Some(match oid {
+        OID_SHA256_RSA => SigAlg::RsaPkcs1(HashAlg::Sha256),
+        OID_SHA384_RSA => SigAlg::RsaPkcs1(HashAlg::Sha384),
+        OID_SHA512_RSA => SigAlg::RsaPkcs1(HashAlg::Sha512),
+        OID_ECDSA_SHA256 => SigAlg::Ecdsa(HashAlg::Sha256),
+        OID_ECDSA_SHA384 => SigAlg::Ecdsa(HashAlg::Sha384),
+        OID_ECDSA_SHA512 => SigAlg::Ecdsa(HashAlg::Sha512),
+        _ => return None,
+    })
+}
+
+fn parse_spki(spki: Tlv<'_>) -> Option<PublicKey<'_>> {
+    let mut r = spki.reader();
+    let mut alg = r.expect(der::SEQUENCE)?.reader();
+    let oid = alg.expect(der::OID)?;
+    let bits = r.expect(der::BIT_STRING)?.bit_string()?;
+    match oid.value {
+        OID_RSA => {
+            let mut k = Reader::new(bits).expect(der::SEQUENCE)?.reader();
+            let n = k.expect(der::INTEGER)?.unsigned()?;
+            let e = k.expect(der::INTEGER)?.unsigned()?;
+            Some(PublicKey::Rsa { n, e })
+        }
+        OID_EC => {
+            let curve = match alg.expect(der::OID)?.value {
+                OID_P256 => Curve::P256,
+                OID_P384 => Curve::P384,
+                _ => return None,
+            };
+            Some(PublicKey::Ec { curve, point: bits })
+        }
+        _ => None,
+    }
+}
+
+impl<'a> Certificate<'a> {
+    /// DER kodlu sertifikayı ayrıştırır.
+    pub fn parse(data: &'a [u8]) -> Option<Certificate<'a>> {
+        let mut top = Reader::new(data).expect(der::SEQUENCE)?.reader();
+        let tbs = top.expect(der::SEQUENCE)?;
+        let alg = top.expect(der::SEQUENCE)?;
+        let signature = top.expect(der::BIT_STRING)?.bit_string()?;
+        let sig_oid = alg.reader().expect(der::OID)?;
+
+        let mut t = tbs.reader();
+        t.optional(0xa0); // sürüm
+        t.expect(der::INTEGER)?; // seri numarası
+        t.expect(der::SEQUENCE)?; // imza algoritması (dıştakiyle aynı)
+        let issuer = t.expect(der::SEQUENCE)?;
+        let mut validity = t.expect(der::SEQUENCE)?.reader();
+        let not_before = der::time(&validity.next()?)?;
+        let not_after = der::time(&validity.next()?)?;
+        let subject = t.expect(der::SEQUENCE)?;
+        let key = parse_spki(t.expect(der::SEQUENCE)?);
+        let mut cert = Certificate {
+            tbs: tbs.raw,
+            sig_alg: sig_alg(sig_oid.value),
+            signature,
+            issuer: issuer.raw,
+            subject: subject.raw,
+            not_before,
+            not_after,
+            key,
+            is_ca: false,
+            dns_names: Vec::new(),
+            ip_addrs: Vec::new(),
+        };
+        t.optional(0x81);
+        t.optional(0x82);
+        if let Some(ext) = t.optional(0xa3) {
+            let mut list = ext.reader().expect(der::SEQUENCE)?.reader();
+            while let Some(e) = list.next() {
+                let mut e = e.reader();
+                let oid = e.expect(der::OID)?;
+                e.optional(der::BOOLEAN);
+                let val = e.expect(der::OCTET_STRING)?;
+                match oid.value {
+                    OID_SAN => {
+                        let mut names = Reader::new(val.value).expect(der::SEQUENCE)?.reader();
+                        while let Some(n) = names.next() {
+                            match n.tag {
+                                0x82 => {
+                                    if let Ok(s) = core::str::from_utf8(n.value) {
+                                        cert.dns_names.push(s);
+                                    }
+                                }
+                                0x87 => cert.ip_addrs.push(n.value),
+                                _ => {}
+                            }
+                        }
+                    }
+                    OID_BASIC => {
+                        let mut bc = Reader::new(val.value).expect(der::SEQUENCE)?.reader();
+                        if let Some(b) = bc.optional(der::BOOLEAN) {
+                            cert.is_ca = b.value.first().is_some_and(|&v| v != 0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(cert)
+    }
+
+    /// Bu sertifika `issuer`'ın anahtarıyla imzalanmış mı?
+    pub fn signed_by(&self, issuer: &Certificate) -> bool {
+        let (Some(alg), Some(key)) = (self.sig_alg, &issuer.key) else { return false };
+        verify_sig(key, alg, self.tbs, self.signature)
+    }
+
+    /// Okunabilir konu adı (ortak ad varsa o)
+    pub fn subject_name(&self) -> String {
+        common_name(self.subject).unwrap_or_else(|| String::from("?"))
+    }
+
+    /// Ana makine adı sertifikaya uyuyor mu (SAN; joker yalnızca en soldaki etiket)
+    pub fn matches_host(&self, host: &str) -> bool {
+        if let Some(ip) = parse_ipv4(host) {
+            return self.ip_addrs.iter().any(|a| *a == ip);
+        }
+        let host = host.trim_end_matches('.');
+        self.dns_names.iter().any(|pat| {
+            let pat = pat.trim_end_matches('.');
+            if let Some(suffix) = pat.strip_prefix("*.") {
+                match host.split_once('.') {
+                    Some((label, rest)) => !label.is_empty() && rest.eq_ignore_ascii_case(suffix) && suffix.contains('.'),
+                    None => false,
+                }
+            } else {
+                pat.eq_ignore_ascii_case(host)
+            }
+        })
+    }
+}
+
+fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut parts = s.split('.');
+    for o in out.iter_mut() {
+        *o = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+/// Adın ortak adı (CN) bileşeni
+fn common_name(name: &[u8]) -> Option<String> {
+    let mut rdns = Reader::new(name).expect(der::SEQUENCE)?.reader();
+    while let Some(set) = rdns.next() {
+        let mut set = set.reader();
+        while let Some(atv) = set.next() {
+            let mut a = atv.reader();
+            if a.expect(der::OID)?.value == OID_CN {
+                let v = a.next()?;
+                return core::str::from_utf8(v.value).ok().map(String::from);
+            }
+        }
+    }
+    None
+}
+
+/// Genel imza doğrulama: sertifika imzaları ve TLS CertificateVerify
+pub fn verify_sig(key: &PublicKey, alg: SigAlg, msg: &[u8], sig: &[u8]) -> bool {
+    match (key, alg) {
+        (PublicKey::Rsa { n, e }, SigAlg::RsaPkcs1(h)) => rsa::PublicKey { n, e }.verify_pkcs1(h, msg, sig),
+        (PublicKey::Ec { curve, point }, SigAlg::Ecdsa(h)) => {
+            let Some((r, s)) = ecdsa::parse_der_sig(sig) else { return false };
+            ecdsa::verify(*curve, point, &h.digest(msg), &r, &s)
+        }
+        _ => false,
+    }
+}
+
+/// Zincir doğrulama hatası
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainError {
+    Empty,
+    Parse,
+    Expired(String),
+    NotYetValid(String),
+    NameMismatch(String),
+    UnknownIssuer(String),
+    BadSignature(String),
+    TooLong,
+}
+
+impl core::fmt::Display for ChainError {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        match self {
+            ChainError::Empty => write!(f, "sunucu sertifika göndermedi"),
+            ChainError::Parse => write!(f, "sertifika çözümlenemedi"),
+            ChainError::Expired(n) => write!(f, "sertifikanın süresi dolmuş: {n}"),
+            ChainError::NotYetValid(n) => write!(f, "sertifika henüz geçerli değil: {n} (saat doğru mu?)"),
+            ChainError::NameMismatch(n) => write!(f, "sertifika bu ad için değil: {n}"),
+            ChainError::UnknownIssuer(n) => write!(f, "güvenilmeyen düzenleyici: {n}"),
+            ChainError::BadSignature(n) => write!(f, "sertifika imzası geçersiz: {n}"),
+            ChainError::TooLong => write!(f, "sertifika zinciri çok uzun"),
+        }
+    }
+}
+
+/// Sunucunun gönderdiği zinciri (ilk öğe yaprak) güvenilen köklere bağlar,
+/// geçerlilik tarihlerini ve ana makine adını denetler.
+pub fn verify_chain(chain: &[&[u8]], roots: &[Vec<u8>], host: &str, now: u64) -> Result<(), ChainError> {
+    let certs: Vec<Certificate> = chain.iter().map(|c| Certificate::parse(c).ok_or(ChainError::Parse)).collect::<Result<_, _>>()?;
+    let leaf = certs.first().ok_or(ChainError::Empty)?;
+    if !leaf.matches_host(host) {
+        return Err(ChainError::NameMismatch(host.into()));
+    }
+    let check_time = |c: &Certificate| {
+        if now < c.not_before {
+            Err(ChainError::NotYetValid(c.subject_name()))
+        } else if now > c.not_after {
+            Err(ChainError::Expired(c.subject_name()))
+        } else {
+            Ok(())
+        }
+    };
+    let mut cur = leaf.clone();
+    for _ in 0..8 {
+        check_time(&cur)?;
+        // Güvenilen bir kök bunu imzalamış mı?
+        for r in roots {
+            if let Some(root) = Certificate::parse(r)
+                && root.subject == cur.issuer
+                && cur.signed_by(&root)
+            {
+                return check_time(&root);
+            }
+        }
+        // Gönderilen ara sertifikalardan biri?
+        let next = certs[1..].iter().find(|c| c.subject == cur.issuer && c.is_ca);
+        match next {
+            Some(n) if cur.signed_by(n) => cur = n.clone(),
+            Some(_) => return Err(ChainError::BadSignature(cur.subject_name())),
+            None => return Err(ChainError::UnknownIssuer(common_name(cur.issuer).unwrap_or_else(|| String::from("?")))),
+        }
+    }
+    Err(ChainError::TooLong)
+}
+
+/// PEM metnindeki "CERTIFICATE" bloklarını DER olarak döner.
+pub fn parse_pem(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for line in text.lines() {
+        let l = line.trim();
+        if l == "-----BEGIN CERTIFICATE-----" {
+            cur = Some(String::new());
+        } else if l == "-----END CERTIFICATE-----" {
+            if let Some(b64) = cur.take()
+                && let Some(d) = base64(&b64)
+            {
+                out.push(d);
+            }
+        } else if let Some(c) = cur.as_mut() {
+            c.push_str(l);
+        }
+    }
+    out
+}
+
+fn base64(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let bytes: Vec<u8> = s.bytes().filter(|&c| c != b'=' && !c.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut acc = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            acc |= val(c)? << (18 - 6 * i);
+        }
+        let n = chunk.len() * 6 / 8;
+        for i in 0..n {
+            out.push((acc >> (16 - 8 * i)) as u8);
+        }
+    }
+    Some(out)
+}
