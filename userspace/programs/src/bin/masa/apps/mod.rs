@@ -139,13 +139,13 @@ pub fn create(kind: AppKind, w: i32, h: i32) -> Box<dyn App> {
 /// Düz bir düğme çizer. `state`: 0 normal, 1 üzerinde, 2 basılı/vurgulu.
 pub fn button(c: &mut Canvas, r: Rect, label: &str, state: u8, accent: bool) {
     let bg = match (accent, state) {
-        (true, 0) => 0x3d59a1,
-        (true, _) => 0x4d6bc0,
+        (true, 0) => ACCENT_STRONG,
+        (true, _) => ACCENT_HOVER,
         (false, 0) => SURFACE_2,
         (false, 1) => HOVER,
         (false, _) => SELECTION,
     };
-    c.round_rect(r, 6, bg);
+    c.round_rect(r, 8, bg);
     c.text_center(r, label, if accent { WHITE } else { TEXT }, Font::Regular);
 }
 

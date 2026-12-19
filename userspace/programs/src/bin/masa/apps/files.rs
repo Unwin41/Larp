@@ -209,7 +209,7 @@ impl App for Files {
             button(c, *r, labels[i], state, false);
         }
         let path_r = Rect::new(120, 8, w - 128, 28);
-        c.round_rect(path_r, 6, 0x15161e);
+        c.round_rect(path_r, 8, INSET);
         c.text_fit(path_r.x + 10, path_r.y + 6, &self.path, TEXT, Font::Regular, path_r.w - 20);
 
         // Liste

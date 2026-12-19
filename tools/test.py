@@ -688,7 +688,8 @@ def t_desktop(vm):
     pr, pg, pb = pixel(img, w // 2, 10)
     expect(pr < 60 and pg < 60 and pb < 80, f"panel rengi beklenmedik: {(pr, pg, pb)}")
     colors = {pixel(img, x, y) for x in range(0, w, 37) for y in range(0, h, 41)}
-    expect(len(colors) > 50, "ekran tek düze (masaüstü çizilmemiş)")
+    # Duvar kâğıdı bilerek sakin (tek nötrün iki tonu); çizilmemiş ekran 1-2 renk verir.
+    expect(len(colors) > 20, "ekran tek düze (masaüstü çizilmemiş)")
     vm.keys("ctrl-alt-t")
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
