@@ -512,10 +512,11 @@ fn client_hello(
     push_u16(&mut ks, share.1.len());
     ks.extend_from_slice(share.1);
     ext(&mut e, 51, &ks);
-    // psk_key_exchange_modes + pre_shared_key (son uzantı olmalı)
+    // psk_key_exchange_modes: her zaman (yoksa sunucu bilet göndermemeli, RFC 8446 §4.6.1)
+    ext(&mut e, 45, &[1, 1]); // psk_dhe_ke
+    // pre_shared_key (son uzantı olmalı)
     let mut binder_at = None;
     if let Some(p) = psk {
-        ext(&mut e, 45, &[1, 1]); // psk_dhe_ke
         let hl = HashKind::of(p.session.suite).len();
         let t = &p.session.ticket;
         let mut body = Vec::new();

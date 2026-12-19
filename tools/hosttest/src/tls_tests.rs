@@ -256,7 +256,16 @@ fn real_server_via_proxy() {
         body.extend_from_slice(&buf[..n]);
     }
     let text = String::from_utf8_lossy(&body);
-    println!("{host}: {} · sertifika {} · ALPN {:?} · {} bayt\n{}", c.suite_name(), c.peer_name, c.alpn, body.len(), text.lines().next().unwrap_or(""));
+    println!(
+        "{host}: {} · sertifika {} · ALPN {:?} · OCSP {} · {} bilet · {} bayt\n{}",
+        c.suite_name(),
+        c.peer_name,
+        c.alpn,
+        c.ocsp_good,
+        c.sessions.len(),
+        body.len(),
+        text.lines().next().unwrap_or("")
+    );
     assert!(text.starts_with("HTTP/1.1 "), "{text}");
 }
 
