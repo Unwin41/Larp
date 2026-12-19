@@ -529,6 +529,54 @@ def t_shell(vm):
     ok_run(vm, "grep -n b /tmp/a.txt", contains=["1:abc"])
 
 
+def t_script(vm):
+    """lsh betik dili: if/while/until/for/case, işlevler, $(...), $((...)), read, break/continue."""
+    out = ok_run(vm, "for i in 1 2 3; do echo n$i; done")
+    expect(re.search(r"n1\s+n2\s+n3", out), f"for döngüsü:\n{out}")
+    ok_run(vm, "x=5; if [ $x -gt 3 ]; then echo buyuk; elif [ $x -eq 3 ]; then echo esit; else echo kucuk; fi",
+           contains=["buyuk"])
+    ok_run(vm, "x=3; if [ $x -gt 3 ]; then echo buyuk; elif [ $x -eq 3 ]; then echo esit; else echo kucuk; fi",
+           contains=["esit"])
+    ok_run(vm, "i=0; while [ $i -lt 4 ]; do i=$((i + 1)); done; echo i=$i", contains=["i=4"])
+    ok_run(vm, "n=0; until [ $n -ge 2 ]; do n=$((n+1)); done; echo n=$n", contains=["n=2"])
+    ok_run(vm, "echo $((2 + 3 * 4)) $(( (2+3)*4 )) $((7 % 3)) $((1 << 4)) $((5 > 3 ? 10 : 20))",
+           contains=["14 20 1 16 10"])
+    ok_run(vm, 'echo "x$(echo abc)y" `echo ters`', contains=["xabcy ters"])
+    ok_run(vm, "n=$(seq 1 3 | wc -l); echo satir=$((n))", contains=["satir=3"])
+    ok_run(vm, "case larp.txt in *.rs) echo rust;; *.txt|*.md) echo metin;; *) echo diger;; esac", contains=["metin"])
+    ok_run(vm, "kare() { echo $(( $1 * $1 )); }; kare 7", contains=["49"])
+    ok_run(vm, "f() { return 3; }; f; echo r=$?", contains=["r=3"])
+    out = ok_run(vm, 'L="a b c"; for w in $L; do echo w=$w; done; for w in "$L"; do echo q=$w; done')
+    expect("w=a" in out and "w=c" in out and "q=a b c" in out, f"sözcük bölme:\n{out}")
+    out = ok_run(vm, "for i in 1 2 3 4 5; do if [ $i = 2 ]; then continue; fi; if [ $i = 4 ]; then break; fi; echo k$i; done")
+    expect("k1" in out and "k3" in out and "k2" not in out and "k5" not in out, f"break/continue:\n{out}")
+    ok_run(vm, 'echo "ali veli deli" | read a b; echo "$a/$b"', contains=["ali/veli deli"])
+    # Betik dosyası: konumsal parametreler, "$@", shift, local
+    ok_run(vm, """echo 'say() { local n=$#; echo "adet=$n"; for a in "$@"; do echo "[$a]"; done; }' > /tmp/s.sh""")
+    ok_run(vm, """echo 'say "$@"; shift; echo ilk=$1 n=${n}bos' >> /tmp/s.sh""")
+    out = ok_run(vm, 'lsh /tmp/s.sh "bir iki" uc')
+    expect(all(x in out for x in ["adet=2", "[bir iki]", "[uc]", "ilk=uc n=bos"]), f"betik parametreleri:\n{out}")
+    ok_run(vm, "lsh ~/ornek.sh bir iki", contains=["3'in karesi 9", "betik: ornek.sh", "2 argüman: bir iki"])
+    rc, out = vm.run("lsh -c 'if true; then echo x'")
+    expect(rc == 2 and "kapanmamış" in out, f"kapanmamış blok hatası beklenirdi ({rc}):\n{out}")
+    # Etkileşimli devam satırları
+    start = len(vm.text())
+    vm.type("if true\r")
+    expect(vm.wait_for(r"> ", 5, start), "devam istemi gelmedi")
+    vm.type("then echo cok-satir\r")
+    time.sleep(0.3)
+    vm.type("fi\r")
+    expect(vm.wait_for(r"cok-satir", 5, start), "çok satırlı if çalışmadı")
+    time.sleep(0.5)
+    # Ctrl+C sonsuz döngüyü durdurur
+    start = len(vm.text())
+    vm.type("while true; do sleep 1; done\r")
+    time.sleep(1.5)
+    vm.type("\x03")
+    time.sleep(1.0)
+    ok_run(vm, "echo dongu-bitti", contains=["dongu-bitti"])
+
+
 def t_jobs(vm):
     """İş denetimi: Ctrl+Z, jobs, fg, Ctrl+C, arka plan işi, SIGTTIN, kill %n."""
     start = len(vm.text())
@@ -830,6 +878,7 @@ TESTS = [
     ("bölümler", t_partitions),
     ("kurulum", t_install),
     ("kabuk", t_shell),
+    ("betik", t_script),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
     ("calc", t_calc),

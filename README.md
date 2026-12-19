@@ -34,8 +34,8 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 **Ağ**
 - Sürücüler: Intel e1000/e1000e (8254x, 82574, I217/82579), virtio-net
 - Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, pencere yönetimi), yerel döngü
-- DHCP ile otomatik adres, önbellekli DNS çözücü
-- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP), `nc`, `httpd` (web sunucusu), `netstat`
+- DHCP ile otomatik adres, önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
+- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
 
 **Ses**
 - Intel HD Audio: codec keşfi, çıkış yolu kurma, 48 kHz/16 bit stereo DMA, çok programlı karıştırma
@@ -46,7 +46,8 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Türkçe Q ve ABD klavye düzenleri (`keymap tr` / `keymap us`)
 
 **Kullanıcı alanı**
-- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, `&` arka plan işleri, değişkenler, joker karakterler, betikler
+- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, `&` arka plan işleri, değişkenler, joker karakterler
+- Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, `read`, `test`/`[`
 - `edit` (sözdizimi renklendirme, arama/değiştirme, geri alma), `less`, `top`
 - 60'tan fazla araç: `ls`, `cat`, `cp`, `mv`, `rm`, `grep` (düzenli ifade), `find`, `sort`, `ps`, `kill`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
 - `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, terminal, ağ, ses, matematik)

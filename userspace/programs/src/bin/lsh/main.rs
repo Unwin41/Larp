@@ -2,18 +2,23 @@
 //!
 //! Satır düzenleme, geçmiş, sekme tamamlama, boru hatları, yönlendirme,
 //! koşullu çalıştırma (`&&`, `||`), iş denetimi (`&`, Ctrl+Z, `fg`, `bg`,
-//! `jobs`, `kill %1`), ortam değişkenleri ve joker karakterler. Betik dosyası (`lsh betik.sh`) ya da `lsh -c "komut"`
-//! ile etkileşimsiz de çalışır.
+//! `jobs`, `kill %1`), ortam değişkenleri ve joker karakterler. Betik dili:
+//! `if/elif/else`, `while`/`until`, `for`, `case`, işlevler, `$(...)` ve
+//! `$((...))` (ayrıntılar `script.rs`, `arith.rs`). Betik dosyası
+//! (`lsh betik.sh`) ya da `lsh -c "komut"` ile etkileşimsiz de çalışır.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod arith;
 mod edit;
 mod parse;
+mod script;
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -26,7 +31,8 @@ use larp::signal;
 use larp::{env, eprintln, format, fs, io, println, time, tty};
 
 use edit::{Completer, Editor, ReadResult};
-use parse::{Connector, Pipeline, RedirOp, SimpleCommand, Vars, Word};
+use parse::{Connector, Part, Pipeline, RedirOp, SimpleCommand, Vars, Word};
+use script::Node;
 
 larp::main!(main);
 
@@ -50,6 +56,13 @@ const BUILTINS: &[(&str, &str)] = &[
     ("alias", "takma ad tanımla / listele (alias ll='ls -l')"),
     ("unalias", "takma adı sil"),
     ("time", "bir komutun süresini ölç"),
+    ("read", "standart girişten satır oku (read AD...; -p istem)"),
+    ("test", "koşul sına: -f/-d/-e yol, -z/-n dize, = != -eq -lt... (kısaca: [ ... ])"),
+    ("break", "döngüden çık (break N)"),
+    ("continue", "döngünün sonraki turuna geç"),
+    ("return", "işlevden dön (return KOD)"),
+    ("shift", "konumsal parametreleri kaydır ($2 → $1)"),
+    ("local", "işleve yerel değişken (local AD=değer)"),
     ("true", "başarı döner"),
     ("false", "başarısızlık döner"),
     ("help", "bu yardım"),
@@ -76,6 +89,16 @@ struct Job {
     last_pid: u64,
 }
 
+/// Döngü ve işlevlerden erken çıkış
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Flow {
+    Break(u32),
+    Continue(u32),
+    Return,
+    /// Ön plandaki iş Ctrl+C ile kesildi: tüm bileşik komut durur
+    Interrupt,
+}
+
 /// Bir işin ön planda beklenmesinin sonucu
 enum FgResult {
     Done(i32),
@@ -97,6 +120,19 @@ struct Shell {
     shell_pgid: u64,
     /// Durdurulmuş işler varken bir kez uyarıldı
     warned_stopped: bool,
+    /// Tanımlı işlevler
+    funcs: BTreeMap<String, Rc<Vec<Node>>>,
+    /// Konumsal parametreler ($1, $2, ...)
+    args: Vec<String>,
+    /// break/continue/return/Ctrl+C ile bekleyen erken çıkış
+    flow: Option<Flow>,
+    /// Varsayılan standart giriş/çıkış (komut yerine koyma ve işlev yönlendirmesi)
+    in_fd: usize,
+    out_fd: usize,
+    /// İşlev çağrılarında `local` ile değişen değişkenlerin eski değerleri
+    locals: Vec<Vec<(String, Option<String>)>>,
+    /// Komut yerine koyma geçici dosyaları için sayaç
+    sub_seq: u32,
 }
 
 impl Vars for Shell {
@@ -106,8 +142,18 @@ impl Vars for Shell {
             "$" => Some(process::getpid().to_string()),
             "PWD" => env::current_dir().ok(),
             "RANDOM" => Some(((time::monotonic_ns() >> 10) % 32768).to_string()),
+            "#" => Some(self.args.len().to_string()),
+            "@" | "*" => Some(self.args.join(" ")),
+            "0" => Some(self.vars.get("0").cloned().unwrap_or_else(|| String::from("lsh"))),
+            n if n.chars().all(|c| c.is_ascii_digit()) => {
+                n.parse::<usize>().ok().and_then(|i| self.args.get(i.wrapping_sub(1))).cloned()
+            }
             _ => self.vars.get(name).cloned(),
         }
+    }
+
+    fn list(&self, name: &str) -> Option<Vec<String>> {
+        (name == "@").then(|| self.args.clone())
     }
 }
 
@@ -132,7 +178,7 @@ struct Fds {
 }
 
 fn is_builtin(name: &str) -> bool {
-    BUILTINS.iter().any(|(n, _)| *n == name) || name == "."
+    BUILTINS.iter().any(|(n, _)| *n == name) || name == "." || name == "["
 }
 
 fn is_assignment(w: &str) -> Option<(&str, &str)> {
@@ -185,17 +231,18 @@ fn expand_glob(pattern: &str) -> Vec<String> {
 fn expand_words(words: &[Word], vars: &impl Vars) -> Vec<String> {
     let mut out = Vec::new();
     for w in words {
-        let e = w.expand(vars);
-        match &e.pattern {
-            Some(p) => {
-                let m = expand_glob(p);
-                if m.is_empty() {
-                    out.push(e.text);
-                } else {
-                    out.extend(m);
+        for e in w.expand_fields(vars) {
+            match &e.pattern {
+                Some(p) => {
+                    let m = expand_glob(p);
+                    if m.is_empty() {
+                        out.push(e.text);
+                    } else {
+                        out.extend(m);
+                    }
                 }
+                None => out.push(e.text),
             }
-            None => out.push(e.text),
         }
     }
     out
@@ -268,6 +315,13 @@ impl Shell {
             job_control: false,
             shell_pgid: 0,
             warned_stopped: false,
+            funcs: BTreeMap::new(),
+            args: Vec::new(),
+            flow: None,
+            in_fd: io::STDIN,
+            out_fd: io::STDOUT,
+            locals: Vec::new(),
+            sub_seq: 0,
         }
     }
 
@@ -545,7 +599,7 @@ impl Shell {
                 continue;
             }
             self.run_pipeline(pipeline, line);
-            if self.exit_requested.is_some() {
+            if self.exit_requested.is_some() || self.flow.is_some() {
                 return;
             }
         }
@@ -554,6 +608,27 @@ impl Shell {
     fn run_pipeline(&mut self, mut pipeline: Pipeline, line: &str) {
         for c in pipeline.commands.iter_mut() {
             self.apply_alias(c);
+        }
+        // Komut yerine koymaları çalıştır, çıktılarını sözcüklere yerleştir.
+        let mut sub_status = None;
+        for c in pipeline.commands.iter_mut() {
+            for w in c.words.iter_mut().chain(c.redirs.iter_mut().map(|r| &mut r.target)) {
+                if w.has_cmd() {
+                    self.substitute(w);
+                    sub_status = Some(self.status);
+                }
+            }
+        }
+        if self.flow == Some(Flow::Interrupt) {
+            return;
+        }
+        // İşlev çağrısı (tek komut, ön planda)
+        if pipeline.commands.len() == 1 && !pipeline.background {
+            let name = pipeline.commands[0].words.first().and_then(Word::plain);
+            if let Some(body) = name.and_then(|n| self.funcs.get(&n).cloned()) {
+                self.call_function(&pipeline.commands[0], &body);
+                return;
+            }
         }
         // `time` öneki
         let first = pipeline.commands.first().and_then(|c| c.words.first()).and_then(Word::plain);
@@ -576,7 +651,8 @@ impl Shell {
                     let (n, v) = is_assignment(t).unwrap();
                     self.vars.insert(String::from(n), String::from(v));
                 }
-                self.status = 0;
+                // `x=$(komut)`: durum komutunkidir.
+                self.status = sub_status.unwrap_or(0);
                 return;
             }
         }
@@ -605,8 +681,8 @@ impl Shell {
 
         for (i, cmd) in pipeline.commands.iter().enumerate() {
             let mut fds = Fds {
-                stdin: if i == 0 { io::STDIN } else { pipes[i - 1].0.fd() },
-                stdout: if i + 1 == n { io::STDOUT } else { pipes[i].1.fd() },
+                stdin: if i == 0 { self.in_fd } else { pipes[i - 1].0.fd() },
+                stdout: if i + 1 == n { self.out_fd } else { pipes[i].1.fd() },
                 stderr: io::STDERR,
                 owned: Vec::new(),
             };
@@ -729,6 +805,9 @@ impl Shell {
         }
 
         let code = self.foreground_job(job, false);
+        if code == 128 + signal::SIGINT as i32 {
+            self.flow = Some(Flow::Interrupt);
+        }
         if self.jobs.last().is_some_and(|j| j.last_pid == last_pid) {
             // Durduruldu: iş numarası tüketildi.
             self.next_job += 1;
@@ -893,6 +972,8 @@ impl Shell {
                 for a in &rest {
                     if let Some(v) = self.aliases.get(*a) {
                         let _ = writeln!(out, "{a}: '{v}' için takma ad");
+                    } else if self.funcs.contains_key(*a) {
+                        let _ = writeln!(out, "{a}: işlev");
                     } else if is_builtin(a) {
                         let _ = writeln!(out, "{a}: kabuğun yerleşik komutu");
                     } else if let Some(p) = resolve_command(a) {
@@ -1038,6 +1119,65 @@ impl Shell {
                 }
                 st
             }
+            "break" | "continue" => {
+                let n = rest.first().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1).max(1);
+                self.flow = Some(if args[0] == "break" { Flow::Break(n) } else { Flow::Continue(n) });
+                0
+            }
+            "return" => {
+                let code = rest.first().and_then(|s| s.parse().ok()).unwrap_or(self.status);
+                if self.locals.is_empty() {
+                    let _ = writeln!(err, "return: yalnızca işlev içinde kullanılabilir");
+                    1
+                } else {
+                    self.flow = Some(Flow::Return);
+                    code
+                }
+            }
+            "shift" => {
+                let n = rest.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
+                if n > self.args.len() {
+                    1
+                } else {
+                    self.args.drain(..n);
+                    0
+                }
+            }
+            "local" => {
+                if self.locals.is_empty() {
+                    let _ = writeln!(err, "local: yalnızca işlev içinde kullanılabilir");
+                    1
+                } else {
+                    for a in &rest {
+                        let (k, v) = is_assignment(a).unwrap_or((a, ""));
+                        let old = self.vars.get(k).cloned();
+                        if let Some(frame) = self.locals.last_mut() {
+                            frame.push((String::from(k), old));
+                        }
+                        self.vars.insert(String::from(k), String::from(v));
+                    }
+                    0
+                }
+            }
+            "read" => self.builtin_read(&rest, fds, &mut err),
+            "test" | "[" => {
+                let mut a: Vec<&str> = rest.clone();
+                if args[0] == "[" {
+                    if a.last() != Some(&"]") {
+                        let _ = writeln!(err, "[: `]` eksik");
+                        return 2;
+                    }
+                    a.pop();
+                }
+                match test_eval(&a) {
+                    Ok(true) => 0,
+                    Ok(false) => 1,
+                    Err(()) => {
+                        let _ = writeln!(err, "{}: geçersiz ifade", args[0]);
+                        2
+                    }
+                }
+            }
             "true" | "time" => 0,
             "false" => 1,
             "help" => {
@@ -1053,7 +1193,10 @@ impl Shell {
                 let _ = writeln!(
                     out,
                     "\nSözdizimi: a | b, a > dosya, a >> dosya, a < dosya, a 2>&1, a && b, a || b, a; b, a &\n\
-                     Değişkenler: AD=değer, $AD, $?, $$  ·  Joker: *.txt  ·  Kısayollar: ↑/↓ geçmiş, Tab tamamla,\n\
+                     Değişkenler: AD=değer, $AD, $?, $$, $1, $#, \"$@\"  ·  $(komut), $((1 + 2))  ·  Joker: *.txt\n\
+                     Betik: if/elif/else/fi, while/until ... do ... done, for AD in ...; do ... done,\n\
+                     \x20      case SÖZCÜK in desen) ...;; esac, ad() {{ ...; }}\n\
+                     Kısayollar: ↑/↓ geçmiş, Tab tamamla,\n\
                      Ctrl+A/E satır başı/sonu, Ctrl+U/K/W sil, Ctrl+L ekranı temizle, Ctrl+C iptal, Ctrl+D çık\n\
                      İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır"
                 );
@@ -1104,6 +1247,68 @@ impl Shell {
                 148
             }
         }
+    }
+
+    /// `read [-r] [-p İSTEM] [AD...]`: bir satır okur, sözcüklere bölüp
+    /// değişkenlere atar (sonuncusu kalanı alır; ad yoksa REPLY).
+    fn builtin_read(&mut self, rest: &[&str], fds: &Fds, err: &mut FdWriter) -> i32 {
+        let mut names: Vec<&str> = Vec::new();
+        let mut i = 0;
+        while i < rest.len() {
+            match rest[i] {
+                "-r" => {}
+                "-p" if i + 1 < rest.len() => {
+                    i += 1;
+                    let _ = io::write_all(fds.stderr, rest[i].as_bytes());
+                }
+                n if n.starts_with('-') => {
+                    let _ = writeln!(err, "read: bilinmeyen seçenek {n}");
+                    return 2;
+                }
+                n => names.push(n),
+            }
+            i += 1;
+        }
+        if names.is_empty() {
+            names.push("REPLY");
+        }
+        let from_tty = fds.stdin == io::STDIN && tty::is_tty(io::STDIN);
+        if from_tty {
+            self.cooked_tty();
+        }
+        let mut line: Vec<u8> = Vec::new();
+        let mut got_eof = false;
+        let mut b = [0u8; 1];
+        loop {
+            match larp::sys::read(fds.stdin, &mut b) {
+                Ok(1) if b[0] == b'\n' => break,
+                Ok(1) => line.push(b[0]),
+                _ => {
+                    got_eof = true;
+                    break;
+                }
+            }
+        }
+        if from_tty {
+            self.restore_tty();
+        }
+        let text = String::from_utf8_lossy(&line).into_owned();
+        let mut words = text.split_whitespace();
+        for (k, name) in names.iter().enumerate() {
+            let v = if k + 1 == names.len() {
+                // Son ad satırın kalanını (baştaki boşluklar atılarak) alır.
+                let used: Vec<&str> = text.split_whitespace().take(k).collect();
+                let mut rem = text.trim_start();
+                for u in used {
+                    rem = rem[rem.find(u).map(|p| p + u.len()).unwrap_or(0)..].trim_start();
+                }
+                String::from(rem.trim_end())
+            } else {
+                String::from(words.next().unwrap_or(""))
+            };
+            self.vars.insert(String::from(*name), v);
+        }
+        if got_eof && line.is_empty() { 1 } else { 0 }
     }
 
     fn builtin_kill(&mut self, rest: &[&str], out: &mut FdWriter, err: &mut FdWriter) -> i32 {
@@ -1200,23 +1405,277 @@ impl Shell {
     }
 
     fn run_script(&mut self, text: &str) {
-        let mut acc = String::new();
-        for line in text.lines() {
-            // Satır sonundaki `\` bir sonraki satırla birleştirir.
-            if let Some(l) = line.strip_suffix('\\') {
-                acc.push_str(l);
-                continue;
+        self.run_text(text);
+    }
+
+    /// Betik metnini ayrıştırıp çalıştırır.
+    fn run_text(&mut self, text: &str) {
+        match script::parse(text) {
+            Ok(nodes) => {
+                self.exec_nodes(&nodes);
+                // Döngü dışındaki break/continue ve en üst düzeydeki return yok sayılır.
+                self.flow = None;
             }
-            acc.push_str(line);
-            let l = core::mem::take(&mut acc);
-            self.run_line(&l);
-            if self.exit_requested.is_some() {
+            Err(script::Error::Incomplete) => {
+                eprintln!("lsh: sözdizimi hatası: beklenmeyen dosya sonu (kapanmamış blok ya da tırnak)");
+                self.status = 2;
+            }
+            Err(script::Error::Syntax(m)) => {
+                eprintln!("lsh: sözdizimi hatası: {m}");
+                self.status = 2;
+            }
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.flow.is_some() || self.exit_requested.is_some()
+    }
+
+    fn exec_nodes(&mut self, nodes: &[Node]) {
+        for n in nodes {
+            self.exec_node(n);
+            if self.stopped() {
                 return;
             }
         }
-        if !acc.is_empty() {
-            self.run_line(&acc);
+    }
+
+    /// Döngü gövdesinden sonra: true dönerse döngü bitmeli.
+    fn loop_flow(&mut self) -> Option<bool> {
+        match self.flow {
+            Some(Flow::Break(n)) => {
+                self.flow = if n > 1 { Some(Flow::Break(n - 1)) } else { None };
+                Some(true)
+            }
+            Some(Flow::Continue(n)) => {
+                if n > 1 {
+                    self.flow = Some(Flow::Continue(n - 1));
+                    Some(true)
+                } else {
+                    self.flow = None;
+                    Some(false)
+                }
+            }
+            Some(Flow::Return | Flow::Interrupt) => Some(true),
+            None if self.exit_requested.is_some() => Some(true),
+            None => None,
         }
+    }
+
+    fn exec_node(&mut self, n: &Node) {
+        match n {
+            Node::Line(s) => self.run_line(s),
+            Node::Group(b) => self.exec_nodes(b),
+            Node::Func(name, body) => {
+                self.funcs.insert(name.clone(), body.clone());
+                self.status = 0;
+            }
+            Node::If(branches, els) => {
+                for (cond, body) in branches {
+                    self.exec_nodes(cond);
+                    if self.stopped() {
+                        return;
+                    }
+                    if self.status == 0 {
+                        self.exec_nodes(body);
+                        return;
+                    }
+                }
+                match els {
+                    Some(e) => self.exec_nodes(e),
+                    None => self.status = 0,
+                }
+            }
+            Node::Loop { until, cond, body } => {
+                let mut last = 0;
+                loop {
+                    self.exec_nodes(cond);
+                    if self.stopped() {
+                        return;
+                    }
+                    if (self.status == 0) == *until {
+                        break;
+                    }
+                    self.exec_nodes(body);
+                    last = self.status;
+                    match self.loop_flow() {
+                        Some(true) => return,
+                        _ => {}
+                    }
+                }
+                self.status = last;
+            }
+            Node::For { var, words, body } => {
+                let items = match words {
+                    Some(t) => match parse::parse_words(t) {
+                        Ok(mut ws) => {
+                            for w in ws.iter_mut() {
+                                if w.has_cmd() {
+                                    self.substitute(w);
+                                }
+                            }
+                            expand_words(&ws, self)
+                        }
+                        Err(e) => {
+                            eprintln!("lsh: for: {e}");
+                            self.status = 2;
+                            return;
+                        }
+                    },
+                    None => self.args.clone(),
+                };
+                self.status = 0;
+                for it in items {
+                    self.vars.insert(var.clone(), it);
+                    self.exec_nodes(body);
+                    if self.loop_flow() == Some(true) {
+                        return;
+                    }
+                }
+            }
+            Node::Case { word, arms } => {
+                let Some(subject) = self.expand_one(word) else { return };
+                self.status = 0;
+                for (pats, body) in arms {
+                    let hit = pats.iter().any(|p| {
+                        let Ok(mut ws) = parse::parse_words(p) else { return false };
+                        let Some(w) = ws.first_mut() else { return false };
+                        if w.has_cmd() {
+                            self.substitute(w);
+                        }
+                        let e = w.expand(&*self);
+                        match e.pattern {
+                            Some(pat) => {
+                                let pc: Vec<char> = pat.chars().collect();
+                                let sc: Vec<char> = subject.chars().collect();
+                                parse::glob_match(&pc, &sc)
+                            }
+                            None => e.text == subject,
+                        }
+                    });
+                    if hit {
+                        self.exec_nodes(body);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tek bir sözcüğü bölmeden genişletir (case konusu).
+    fn expand_one(&mut self, text: &str) -> Option<String> {
+        match parse::parse_words(text) {
+            Ok(mut ws) if ws.len() == 1 => {
+                if ws[0].has_cmd() {
+                    self.substitute(&mut ws[0]);
+                }
+                Some(ws[0].expand(&*self).text)
+            }
+            Ok(_) => {
+                eprintln!("lsh: case: tek sözcük bekleniyordu: {text}");
+                self.status = 2;
+                None
+            }
+            Err(e) => {
+                eprintln!("lsh: case: {e}");
+                self.status = 2;
+                None
+            }
+        }
+    }
+
+    /// Sözcükteki `$(...)` parçalarını çalıştırıp çıktılarıyla değiştirir.
+    fn substitute(&mut self, w: &mut Word) {
+        for p in w.parts.iter_mut() {
+            if let Part::Cmd(text, quoted) = p {
+                let text = core::mem::take(text);
+                let out = self.capture(&text);
+                *p = Part::Sub(out, *quoted);
+            }
+        }
+    }
+
+    /// Komutları bu kabukta çalıştırır ve standart çıktılarını döner (sondaki
+    /// satır sonları atılır). Çıktı geçici bir dosyada toplanır: boru
+    /// kullanılsaydı büyük çıktıda yazan taraf okuyanı beklerken kilitlenirdi.
+    fn capture(&mut self, text: &str) -> String {
+        self.sub_seq += 1;
+        let path = format!("/tmp/.lsh-{}-{}", process::getpid(), self.sub_seq);
+        let f = match File::open_with(&path, open::WRITE | open::CREATE | open::TRUNCATE) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("lsh: komut yerine koyma: {path}: {e}");
+                self.status = 1;
+                return String::new();
+            }
+        };
+        let old_out = core::mem::replace(&mut self.out_fd, f.fd());
+        let old_exit = self.exit_requested.take();
+        let old_flow = self.flow.take();
+        match script::parse(text) {
+            Ok(nodes) => self.exec_nodes(&nodes),
+            Err(script::Error::Incomplete) => {
+                eprintln!("lsh: $(...): kapanmamış blok");
+                self.status = 2;
+            }
+            Err(script::Error::Syntax(m)) => {
+                eprintln!("lsh: $(...): {m}");
+                self.status = 2;
+            }
+        }
+        let interrupted = self.flow == Some(Flow::Interrupt);
+        self.out_fd = old_out;
+        self.exit_requested = old_exit;
+        self.flow = if interrupted { Some(Flow::Interrupt) } else { old_flow };
+        drop(f);
+        let data = fs::read(&path).unwrap_or_default();
+        let _ = fs::remove(&path);
+        let mut out = String::from_utf8_lossy(&data).into_owned();
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        out
+    }
+
+    /// İşlevi çağırır: konumsal parametreler ve yerel değişkenler çağrı
+    /// süresince değişir; yönlendirmeler gövdenin tamamına uygulanır.
+    fn call_function(&mut self, cmd: &SimpleCommand, body: &Rc<Vec<Node>>) {
+        let mut fds = Fds { stdin: self.in_fd, stdout: self.out_fd, stderr: io::STDERR, owned: Vec::new() };
+        if let Err(e) = self.open_redirs(cmd, &mut fds) {
+            eprintln!("lsh: {e}");
+            self.status = 1;
+            return;
+        }
+        if self.locals.len() >= 200 {
+            eprintln!("lsh: işlev çağrıları çok derin (200)");
+            self.status = 1;
+            self.flow = Some(Flow::Interrupt);
+            return;
+        }
+        let args = expand_words(&cmd.words, self);
+        let old_in = core::mem::replace(&mut self.in_fd, fds.stdin);
+        let old_out = core::mem::replace(&mut self.out_fd, fds.stdout);
+        let old_args = core::mem::replace(&mut self.args, args[1..].to_vec());
+        self.locals.push(Vec::new());
+        self.exec_nodes(body);
+        for (k, v) in self.locals.pop().unwrap_or_default().into_iter().rev() {
+            match v {
+                Some(v) => {
+                    self.vars.insert(k, v);
+                }
+                None => {
+                    self.vars.remove(&k);
+                }
+            }
+        }
+        self.args = old_args;
+        self.in_fd = old_in;
+        self.out_fd = old_out;
+        // return işlevde biter; işlevden taşan break/continue yok sayılır.
+        if matches!(self.flow, Some(Flow::Return | Flow::Break(_) | Flow::Continue(_))) {
+            self.flow = None;
+        }
+        drop(fds);
     }
 
     fn interactive_loop(&mut self) -> i32 {
@@ -1235,8 +1694,31 @@ impl Shell {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    self.editor.add_history(&line);
-                    self.run_line(&line);
+                    // Kapanmamış blok ya da tırnak: devam satırları iste.
+                    let mut text = line;
+                    let mut cancelled = false;
+                    while matches!(script::parse(&text), Err(script::Error::Incomplete)) {
+                        let mut editor = core::mem::replace(&mut self.editor, Editor::new());
+                        let r = editor.read_line("> ", self);
+                        self.editor = editor;
+                        match r {
+                            ReadResult::Line(l) => {
+                                text.push('\n');
+                                text.push_str(&l);
+                            }
+                            ReadResult::Interrupted => {
+                                self.status = 130;
+                                cancelled = true;
+                                break;
+                            }
+                            ReadResult::Eof => break,
+                        }
+                    }
+                    if cancelled {
+                        continue;
+                    }
+                    self.editor.add_history(&text.replace('\n', "; "));
+                    self.run_text(&text);
                     if let Some(code) = self.exit_requested.take() {
                         if !self.may_exit() {
                             continue;
@@ -1271,15 +1753,14 @@ fn main() -> i32 {
     match args.get(1).copied() {
         Some("-c") => {
             let cmd = args[2..].join(" ");
-            sh.run_line(&cmd);
+            sh.run_text(&cmd);
             io::flush();
             sh.exit_requested.unwrap_or(sh.status)
         }
         Some(script) => match fs::read_to_string(script) {
             Ok(s) => {
-                for (i, a) in args[1..].iter().enumerate() {
-                    sh.vars.insert(i.to_string(), String::from(*a));
-                }
+                sh.vars.insert(String::from("0"), String::from(script));
+                sh.args = args[2..].iter().map(|a| String::from(*a)).collect();
                 sh.run_script(&s);
                 io::flush();
                 sh.exit_requested.unwrap_or(sh.status)
@@ -1301,16 +1782,68 @@ fn main() -> i32 {
             sh.interactive_loop()
         }
         None => {
-            // Standart girişten satır satır betik
+            // Standart girişten betik: bileşik komut kapanana kadar satır biriktir.
+            let mut text = String::new();
             while let Some(line) = io::read_line() {
-                sh.run_line(&line);
+                text.push_str(&line);
+                text.push('\n');
+                if matches!(script::parse(&text), Err(script::Error::Incomplete)) {
+                    continue;
+                }
+                sh.run_text(&core::mem::take(&mut text));
                 if sh.exit_requested.is_some() {
                     break;
                 }
             }
+            if !text.trim().is_empty() && sh.exit_requested.is_none() {
+                sh.run_text(&text);
+            }
             io::flush();
             sh.exit_requested.unwrap_or(sh.status)
         }
+    }
+}
+
+/// `test` / `[` ifadesi: -e/-f/-d/-s/-r/-w/-x yol, -z/-n dize, = == !=,
+/// -eq -ne -lt -le -gt -ge, ! ifade, -a / -o bağlaçları.
+fn test_eval(a: &[&str]) -> Result<bool, ()> {
+    if let Some(i) = a.iter().rposition(|w| *w == "-o") {
+        return Ok(test_eval(&a[..i])? || test_eval(&a[i + 1..])?);
+    }
+    if let Some(i) = a.iter().rposition(|w| *w == "-a") {
+        if i > 0 && i + 1 < a.len() {
+            return Ok(test_eval(&a[..i])? && test_eval(&a[i + 1..])?);
+        }
+    }
+    match a {
+        [] => Ok(false),
+        ["!", rest @ ..] => test_eval(rest).map(|v| !v),
+        ["(", inner @ .., ")"] => test_eval(inner),
+        [s] => Ok(!s.is_empty()),
+        ["-e", p] => Ok(fs::exists(p)),
+        ["-f", p] => Ok(fs::exists(p) && !fs::is_dir(p)),
+        ["-d", p] => Ok(fs::is_dir(p)),
+        ["-s", p] => Ok(fs::metadata(p).is_ok_and(|s| s.size > 0)),
+        ["-r" | "-w" | "-x", p] => Ok(fs::exists(p)),
+        ["-L" | "-h", p] => Ok(fs::read_link(p).is_ok()),
+        ["-z", s] => Ok(s.is_empty()),
+        ["-n", s] => Ok(!s.is_empty()),
+        [x, "=" | "==", y] => Ok(x == y),
+        [x, "!=", y] => Ok(x != y),
+        [x, op, y] => {
+            let x: i64 = x.trim().parse().map_err(|_| ())?;
+            let y: i64 = y.trim().parse().map_err(|_| ())?;
+            Ok(match *op {
+                "-eq" => x == y,
+                "-ne" => x != y,
+                "-lt" => x < y,
+                "-le" => x <= y,
+                "-gt" => x > y,
+                "-ge" => x >= y,
+                _ => return Err(()),
+            })
+        }
+        _ => Err(()),
     }
 }
 

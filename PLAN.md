@@ -235,7 +235,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [ ] Sayfa önbelleği (dosya içerikleri için), takas (swap) dosyası — **L**
 
 ### Aşama 18 — Kabuk ve araçlar
-- [ ] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L**
+- [x] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L** ✅ (`until`, `break`/`continue N`, `return`, `local`, `shift`, `read`, yerleşik `test`/`[`, `$#`/`"$@"`, tırnaksız genişletmede sözcük bölme, ters tırnak; komut yerine koyma kabuğun içinde çalışır, çıktı geçici dosyada toplanır; etkileşimli kipte kapanmamış blokta `> ` devam istemi; Ctrl+C döngüyü keser)
 - [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
 - [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
 - [x] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S** ✅ (SNTP v4; `CLOCK_SET` sistem çağrısı RTC'ye de yazar; init açılışta `ntp --acilis` çalıştırır, `/etc/ntp` ile sunucu seçilir ya da `kapali`; test: ana makinede sahte SNTP sunucusu)
