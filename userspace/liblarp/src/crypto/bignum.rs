@@ -74,6 +74,11 @@ fn add_in(a: &mut [u32], b: &[u32]) -> u32 {
     c as u32
 }
 
+/// Maskeyle seçim: mask tüm bitler 1 ise `b`, 0 ise `a` (dallanmasız)
+fn select(mask: u32, a: &[u32], b: &[u32]) -> Limbs {
+    a.iter().zip(b.iter()).map(|(x, y)| (x & !mask) | (y & mask)).collect()
+}
+
 /// a -= b; ödünç almayı döner
 fn sub_in(a: &mut [u32], b: &[u32]) -> u32 {
     let mut br = 0i64;
@@ -161,11 +166,13 @@ impl Mont {
             t[k - 1] = s as u32;
             t[k] = t[k + 1] + (s >> 32) as u32;
         }
-        let mut r: Limbs = t[..k].to_vec();
-        if t[k] != 0 || cmp(&r, &self.m) != Ordering::Less {
-            sub_in(&mut r, &self.m);
-        }
-        r
+        // Son çıkarma dallanmasız: r - m'yi her zaman hesapla, maskeyle seç
+        let r: Limbs = t[..k].to_vec();
+        let mut d = r.clone();
+        let borrow = sub_in(&mut d, &self.m);
+        // t[k] != 0 ya da ödünç yoksa (r >= m) farkı al
+        let take = (((t[k] != 0) as u32) | (borrow ^ 1)).wrapping_neg();
+        select(take, &r, &d)
     }
 
     pub fn to_mont(&self, a: &[u32]) -> Limbs {
@@ -178,19 +185,35 @@ impl Mont {
         self.mul(a, &one)
     }
 
+    /// (a + b) mod m, dallanmasız
     pub fn add(&self, a: &[u32], b: &[u32]) -> Limbs {
         let mut r = a.to_vec();
         let c = add_in(&mut r, b);
-        if c != 0 || cmp(&r, &self.m) != Ordering::Less {
-            sub_in(&mut r, &self.m);
-        }
+        let mut d = r.clone();
+        let borrow = sub_in(&mut d, &self.m);
+        let take = ((c != 0) as u32 | (borrow ^ 1)).wrapping_neg();
+        select(take, &r, &d)
+    }
+
+    /// (a - b) mod m, dallanmasız
+    pub fn sub(&self, a: &[u32], b: &[u32]) -> Limbs {
+        let mut r = a.to_vec();
+        let borrow = sub_in(&mut r, b);
+        let mask = borrow.wrapping_neg();
+        let m: Limbs = self.m.iter().map(|x| x & mask).collect();
+        add_in(&mut r, &m);
         r
     }
 
-    pub fn sub(&self, a: &[u32], b: &[u32]) -> Limbs {
-        let mut r = a.to_vec();
-        if sub_in(&mut r, b) != 0 {
-            add_in(&mut r, &self.m);
+    /// Gizli üs için sabit zamanlı üs alma: her bitte çarp, sonucu maskeyle seç.
+    /// `bits`: üssün sabit bit uzunluğu (üssün kendi uzunluğu sızmasın diye).
+    pub fn pow_ct(&self, base: &[u32], exp: &[u32], bits: usize) -> Limbs {
+        let mut r = self.one.clone();
+        for i in (0..bits).rev() {
+            r = self.mul(&r, &r);
+            let t = self.mul(&r, base);
+            let mask = (bit(exp, i) as u32).wrapping_neg();
+            r = select(mask, &r, &t);
         }
         r
     }

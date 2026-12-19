@@ -1,8 +1,9 @@
 //! NIST P-256 ve P-384: ECDSA imza doğrulama (FIPS 186-4) ve ECDH anahtar
 //! değişimi (TLS'te P-256). Noktalar Jacobian koordinatlarında, alan öğeleri
-//! Montgomery biçiminde. ECDH, Montgomery merdiveninde koşullu takaslarla
-//! gizli bitlere göre dallanmaz (alan aritmetiğindeki son çıkarma ve sonsuz
-//! nokta denetimleri dışında; bunlar gizli skalerin baştaki sıfırlarını sızdırabilir).
+//! Montgomery biçiminde. Gizli skalerli işlemler sabit zamanlıdır: alan
+//! aritmetiği maskeli seçimle çalışır, merdiven koşullu takas kullanır ve
+//! skaler bit uzunluğu sabit olacak biçimde k+n ya da k+2n'ye çevrilir;
+//! merdiven P ve 2P'den başladığı için sonsuz noktaya hiç uğramaz.
 
 use alloc::vec::Vec;
 
@@ -181,12 +182,35 @@ impl Ctx {
         Some(Pt { x, y, z: f.one.clone() })
     }
 
-    /// k·P, koşullu takaslı Montgomery merdiveni
-    fn ladder(&self, k: &[u32], bits: usize, p: &Pt) -> Pt {
-        let mut r0 = self.inf();
-        let mut r1 = p.clone();
-        for i in (0..bits).rev() {
-            let b = bignum::bit(k, i) as u32;
+    /// k·P (k < n), sabit zamanlı Montgomery merdiveni.
+    /// k' = k + n ya da k + 2n: her durumda üst biti `nbits` konumunda olan
+    /// sayı (k'·P = k·P); merdiven r0 = P, r1 = 2P'den başlar.
+    fn ladder(&self, k: &[u32], order: &[u32], nbits: usize, p: &Pt) -> Pt {
+        let l = k.len() + 1;
+        let mut k1: Limbs = k.to_vec();
+        k1.push(0);
+        let mut n: Limbs = order.to_vec();
+        n.push(0);
+        let mut c = 0u64;
+        for i in 0..l {
+            let t = k1[i] as u64 + n[i] as u64 + c;
+            k1[i] = t as u32;
+            c = t >> 32;
+        }
+        let mut k2 = k1.clone();
+        c = 0;
+        for i in 0..l {
+            let t = k2[i] as u64 + n[i] as u64 + c;
+            k2[i] = t as u32;
+            c = t >> 32;
+        }
+        // k+n'nin nbits. biti 1 ise k+n, değilse k+2n
+        let use1 = (bignum::bit(&k1, nbits) as u32).wrapping_neg();
+        let kk: Limbs = k1.iter().zip(k2.iter()).map(|(a, b)| (a & use1) | (b & !use1)).collect();
+        let mut r0 = p.clone();
+        let mut r1 = self.double(p);
+        for i in (0..nbits).rev() {
+            let b = bignum::bit(&kk, i) as u32;
             cswap(b, &mut r0, &mut r1);
             r1 = self.add(&r0, &r1);
             r0 = self.double(&r0);
@@ -235,7 +259,8 @@ pub fn ecdh_public(curve: Curve, secret: &[u8]) -> Option<Vec<u8>> {
     let prm = curve.params();
     let g = Pt { x: f.to_mont(&hex_limbs(prm.gx, k)), y: f.to_mont(&hex_limbs(prm.gy, k)), z: f.one.clone() };
     let d = bignum::from_be(secret, k)?;
-    let q = ctx.ladder(&d, size * 8, &g);
+    let n = hex_limbs(prm.n, k);
+    let q = ctx.ladder(&d, &n, size * 8, &g);
     if ctx.is_inf(&q) {
         return None;
     }
@@ -253,7 +278,8 @@ pub fn ecdh_shared(curve: Curve, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> 
     let ctx = ctx_for(curve);
     let q = ctx.load_point(curve, peer)?;
     let d = bignum::from_be(secret, k)?;
-    let r = ctx.ladder(&d, size * 8, &q);
+    let n = hex_limbs(curve.params().n, k);
+    let r = ctx.ladder(&d, &n, size * 8, &q);
     if ctx.is_inf(&r) {
         return None;
     }
