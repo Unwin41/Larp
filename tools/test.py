@@ -799,6 +799,73 @@ def make_test_pki(d):
     sh("openssl x509 -req -in rsa.csr -CA root.pem -CAkey root.key -CAcreateserial -out rsa.pem -days 7 -extfile leaf.ext")
 
 
+class MiniProxy:
+    """Deneme vekili: CONNECT tüneli ve tam URL'li GET; konuğun 10.0.2.2'si ana makinenin 127.0.0.1'idir."""
+
+    def __init__(self):
+        self.requests = []
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def _pipe(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d:
+                    break
+                b.sendall(d)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _handle(self, c):
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            d = c.recv(4096)
+            if not d:
+                return c.close()
+            buf += d
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        line = head.split(b"\r\n")[0].decode()
+        self.requests.append(line)
+        method, target = line.split(" ")[:2]
+        if method == "CONNECT":
+            host, port = target.rsplit(":", 1)
+        else:
+            hp = target.split("://", 1)[1].split("/", 1)[0]
+            host, port = hp.rsplit(":", 1) if ":" in hp else (hp, "80")
+            path = "/" + target.split("://", 1)[1].split("/", 1)[1] if "/" in target.split("://", 1)[1] else "/"
+            head = head.replace(target.encode(), path.encode(), 1)
+        up = socket.create_connection(("127.0.0.1" if host == "10.0.2.2" else host, int(port)))
+        if method == "CONNECT":
+            c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            if rest:
+                up.sendall(rest)
+        else:
+            up.sendall(head + b"\r\n\r\n" + rest)
+        threading.Thread(target=self._pipe, args=(c, up), daemon=True).start()
+        self._pipe(up, c)
+
+    def close(self):
+        self.sock.close()
+
+
 def t_https(vm):
     """fetch https://: ana makinedeki openssl s_server'a TLS 1.3 (ECDSA zinciri ve RSA)."""
     if not shutil.which("openssl"):
@@ -833,6 +900,19 @@ def t_https(vm):
         out = ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
                      ["TLS_CHACHA20_POLY1305_SHA256", "sertifika: larp.test", "TLSv1.3"])
         ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/", 60, ["TLS_AES_128_GCM_SHA256", "TLSv1.3"])
+        # Vekil üzerinden: CONNECT tüneli (-x ve https_proxy) ve düz HTTP'de tam URL
+        proxy = MiniProxy()
+        try:
+            ok_run(vm, f"fetch -i -x http://10.0.2.2:{proxy.port} -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
+                   ["vekil: 10.0.2.2", "TLS_CHACHA20_POLY1305_SHA256", "TLSv1.3"])
+            ok_run(vm, f"https_proxy=http://10.0.2.2:{proxy.port} ; export https_proxy ; "
+                       f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/ ; unset https_proxy", 60, ["vekil:", "TLSv1.3"])
+            ok_run(vm, f"fetch -x http://10.0.2.2:{proxy.port} http://10.0.2.2:{httpd.server_address[1]}/root.pem",
+                   30, ["BEGIN CERTIFICATE"])
+            expect(any(r.startswith("CONNECT 10.0.2.2:") for r in proxy.requests), f"vekil CONNECT görmedi: {proxy.requests}")
+            expect(any(r.startswith("GET http://10.0.2.2:") for r in proxy.requests), f"vekil tam URL görmedi: {proxy.requests}")
+        finally:
+            proxy.close()
         rc, out = vm.run(f"fetch https://10.0.2.2:{ec_port}/", 60)
         expect(rc != 0 and "güvenilmeyen düzenleyici" in out, f"bilinmeyen kök kabul edildi:\n{out}")
         ok_run(vm, f"fetch -k https://10.0.2.2:{ec_port}/", 60, ["uyarı", "TLSv1.3"])

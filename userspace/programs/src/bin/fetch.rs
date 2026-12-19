@@ -66,10 +66,10 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn main() -> i32 {
-    let args = cli::parse("oc");
+    let args = cli::parse("ocx");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA] [-i] [-q] [-c KÖKLER.pem] [-k] URL\n  HTTP ya da HTTPS (TLS 1.3) ile indirir.\n  -o  çıktıyı dosyaya yaz (varsayılan: standart çıktı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)",
+            "fetch [-o DOSYA] [-i] [-q] [-c KÖKLER.pem] [-k] URL\n  HTTP ya da HTTPS (TLS 1.3) ile indirir.\n  -o  çıktıyı dosyaya yaz (varsayılan: standart çıktı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
@@ -81,14 +81,54 @@ fn main() -> i32 {
     if !quiet {
         eprintln!("{}:{} adresine bağlanılıyor...", url.host, url.port);
     }
-    let ip = match larp::net::resolve(url.host) {
+    // Vekil: -x ya da ortam değişkeni (https_proxy / http_proxy)
+    let env_proxy = |names: &[&str]| names.iter().find_map(|n| larp::env::var(n).filter(|v| !v.is_empty()));
+    let proxy_s = match args.value('x') {
+        Some(p) => Some(String::from(p)),
+        None if url.https => env_proxy(&["https_proxy", "HTTPS_PROXY"]),
+        None => env_proxy(&["http_proxy", "HTTP_PROXY"]),
+    };
+    let proxy = match &proxy_s {
+        Some(p) => match parse_url(p) {
+            Some(u) if !u.https => Some((u.host, u.port)),
+            _ => cli::fail(larp::format!("geçersiz vekil: {p} (http://ad:port bekleniyordu)")),
+        },
+        None => None,
+    };
+    let (conn_host, conn_port) = proxy.unwrap_or((url.host, url.port));
+    if (!quiet || args.has('i')) && proxy.is_some() {
+        eprintln!("vekil: {conn_host}:{conn_port}");
+    }
+    let ip = match larp::net::resolve(conn_host) {
         Ok(ip) => ip,
-        Err(e) => cli::fail(larp::format!("{}: {}", url.host, larp::net::resolve_error(e))),
+        Err(e) => cli::fail(larp::format!("{}: {}", conn_host, larp::net::resolve_error(e))),
     };
-    let stream = match TcpStream::connect_ip(ip, url.port) {
+    let stream = match TcpStream::connect_ip(ip, conn_port) {
         Ok(s) => s,
-        Err(e) => cli::fail(larp::format!("{}: {e}", url.host)),
+        Err(e) => cli::fail(larp::format!("{}: {e}", conn_host)),
     };
+    // HTTPS vekilde: CONNECT ile tünel aç
+    if url.https && proxy.is_some() {
+        let req = larp::format!("CONNECT {0}:{1} HTTP/1.1\r\nHost: {0}:{1}\r\n\r\n", url.host, url.port);
+        if let Err(e) = stream.write_all(req.as_bytes()) {
+            cli::fail(larp::format!("vekil: {e}"));
+        }
+        let mut resp = larp::Vec::new();
+        let mut b = [0u8; 1];
+        while !resp.ends_with(b"\r\n\r\n") {
+            match stream.read(&mut b) {
+                Ok(1) => resp.push(b[0]),
+                _ => cli::fail("vekil bağlantıyı kapattı"),
+            }
+            if resp.len() > 8192 {
+                cli::fail("vekil yanıtı çok uzun");
+            }
+        }
+        let first = String::from_utf8_lossy(&resp).lines().next().map(String::from).unwrap_or_default();
+        if first.split(' ').nth(1) != Some("200") {
+            cli::fail(larp::format!("vekil tüneli reddetti: {first}"));
+        }
+    }
     let mut stream = if url.https {
         let opts = tls::Options { extra_roots: args.value('c'), insecure: args.has('k'), ..Default::default() };
         if opts.insecure {
@@ -108,9 +148,11 @@ fn main() -> i32 {
     };
     let default_port = if url.https { 443 } else { 80 };
     let host_hdr = if url.port == default_port { String::from(url.host) } else { larp::format!("{}:{}", url.host, url.port) };
+    // Düz HTTP vekilde istek satırı tam URL'dir
+    let target = if proxy.is_some() && !url.https { larp::format!("http://{}{}", host_hdr, url.path) } else { String::from(url.path) };
     let req = larp::format!(
         "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: larp-fetch/1.0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-        url.path, host_hdr
+        target, host_hdr
     );
     if let Err(e) = stream.write_all(req.as_bytes()) {
         cli::fail(larp::format!("istek gönderilemedi: {e}"));
@@ -181,11 +223,17 @@ fn main() -> i32 {
             if !write(&rest) {
                 cli::fail("yazma hatası");
             }
+            if length.is_some_and(|l| total >= l) {
+                break; // gövde tamam: bağlantının kapanmasını beklemeye gerek yok
+            }
             continue;
         }
         total += data.len() as u64;
         if !write(data) {
             cli::fail("yazma hatası");
+        }
+        if length.is_some_and(|l| total >= l) {
+            break;
         }
         let now = time::monotonic_ns();
         if !quiet && now - last_report >= 250_000_000 {
