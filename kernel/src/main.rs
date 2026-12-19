@@ -319,7 +319,7 @@ fn draw_header() {
         }
 
         let title = TextStyle {
-            weight: FontWeight::Bold,
+            weight: FontWeight::Regular,
             size: RasterHeight::Size32,
             fg: palette::ACCENT,
             bg: palette::SURFACE.blend(palette::BACKGROUND, 90),
