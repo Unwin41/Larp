@@ -18,6 +18,7 @@ pub mod allocator;
 pub mod cli;
 pub mod disk;
 pub mod crypto;
+pub mod deflate;
 pub mod env;
 pub mod fb;
 pub mod fs;

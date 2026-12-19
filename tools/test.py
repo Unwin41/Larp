@@ -584,6 +584,52 @@ def t_script(vm):
     ok_run(vm, "echo dongu-bitti", contains=["dongu-bitti"])
 
 
+def t_tools(vm):
+    """tar, gzip/gunzip, diff, sed, xargs, cut, tr, watch, time."""
+    ok_run(vm, "mkdir -p /tmp/ar/alt && echo bir > /tmp/ar/a.txt && seq 1 2000 > /tmp/ar/alt/sayi.txt")
+    ok_run(vm, "cd /tmp && tar -czf /tmp/ar.tgz ar && tar -tzf /tmp/ar.tgz", contains=["ar/a.txt", "ar/alt/sayi.txt"])
+    ok_run(vm, "mkdir -p /tmp/ac && tar -xf /tmp/ar.tgz -C /tmp/ac && diff -r /tmp/ar /tmp/ac/ar && echo ayni", contains=["ayni"])
+    ok_run(vm, "cp /tmp/ar/alt/sayi.txt /tmp/s.txt && gzip /tmp/s.txt && ls /tmp/s.txt.gz && gunzip /tmp/s.txt.gz && wc -l /tmp/s.txt",
+           contains=["2000"])
+    out = ok_run(vm, "seq 1 5000 | gzip -9 | wc -c")
+    expect(int(out.split()[0]) < 12000, f"gzip küçültmedi: {out}")
+    ok_run(vm, "seq 1 300 | gzip | gzip -d | tail -1", contains=["300"])
+    # diff: farklılık ve çıkış kodu
+    ok_run(vm, "seq 1 10 > /tmp/d1 && seq 1 10 | sed 5d | sed 's/7/yedi/' > /tmp/d2")
+    rc, out = vm.run("diff -u /tmp/d1 /tmp/d2")
+    expect(rc == 1 and "-5" in out and "-7" in out and "+yedi" in out and "@@ -2,9 +2,8 @@" in out, f"diff:\n{out}")
+    rc, _ = vm.run("diff /tmp/d1 /tmp/d1")
+    expect(rc == 0, "aynı dosyalar için diff 0 dönmedi")
+    # sed
+    ok_run(vm, "echo 'ali veli' | sed 's/\\(a.*\\) \\(v.*\\)/\\2-\\1/'", contains=["veli-ali"])
+    ok_run(vm, "echo 'a1b2c3' | sed -E 's/[0-9]+/#/g'", contains=["a#b#c#"])
+    out = ok_run(vm, "seq 1 10 | sed -n '3,5p;$p'")
+    expect(out.split() == ["3", "4", "5", "10"], f"sed adresleri: {out!r}")
+    ok_run(vm, "seq 1 3 | sed '2i araya' | sed '$a son' | tr '\\n' ,", contains=["1,araya,2,3,son,"])
+    ok_run(vm, "echo merhaba | sed 'y/abc/ABC/'", contains=["merhABA"])
+    ok_run(vm, "seq 1 6 | sed -n 'h;n;G;p' | tr '\\n' ' '", contains=["2 1 4 3 6 5"])
+    ok_run(vm, "echo aaa | sed ':d;s/a/b/;td'", contains=["bbb"])
+    ok_run(vm, "seq 1 3 > /tmp/si.txt && sed -i.yedek 's/2/iki/' /tmp/si.txt && cat /tmp/si.txt /tmp/si.txt.yedek | tr '\\n' ,",
+           contains=["1,iki,3,1,2,3,"])
+    # xargs, cut, tr
+    ok_run(vm, "seq 1 6 | xargs -n 2 echo | tr '\\n' '|'", contains=["1 2|3 4|5 6|"])
+    ok_run(vm, "echo -e 'a b\\nc d' | xargs -I {} echo [{}] | tr '\\n' ' '", contains=["[a b] [c d]"])
+    ok_run(vm, "echo 'kok:x:0:0:yonetici:/root' | cut -d: -f1,5-", contains=["kok:yonetici:/root"])
+    ok_run(vm, "echo 'abcdefgh' | cut -c2-4,7", contains=["bcdg"])
+    ok_run(vm, "echo 'Merhaba Dunya' | tr a-z A-Z", contains=["MERHABA DUNYA"])
+    ok_run(vm, "echo 'aaabbbccc  dd' | tr -s 'a-z '", contains=["abc d"])
+    ok_run(vm, "echo 'a1b2c3' | tr -d '[:digit:]'", contains=["abc"])
+    ok_run(vm, "echo 'a1b2c3' | tr -cd '[:digit:]'", contains=["123"])
+    # time ve watch
+    ok_run(vm, "/bin/time sleep 1", contains=["gerçek   1."])
+    start = len(vm.text())
+    vm.type("watch -n 1 echo gozcu\r")
+    expect(vm.wait_for(r"gozcu[\s\S]*gozcu", 8, start), "watch komutu yinelemedi")
+    vm.type("\x03")
+    time.sleep(0.5)
+    ok_run(vm, "echo watch-bitti", contains=["watch-bitti"])
+
+
 def t_jobs(vm):
     """İş denetimi: Ctrl+Z, jobs, fg, Ctrl+C, arka plan işi, SIGTTIN, kill %n."""
     start = len(vm.text())
@@ -1071,6 +1117,7 @@ TESTS = [
     ("kurulum", t_install),
     ("kabuk", t_shell),
     ("betik", t_script),
+    ("araçlar", t_tools),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
     ("calc", t_calc),

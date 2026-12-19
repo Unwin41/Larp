@@ -236,7 +236,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 
 ### Aşama 18 — Kabuk ve araçlar
 - [x] lsh betik dili: `if/elif/else`, `for`, `while`, işlevler, `$(...)`, `case`, aritmetik `$((...))` — **L** ✅ (`until`, `break`/`continue N`, `return`, `local`, `shift`, `read`, yerleşik `test`/`[`, `$#`/`"$@"`, tırnaksız genişletmede sözcük bölme, ters tırnak; komut yerine koyma kabuğun içinde çalışır, çıktı geçici dosyada toplanır; etkileşimli kipte kapanmamış blokta `> ` devam istemi; Ctrl+C döngüyü keser; boru hattındaki işlevler tanımlar ve değişkenlerle alt kabukta çalışır)
-- [ ] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L**
+- [x] Yeni araçlar: `tar`, `gzip`/`gunzip` (inflate/deflate), `diff`, `sed`, `xargs`, `cut`, `tr`, `env`, `watch`, `time` — **L** ✅ (`liblarp::deflate`: inflate + LZ77/dinamik Huffman deflate, gzip/zlib, CRC-32/Adler-32; `liblarp::regex` yeniden yazıldı: gruplar, `|`, `{m,n}`, POSIX sınıfları, geri başvuru, BRE/ERE, doğrusal zamanlı geri izleme; tar USTAR + GNU/pax uzun ad, gzip, güvenli açma; diff Myers + birleşik biçim + `-r`; sed adresler/aralıklar/bloklar/etiketler/tutma alanı/`-i`)
 - [ ] `yardim`: her komut için Türkçe kılavuz sayfaları (`/usr/share/man`) — **M**
 - [x] `ntp`: saati ağdan eşitleme (açılışta otomatik) — **S** ✅ (SNTP v4; `CLOCK_SET` sistem çağrısı RTC'ye de yazar; init açılışta `ntp --acilis` çalıştırır, `/etc/ntp` ile sunucu seçilir ya da `kapali`; test: ana makinede sahte SNTP sunucusu)
 

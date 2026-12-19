@@ -58,6 +58,13 @@ for curve, hn in [(ec.SECP256R1(), "sha256"), (ec.SECP384R1(), "sha384"), (ec.SE
         pub = key.public_key().public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)
         line("ecdsa", curve=curve.name, hash=hn, pub=pub, msg=msg, r=r.to_bytes(size, "big"), s=s_.to_bytes(size, "big"), der=sig)
 
+import zlib, gzip as _gz
+samples = [b"", b"a", b"merhaba dunya " * 50, bytes(range(256)) * 8, rb(3000),
+           ("Larp isletim sistemi; " * 200).encode() + rb(500)]
+for i, data in enumerate(samples):
+    for lvl in (0, 1, 6, 9):
+        line("zlib", level=str(lvl), data=data, z=zlib.compress(data, lvl))
+    line("gzip", data=data, z=_gz.compress(data, 9, mtime=0))
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hosttest", "data", "crypto_vectors.txt")
 with open(path, "w") as f:
     f.write("# python3 tools/gen-crypto-vectors.py ile üretildi\n" + "\n".join(out) + "\n")

@@ -29,6 +29,8 @@ pub mod regex;
 pub mod aml;
 
 /// liblarp::crypto alt modülleri (mod.rs liblarp'a bağlı olduğundan tek tek)
+#[path = "../../../userspace/liblarp/src/deflate.rs"]
+pub mod deflate;
 #[path = "crypto_mod.rs"]
 pub mod crypto;
 
@@ -42,5 +44,7 @@ mod tests;
 mod crypto_tests;
 #[cfg(test)]
 mod tls_tests;
+#[cfg(test)]
+mod deflate_tests;
 #[cfg(test)]
 mod aml_tests;
