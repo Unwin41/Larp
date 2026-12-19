@@ -797,6 +797,16 @@ def make_test_pki(d):
     sh("openssl genrsa -out rsa.key 2048")
     sh("openssl req -new -key rsa.key -out rsa.csr -subj '/CN=larp.test'")
     sh("openssl x509 -req -in rsa.csr -CA root.pem -CAkey root.key -CAcreateserial -out rsa.pem -days 7 -extfile leaf.ext")
+    # OCSP yanıtları: RSA yaprak için "iyi", EC yaprak için "iptal"
+    for leaf, issuer, key, state, out in [("rsa.pem", "root.pem", "root.key", "V", "rsa-ocsp.der"),
+                                          ("ec.pem", "int.pem", "int.key", "R", "ec-revoked.der")]:
+        serial = subprocess.run(["openssl", "x509", "-serial", "-noout", "-in", leaf], cwd=d, capture_output=True,
+                                text=True).stdout.strip().split("=")[1]
+        rev = "240101000000Z" if state == "R" else ""
+        with open(os.path.join(d, "index.txt"), "w") as f:
+            f.write(f"{state}\t301231235959Z\t{rev}\t{serial}\tunknown\t/CN=larp.test\n")
+        sh(f"openssl ocsp -issuer {issuer} -cert {leaf} -reqout req.der -no_nonce")
+        sh(f"openssl ocsp -index index.txt -rsigner {issuer} -rkey {key} -CA {issuer} -reqin req.der -respout {out} -ndays 1")
 
 
 class MiniProxy:
@@ -889,6 +899,11 @@ def t_https(vm):
             return port
         ec_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256", ["-cert_chain", "int.pem"])
         rsa_port = s_server("rsa.pem", "rsa.key", "TLS_AES_128_GCM_SHA256")
+        # Yalnızca P-256 (HelloRetryRequest), AES-256-GCM ve zımbalanmış OCSP yanıtı
+        p256_port = s_server("rsa.pem", "rsa.key", "TLS_AES_256_GCM_SHA384",
+                             ["-groups", "P-256", "-status_file", "rsa-ocsp.der"])
+        revoked_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256",
+                                ["-cert_chain", "int.pem", "-status_file", "ec-revoked.der"])
         # Kök sertifikayı konuğa düz HTTP ile ver
         class Quiet(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *a):
@@ -900,6 +915,12 @@ def t_https(vm):
         out = ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
                      ["TLS_CHACHA20_POLY1305_SHA256", "sertifika: larp.test", "TLSv1.3"])
         ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/", 60, ["TLS_AES_128_GCM_SHA256", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{p256_port}/", 90,
+               ["TLS_AES_256_GCM_SHA384", "P-256", "OCSP: geçerli", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{revoked_port}/", 60)
+        expect(rc != 0 and "iptal edilmiş" in out, f"iptal edilmiş sertifika kabul edildi:\n{out}")
+        # İkinci bağlantı saklanan biletle sürdürülür
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60, ["oturum sürdürüldü", "TLSv1.3"])
         # Vekil üzerinden: CONNECT tüneli (-x ve https_proxy) ve düz HTTP'de tam URL
         proxy = MiniProxy()
         try:

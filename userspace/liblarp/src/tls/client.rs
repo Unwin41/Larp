@@ -1,11 +1,14 @@
 //! TLS 1.3 istemcisi (RFC 8446).
 //!
-//! - Şifre takımları: TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256
-//! - Anahtar değişimi: X25519
+//! - Şifre takımları: TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256,
+//!   TLS_AES_256_GCM_SHA384
+//! - Anahtar değişimi: X25519; sunucu isterse (HelloRetryRequest) P-256
+//! - Oturum sürdürme: NewSessionTicket → PSK (psk_dhe_ke, bağlayıcılarla)
+//! - OCSP zımbalama: status_request; gelen yanıt doğrulanır, iptal reddedilir
 //! - Sunucu imzaları: ECDSA P-256/P-384, RSA-PSS (CertificateVerify);
 //!   sertifika zincirinde ayrıca RSA PKCS#1 v1.5
-//! - Oturum sürdürme (PSK), 0-RTT ve istemci sertifikası yok; sunucu istemci
-//!   sertifikası isterse boş sertifika gönderilir.
+//! - 0-RTT ve istemci sertifikası yok; sunucu istemci sertifikası isterse
+//!   boş sertifika gönderilir.
 //!
 //! Taşıma katmanı `Transport` arayüzüyle soyutlanır; böylece aynı kod hem
 //! Larp'ta (TCP soketi) hem ana makinedeki testlerde çalışır.
@@ -14,16 +17,69 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::x509::{self, Certificate, ChainError, SigAlg};
-use crate::crypto::aes_gcm::Aes128Gcm;
+use crate::crypto::aes_gcm::AesGcm;
 use crate::crypto::chacha20poly1305;
+use crate::crypto::ecdsa::{self, Curve};
 use crate::crypto::hkdf;
 use crate::crypto::hmac::hmac;
 use crate::crypto::rsa::HashAlg;
-use crate::crypto::sha2::{Hash, Sha256};
+use crate::crypto::sha2::{Hash, Sha256, Sha384};
 use crate::crypto::x25519;
 
 pub const TLS_AES_128_GCM_SHA256: u16 = 0x1301;
+pub const TLS_AES_256_GCM_SHA384: u16 = 0x1302;
 pub const TLS_CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+
+/// Şifre takımının özet işlevi (anahtar türetme ve döküm için)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HashKind {
+    Sha256,
+    Sha384,
+}
+
+impl HashKind {
+    pub fn of(suite: u16) -> HashKind {
+        if suite == TLS_AES_256_GCM_SHA384 { HashKind::Sha384 } else { HashKind::Sha256 }
+    }
+    pub fn len(self) -> usize {
+        match self {
+            HashKind::Sha256 => 32,
+            HashKind::Sha384 => 48,
+        }
+    }
+    pub fn digest(self, data: &[u8]) -> Vec<u8> {
+        match self {
+            HashKind::Sha256 => Sha256::digest(data),
+            HashKind::Sha384 => Sha384::digest(data),
+        }
+    }
+    pub fn extract(self, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
+        match self {
+            HashKind::Sha256 => hkdf::extract::<Sha256>(salt, ikm),
+            HashKind::Sha384 => hkdf::extract::<Sha384>(salt, ikm),
+        }
+    }
+    pub fn expand_label(self, secret: &[u8], label: &str, ctx: &[u8], len: usize) -> Vec<u8> {
+        match self {
+            HashKind::Sha256 => hkdf::expand_label::<Sha256>(secret, label, ctx, len),
+            HashKind::Sha384 => hkdf::expand_label::<Sha384>(secret, label, ctx, len),
+        }
+    }
+    pub fn derive_secret(self, secret: &[u8], label: &str, th: &[u8]) -> Vec<u8> {
+        self.expand_label(secret, label, th, self.len())
+    }
+    pub fn hmac(self, key: &[u8], data: &[u8]) -> Vec<u8> {
+        match self {
+            HashKind::Sha256 => hmac::<Sha256>(key, data),
+            HashKind::Sha384 => hmac::<Sha384>(key, data),
+        }
+    }
+    /// Finished doğrulama verisi
+    pub fn finished(self, base_secret: &[u8], transcript_hash: &[u8]) -> Vec<u8> {
+        let fk = self.expand_label(base_secret, "finished", &[], self.len());
+        self.hmac(&fk, transcript_hash)
+    }
+}
 
 const CT_CCS: u8 = 20;
 const CT_ALERT: u8 = 21;
@@ -100,6 +156,67 @@ fn alert_name(a: u8) -> &'static str {
     }
 }
 
+/// Sürdürülebilir oturum (NewSessionTicket ile gelir; diskte saklanabilir)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub suite: u16,
+    pub server_name: String,
+    pub peer_name: String,
+    pub ticket: Vec<u8>,
+    pub psk: Vec<u8>,
+    pub age_add: u32,
+    /// Biletin alındığı Unix zamanı ve geçerlilik süresi (saniye)
+    pub issued: u64,
+    pub lifetime: u32,
+}
+
+impl Session {
+    /// Yalın ikili biçim: alanlar sırayla, değişken uzunluklular 2 baytlık uzunlukla
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = alloc::vec![1u8];
+        v.extend_from_slice(&self.suite.to_be_bytes());
+        for f in [self.server_name.as_bytes(), self.peer_name.as_bytes(), &self.ticket, &self.psk] {
+            v.extend_from_slice(&(f.len() as u16).to_be_bytes());
+            v.extend_from_slice(f);
+        }
+        v.extend_from_slice(&self.age_add.to_be_bytes());
+        v.extend_from_slice(&self.issued.to_be_bytes());
+        v.extend_from_slice(&self.lifetime.to_be_bytes());
+        v
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Session> {
+        if b.first() != Some(&1) {
+            return None;
+        }
+        let mut i = 1;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = b.get(i..i + n)?;
+            i += n;
+            Some(s)
+        };
+        let suite = u16::from_be_bytes(take(2)?.try_into().ok()?);
+        let mut fields: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..4 {
+            let n = u16::from_be_bytes(take(2)?.try_into().ok()?) as usize;
+            fields.push(take(n)?.to_vec());
+        }
+        let age_add = u32::from_be_bytes(take(4)?.try_into().ok()?);
+        let issued = u64::from_be_bytes(take(8)?.try_into().ok()?);
+        let lifetime = u32::from_be_bytes(take(4)?.try_into().ok()?);
+        let psk = fields.pop()?;
+        let ticket = fields.pop()?;
+        let peer_name = String::from_utf8(fields.pop()?).ok()?;
+        let server_name = String::from_utf8(fields.pop()?).ok()?;
+        Some(Session { suite, server_name, peer_name, ticket, psk, age_add, issued, lifetime })
+    }
+
+    /// Bu ad için şu an kullanılabilir mi
+    pub fn usable(&self, server_name: &str, now: u64) -> bool {
+        self.server_name == server_name && now >= self.issued && now - self.issued < self.lifetime.min(7 * 86400) as u64
+    }
+}
+
 /// Bağlantı ayarları
 pub struct Config<'a> {
     pub server_name: &'a str,
@@ -113,12 +230,14 @@ pub struct Config<'a> {
     pub suites: &'a [u16],
     /// İsteğe bağlı ALPN (ör. "http/1.1")
     pub alpn: Option<&'a str>,
+    /// Sürdürülecek oturum (varsa ve uygunsa PSK olarak sunulur)
+    pub session: Option<&'a Session>,
 }
 
 /// Bir yöndeki trafik anahtarları
 enum Cipher {
     Chacha([u8; 32]),
-    Aes(Aes128Gcm),
+    Aes(AesGcm),
 }
 
 struct Keys {
@@ -129,13 +248,13 @@ struct Keys {
 }
 
 impl Keys {
-    fn new(suite: u16, secret: &[u8]) -> Keys {
-        let iv: [u8; 12] = hkdf::expand_label::<Sha256>(secret, "iv", &[], 12).try_into().unwrap();
-        let cipher = if suite == TLS_AES_128_GCM_SHA256 {
-            let k: [u8; 16] = hkdf::expand_label::<Sha256>(secret, "key", &[], 16).try_into().unwrap();
-            Cipher::Aes(Aes128Gcm::new(&k))
-        } else {
-            Cipher::Chacha(hkdf::expand_label::<Sha256>(secret, "key", &[], 32).try_into().unwrap())
+    pub(crate) fn new(suite: u16, secret: &[u8]) -> Keys {
+        let hk = HashKind::of(suite);
+        let iv: [u8; 12] = hk.expand_label(secret, "iv", &[], 12).try_into().unwrap();
+        let cipher = match suite {
+            TLS_AES_128_GCM_SHA256 => Cipher::Aes(AesGcm::new(&hk.expand_label(secret, "key", &[], 16))),
+            TLS_AES_256_GCM_SHA384 => Cipher::Aes(AesGcm::new(&hk.expand_label(secret, "key", &[], 32))),
+            _ => Cipher::Chacha(hk.expand_label(secret, "key", &[], 32).try_into().unwrap()),
         };
         Keys { cipher, iv, seq: 0, secret: secret.to_vec() }
     }
@@ -165,24 +284,6 @@ impl Keys {
             Cipher::Aes(g) => g.open(&n, aad, ct),
         }
     }
-}
-
-/// Kurulmuş TLS bağlantısı
-pub struct Client<T: Transport> {
-    t: T,
-    suite: u16,
-    read: Keys,
-    write: Keys,
-    /// Okunmuş ama henüz verilmemiş uygulama verisi
-    pending: Vec<u8>,
-    pos: usize,
-    closed: bool,
-    /// Taşımadan okunmuş, henüz kayda dönüşmemiş baytlar
-    inbuf: Vec<u8>,
-    /// Sunucunun seçtiği ALPN
-    pub alpn: Option<String>,
-    /// Yaprak sertifikanın konu adı
-    pub peer_name: String,
 }
 
 /// El sıkışma sırasında kayıt okuma durumu
@@ -265,108 +366,6 @@ fn handshake_msg(ty: u8, body: &[u8]) -> Vec<u8> {
     m
 }
 
-/// Sunucu CertificateVerify / sertifika imzaları için desteklenen şemalar
-const SIG_SCHEMES: [u16; 8] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601];
-
-fn client_hello(cfg: &Config, random: &[u8; 32], session_id: &[u8; 32], pubkey: &[u8; 32]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(512);
-    b.extend_from_slice(&[3, 3]);
-    b.extend_from_slice(random);
-    b.push(32);
-    b.extend_from_slice(session_id);
-    push_u16(&mut b, cfg.suites.len() * 2);
-    for s in cfg.suites {
-        push_u16(&mut b, *s as usize);
-    }
-    b.extend_from_slice(&[1, 0]); // sıkıştırma: yok
-    let mut e = Vec::new();
-    // server_name
-    if !cfg.server_name.is_empty() && cfg.server_name.parse::<core::net::Ipv4Addr>().is_err() {
-        let name = cfg.server_name.as_bytes();
-        let mut sn = Vec::new();
-        push_u16(&mut sn, name.len() + 3);
-        sn.push(0);
-        push_u16(&mut sn, name.len());
-        sn.extend_from_slice(name);
-        ext(&mut e, 0, &sn);
-    }
-    // supported_groups: x25519
-    ext(&mut e, 10, &[0, 2, 0, 0x1d]);
-    // signature_algorithms
-    let mut sa = Vec::new();
-    push_u16(&mut sa, SIG_SCHEMES.len() * 2);
-    for s in SIG_SCHEMES {
-        push_u16(&mut sa, s as usize);
-    }
-    ext(&mut e, 13, &sa);
-    // application_layer_protocol_negotiation
-    if let Some(p) = cfg.alpn {
-        let mut a = Vec::new();
-        push_u16(&mut a, p.len() + 1);
-        a.push(p.len() as u8);
-        a.extend_from_slice(p.as_bytes());
-        ext(&mut e, 16, &a);
-    }
-    // supported_versions: TLS 1.3
-    ext(&mut e, 43, &[2, 3, 4]);
-    // key_share: x25519
-    let mut ks = Vec::new();
-    push_u16(&mut ks, 36);
-    push_u16(&mut ks, 0x1d);
-    push_u16(&mut ks, 32);
-    ks.extend_from_slice(pubkey);
-    ext(&mut e, 51, &ks);
-    push_u16(&mut b, e.len());
-    b.extend_from_slice(&e);
-    handshake_msg(HS_CLIENT_HELLO, &b)
-}
-
-/// ServerHello'dan (şifre takımı, sunucunun x25519 açık anahtarı)
-fn parse_server_hello(body: &[u8], session_id: &[u8; 32], suites: &[u16]) -> Result<(u16, [u8; 32]), Error> {
-    let bad = Error::Protocol("ServerHello çözümlenemedi");
-    if body.len() < 38 {
-        return Err(bad);
-    }
-    if body[2..34] == HRR_RANDOM {
-        return Err(Error::Protocol("sunucu X25519 dışında bir anahtar grubu istedi (HelloRetryRequest)"));
-    }
-    let sid_len = body[34] as usize;
-    if body.get(35..35 + sid_len) != Some(&session_id[..]) {
-        return Err(Error::Protocol("oturum kimliği yankılanmadı"));
-    }
-    let mut i = 35 + sid_len;
-    let suite = u16be(body, i).ok_or(bad.clone())? as u16;
-    if !suites.contains(&suite) {
-        return Err(Error::Protocol("sunucu sunulmayan bir şifre takımı seçti"));
-    }
-    i += 3; // takım + sıkıştırma
-    let ext_len = u16be(body, i).ok_or(bad.clone())?;
-    i += 2;
-    let end = i + ext_len;
-    let mut version_ok = false;
-    let mut key: Option<[u8; 32]> = None;
-    while i + 4 <= end.min(body.len()) {
-        let ty = u16be(body, i).unwrap();
-        let len = u16be(body, i + 2).unwrap();
-        let data = body.get(i + 4..i + 4 + len).ok_or(bad.clone())?;
-        match ty {
-            43 => version_ok = data == [3, 4],
-            51 => {
-                if u16be(data, 0) != Some(0x1d) || u16be(data, 2) != Some(32) {
-                    return Err(Error::Protocol("sunucu X25519 dışında bir anahtar gönderdi"));
-                }
-                key = data.get(4..36).and_then(|k| k.try_into().ok());
-            }
-            _ => {}
-        }
-        i += 4 + len;
-    }
-    if !version_ok {
-        return Err(Error::Protocol("sunucu TLS 1.3 desteklemiyor"));
-    }
-    Ok((suite, key.ok_or(Error::Protocol("sunucu anahtar paylaşımı göndermedi"))?))
-}
-
 /// CertificateVerify imza şeması → (algoritma)
 fn cv_alg(scheme: u16) -> Option<(SigAlg, bool)> {
     // ikinci değer: RSA-PSS mi
@@ -402,74 +401,384 @@ fn verify_cv(cert: &Certificate, scheme: u16, transcript_hash: &[u8], sig: &[u8]
     }
 }
 
+/// Kurulmuş TLS bağlantısı
+pub struct Client<T: Transport> {
+    t: T,
+    suite: u16,
+    hk: HashKind,
+    read: Keys,
+    write: Keys,
+    /// Okunmuş ama henüz verilmemiş uygulama verisi
+    pending: Vec<u8>,
+    pos: usize,
+    closed: bool,
+    /// Taşımadan okunmuş, henüz kayda dönüşmemiş baytlar
+    inbuf: Vec<u8>,
+    /// Oturum biletleri için sır
+    res_master: Vec<u8>,
+    server_name: String,
+    now: u64,
+    /// Sunucunun seçtiği ALPN
+    pub alpn: Option<String>,
+    /// Yaprak sertifikanın konu adı
+    pub peer_name: String,
+    /// Oturum bir biletle sürdürüldü mü (sertifika yeniden gönderilmedi)
+    pub resumed: bool,
+    /// Zımbalanmış OCSP yanıtı geldi ve "iyi" dedi mi
+    pub ocsp_good: bool,
+    /// Bu bağlantıda alınan oturum biletleri
+    pub sessions: Vec<Session>,
+    /// Anahtar değişimi grubu (0x001d X25519, 0x0017 P-256)
+    pub group: u16,
+}
+
+/// Sunucu CertificateVerify / sertifika imzaları için desteklenen şemalar
+const SIG_SCHEMES: [u16; 8] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601];
+
+pub const GROUP_X25519: u16 = 0x001d;
+pub const GROUP_P256: u16 = 0x0017;
+
+/// ClientHello'nun PSK kısmı
+struct PskOffer<'a> {
+    session: &'a Session,
+    age: u32,
+}
+
+/// ClientHello iletisi (el sıkışma başlığıyla). PSK varsa bağlayıcı sıfırlarla
+/// yer tutar; döndürülen ikinci değer bağlayıcı listesinin başladığı konumdur.
+fn client_hello(
+    cfg: &Config,
+    random: &[u8; 32],
+    session_id: &[u8; 32],
+    share: (u16, &[u8]),
+    cookie: Option<&[u8]>,
+    psk: Option<&PskOffer>,
+) -> (Vec<u8>, Option<usize>) {
+    let mut b = Vec::with_capacity(512);
+    b.extend_from_slice(&[3, 3]);
+    b.extend_from_slice(random);
+    b.push(32);
+    b.extend_from_slice(session_id);
+    push_u16(&mut b, cfg.suites.len() * 2);
+    for s in cfg.suites {
+        push_u16(&mut b, *s as usize);
+    }
+    b.extend_from_slice(&[1, 0]); // sıkıştırma: yok
+    let mut e = Vec::new();
+    // server_name
+    if !cfg.server_name.is_empty() && cfg.server_name.parse::<core::net::Ipv4Addr>().is_err() {
+        let name = cfg.server_name.as_bytes();
+        let mut sn = Vec::new();
+        push_u16(&mut sn, name.len() + 3);
+        sn.push(0);
+        push_u16(&mut sn, name.len());
+        sn.extend_from_slice(name);
+        ext(&mut e, 0, &sn);
+    }
+    // status_request (OCSP zımbalama)
+    if cfg.verify {
+        ext(&mut e, 5, &[1, 0, 0, 0, 0]);
+    }
+    // supported_groups: X25519, P-256
+    ext(&mut e, 10, &[0, 4, 0, 0x1d, 0, 0x17]);
+    // signature_algorithms
+    let mut sa = Vec::new();
+    push_u16(&mut sa, SIG_SCHEMES.len() * 2);
+    for s in SIG_SCHEMES {
+        push_u16(&mut sa, s as usize);
+    }
+    ext(&mut e, 13, &sa);
+    // application_layer_protocol_negotiation
+    if let Some(p) = cfg.alpn {
+        let mut a = Vec::new();
+        push_u16(&mut a, p.len() + 1);
+        a.push(p.len() as u8);
+        a.extend_from_slice(p.as_bytes());
+        ext(&mut e, 16, &a);
+    }
+    // supported_versions: TLS 1.3
+    ext(&mut e, 43, &[2, 3, 4]);
+    // cookie (HelloRetryRequest'ten)
+    if let Some(c) = cookie {
+        let mut cb = Vec::new();
+        push_u16(&mut cb, c.len());
+        cb.extend_from_slice(c);
+        ext(&mut e, 44, &cb);
+    }
+    // key_share
+    let mut ks = Vec::new();
+    push_u16(&mut ks, share.1.len() + 4);
+    push_u16(&mut ks, share.0 as usize);
+    push_u16(&mut ks, share.1.len());
+    ks.extend_from_slice(share.1);
+    ext(&mut e, 51, &ks);
+    // psk_key_exchange_modes + pre_shared_key (son uzantı olmalı)
+    let mut binder_at = None;
+    if let Some(p) = psk {
+        ext(&mut e, 45, &[1, 1]); // psk_dhe_ke
+        let hl = HashKind::of(p.session.suite).len();
+        let t = &p.session.ticket;
+        let mut body = Vec::new();
+        push_u16(&mut body, 2 + t.len() + 4);
+        push_u16(&mut body, t.len());
+        body.extend_from_slice(t);
+        body.extend_from_slice(&p.age.to_be_bytes());
+        let binders_off = body.len();
+        push_u16(&mut body, 1 + hl);
+        body.push(hl as u8);
+        body.resize(body.len() + hl, 0);
+        push_u16(&mut e, 41);
+        push_u16(&mut e, body.len());
+        // Bağlayıcı listesinin, gövde içindeki konumu (sonradan ileti konumuna çevrilir)
+        binder_at = Some(e.len() + binders_off);
+        e.extend_from_slice(&body);
+    }
+    push_u16(&mut b, e.len());
+    let ext_start = b.len();
+    b.extend_from_slice(&e);
+    let msg = handshake_msg(HS_CLIENT_HELLO, &b);
+    (msg, binder_at.map(|o| 4 + ext_start + o))
+}
+
+/// ServerHello / HelloRetryRequest içeriği
+struct ServerHello {
+    hrr: bool,
+    suite: u16,
+    /// (grup, anahtar); HRR'de yalnızca grup
+    share: Option<(u16, Vec<u8>)>,
+    cookie: Option<Vec<u8>>,
+    /// Kabul edilen PSK kimliği
+    psk: Option<u16>,
+}
+
+fn parse_server_hello(body: &[u8], session_id: &[u8; 32], suites: &[u16]) -> Result<ServerHello, Error> {
+    let bad = Error::Protocol("ServerHello çözümlenemedi");
+    if body.len() < 38 {
+        return Err(bad);
+    }
+    let hrr = body[2..34] == HRR_RANDOM;
+    let sid_len = body[34] as usize;
+    if body.get(35..35 + sid_len) != Some(&session_id[..]) {
+        return Err(Error::Protocol("oturum kimliği yankılanmadı"));
+    }
+    let mut i = 35 + sid_len;
+    let suite = u16be(body, i).ok_or(bad.clone())? as u16;
+    if !suites.contains(&suite) {
+        return Err(Error::Protocol("sunucu sunulmayan bir şifre takımı seçti"));
+    }
+    i += 3; // takım + sıkıştırma
+    let ext_len = u16be(body, i).ok_or(bad.clone())?;
+    i += 2;
+    let end = i + ext_len;
+    let mut sh = ServerHello { hrr, suite, share: None, cookie: None, psk: None };
+    let mut version_ok = false;
+    while i + 4 <= end.min(body.len()) {
+        let ty = u16be(body, i).unwrap();
+        let len = u16be(body, i + 2).unwrap();
+        let data = body.get(i + 4..i + 4 + len).ok_or(bad.clone())?;
+        match ty {
+            43 => version_ok = data == [3, 4],
+            51 if hrr => sh.share = Some((u16be(data, 0).ok_or(bad.clone())? as u16, Vec::new())),
+            51 => {
+                let g = u16be(data, 0).ok_or(bad.clone())? as u16;
+                let l = u16be(data, 2).ok_or(bad.clone())?;
+                sh.share = Some((g, data.get(4..4 + l).ok_or(bad.clone())?.to_vec()));
+            }
+            44 => sh.cookie = Some(data.get(2..).ok_or(bad.clone())?.to_vec()),
+            41 => sh.psk = Some(u16be(data, 0).ok_or(bad.clone())? as u16),
+            _ => {}
+        }
+        i += 4 + len;
+    }
+    if !version_ok {
+        return Err(Error::Protocol("sunucu TLS 1.3 desteklemiyor"));
+    }
+    Ok(sh)
+}
+
+/// Gizli anahtar değişimi durumu
+enum KeyExchange {
+    X25519([u8; 32]),
+    P256(Vec<u8>),
+}
+
+impl KeyExchange {
+    fn group(&self) -> u16 {
+        match self {
+            KeyExchange::X25519(_) => GROUP_X25519,
+            KeyExchange::P256(_) => GROUP_P256,
+        }
+    }
+
+    fn public(&self) -> Vec<u8> {
+        match self {
+            KeyExchange::X25519(s) => x25519::public_key(s).to_vec(),
+            KeyExchange::P256(s) => ecdsa::ecdh_public(Curve::P256, s).unwrap_or_default(),
+        }
+    }
+
+    fn shared(&self, peer: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            KeyExchange::X25519(s) => {
+                let p: [u8; 32] = peer.try_into().ok()?;
+                let z = x25519::x25519(s, &p);
+                (!z.iter().all(|&b| b == 0)).then(|| z.to_vec())
+            }
+            KeyExchange::P256(s) => ecdsa::ecdh_shared(Curve::P256, s, peer),
+        }
+    }
+}
+
+/// Düz (şifresiz) el sıkışma iletisi okur: ServerHello / HelloRetryRequest
+fn read_plain_handshake<T: Transport>(rd: &mut Reader<T>, hs: &mut Vec<u8>) -> Result<Vec<u8>, Error> {
+    loop {
+        if hs.len() >= 4 {
+            let len = u24be(hs, 1).unwrap();
+            if hs.len() >= 4 + len {
+                return Ok(hs.drain(..4 + len).collect());
+            }
+        }
+        let (ty, body) = rd.record()?;
+        match ty {
+            CT_HANDSHAKE => hs.extend_from_slice(&body),
+            CT_CCS => continue,
+            CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
+            _ => return Err(Error::Protocol("ServerHello bekleniyordu")),
+        }
+    }
+}
+
+fn send_handshake_record<T: Transport>(t: &mut T, msg: &[u8]) -> Result<(), Error> {
+    let mut rec = alloc::vec![CT_HANDSHAKE, 3, 1];
+    push_u16(&mut rec, msg.len());
+    rec.extend_from_slice(msg);
+    t.write_all(&rec).map_err(|_| Error::Io)
+}
+
 impl<T: Transport> Client<T> {
-    /// El sıkışmayı yapar. `random`: 96 rastgele bayt (istemci rastgelesi,
-    /// oturum kimliği ve X25519 gizli anahtarı için).
-    pub fn connect(mut t: T, cfg: &Config, random: &[u8; 96]) -> Result<Client<T>, Error> {
-        let client_random: [u8; 32] = random[..32].try_into().unwrap();
-        let session_id: [u8; 32] = random[32..64].try_into().unwrap();
-        let secret: [u8; 32] = random[64..].try_into().unwrap();
-        let pubkey = x25519::public_key(&secret);
+    /// El sıkışmayı yapar. `rng`: rastgele bayt kaynağı.
+    pub fn connect(mut t: T, cfg: &Config, rng: &mut dyn FnMut(&mut [u8])) -> Result<Client<T>, Error> {
+        let mut client_random = [0u8; 32];
+        let mut session_id = [0u8; 32];
+        let mut xsecret = [0u8; 32];
+        rng(&mut client_random);
+        rng(&mut session_id);
+        rng(&mut xsecret);
+        let mut kx = KeyExchange::X25519(xsecret);
 
-        let ch = client_hello(cfg, &client_random, &session_id, &pubkey);
-        let mut rec = alloc::vec![CT_HANDSHAKE, 3, 1];
-        push_u16(&mut rec, ch.len());
-        rec.extend_from_slice(&ch);
-        t.write_all(&rec).map_err(|_| Error::Io)?;
-        let mut transcript = Sha256::new();
-        transcript.update(&ch);
+        // Sürdürme: uygun oturum varsa PSK sun
+        let session = cfg.session.filter(|s| s.usable(cfg.server_name, cfg.now) && cfg.suites.contains(&s.suite));
+        let psk_offer = session.map(|s| PskOffer {
+            session: s,
+            age: (((cfg.now - s.issued) * 1000) as u32).wrapping_add(s.age_add),
+        });
 
-        // ServerHello (şifresiz)
+        // ClientHello'yu oluştur, PSK bağlayıcısını (binder) önceki dökümle doldur
+        let build = |kx: &KeyExchange, cookie: Option<&[u8]>, prefix: &[u8]| -> Vec<u8> {
+            let pubkey = kx.public();
+            let (mut ch, binder_at) = client_hello(cfg, &client_random, &session_id, (kx.group(), &pubkey), cookie, psk_offer.as_ref());
+            if let (Some(at), Some(p)) = (binder_at, &psk_offer) {
+                let hk = HashKind::of(p.session.suite);
+                let early = hk.extract(&[], &p.session.psk);
+                let binder_key = hk.derive_secret(&early, "res binder", &hk.digest(&[]));
+                let mut partial = prefix.to_vec();
+                partial.extend_from_slice(&ch[..at]);
+                let binder = hk.finished(&binder_key, &hk.digest(&partial));
+                let off = at + 3; // liste uzunluğu (2) + bağlayıcı uzunluğu (1)
+                ch[off..off + binder.len()].copy_from_slice(&binder);
+            }
+            ch
+        };
+
+        let ch = build(&kx, None, &[]);
+        send_handshake_record(&mut t, &ch)?;
+        let mut transcript: Vec<u8> = ch;
+
         let mut rd = Reader { t: &mut t, buf: Vec::new() };
         let mut hs: Vec<u8> = Vec::new();
-        let sh = loop {
-            if hs.len() >= 4 {
-                let len = u24be(&hs, 1).unwrap();
-                if hs.len() >= 4 + len {
-                    let m: Vec<u8> = hs.drain(..4 + len).collect();
-                    break m;
-                }
-            }
-            let (ty, body) = rd.record()?;
-            match ty {
-                CT_HANDSHAKE => hs.extend_from_slice(&body),
-                CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
-                _ => return Err(Error::Protocol("ServerHello bekleniyordu")),
-            }
-        };
-        if sh[0] != HS_SERVER_HELLO {
+        let mut msg = read_plain_handshake(&mut rd, &mut hs)?;
+        if msg[0] != HS_SERVER_HELLO {
             return Err(Error::Protocol("ServerHello bekleniyordu"));
         }
-        let (suite, server_pub) = parse_server_hello(&sh[4..], &session_id, cfg.suites)?;
-        transcript.update(&sh);
+        let mut sh = parse_server_hello(&msg[4..], &session_id, cfg.suites)?;
+
+        // HelloRetryRequest: sunucu başka bir grup (P-256) ya da çerez istiyor
+        if sh.hrr {
+            let hk = HashKind::of(sh.suite);
+            let group = sh.share.as_ref().map(|s| s.0);
+            match group {
+                Some(GROUP_P256) => {
+                    let mut seed = [0u8; 40];
+                    rng(&mut seed);
+                    kx = KeyExchange::P256(ecdsa::ecdh_secret(Curve::P256, &seed).ok_or(Error::Protocol("P-256 anahtarı üretilemedi"))?);
+                }
+                Some(GROUP_X25519) | None if sh.cookie.is_some() => {}
+                _ => return Err(Error::Protocol("sunucu desteklenmeyen bir anahtar grubu istedi")),
+            }
+            // Döküm: ilk ClientHello yerine özeti (message_hash), ardından HRR
+            let first_hash = hk.digest(&transcript);
+            transcript = alloc::vec![254, 0, 0, hk.len() as u8];
+            transcript.extend_from_slice(&first_hash);
+            transcript.extend_from_slice(&msg);
+            let ch2 = build(&kx, sh.cookie.as_deref(), &transcript);
+            send_handshake_record(rd.t, &ch2)?;
+            transcript.extend_from_slice(&ch2);
+            let hrr_suite = sh.suite;
+            msg = read_plain_handshake(&mut rd, &mut hs)?;
+            sh = parse_server_hello(&msg[4..], &session_id, cfg.suites)?;
+            if sh.hrr {
+                return Err(Error::Protocol("ikinci HelloRetryRequest"));
+            }
+            if sh.suite != hrr_suite {
+                return Err(Error::Protocol("sunucu şifre takımını HRR'den sonra değiştirdi"));
+            }
+        }
+        transcript.extend_from_slice(&msg);
+        let suite = sh.suite;
+        let hk = HashKind::of(suite);
+
+        // PSK kabul edildi mi
+        let resumed = match (sh.psk, &psk_offer) {
+            (Some(0), Some(p)) if HashKind::of(p.session.suite) == hk => true,
+            (Some(_), _) => return Err(Error::Protocol("sunucu geçersiz bir PSK seçti")),
+            _ => false,
+        };
+
+        // Anahtar paylaşımı
+        let (group, server_pub) = sh.share.ok_or(Error::Protocol("sunucu anahtar paylaşımı göndermedi"))?;
+        if group != kx.group() {
+            return Err(Error::Protocol("sunucu sunulmayan bir anahtar grubu kullandı"));
+        }
+        let shared = kx.shared(&server_pub).ok_or(Error::Protocol("geçersiz anahtar paylaşımı"))?;
 
         // El sıkışma anahtarları
-        let shared = x25519::x25519(&secret, &server_pub);
-        if shared.iter().all(|&b| b == 0) {
-            return Err(Error::Protocol("geçersiz X25519 anahtarı"));
-        }
-        let empty = Sha256::digest(&[]);
-        let early = hkdf::extract::<Sha256>(&[], &[0u8; 32]);
-        let derived = hkdf::derive_secret::<Sha256>(&early, "derived", &empty);
-        let hs_secret = hkdf::extract::<Sha256>(&derived, &shared);
-        let th = transcript.clone().finish();
-        let c_hs = hkdf::derive_secret::<Sha256>(&hs_secret, "c hs traffic", &th);
-        let s_hs = hkdf::derive_secret::<Sha256>(&hs_secret, "s hs traffic", &th);
+        let empty = hk.digest(&[]);
+        let zeros = alloc::vec![0u8; hk.len()];
+        let early = match (&psk_offer, resumed) {
+            (Some(p), true) => hk.extract(&[], &p.session.psk),
+            _ => hk.extract(&[], &zeros),
+        };
+        let derived = hk.derive_secret(&early, "derived", &empty);
+        let hs_secret = hk.extract(&derived, &shared);
+        let th = hk.digest(&transcript);
+        let c_hs = hk.derive_secret(&hs_secret, "c hs traffic", &th);
+        let s_hs = hk.derive_secret(&hs_secret, "s hs traffic", &th);
         let mut s_keys = Keys::new(suite, &s_hs);
         let mut c_keys = Keys::new(suite, &c_hs);
 
         // Şifreli el sıkışma iletileri
         let mut certs: Vec<Vec<u8>> = Vec::new();
+        let mut ocsp: Option<Vec<u8>> = None;
         let mut cert_requested = false;
         let mut alpn = None;
         let mut verified_cv = false;
-        let mut peer_name = String::new();
+        let mut peer_name = psk_offer.as_ref().filter(|_| resumed).map(|p| p.session.peer_name.clone()).unwrap_or_default();
+        let mut ocsp_good = false;
         if !hs.is_empty() {
             return Err(Error::Protocol("ServerHello'dan sonra şifresiz veri"));
         }
         let server_finished_th: Vec<u8>;
         'outer: loop {
-            // Tamponda tam ileti varsa işle
             while hs.len() >= 4 {
                 let len = u24be(&hs, 1).unwrap();
                 if hs.len() < 4 + len {
@@ -477,9 +786,9 @@ impl<T: Transport> Client<T> {
                 }
                 let msg: Vec<u8> = hs.drain(..4 + len).collect();
                 let body = &msg[4..];
+                let perr = |m: &'static str| Error::Protocol(m);
                 match msg[0] {
                     HS_ENCRYPTED_EXTENSIONS => {
-                        // ALPN (16)
                         let mut i = 2;
                         let end = 2 + u16be(body, 0).unwrap_or(0);
                         while i + 4 <= end.min(body.len()) {
@@ -492,56 +801,78 @@ impl<T: Transport> Client<T> {
                         }
                     }
                     HS_CERTIFICATE_REQUEST => cert_requested = true,
+                    HS_CERTIFICATE if resumed => return Err(perr("sürdürülen oturumda sertifika gönderildi")),
                     HS_CERTIFICATE => {
-                        let ctx_len = *body.first().ok_or(Error::Protocol("Certificate boş"))? as usize;
+                        let ctx_len = *body.first().ok_or(perr("Certificate boş"))? as usize;
                         let mut i = 1 + ctx_len;
-                        let list_end = i + 3 + u24be(body, i).ok_or(Error::Protocol("Certificate çözümlenemedi"))?;
+                        let list_end = i + 3 + u24be(body, i).ok_or(perr("Certificate çözümlenemedi"))?;
                         i += 3;
                         while i < list_end.min(body.len()) {
-                            let l = u24be(body, i).ok_or(Error::Protocol("Certificate çözümlenemedi"))?;
-                            certs.push(body.get(i + 3..i + 3 + l).ok_or(Error::Protocol("Certificate çözümlenemedi"))?.to_vec());
+                            let l = u24be(body, i).ok_or(perr("Certificate çözümlenemedi"))?;
+                            certs.push(body.get(i + 3..i + 3 + l).ok_or(perr("Certificate çözümlenemedi"))?.to_vec());
                             i += 3 + l;
-                            i += 2 + u16be(body, i).ok_or(Error::Protocol("Certificate çözümlenemedi"))?;
+                            // Girdi uzantıları: yaprağın status_request'i (OCSP yanıtı)
+                            let el = u16be(body, i).ok_or(perr("Certificate çözümlenemedi"))?;
+                            let exts = body.get(i + 2..i + 2 + el).ok_or(perr("Certificate çözümlenemedi"))?;
+                            if certs.len() == 1 {
+                                let mut j = 0;
+                                while j + 4 <= exts.len() {
+                                    let ty = u16be(exts, j).unwrap();
+                                    let xl = u16be(exts, j + 2).unwrap();
+                                    let d = exts.get(j + 4..j + 4 + xl).ok_or(perr("Certificate çözümlenemedi"))?;
+                                    if ty == 5 && d.first() == Some(&1) {
+                                        let rl = u24be(d, 1).ok_or(perr("OCSP çözümlenemedi"))?;
+                                        ocsp = Some(d.get(4..4 + rl).ok_or(perr("OCSP çözümlenemedi"))?.to_vec());
+                                    }
+                                    j += 4 + xl;
+                                }
+                            }
+                            i += 2 + el;
                         }
                         let chain: Vec<&[u8]> = certs.iter().map(|c| c.as_slice()).collect();
+                        let leaf = chain.first().and_then(|c| Certificate::parse(c)).ok_or(Error::Certificate(ChainError::Empty))?;
                         if cfg.verify {
                             x509::verify_chain(&chain, cfg.roots, cfg.server_name, cfg.now).map_err(Error::Certificate)?;
+                            if let Some(resp) = &ocsp {
+                                let issuer_der = x509::find_issuer(&leaf, &chain, cfg.roots)
+                                    .ok_or(Error::Certificate(ChainError::BadOcsp("düzenleyici bulunamadı")))?;
+                                let issuer = Certificate::parse(&issuer_der).ok_or(Error::Certificate(ChainError::Parse))?;
+                                x509::verify_ocsp(resp, &leaf, &issuer, cfg.now).map_err(Error::Certificate)?;
+                                ocsp_good = true;
+                            }
                         }
-                        if let Some(c) = chain.first().and_then(|c| Certificate::parse(c)) {
-                            peer_name = c.subject_name();
-                        }
+                        peer_name = leaf.subject_name();
                     }
                     HS_CERTIFICATE_VERIFY => {
-                        let scheme = u16be(body, 0).ok_or(Error::Protocol("CertificateVerify çözümlenemedi"))? as u16;
-                        let l = u16be(body, 2).ok_or(Error::Protocol("CertificateVerify çözümlenemedi"))?;
-                        let sig = body.get(4..4 + l).ok_or(Error::Protocol("CertificateVerify çözümlenemedi"))?;
-                        let th = transcript.clone().finish();
-                        let leaf = certs.first().and_then(|c| Certificate::parse(c)).ok_or(Error::Protocol("sertifika yok"))?;
+                        let scheme = u16be(body, 0).ok_or(perr("CertificateVerify çözümlenemedi"))? as u16;
+                        let l = u16be(body, 2).ok_or(perr("CertificateVerify çözümlenemedi"))?;
+                        let sig = body.get(4..4 + l).ok_or(perr("CertificateVerify çözümlenemedi"))?;
+                        let th = hk.digest(&transcript);
+                        let leaf = certs.first().and_then(|c| Certificate::parse(c)).ok_or(perr("sertifika yok"))?;
                         if cfg.verify && !verify_cv(&leaf, scheme, &th, sig) {
-                            return Err(Error::Protocol("sunucunun CertificateVerify imzası geçersiz"));
+                            return Err(perr("sunucunun CertificateVerify imzası geçersiz"));
                         }
                         verified_cv = true;
                     }
                     HS_FINISHED => {
-                        let fk = hkdf::expand_label::<Sha256>(&s_hs, "finished", &[], 32);
-                        let expect = hmac::<Sha256>(&fk, &transcript.clone().finish());
+                        let expect = hk.finished(&s_hs, &hk.digest(&transcript));
                         if body != expect.as_slice() {
-                            return Err(Error::Protocol("sunucu Finished doğrulanamadı"));
+                            return Err(perr("sunucu Finished doğrulanamadı"));
                         }
-                        if cfg.verify && !verified_cv {
-                            return Err(Error::Protocol("sunucu kimliğini kanıtlamadı"));
+                        if cfg.verify && !verified_cv && !resumed {
+                            return Err(perr("sunucu kimliğini kanıtlamadı"));
                         }
-                        transcript.update(&msg);
-                        server_finished_th = transcript.clone().finish();
+                        transcript.extend_from_slice(&msg);
+                        server_finished_th = hk.digest(&transcript);
                         break 'outer;
                     }
-                    _ => return Err(Error::Protocol("beklenmeyen el sıkışma iletisi")),
+                    _ => return Err(perr("beklenmeyen el sıkışma iletisi")),
                 }
-                transcript.update(&msg);
+                transcript.extend_from_slice(&msg);
             }
             let (ty, body) = rd.record()?;
             match ty {
-                CT_CCS => continue, // uyumluluk için gönderilen ChangeCipherSpec
+                CT_CCS => continue,
                 CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
                 CT_APPDATA => {
                     let (inner, data) = decrypt(&mut s_keys, &body)?;
@@ -557,34 +888,43 @@ impl<T: Transport> Client<T> {
         let leftover = core::mem::take(&mut rd.buf);
 
         // Uygulama trafik anahtarları
-        let derived2 = hkdf::derive_secret::<Sha256>(&hs_secret, "derived", &empty);
-        let master = hkdf::extract::<Sha256>(&derived2, &[0u8; 32]);
-        let c_ap = hkdf::derive_secret::<Sha256>(&master, "c ap traffic", &server_finished_th);
-        let s_ap = hkdf::derive_secret::<Sha256>(&master, "s ap traffic", &server_finished_th);
+        let derived2 = hk.derive_secret(&hs_secret, "derived", &empty);
+        let master = hk.extract(&derived2, &zeros);
+        let c_ap = hk.derive_secret(&master, "c ap traffic", &server_finished_th);
+        let s_ap = hk.derive_secret(&master, "s ap traffic", &server_finished_th);
 
         // İstemci: ChangeCipherSpec (uyumluluk), [boş Certificate], Finished
         let mut out = alloc::vec![CT_CCS, 3, 3, 0, 1, 1];
         if cert_requested {
             let empty_cert = handshake_msg(HS_CERTIFICATE, &[0, 0, 0, 0]);
-            transcript.update(&empty_cert);
+            transcript.extend_from_slice(&empty_cert);
             out.extend_from_slice(&encrypt_record(&mut c_keys, CT_HANDSHAKE, &empty_cert));
         }
-        let fk = hkdf::expand_label::<Sha256>(&c_hs, "finished", &[], 32);
-        let fin = handshake_msg(HS_FINISHED, &hmac::<Sha256>(&fk, &transcript.clone().finish()));
+        let fin = handshake_msg(HS_FINISHED, &hk.finished(&c_hs, &hk.digest(&transcript)));
+        transcript.extend_from_slice(&fin);
         out.extend_from_slice(&encrypt_record(&mut c_keys, CT_HANDSHAKE, &fin));
         t.write_all(&out).map_err(|_| Error::Io)?;
+        let res_master = hk.derive_secret(&master, "res master", &hk.digest(&transcript));
 
         Ok(Client {
             t,
             suite,
+            hk,
             read: Keys::new(suite, &s_ap),
             write: Keys::new(suite, &c_ap),
             pending: Vec::new(),
             pos: 0,
             closed: false,
             inbuf: leftover,
+            res_master,
+            server_name: String::from(cfg.server_name),
+            now: cfg.now,
             alpn,
             peer_name,
+            resumed,
+            ocsp_good,
+            sessions: Vec::new(),
+            group: kx.group(),
         })
     }
 
@@ -592,6 +932,7 @@ impl<T: Transport> Client<T> {
     pub fn suite_name(&self) -> &'static str {
         match self.suite {
             TLS_AES_128_GCM_SHA256 => "TLS_AES_128_GCM_SHA256",
+            TLS_AES_256_GCM_SHA384 => "TLS_AES_256_GCM_SHA384",
             _ => "TLS_CHACHA20_POLY1305_SHA256",
         }
     }
@@ -621,7 +962,7 @@ impl<T: Transport> Client<T> {
             self.inbuf = rd.buf;
             let (ty, body) = match r {
                 Ok(x) => x,
-                // close_notify'sız kapanış: kesilmiş olabilir ama HTTP/1.0 için yaygın
+                // close_notify'sız kapanış: HTTP/1.0 için yaygın
                 Err(Error::Eof) => {
                     self.closed = true;
                     return Ok(0);
@@ -653,23 +994,43 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    /// El sıkışma sonrası iletiler: oturum biletleri (yok sayılır), KeyUpdate.
+    /// El sıkışma sonrası iletiler: oturum biletleri, KeyUpdate.
     fn post_handshake(&mut self, data: &[u8]) -> Result<(), Error> {
+        let hk = self.hk;
         let mut i = 0;
         while i + 4 <= data.len() {
             let len = u24be(data, i + 1).unwrap();
             let body = data.get(i + 4..i + 4 + len).ok_or(Error::Protocol("bölünmüş el sıkışma iletisi"))?;
             match data[i] {
-                HS_NEW_SESSION_TICKET => {}
+                HS_NEW_SESSION_TICKET => {
+                    let bad = Error::Protocol("NewSessionTicket çözümlenemedi");
+                    let lifetime = u32::from_be_bytes(body.get(0..4).ok_or(bad.clone())?.try_into().unwrap());
+                    let age_add = u32::from_be_bytes(body.get(4..8).ok_or(bad.clone())?.try_into().unwrap());
+                    let nl = *body.get(8).ok_or(bad.clone())? as usize;
+                    let nonce = body.get(9..9 + nl).ok_or(bad.clone())?;
+                    let tl = u16be(body, 9 + nl).ok_or(bad.clone())?;
+                    let ticket = body.get(11 + nl..11 + nl + tl).ok_or(bad)?;
+                    if lifetime > 0 {
+                        self.sessions.push(Session {
+                            suite: self.suite,
+                            server_name: self.server_name.clone(),
+                            peer_name: self.peer_name.clone(),
+                            ticket: ticket.to_vec(),
+                            psk: hk.expand_label(&self.res_master, "resumption", nonce, hk.len()),
+                            age_add,
+                            issued: self.now,
+                            lifetime,
+                        });
+                    }
+                }
                 HS_KEY_UPDATE => {
-                    let next = hkdf::expand_label::<Sha256>(&self.read.secret, "traffic upd", &[], 32);
+                    let next = hk.expand_label(&self.read.secret, "traffic upd", &[], hk.len());
                     self.read = Keys::new(self.suite, &next);
                     if body.first() == Some(&1) {
-                        // Karşılık olarak kendi anahtarımızı yenile
                         let msg = handshake_msg(HS_KEY_UPDATE, &[0]);
                         let rec = encrypt_record(&mut self.write, CT_HANDSHAKE, &msg);
                         self.t.write_all(&rec).map_err(|_| Error::Io)?;
-                        let next = hkdf::expand_label::<Sha256>(&self.write.secret, "traffic upd", &[], 32);
+                        let next = hk.expand_label(&self.write.secret, "traffic upd", &[], hk.len());
                         self.write = Keys::new(self.suite, &next);
                     }
                 }

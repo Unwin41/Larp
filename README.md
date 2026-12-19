@@ -35,7 +35,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Sürücüler: Intel e1000/e1000e (8254x, 82574, I217/82579), virtio-net
 - Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, pencere yönetimi), yerel döngü
 - DHCP ile otomatik adres, önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
-- TLS 1.3 istemcisi (X25519, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, Mozilla kökleri)
+- TLS 1.3 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
 
 **Ses**

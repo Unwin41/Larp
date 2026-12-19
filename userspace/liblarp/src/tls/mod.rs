@@ -10,7 +10,7 @@ pub mod x509;
 
 use alloc::vec::Vec;
 
-pub use client::{Client, Config, Error, TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256};
+pub use client::{Client, Config, Error, Session, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256};
 
 use crate::net::TcpStream;
 
@@ -43,6 +43,8 @@ pub struct Options<'a> {
     /// Sunulan şifre takımları
     pub suites: &'a [u16],
     pub alpn: Option<&'a str>,
+    /// Sürdürülecek oturum
+    pub session: Option<&'a Session>,
 }
 
 impl Default for Options<'_> {
@@ -50,8 +52,9 @@ impl Default for Options<'_> {
         Options {
             extra_roots: None,
             insecure: false,
-            suites: &[TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256],
+            suites: &[TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384],
             alpn: None,
+            session: None,
         }
     }
 }
@@ -62,10 +65,16 @@ pub fn connect(stream: TcpStream, host: &str, opts: &Options) -> Result<TlsStrea
     if let Some(p) = opts.extra_roots {
         roots.extend(load_roots(p));
     }
-    let mut random = [0u8; 96];
-    if !crate::crypto::random_bytes(&mut random) {
+    // Rastgelelik kaynağını baştan dene (yoksa el sıkışmaya başlamadan dur)
+    let mut probe = [0u8; 8];
+    if !crate::crypto::random_bytes(&mut probe) {
         return Err(Error::Protocol("rastgele sayı üretilemedi"));
     }
+    let mut rng = |buf: &mut [u8]| {
+        if !crate::crypto::random_bytes(buf) {
+            panic!("tls: /dev/random okunamadı");
+        }
+    };
     let cfg = Config {
         server_name: host,
         roots: &roots,
@@ -73,6 +82,47 @@ pub fn connect(stream: TcpStream, host: &str, opts: &Options) -> Result<TlsStrea
         verify: !opts.insecure,
         suites: opts.suites,
         alpn: opts.alpn,
+        session: opts.session,
     };
-    Client::connect(stream, &cfg, &random)
+    Client::connect(stream, &cfg, &mut rng)
+}
+
+/// Güven ayarının etiketi: sürdürülen oturumda sertifika yeniden denetlenmez,
+/// bu yüzden bilet yalnızca onu doğrulayan aynı kök kümesiyle kullanılmalı.
+/// Sistem kökleri: boş; ek kök dosyası: içeriğinin SHA-256'sının başı.
+pub fn trust_tag(extra_roots: Option<&str>) -> alloc::string::String {
+    match extra_roots {
+        None => alloc::string::String::new(),
+        Some(p) => {
+            let data = crate::fs::read(p).unwrap_or_default();
+            alloc::format!("-{}", &crate::crypto::hex(&crate::crypto::sha256(&data))[..16])
+        }
+    }
+}
+
+/// Kullanıcının oturum bileti deposu: `~/.tls-oturum/AD_PORT[-ETİKET]` (yalnızca sahibi okur)
+fn session_path(host: &str, port: u16, tag: &str) -> Option<alloc::string::String> {
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return None;
+    }
+    let home = crate::env::var("HOME")?;
+    Some(crate::fs::join(&crate::fs::join(&home, ".tls-oturum"), &alloc::format!("{host}_{port}{tag}")))
+}
+
+/// Bu ad, port ve güven ayarı için saklanmış, hâlâ geçerli oturum
+pub fn load_session(host: &str, port: u16, tag: &str) -> Option<Session> {
+    let data = crate::fs::read(&session_path(host, port, tag)?).ok()?;
+    Session::from_bytes(&data).filter(|s| s.usable(host, crate::time::unix_time()))
+}
+
+/// Oturumu saklar (dizin 700, dosya 600)
+pub fn save_session(s: &Session, port: u16, tag: &str) {
+    let Some(path) = session_path(&s.server_name, port, tag) else { return };
+    let Some(dir) = crate::env::var("HOME").map(|h| crate::fs::join(&h, ".tls-oturum")) else { return };
+    if !crate::fs::is_dir(&dir) && crate::fs::create_dir(&dir).is_ok() {
+        let _ = crate::users::chmod(&dir, 0o700);
+    }
+    if crate::fs::write(&path, &s.to_bytes()).is_ok() {
+        let _ = crate::users::chmod(&path, 0o600);
+    }
 }

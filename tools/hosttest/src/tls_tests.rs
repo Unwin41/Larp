@@ -126,9 +126,14 @@ impl Drop for Server {
 
 /// `openssl s_server`'ı tek bağlantı için başlatır (`-www`: durum sayfası döner).
 fn s_server(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &str) -> (Server, u16) {
+    s_server_ex(dir, cert, key, chain, suites, &[], 1)
+}
+
+fn s_server_ex(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &str, extra: &[&str], naccept: u32) -> (Server, u16) {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut cmd = Command::new("openssl");
-    cmd.args(["s_server", "-accept", &port.to_string(), "-cert", cert, "-key", key, "-tls1_3", "-ciphersuites", suites, "-www", "-naccept", "1"]);
+    cmd.args(["s_server", "-accept", &port.to_string(), "-cert", cert, "-key", key, "-tls1_3", "-ciphersuites", suites, "-www", "-naccept", &naccept.to_string()]);
+    cmd.args(extra);
     if let Some(c) = chain {
         cmd.args(["-cert_chain", c]);
     }
@@ -139,20 +144,22 @@ fn s_server(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &str
     while std::io::BufRead::read_line(&mut out, &mut line).unwrap_or(0) > 0 && !line.contains("ACCEPT") {
         line.clear();
     }
+    // Çıkışı okumayı sürdür: boru kapanırsa sunucu sonraki satırda SIGPIPE ile ölür
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
     (srv, port)
 }
 
-fn https_get(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &str, offer: &[u16], host: &str) -> Result<(String, String), client::Error> {
-    let (_srv, port) = s_server(dir, cert, key, chain, suites);
-    let roots = pem(dir, "root.pem");
-    let cfg = Config { server_name: host, roots: &roots, now: now(), verify: true, suites: offer, alpn: None };
-    let mut random = [0u8; 96];
-    for (i, b) in random.iter_mut().enumerate() {
-        *b = (i as u8).wrapping_mul(37).wrapping_add(now() as u8);
-    }
+fn rng() -> impl FnMut(&mut [u8]) {
+    let mut f = std::fs::File::open("/dev/urandom").unwrap();
+    move |b: &mut [u8]| f.read_exact(b).unwrap()
+}
+
+/// Bir bağlantı: GET / gönderir, yanıtı okur. (istemci bilgisi, gövde)
+fn get_once(port: u16, roots: &[Vec<u8>], host: &str, offer: &[u16], session: Option<&client::Session>) -> Result<(Client<Tcp>, String), client::Error> {
+    let cfg = Config { server_name: host, roots, now: now(), verify: true, suites: offer, alpn: None, session };
     let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    let mut c = Client::connect(Tcp(tcp), &cfg, &random)?;
+    let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng())?;
     c.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
     let mut body = Vec::new();
     let mut buf = [0u8; 4096];
@@ -163,7 +170,14 @@ fn https_get(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &st
         }
         body.extend_from_slice(&buf[..n]);
     }
-    Ok((c.suite_name().to_string(), String::from_utf8_lossy(&body).into_owned()))
+    Ok((c, String::from_utf8_lossy(&body).into_owned()))
+}
+
+fn https_get(dir: &Path, cert: &str, key: &str, chain: Option<&str>, suites: &str, offer: &[u16], host: &str) -> Result<(String, String), client::Error> {
+    let (_srv, port) = s_server(dir, cert, key, chain, suites);
+    let roots = pem(dir, "root.pem");
+    let (c, body) = get_once(port, &roots, host, offer, None)?;
+    Ok((c.suite_name().to_string(), body))
 }
 
 #[test]
@@ -227,12 +241,11 @@ fn real_server_via_proxy() {
         roots: &roots,
         now: now(),
         verify: true,
-        suites: &[client::TLS_CHACHA20_POLY1305_SHA256, client::TLS_AES_128_GCM_SHA256],
+        suites: &[client::TLS_CHACHA20_POLY1305_SHA256, client::TLS_AES_128_GCM_SHA256, client::TLS_AES_256_GCM_SHA384],
         alpn: Some("http/1.1"),
+        session: None,
     };
-    let mut random = [0u8; 96];
-    std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut random).unwrap();
-    let mut c = Client::connect(Tcp(tcp), &cfg, &random).unwrap_or_else(|e| panic!("{host}: {e}"));
+    let mut c = Client::connect(Tcp(tcp), &cfg, &mut rng()).unwrap_or_else(|e| panic!("{host}: {e}"));
     c.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut body = Vec::new();
     let mut buf = [0u8; 4096];
@@ -245,4 +258,86 @@ fn real_server_via_proxy() {
     let text = String::from_utf8_lossy(&body);
     println!("{host}: {} · sertifika {} · ALPN {:?} · {} bayt\n{}", c.suite_name(), c.peer_name, c.alpn, body.len(), text.lines().next().unwrap_or(""));
     assert!(text.starts_with("HTTP/1.1 "), "{text}");
+}
+
+const ALL: [u16; 3] = [client::TLS_CHACHA20_POLY1305_SHA256, client::TLS_AES_128_GCM_SHA256, client::TLS_AES_256_GCM_SHA384];
+
+#[test]
+fn aes256_hrr_p256_and_resumption() {
+    if !have_openssl() {
+        return;
+    }
+    let dir = make_pki("adv");
+    let roots = pem(&dir, "root.pem");
+    // AES-256-GCM-SHA384 (SHA-384 anahtar çizelgesi)
+    let (_s, port) = s_server(&dir, "ec.pem", "ec.key", Some("int.pem"), "TLS_AES_256_GCM_SHA384");
+    let (c, body) = get_once(port, &roots, "localhost", &ALL, None).unwrap();
+    assert_eq!(c.suite_name(), "TLS_AES_256_GCM_SHA384");
+    assert!(body.contains("TLS_AES_256_GCM_SHA384"), "{body}");
+    // Sunucu yalnızca P-256 kabul ediyor: HelloRetryRequest → P-256 anahtar paylaşımı
+    for suites in ["TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"] {
+        let (_s, port) = s_server_ex(&dir, "rsa.pem", "rsa.key", None, suites, &["-groups", "P-256"], 1);
+        let (c, body) = get_once(port, &roots, "localhost", &ALL, None).unwrap();
+        assert_eq!(c.group, client::GROUP_P256, "{suites}");
+        assert!(body.contains("HTTP/1.0 200 ok"), "{body}");
+    }
+    // Oturum sürdürme: ilk bağlantıda bilet, ikincide PSK (sertifika gönderilmez)
+    for suites in ["TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"] {
+        let (_s, port) = s_server_ex(&dir, "ec.pem", "ec.key", Some("int.pem"), suites, &[], 2);
+        let (c1, _) = get_once(port, &roots, "localhost", &ALL, None).unwrap();
+        assert!(!c1.resumed);
+        let session = c1.sessions.first().cloned().expect("sunucu bilet göndermedi");
+        drop(c1); // s_server tek iş parçacıklı: ilk bağlantı kapanmadan ikinciyi kabul etmez
+        let restored = client::Session::from_bytes(&session.to_bytes()).unwrap();
+        assert_eq!(restored, session);
+        let (c2, body) = get_once(port, &roots, "localhost", &ALL, Some(&restored)).unwrap();
+        assert!(c2.resumed, "{suites}: oturum sürdürülmedi");
+        assert_eq!(c2.peer_name, "localhost");
+        assert!(body.contains("Reused") || body.contains("reused") || body.contains("Resumption"), "{body}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// openssl ocsp ile yaprak için (iyi ya da iptal) yanıt üretir.
+fn ocsp_response(dir: &Path, leaf: &str, issuer: &str, issuer_key: &str, revoked: bool, out: &str) {
+    let serial = String::from_utf8(Command::new("openssl").args(["x509", "-serial", "-noout", "-in", leaf]).current_dir(dir).output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .trim_start_matches("serial=")
+        .to_string();
+    let line = if revoked {
+        format!("R\t301231235959Z\t240101000000Z\t{serial}\tunknown\t/CN=localhost\n")
+    } else {
+        format!("V\t301231235959Z\t\t{serial}\tunknown\t/CN=localhost\n")
+    };
+    std::fs::write(dir.join("index.txt"), line).unwrap();
+    sh(dir, &format!("openssl ocsp -issuer {issuer} -cert {leaf} -reqout req.der -no_nonce"));
+    sh(dir, &format!("openssl ocsp -index index.txt -rsigner {issuer} -rkey {issuer_key} -CA {issuer} -reqin req.der -respout {out} -ndays 1"));
+}
+
+#[test]
+fn ocsp_stapling() {
+    if !have_openssl() {
+        return;
+    }
+    let dir = make_pki("ocsp");
+    let roots = pem(&dir, "root.pem");
+    ocsp_response(&dir, "ec.pem", "int.pem", "int.key", false, "good.der");
+    ocsp_response(&dir, "ec.pem", "int.pem", "int.key", true, "revoked.der");
+    ocsp_response(&dir, "rsa.pem", "root.pem", "root.key", false, "rsa-good.der");
+    let run = |cert: &str, key: &str, chain: Option<&str>, staple: Option<&str>| {
+        let extra: Vec<&str> = staple.map(|f| vec!["-status_file", f]).unwrap_or_default();
+        let (_s, port) = s_server_ex(&dir, cert, key, chain, "TLS_CHACHA20_POLY1305_SHA256", &extra, 1);
+        get_once(port, &roots, "localhost", &ALL, None).map(|(c, _)| c.ocsp_good)
+    };
+    assert_eq!(run("ec.pem", "ec.key", Some("int.pem"), Some("good.der")), Ok(true));
+    assert_eq!(run("rsa.pem", "rsa.key", None, Some("rsa-good.der")), Ok(true));
+    let r = run("ec.pem", "ec.key", Some("int.pem"), Some("revoked.der"));
+    assert!(matches!(r, Err(client::Error::Certificate(ChainError::Revoked(_)))), "{r:?}");
+    // Başka sertifikanın yanıtı: bu yaprak için yanıt yok
+    let r = run("ec.pem", "ec.key", Some("int.pem"), Some("rsa-good.der"));
+    assert!(matches!(r, Err(client::Error::Certificate(ChainError::BadOcsp(_)))), "{r:?}");
+    // Zımba yoksa bağlantı kabul edilir (tarayıcılardaki gibi yumuşak denetim)
+    assert_eq!(run("ec.pem", "ec.key", Some("int.pem"), None), Ok(false));
+    let _ = std::fs::remove_dir_all(&dir);
 }

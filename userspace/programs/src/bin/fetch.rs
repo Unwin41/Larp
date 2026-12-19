@@ -129,15 +129,26 @@ fn main() -> i32 {
             cli::fail(larp::format!("vekil tüneli reddetti: {first}"));
         }
     }
+    // Oturum bileti yalnızca aynı güven ayarıyla (kök kümesiyle) yeniden kullanılır
+    let trust = tls::trust_tag(args.value('c'));
+    let saved = if url.https && !args.has('k') { tls::load_session(url.host, url.port, &trust) } else { None };
     let mut stream = if url.https {
-        let opts = tls::Options { extra_roots: args.value('c'), insecure: args.has('k'), ..Default::default() };
+        let opts = tls::Options { extra_roots: args.value('c'), insecure: args.has('k'), session: saved.as_ref(), ..Default::default() };
         if opts.insecure {
             eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
         }
         match tls::connect(stream, url.host, &opts) {
             Ok(t) => {
                 if args.has('i') {
-                    eprintln!("TLS 1.3, {}, sertifika: {}", t.suite_name(), t.peer_name);
+                    let group = if t.group == tls::client::GROUP_P256 { "P-256" } else { "X25519" };
+                    let mut extra = String::new();
+                    if t.resumed {
+                        extra.push_str(", oturum sürdürüldü");
+                    }
+                    if t.ocsp_good {
+                        extra.push_str(", OCSP: geçerli");
+                    }
+                    eprintln!("TLS 1.3, {}, {group}, sertifika: {}{extra}", t.suite_name(), t.peer_name);
                 }
                 Conn::Tls(t)
             }
@@ -247,6 +258,13 @@ fn main() -> i32 {
     }
     if !body_started {
         cli::fail("sunucu yanıt vermedi");
+    }
+    // Sonraki bağlantı için oturum biletini sakla
+    if let Conn::Tls(t) = &mut stream {
+        if let Some(s) = t.sessions.last().filter(|_| !args.has('k')) {
+            tls::save_session(s, url.port, &trust);
+        }
+        t.close();
     }
     if !quiet {
         if reported {

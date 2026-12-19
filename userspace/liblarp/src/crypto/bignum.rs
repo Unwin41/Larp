@@ -215,18 +215,21 @@ impl Mont {
         self.pow(a, &e)
     }
 
-    /// a mod m (a, m'den en çok birkaç kat büyük olabilir; uzunluk m'ninkine indirilir)
+    /// a mod m (a herhangi uzunlukta): ikili uzun bölme, bit sayısıyla doğrusal
     pub fn reduce(&self, a: &[u32]) -> Limbs {
         let k = self.len();
-        let mut r: Limbs = a.to_vec();
-        r.resize(r.len().max(k), 0);
-        let m: Limbs = {
-            let mut m = self.m.clone();
-            m.resize(r.len(), 0);
-            m
-        };
-        while cmp(&r, &m) != Ordering::Less {
-            sub_in(&mut r, &m);
+        // r < m her adımda; 2r + bit < 2m, tek çıkarma yeter (k+1 limb taşmayı tutar)
+        let mut r = vec![0u32; k + 1];
+        let mut m = self.m.clone();
+        m.push(0);
+        for i in (0..bits(a)).rev() {
+            for j in (1..=k).rev() {
+                r[j] = (r[j] << 1) | (r[j - 1] >> 31);
+            }
+            r[0] = (r[0] << 1) | bit(a, i) as u32;
+            if cmp(&r, &m) != Ordering::Less {
+                sub_in(&mut r, &m);
+            }
         }
         r.truncate(k);
         r

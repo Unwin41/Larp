@@ -21,6 +21,8 @@ const OID_ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04
 const OID_SAN: &[u8] = &[0x55, 0x1d, 0x11];
 const OID_BASIC: &[u8] = &[0x55, 0x1d, 0x13];
 const OID_CN: &[u8] = &[0x55, 0x04, 0x03];
+const OID_EKU: &[u8] = &[0x55, 0x1d, 0x25];
+const OID_KP_OCSP_SIGNING: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x09];
 
 /// Sertifikanın açık anahtarı
 #[derive(Clone, Debug)]
@@ -53,6 +55,10 @@ pub struct Certificate<'a> {
     pub dns_names: Vec<&'a str>,
     /// subjectAltName iPAddress girdileri
     pub ip_addrs: Vec<&'a [u8]>,
+    /// Seri numarası (INTEGER içeriği)
+    pub serial: &'a [u8],
+    /// Genişletilmiş anahtar kullanımında OCSPSigning var mı
+    pub ocsp_signing: bool,
 }
 
 fn sig_alg(oid: &[u8]) -> Option<SigAlg> {
@@ -102,7 +108,7 @@ impl<'a> Certificate<'a> {
 
         let mut t = tbs.reader();
         t.optional(0xa0); // sürüm
-        t.expect(der::INTEGER)?; // seri numarası
+        let serial = t.expect(der::INTEGER)?.value;
         t.expect(der::SEQUENCE)?; // imza algoritması (dıştakiyle aynı)
         let issuer = t.expect(der::SEQUENCE)?;
         let mut validity = t.expect(der::SEQUENCE)?.reader();
@@ -122,6 +128,8 @@ impl<'a> Certificate<'a> {
             is_ca: false,
             dns_names: Vec::new(),
             ip_addrs: Vec::new(),
+            serial,
+            ocsp_signing: false,
         };
         t.optional(0x81);
         t.optional(0x82);
@@ -144,6 +152,14 @@ impl<'a> Certificate<'a> {
                                 }
                                 0x87 => cert.ip_addrs.push(n.value),
                                 _ => {}
+                            }
+                        }
+                    }
+                    OID_EKU => {
+                        let mut list = Reader::new(val.value).expect(der::SEQUENCE)?.reader();
+                        while let Some(o) = list.next() {
+                            if o.value == OID_KP_OCSP_SIGNING {
+                                cert.ocsp_signing = true;
                             }
                         }
                     }
@@ -239,6 +255,10 @@ pub enum ChainError {
     UnknownIssuer(String),
     BadSignature(String),
     TooLong,
+    /// OCSP yanıtı sertifikanın iptal edildiğini söylüyor
+    Revoked(String),
+    /// Zımbalanmış OCSP yanıtı doğrulanamadı
+    BadOcsp(&'static str),
 }
 
 impl core::fmt::Display for ChainError {
@@ -252,6 +272,8 @@ impl core::fmt::Display for ChainError {
             ChainError::UnknownIssuer(n) => write!(f, "güvenilmeyen düzenleyici: {n}"),
             ChainError::BadSignature(n) => write!(f, "sertifika imzası geçersiz: {n}"),
             ChainError::TooLong => write!(f, "sertifika zinciri çok uzun"),
+            ChainError::Revoked(n) => write!(f, "sertifika iptal edilmiş (OCSP): {n}"),
+            ChainError::BadOcsp(m) => write!(f, "OCSP yanıtı geçersiz: {m}"),
         }
     }
 }
@@ -341,4 +363,92 @@ fn base64(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Yaprağı imzalayan sertifika (gönderilen zincirde ya da köklerde)
+pub fn find_issuer(leaf: &Certificate, chain: &[&[u8]], roots: &[Vec<u8>]) -> Option<Vec<u8>> {
+    chain
+        .iter()
+        .skip(1)
+        .map(|c| c.to_vec())
+        .chain(roots.iter().cloned())
+        .find(|der| Certificate::parse(der).is_some_and(|c| c.subject == leaf.issuer && leaf.signed_by(&c)))
+}
+
+/// Zımbalanmış OCSP yanıtını (RFC 6960, BasicOCSPResponse) doğrular:
+/// imza düzenleyiciye ya da onun yetkilendirdiği (OCSPSigning) yanıtlayıcıya
+/// ait olmalı, seri numarası yaprağınkiyle eşleşmeli, tarihler geçerli
+/// olmalı. İptal edilmişse `Revoked`. (CertID'deki düzenleyici özetleri
+/// denetlenmez: imzayı düzenleyici attığı için seri numarası yeterlidir.)
+pub fn verify_ocsp(resp: &[u8], leaf: &Certificate, issuer: &Certificate, now: u64) -> Result<(), ChainError> {
+    let bad = ChainError::BadOcsp;
+    let mut top = Reader::new(resp).expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+    let status = top.expect(0x0a).ok_or(bad("çözümlenemedi"))?;
+    if status.value != [0] {
+        return Err(bad("yanıtlayıcı başarısız durum döndü"));
+    }
+    let rb = top.expect(0xa0).ok_or(bad("yanıt gövdesi yok"))?;
+    let mut rb = rb.reader().expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+    rb.expect(der::OID).ok_or(bad("çözümlenemedi"))?;
+    let basic = rb.expect(der::OCTET_STRING).ok_or(bad("çözümlenemedi"))?;
+    let mut b = Reader::new(basic.value).expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+    let tbs = b.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?;
+    let alg_oid = b.expect(der::SEQUENCE).and_then(|a| a.reader().expect(der::OID)).ok_or(bad("çözümlenemedi"))?;
+    let sig = b.expect(der::BIT_STRING).and_then(|s| s.bit_string()).ok_or(bad("çözümlenemedi"))?;
+    let alg = sig_alg(alg_oid.value).ok_or(bad("desteklenmeyen imza algoritması"))?;
+    // İmzalayan: düzenleyicinin kendisi ya da yanıttaki yetkili yanıtlayıcı sertifikası
+    let mut signed = issuer.key.as_ref().is_some_and(|k| verify_sig(k, alg, tbs.raw, sig));
+    if !signed && let Some(certs) = b.optional(0xa0) {
+        let mut list = certs.reader().expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+        while let Some(c) = list.next() {
+            if let Some(rc) = Certificate::parse(c.raw)
+                && rc.ocsp_signing
+                && rc.issuer == leaf.issuer
+                && rc.signed_by(issuer)
+                && now >= rc.not_before
+                && now <= rc.not_after
+                && rc.key.as_ref().is_some_and(|k| verify_sig(k, alg, tbs.raw, sig))
+            {
+                signed = true;
+                break;
+            }
+        }
+    }
+    if !signed {
+        return Err(bad("imza doğrulanamadı"));
+    }
+    let mut t = tbs.reader();
+    t.optional(0xa0); // sürüm
+    t.next().ok_or(bad("çözümlenemedi"))?; // responderID
+    t.expect(der::GEN_TIME).ok_or(bad("çözümlenemedi"))?; // producedAt
+    let mut responses = t.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+    while let Some(single) = responses.next() {
+        let mut sr = single.reader();
+        let mut cert_id = sr.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+        cert_id.next();
+        cert_id.next();
+        cert_id.next();
+        let serial = cert_id.expect(der::INTEGER).ok_or(bad("çözümlenemedi"))?;
+        if serial.value != leaf.serial {
+            continue;
+        }
+        let status = sr.next().ok_or(bad("çözümlenemedi"))?;
+        let this_update = sr.expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad("çözümlenemedi"))?;
+        // Saat kaymasına 5 dakika pay
+        if this_update > now + 300 {
+            return Err(bad("yanıt gelecekten"));
+        }
+        if let Some(next) = sr.optional(0xa0) {
+            let nu = next.reader().expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad("çözümlenemedi"))?;
+            if nu + 300 < now {
+                return Err(bad("yanıtın süresi dolmuş"));
+            }
+        }
+        return match status.tag {
+            0x80 => Ok(()),
+            0xa1 => Err(ChainError::Revoked(leaf.subject_name())),
+            _ => Err(bad("durum bilinmiyor")),
+        };
+    }
+    Err(bad("yanıtta bu sertifika yok"))
 }

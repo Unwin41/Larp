@@ -124,11 +124,11 @@ fn aead_vectors() {
         assert!(chacha20poly1305::open(&key, &nonce, &aad, &bad).is_none());
     }
     for v in vectors("aesgcm") {
-        let key: [u8; 16] = h(&v["key"]).try_into().unwrap();
+        let key = h(&v["key"]);
         let nonce: [u8; 12] = h(&v["nonce"]).try_into().unwrap();
         let (aad, pt, ct) = (h(&v["aad"]), h(&v["pt"]), h(&v["ct"]));
-        let g = aes_gcm::Aes128Gcm::new(&key);
-        assert_eq!(hx(&g.seal(&nonce, &aad, &pt)), v["ct"], "aes-gcm {} bayt", pt.len());
+        let g = aes_gcm::AesGcm::new(&key);
+        assert_eq!(hx(&g.seal(&nonce, &aad, &pt)), v["ct"], "aes-gcm-{} {} bayt", key.len() * 8, pt.len());
         assert_eq!(g.open(&nonce, &aad, &ct).unwrap(), pt);
         let mut bad = ct.clone();
         let last = bad.len() - 1;
@@ -138,11 +138,16 @@ fn aead_vectors() {
 }
 
 #[test]
-fn aes128_fips197() {
-    let aes = aes_gcm::Aes128::new(&h("000102030405060708090a0b0c0d0e0f").try_into().unwrap());
+fn aes_fips197() {
+    let aes = aes_gcm::Aes::new(&h("000102030405060708090a0b0c0d0e0f"));
     let mut b: [u8; 16] = h("00112233445566778899aabbccddeeff").try_into().unwrap();
     aes.encrypt_block(&mut b);
     assert_eq!(hx(&b), "69c4e0d86a7b0430d8cdb78070b4c55a");
+    // FIPS 197 C.3: AES-256
+    let aes = aes_gcm::Aes::new(&h("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    let mut b: [u8; 16] = h("00112233445566778899aabbccddeeff").try_into().unwrap();
+    aes.encrypt_block(&mut b);
+    assert_eq!(hx(&b), "8ea2b7ca516745bfeafc49904b496089");
 }
 
 #[test]
@@ -208,4 +213,26 @@ fn ecdsa_vectors() {
         count += 1;
     }
     assert_eq!(count, 12);
+}
+
+#[test]
+fn ecdh_vectors() {
+    let mut count = 0;
+    for v in vectors("ecdh") {
+        let curve = if v["curve"] == "secp256r1" { ecdsa::Curve::P256 } else { ecdsa::Curve::P384 };
+        let sk = h(&v["sk"]);
+        assert_eq!(hx(&ecdsa::ecdh_public(curve, &sk).unwrap()), v["pk"], "ecdh açık anahtar {}", v["curve"]);
+        assert_eq!(hx(&ecdsa::ecdh_shared(curve, &sk, &h(&v["peer"])).unwrap()), v["shared"]);
+        // Eğri dışındaki nokta reddedilir
+        let mut bad = h(&v["peer"]);
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(ecdsa::ecdh_shared(curve, &sk, &bad).is_none());
+        count += 1;
+    }
+    assert_eq!(count, 6);
+    // Rastgele tohumdan gizli skaler [1, n-1] aralığında ve anahtar çifti tutarlı
+    let seed = [0xffu8; 40];
+    let d = ecdsa::ecdh_secret(ecdsa::Curve::P256, &seed).unwrap();
+    assert!(ecdsa::ecdh_public(ecdsa::Curve::P256, &d).is_some());
 }

@@ -1,5 +1,8 @@
-//! ECDSA imza doğrulama: NIST P-256 ve P-384 (FIPS 186-4).
-//! Noktalar Jacobian koordinatlarında, alan öğeleri Montgomery biçiminde.
+//! NIST P-256 ve P-384: ECDSA imza doğrulama (FIPS 186-4) ve ECDH anahtar
+//! değişimi (TLS'te P-256). Noktalar Jacobian koordinatlarında, alan öğeleri
+//! Montgomery biçiminde. ECDH, Montgomery merdiveninde koşullu takaslarla
+//! gizli bitlere göre dallanmaz (alan aritmetiğindeki son çıkarma ve sonsuz
+//! nokta denetimleri dışında; bunlar gizli skalerin baştaki sıfırlarını sızdırabilir).
 
 use alloc::vec::Vec;
 
@@ -144,6 +147,117 @@ impl Ctx {
         let zi = f.inv(&p.z);
         f.from_mont(&f.mul(&p.x, &f.mul(&zi, &zi)))
     }
+
+    /// Afin (x, y) (normal biçimde)
+    fn affine(&self, p: &Pt) -> (Limbs, Limbs) {
+        let f = &self.f;
+        let zi = f.inv(&p.z);
+        let zi2 = f.mul(&zi, &zi);
+        let zi3 = f.mul(&zi2, &zi);
+        (f.from_mont(&f.mul(&p.x, &zi2)), f.from_mont(&f.mul(&p.y, &zi3)))
+    }
+
+    /// Sıkıştırılmamış noktayı (0x04 || X || Y) okur ve eğri üzerinde olduğunu denetler.
+    fn load_point(&self, curve: Curve, bytes: &[u8]) -> Option<Pt> {
+        let size = curve.size();
+        let k = size / 4;
+        if bytes.len() != 1 + 2 * size || bytes[0] != 4 {
+            return None;
+        }
+        let f = &self.f;
+        let x = bignum::from_be(&bytes[1..1 + size], k)?;
+        let y = bignum::from_be(&bytes[1 + size..], k)?;
+        if bignum::cmp(&x, &f.m) != core::cmp::Ordering::Less || bignum::cmp(&y, &f.m) != core::cmp::Ordering::Less {
+            return None;
+        }
+        let (x, y) = (f.to_mont(&x), f.to_mont(&y));
+        let b = f.to_mont(&hex_limbs(curve.params().b, k));
+        let x3 = f.mul(&f.mul(&x, &x), &x);
+        let three_x = f.add(&f.add(&x, &x), &x);
+        let rhs = f.add(&f.sub(&x3, &three_x), &b);
+        if f.mul(&y, &y) != rhs {
+            return None;
+        }
+        Some(Pt { x, y, z: f.one.clone() })
+    }
+
+    /// k·P, koşullu takaslı Montgomery merdiveni
+    fn ladder(&self, k: &[u32], bits: usize, p: &Pt) -> Pt {
+        let mut r0 = self.inf();
+        let mut r1 = p.clone();
+        for i in (0..bits).rev() {
+            let b = bignum::bit(k, i) as u32;
+            cswap(b, &mut r0, &mut r1);
+            r1 = self.add(&r0, &r1);
+            r0 = self.double(&r0);
+            cswap(b, &mut r0, &mut r1);
+        }
+        r0
+    }
+}
+
+fn cswap(bit: u32, a: &mut Pt, b: &mut Pt) {
+    let mask = 0u32.wrapping_sub(bit);
+    for (x, y) in [(&mut a.x, &mut b.x), (&mut a.y, &mut b.y), (&mut a.z, &mut b.z)] {
+        for (u, v) in x.iter_mut().zip(y.iter_mut()) {
+            let t = mask & (*u ^ *v);
+            *u ^= t;
+            *v ^= t;
+        }
+    }
+}
+
+fn ctx_for(curve: Curve) -> Ctx {
+    let k = curve.size() / 4;
+    Ctx { f: Mont::new(hex_limbs(curve.params().p, k)), zero: alloc::vec![0; k] }
+}
+
+/// ECDH gizli skaleri: rastgele baytlardan [1, n-1] aralığına indirilmiş değer.
+/// `seed` en az eğri boyu + 8 bayt olmalı (indirgeme sapması ihmal edilebilir).
+pub fn ecdh_secret(curve: Curve, seed: &[u8]) -> Option<Vec<u8>> {
+    let size = curve.size();
+    let k = size / 4;
+    let order = Mont::new(hex_limbs(curve.params().n, k));
+    let wide = bignum::from_be(seed, seed.len().div_ceil(4))?;
+    let mut d = order.reduce(&wide);
+    if bignum::is_zero(&d) {
+        d[0] = 1;
+    }
+    Some(bignum::to_be(&d, size))
+}
+
+/// Açık anahtar d·G (sıkıştırılmamış: 0x04 || X || Y)
+pub fn ecdh_public(curve: Curve, secret: &[u8]) -> Option<Vec<u8>> {
+    let size = curve.size();
+    let k = size / 4;
+    let ctx = ctx_for(curve);
+    let f = &ctx.f;
+    let prm = curve.params();
+    let g = Pt { x: f.to_mont(&hex_limbs(prm.gx, k)), y: f.to_mont(&hex_limbs(prm.gy, k)), z: f.one.clone() };
+    let d = bignum::from_be(secret, k)?;
+    let q = ctx.ladder(&d, size * 8, &g);
+    if ctx.is_inf(&q) {
+        return None;
+    }
+    let (x, y) = ctx.affine(&q);
+    let mut out = alloc::vec![4u8];
+    out.extend_from_slice(&bignum::to_be(&x, size));
+    out.extend_from_slice(&bignum::to_be(&y, size));
+    Some(out)
+}
+
+/// Paylaşılan sır: (d·Q).x; karşı taraf noktası eğri üzerinde değilse None
+pub fn ecdh_shared(curve: Curve, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
+    let size = curve.size();
+    let k = size / 4;
+    let ctx = ctx_for(curve);
+    let q = ctx.load_point(curve, peer)?;
+    let d = bignum::from_be(secret, k)?;
+    let r = ctx.ladder(&d, size * 8, &q);
+    if ctx.is_inf(&r) {
+        return None;
+    }
+    Some(bignum::to_be(&ctx.affine_x(&r), size))
 }
 
 /// İmzayı doğrular. `pubkey`: sıkıştırılmamış nokta (0x04 || X || Y),

@@ -20,12 +20,22 @@ for n in [0, 1, 15, 16, 17, 63, 64, 65, 200, 1000]:
     line("chacha", key=k, nonce=nonce, aad=aad, pt=pt, ct=ChaCha20Poly1305(k).encrypt(nonce, pt, aad))
     k16 = rb(16)
     line("aesgcm", key=k16, nonce=nonce, aad=aad, pt=pt, ct=AESGCM(k16).encrypt(nonce, pt, aad))
+    k32 = rb(32)
+    line("aesgcm", key=k32, nonce=nonce, aad=aad, pt=pt, ct=AESGCM(k32).encrypt(nonce, pt, aad))
 for _ in range(4):
     a, b = x25519.X25519PrivateKey.generate(), x25519.X25519PrivateKey.generate()
     from cryptography.hazmat.primitives import serialization as s
     raw = lambda k: k.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
     pub = lambda k: k.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)
     line("x25519", sk=raw(a), pk=pub(a), peer=pub(b), shared=a.exchange(b.public_key()))
+for curve in [ec.SECP256R1(), ec.SECP384R1()]:
+    for _ in range(3):
+        a, b = ec.generate_private_key(curve), ec.generate_private_key(curve)
+        size = curve.key_size // 8
+        from cryptography.hazmat.primitives import serialization as s2
+        pub = lambda k: k.public_key().public_bytes(s2.Encoding.X962, s2.PublicFormat.UncompressedPoint)
+        line("ecdh", curve=curve.name, sk=a.private_numbers().private_value.to_bytes(size, "big"), pk=pub(a),
+             peer=pub(b), shared=a.exchange(ec.ECDH(), b.public_key()))
 H = {"sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512()}
 for bits in [2048, 3072, 4096]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
