@@ -121,6 +121,8 @@ enum Flow {
     Break(u32),
     Continue(u32),
     Return,
+    /// Döngü içindeki iş Ctrl+C ile öldü: döngü ve satırın kalanı bırakılır.
+    Interrupt,
 }
 
 /// Boru hattında kabuğun kendisinde çalışacak komut
@@ -239,6 +241,8 @@ struct Shell {
     locals: Vec<Vec<(String, Option<String>)>>,
     func_depth: usize,
     loop_depth: usize,
+    /// Çalışan bütün döngüler (alt kabuk ve işlev sınırlarında sıfırlanmaz)
+    active_loops: u32,
     /// Koşul bağlamı (`if`, `while`, `&&`/`||` sol yanı): `set -e` etkisiz
     cond_depth: usize,
     subshell_depth: usize,
@@ -399,6 +403,7 @@ impl Shell {
             locals: Vec::new(),
             func_depth: 0,
             loop_depth: 0,
+            active_loops: 0,
             cond_depth: 0,
             subshell_depth: 0,
             errexit: false,
@@ -567,6 +572,11 @@ impl Shell {
             && sig != signal::SIGPIPE
         {
             eprintln!("{}", exit_text(code));
+        }
+        // Kabuk SIGINT'i yoksayar; döngüler işin ölümünden haberdar edilir.
+        // Döngü dışında sıradaki komut çalışır (`fg ; echo $?` 130 yazar).
+        if self.interactive && self.active_loops > 0 && WaitStatus::Exited(code).signal() == Some(signal::SIGINT) {
+            self.flow = Flow::Interrupt;
         }
         FgResult::Done(code)
     }
@@ -980,7 +990,10 @@ impl Shell {
             self.status = code;
         }
         self.exit_requested = exit;
-        self.flow = flow;
+        // Ctrl+C alt kabuğu da çevreleyen döngüyü de bitirir.
+        if !matches!(self.flow, Flow::Interrupt) {
+            self.flow = flow;
+        }
         (self.loop_depth, self.func_depth) = depth;
         self.vars = vars;
         self.params = params;
@@ -1604,7 +1617,7 @@ impl Shell {
         }
         match self.flow {
             Flow::None => false,
-            Flow::Return => true,
+            Flow::Return | Flow::Interrupt => true,
             Flow::Break(n) => {
                 self.flow = if n > 1 { Flow::Break(n - 1) } else { Flow::None };
                 true
@@ -1670,6 +1683,7 @@ impl Shell {
             }
             CmdKind::Loop { cond, body, until } => {
                 self.loop_depth += 1;
+                self.active_loops += 1;
                 let mut st = 0;
                 loop {
                     let ok = self.exec_cond(cond);
@@ -1687,7 +1701,8 @@ impl Shell {
                     }
                 }
                 self.loop_depth -= 1;
-                if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return) {
+                self.active_loops -= 1;
+                if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return | Flow::Interrupt) {
                     self.status = st;
                 }
             }
@@ -1705,6 +1720,7 @@ impl Shell {
                     None => self.params.clone(),
                 };
                 self.loop_depth += 1;
+                self.active_loops += 1;
                 let mut st = 0;
                 for v in values {
                     self.set_var(var, &v);
@@ -1715,12 +1731,14 @@ impl Shell {
                     }
                 }
                 self.loop_depth -= 1;
-                if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return) {
+                self.active_loops -= 1;
+                if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return | Flow::Interrupt) {
                     self.status = st;
                 }
             }
             CmdKind::ForArith { init, cond, step, body } => {
                 self.loop_depth += 1;
+                self.active_loops += 1;
                 let mut st = 0;
                 let r: Result<(), String> = (|| {
                     if !init.trim().is_empty() {
@@ -1742,13 +1760,14 @@ impl Shell {
                     Ok(())
                 })();
                 self.loop_depth -= 1;
+                self.active_loops -= 1;
                 match r {
                     Err(e) => {
                         self.report(&e);
                         self.status = 1;
                     }
                     Ok(()) => {
-                        if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return) {
+                        if self.exit_requested.is_none() && !matches!(self.flow, Flow::Return | Flow::Interrupt) {
                             self.status = st;
                         }
                     }
@@ -1823,7 +1842,7 @@ impl Shell {
                 Ok(list) => {
                     acc.clear();
                     self.exec_list(&list);
-                    if self.exit_requested.is_some() || matches!(self.flow, Flow::Return) {
+                    if self.exit_requested.is_some() || matches!(self.flow, Flow::Return | Flow::Interrupt) {
                         return;
                     }
                     if self.loop_depth == 0 {
@@ -2465,8 +2484,24 @@ impl Shell {
             } else {
                 match t.parse::<u64>() {
                     Ok(p) => process::signal(p, sig),
+                    // Süreç adı: o adı taşıyan bütün süreçler (/bin/kill gibi)
+                    Err(_) if !t.is_empty() && !t.contains('/') => {
+                        let me = process::getpid();
+                        let pids: Vec<u64> = process::list()
+                            .unwrap_or_default()
+                            .iter()
+                            .filter(|i| process::proc_name(i) == t && i.pid as u64 != me)
+                            .map(|i| i.pid as u64)
+                            .collect();
+                        if pids.is_empty() {
+                            let _ = writeln!(err, "kill: {t}: böyle bir süreç yok");
+                            st = 1;
+                            continue;
+                        }
+                        pids.iter().try_for_each(|&p| process::signal(p, sig))
+                    }
                     Err(_) => {
-                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, %iş ya da -pgid)");
+                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, ad, %iş ya da -pgid)");
                         st = 1;
                         continue;
                     }

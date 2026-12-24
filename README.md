@@ -9,7 +9,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 
 | | |
 |---|---|
-| ![Başlat menüsü](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
+| ![Dosya yöneticisi](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
 
 **Sürüm 1.0** · çekirdek ~20 000 satır, kullanıcı alanı ~14 000 satır Rust ·

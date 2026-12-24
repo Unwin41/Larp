@@ -198,7 +198,8 @@ $(LIMINE)/limine: $(LIMINE)/BOOTX64.EFI
 iso: kernel initrd $(LIMINE)/limine
 	@rm -rf $(ISO_ROOT)
 	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
-	cp $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
+	@# Hata ayıklama bölümleri (~9 MB) önyükleyicide boşuna bellek tutar; .symtab kalır (geri izleme).
+	llvm-objcopy --strip-debug $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
 	cp $(INITRD) $(ISO_ROOT)/boot/initrd.tar
 	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/

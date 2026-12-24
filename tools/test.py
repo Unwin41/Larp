@@ -744,7 +744,7 @@ def t_script2(vm):
     expect(all(x in out for x in ["adet=2", "[bir iki]", "[uc]", "ilk=uc n=bos"]), f"betik parametreleri:\n{out}")
     ok_run(vm, "lsh ~/ornek.sh bir iki", contains=["3'in karesi 9", "betik: ornek.sh", "2 argüman: bir iki"])
     rc, out = vm.run("lsh -c 'if true; then echo x'")
-    expect(rc == 2 and "kapanmamış" in out, f"kapanmamış blok hatası beklenirdi ({rc}):\n{out}")
+    expect(rc == 2 and "sözdizimi hatası" in out, f"kapanmamış blok hatası beklenirdi ({rc}):\n{out}")
     # Etkileşimli devam satırları
     start = len(vm.text())
     vm.type("if true\r")
@@ -761,12 +761,22 @@ def t_script2(vm):
     vm.type("\x03")
     time.sleep(1.0)
     ok_run(vm, "echo dongu-bitti", contains=["dongu-bitti"])
+    # Alt kabukta ve işlevde de: döngü satırın kalanıyla birlikte bırakılır.
+    ok_run(vm, "bekle() { (sleep 1); }")
+    start = len(vm.text())
+    vm.type("while true; do bekle; done; echo @@KA''LDI@@\r")
+    time.sleep(1.5)
+    vm.type("\x03")
+    time.sleep(1.0)
+    ok_run(vm, "echo dongu2-bitti", contains=["dongu2-bitti"])
+    expect("@@KALDI@@" not in vm.text()[start:], "Ctrl+C sonrası satırın kalanı çalıştı")
 
 
 def t_tools2(vm):
     """Araçların küçük örneklerle denenmesi: tar, gzip/gunzip, diff, sed, xargs, cut, tr, watch, time."""
     ok_run(vm, "mkdir -p /tmp/ar/alt && echo bir > /tmp/ar/a.txt && seq 1 2000 > /tmp/ar/alt/sayi.txt")
     ok_run(vm, "cd /tmp && tar -czf /tmp/ar.tgz ar && tar -tzf /tmp/ar.tgz", contains=["ar/a.txt", "ar/alt/sayi.txt"])
+    ok_run(vm, "cd ~")
     ok_run(vm, "mkdir -p /tmp/ac && tar -xf /tmp/ar.tgz -C /tmp/ac && diff -r /tmp/ar /tmp/ac/ar && echo ayni", contains=["ayni"])
     ok_run(vm, "cp /tmp/ar/alt/sayi.txt /tmp/s.txt && gzip /tmp/s.txt && ls /tmp/s.txt.gz && gunzip /tmp/s.txt.gz && wc -l /tmp/s.txt",
            contains=["2000"])
@@ -1290,6 +1300,7 @@ def t_http11(vm):
     # Konuktan fetch: bağlantı yeniden kullanımı, yönlendirme, POST, chunked
     ok_run(vm, "cd /tmp && fetch -O -i http://127.0.0.1/b.txt http://127.0.0.1/dir/a.txt && cat /tmp/b.txt /tmp/a.txt", 60,
            ["bağlantı yeniden kullanılıyor", "ikinci", "icerik"])
+    ok_run(vm, "cd ~")
     ok_run(vm, "fetch -i http://127.0.0.1/dir", 60, ["301", "yönlendirme", "Dizin: /dir/"])
     ok_run(vm, "fetch -d 'formdan geldi' 'http://127.0.0.1/cgi-bin/selam.sh?x=1'", 60,
            ["yontem=POST sorgu=x=1", "govde=formdan geldi", "satir2"])
