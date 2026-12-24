@@ -810,6 +810,11 @@ pub fn gzip_name(data: &[u8]) -> Option<alloc::string::String> {
 
 /// gzip verisini açar (art arda eklenmiş üyeler desteklenir).
 pub fn gunzip(data: &[u8]) -> Result<Vec<u8>> {
+    gunzip_limit(data, usize::MAX)
+}
+
+/// [`gunzip`] gibi, ama açılan veri `limit` baytı aşarsa hata döndürür.
+pub fn gunzip_limit(data: &[u8], limit: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut p = 0;
     loop {
@@ -831,7 +836,7 @@ pub fn gunzip(data: &[u8]) -> Result<Vec<u8>> {
         if flags & 2 != 0 {
             h += 2;
         }
-        let (body, used) = inflate(d.get(h..).ok_or(Error::Truncated)?)?;
+        let (body, used) = inflate_limit(d.get(h..).ok_or(Error::Truncated)?, limit - out.len())?;
         let t = h + used;
         if t + 8 > d.len() {
             return Err(Error::Truncated);

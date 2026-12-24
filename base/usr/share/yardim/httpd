@@ -20,4 +20,4 @@ SEÇENEKLER
     httpd -p 8080 /home/larp &
 
 BAKINIZ
-    fetch, nc
+    fetch, gez, nc

@@ -31,4 +31,4 @@ SEÇENEKLER
     fetch -i https://pypi.org/simple/
 
 BAKINIZ
-    httpd, ntp
+    gez, httpd, ntp

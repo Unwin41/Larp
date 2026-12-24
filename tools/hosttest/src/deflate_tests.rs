@@ -95,4 +95,9 @@ fn corrupt_input_is_rejected() {
     let big = zlib_compress(&vec![0u8; 1 << 20], 9);
     assert_eq!(zlib_decompress_limit(&big, 1000), Err(Error::TooLarge));
     assert_eq!(zlib_decompress_limit(&big, 1 << 20).unwrap().len(), 1 << 20);
+    // gzip: sınır, art arda eklenmiş üyelerin toplamına uygulanır
+    let mut two = gzip(&[7; 1000], 6, None, 0);
+    two.extend(gzip(&[8; 1000], 6, None, 0));
+    assert_eq!(gunzip_limit(&two, 2000).unwrap().len(), 2000);
+    assert_eq!(gunzip_limit(&two, 1999), Err(Error::TooLarge));
 }
