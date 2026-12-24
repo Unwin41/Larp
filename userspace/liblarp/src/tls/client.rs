@@ -1,4 +1,4 @@
-//! TLS 1.3 istemcisi (RFC 8446).
+//! TLS 1.3 istemcisi (RFC 8446); sunucu bilmiyorsa TLS 1.2 ([`super::v12`]).
 //!
 //! - Şifre takımları: TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256,
 //!   TLS_AES_256_GCM_SHA384
@@ -7,8 +7,8 @@
 //! - OCSP zımbalama: status_request; gelen yanıt doğrulanır, iptal reddedilir
 //! - Sunucu imzaları: ECDSA P-256/P-384, RSA-PSS (CertificateVerify);
 //!   sertifika zincirinde ayrıca RSA PKCS#1 v1.5
-//! - 0-RTT ve istemci sertifikası yok; sunucu istemci sertifikası isterse
-//!   boş sertifika gönderilir.
+//! - 0-RTT (yalnızca istenirse) ve istemci sertifikası; sunucu sertifika ister
+//!   ama elimizde yoksa boş liste gönderilir.
 //!
 //! Taşıma katmanı `Transport` arayüzüyle soyutlanır; böylece aynı kod hem
 //! Larp'ta (TCP soketi) hem ana makinedeki testlerde çalışır.
@@ -16,6 +16,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::v12;
 use super::x509::{self, Certificate, ChainError, SigAlg};
 use crate::crypto::aes_gcm::AesGcm;
 use crate::crypto::chacha20poly1305;
@@ -39,7 +40,7 @@ pub enum HashKind {
 
 impl HashKind {
     pub fn of(suite: u16) -> HashKind {
-        if suite == TLS_AES_256_GCM_SHA384 { HashKind::Sha384 } else { HashKind::Sha256 }
+        if matches!(suite, TLS_AES_256_GCM_SHA384 | v12::ECDHE_ECDSA_AES_256_GCM_SHA384 | v12::ECDHE_RSA_AES_256_GCM_SHA384) { HashKind::Sha384 } else { HashKind::Sha256 }
     }
     pub fn len(self) -> usize {
         match self {
@@ -81,19 +82,19 @@ impl HashKind {
     }
 }
 
-const CT_CCS: u8 = 20;
-const CT_ALERT: u8 = 21;
-const CT_HANDSHAKE: u8 = 22;
+pub(super) const CT_CCS: u8 = 20;
+pub(super) const CT_ALERT: u8 = 21;
+pub(super) const CT_HANDSHAKE: u8 = 22;
 const CT_APPDATA: u8 = 23;
 
 const HS_CLIENT_HELLO: u8 = 1;
 const HS_SERVER_HELLO: u8 = 2;
 const HS_NEW_SESSION_TICKET: u8 = 4;
 const HS_ENCRYPTED_EXTENSIONS: u8 = 8;
-const HS_CERTIFICATE: u8 = 11;
-const HS_CERTIFICATE_REQUEST: u8 = 13;
-const HS_CERTIFICATE_VERIFY: u8 = 15;
-const HS_FINISHED: u8 = 20;
+pub(super) const HS_CERTIFICATE: u8 = 11;
+pub(super) const HS_CERTIFICATE_REQUEST: u8 = 13;
+pub(super) const HS_CERTIFICATE_VERIFY: u8 = 15;
+pub(super) const HS_FINISHED: u8 = 20;
 const HS_KEY_UPDATE: u8 = 24;
 
 /// HelloRetryRequest'in özel "random" değeri
@@ -252,7 +253,7 @@ pub struct ClientAuth {
 
 impl ClientAuth {
     /// Anahtarın kullanabileceği imza şeması (TLS 1.3 SignatureScheme)
-    fn scheme(&self) -> u16 {
+    pub(super) fn scheme(&self) -> u16 {
         match &self.key {
             x509::PrivateKey::Ec { curve: Curve::P256, .. } => 0x0403,
             x509::PrivateKey::Ec { curve: Curve::P384, .. } => 0x0503,
@@ -265,11 +266,16 @@ impl ClientAuth {
         let mut msg = alloc::vec![0x20u8; 64];
         msg.extend_from_slice(b"TLS 1.3, client CertificateVerify\0");
         msg.extend_from_slice(transcript_hash);
+        self.sign_msg(&msg, rng)
+    }
+
+    /// İletiyi anahtarın şemasıyla imzalar.
+    pub(super) fn sign_msg(&self, msg: &[u8], rng: &mut dyn FnMut(&mut [u8])) -> Option<Vec<u8>> {
         match &self.key {
             x509::PrivateKey::Ec { curve, d } => {
                 let h = match curve {
-                    Curve::P256 => Sha256::digest(&msg),
-                    Curve::P384 => Sha384::digest(&msg),
+                    Curve::P256 => Sha256::digest(msg),
+                    Curve::P384 => Sha384::digest(msg),
                 };
                 let (r, s) = ecdsa::sign(*curve, d, &h)?;
                 Some(ecdsa::der_sig(&r, &s))
@@ -277,7 +283,7 @@ impl ClientAuth {
             x509::PrivateKey::Rsa { n, d } => {
                 let mut salt = [0u8; 32];
                 rng(&mut salt);
-                crate::crypto::rsa::PrivateKey { n, d }.sign_pss(HashAlg::Sha256, &msg, &salt)
+                crate::crypto::rsa::PrivateKey { n, d }.sign_pss(HashAlg::Sha256, msg, &salt)
             }
         }
     }
@@ -310,11 +316,22 @@ enum Cipher {
     Aes(AesGcm),
 }
 
-struct Keys {
+pub(super) struct Keys {
     cipher: Cipher,
     iv: [u8; 12],
     seq: u64,
     secret: Vec<u8>,
+    kind: Kind,
+}
+
+/// Kayıt koruma biçimi
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    V13,
+    /// TLS 1.2 AES-GCM: IV'nin ilk 4 baytı gizli, kalan 8'i kayıtla açık gider
+    V12Gcm,
+    /// TLS 1.2 ChaCha20-Poly1305: nonce 1.3'teki gibi
+    V12Chacha,
 }
 
 impl Keys {
@@ -326,7 +343,34 @@ impl Keys {
             TLS_AES_256_GCM_SHA384 => Cipher::Aes(AesGcm::new(&hk.expand_label(secret, "key", &[], 32))),
             _ => Cipher::Chacha(hk.expand_label(secret, "key", &[], 32).try_into().unwrap()),
         };
-        Keys { cipher, iv, seq: 0, secret: secret.to_vec() }
+        Keys { cipher, iv, seq: 0, secret: secret.to_vec(), kind: Kind::V13 }
+    }
+
+    /// TLS 1.2 takımının anahtar ve sabit IV boyu
+    pub(super) fn sizes_v12(suite: u16) -> (usize, usize) {
+        match suite {
+            v12::ECDHE_ECDSA_AES_128_GCM_SHA256 | v12::ECDHE_RSA_AES_128_GCM_SHA256 => (16, 4),
+            v12::ECDHE_ECDSA_AES_256_GCM_SHA384 | v12::ECDHE_RSA_AES_256_GCM_SHA384 => (32, 4),
+            _ => (32, 12),
+        }
+    }
+
+    pub(super) fn new_v12(suite: u16, key: &[u8], fixed_iv: &[u8]) -> Keys {
+        let mut iv = [0u8; 12];
+        iv[..fixed_iv.len()].copy_from_slice(fixed_iv);
+        let (cipher, kind) = match Self::sizes_v12(suite).1 {
+            4 => (Cipher::Aes(AesGcm::new(key)), Kind::V12Gcm),
+            _ => (Cipher::Chacha(key.try_into().unwrap()), Kind::V12Chacha),
+        };
+        Keys { cipher, iv, seq: 0, secret: Vec::new(), kind }
+    }
+
+    /// TLS 1.2 ek verisi: sıra no, tür, sürüm, açık metin boyu
+    fn aad_v12(&self, ty: u8, len: usize) -> [u8; 13] {
+        let mut a = [0u8; 13];
+        a[..8].copy_from_slice(&self.seq.to_be_bytes());
+        a[8..].copy_from_slice(&[ty, 3, 3, (len >> 8) as u8, len as u8]);
+        a
     }
 
     fn nonce(&self) -> [u8; 12] {
@@ -357,14 +401,14 @@ impl Keys {
 }
 
 /// El sıkışma sırasında kayıt okuma durumu
-struct Reader<'a, T: Transport> {
-    t: &'a mut T,
-    buf: Vec<u8>,
+pub(super) struct Reader<'a, T: Transport> {
+    pub(super) t: &'a mut T,
+    pub(super) buf: Vec<u8>,
 }
 
 impl<T: Transport> Reader<'_, T> {
     /// Sıradaki kaydı (tür, gövde) okur.
-    fn record(&mut self) -> Result<(u8, Vec<u8>), Error> {
+    pub(super) fn record(&mut self) -> Result<(u8, Vec<u8>), Error> {
         loop {
             if self.buf.len() >= 5 {
                 let len = u16::from_be_bytes([self.buf[3], self.buf[4]]) as usize;
@@ -388,11 +432,29 @@ impl<T: Transport> Reader<'_, T> {
     }
 }
 
-/// Şifreli kaydın içini açar: (iç tür, veri)
-fn decrypt(keys: &mut Keys, body: &[u8]) -> Result<(u8, Vec<u8>), Error> {
+/// Şifreli kaydı açar: (tür, veri). `ty`: kaydın dış türü (1.3'te hep uygulama verisi)
+pub(super) fn decrypt(keys: &mut Keys, ty: u8, body: &[u8]) -> Result<(u8, Vec<u8>), Error> {
+    let bad = Error::Protocol("kayıt doğrulanamadı (bad_record_mac)");
+    if keys.kind != Kind::V13 {
+        let mut ct = body;
+        if keys.kind == Kind::V12Gcm {
+            let (explicit, rest) = body.split_at_checked(8).ok_or(bad.clone())?;
+            // Nonce = gizli kısım || açık kısım; seal/open sıra numarasını XOR'lar
+            for (i, b) in explicit.iter().enumerate() {
+                keys.iv[4 + i] = b ^ keys.seq.to_be_bytes()[i];
+            }
+            ct = rest;
+        }
+        let len = ct.len().checked_sub(16).ok_or(bad.clone())?;
+        if len > 16384 {
+            return Err(Error::Protocol("kayıt çok büyük"));
+        }
+        let aad = keys.aad_v12(ty, len);
+        return Ok((ty, keys.open(&aad, ct).ok_or(bad)?));
+    }
     let mut aad = [CT_APPDATA, 3, 3, 0, 0];
     aad[3..].copy_from_slice(&(body.len() as u16).to_be_bytes());
-    let mut pt = keys.open(&aad, body).ok_or(Error::Protocol("kayıt doğrulanamadı (bad_record_mac)"))?;
+    let mut pt = keys.open(&aad, body).ok_or(bad)?;
     // Sondaki sıfır dolguyu at, son bayt iç içerik türü
     while pt.last() == Some(&0) {
         pt.pop();
@@ -401,7 +463,19 @@ fn decrypt(keys: &mut Keys, body: &[u8]) -> Result<(u8, Vec<u8>), Error> {
     Ok((ty, pt))
 }
 
-fn encrypt_record(keys: &mut Keys, ty: u8, data: &[u8]) -> Vec<u8> {
+pub(super) fn encrypt_record(keys: &mut Keys, ty: u8, data: &[u8]) -> Vec<u8> {
+    if keys.kind != Kind::V13 {
+        let aad = keys.aad_v12(ty, data.len());
+        // Açık nonce kısmı: sıra numarası (gönderirken IV'nin o baytları sıfır)
+        let explicit = keys.seq.to_be_bytes();
+        let explicit = if keys.kind == Kind::V12Gcm { &explicit[..] } else { &[] };
+        let ct = keys.seal(&aad, data);
+        let mut out = alloc::vec![ty, 3, 3];
+        push_u16(&mut out, explicit.len() + ct.len());
+        out.extend_from_slice(explicit);
+        out.extend_from_slice(&ct);
+        return out;
+    }
     let mut inner = data.to_vec();
     inner.push(ty);
     let len = inner.len() + 16;
@@ -412,15 +486,15 @@ fn encrypt_record(keys: &mut Keys, ty: u8, data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn u16be(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn u16be(b: &[u8], i: usize) -> Option<usize> {
     Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]) as usize)
 }
 
-fn u24be(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn u24be(b: &[u8], i: usize) -> Option<usize> {
     Some(((*b.get(i)? as usize) << 16) | ((*b.get(i + 1)? as usize) << 8) | *b.get(i + 2)? as usize)
 }
 
-fn push_u16(v: &mut Vec<u8>, x: usize) {
+pub(super) fn push_u16(v: &mut Vec<u8>, x: usize) {
     v.extend_from_slice(&(x as u16).to_be_bytes());
 }
 
@@ -430,7 +504,7 @@ fn ext(v: &mut Vec<u8>, ty: u16, body: &[u8]) {
     v.extend_from_slice(body);
 }
 
-fn handshake_msg(ty: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn handshake_msg(ty: u8, body: &[u8]) -> Vec<u8> {
     let mut m = alloc::vec![ty, (body.len() >> 16) as u8, (body.len() >> 8) as u8, body.len() as u8];
     m.extend_from_slice(body);
     m
@@ -469,6 +543,25 @@ fn verify_cv(cert: &Certificate, scheme: u16, transcript_hash: &[u8], sig: &[u8]
         }
         _ => false,
     }
+}
+
+/// Sunucunun zincirini ve varsa zımbalanmış OCSP yanıtını denetler:
+/// (yaprağın adı, OCSP "iyi" dedi mi)
+pub(super) fn check_certs(certs: &[Vec<u8>], ocsp: Option<&[u8]>, cfg: &Config) -> Result<(String, bool), Error> {
+    let chain: Vec<&[u8]> = certs.iter().map(|c| c.as_slice()).collect();
+    let leaf = chain.first().and_then(|c| Certificate::parse(c)).ok_or(Error::Certificate(ChainError::Empty))?;
+    let mut ocsp_good = false;
+    if cfg.verify {
+        x509::verify_chain(&chain, cfg.roots, cfg.server_name, cfg.now).map_err(Error::Certificate)?;
+        if let Some(resp) = ocsp {
+            let issuer_der = x509::find_issuer(&leaf, &chain, cfg.roots)
+                .ok_or(Error::Certificate(ChainError::BadOcsp("düzenleyici bulunamadı")))?;
+            let issuer = Certificate::parse(&issuer_der).ok_or(Error::Certificate(ChainError::Parse))?;
+            x509::verify_ocsp(resp, &leaf, &issuer, cfg.now).map_err(Error::Certificate)?;
+            ocsp_good = true;
+        }
+    }
+    Ok((leaf.subject_name(), ocsp_good))
 }
 
 /// Kurulmuş TLS bağlantısı
@@ -571,8 +664,15 @@ fn client_hello(
         a.extend_from_slice(p.as_bytes());
         ext(&mut e, 16, &a);
     }
-    // supported_versions: TLS 1.3
-    ext(&mut e, 43, &[2, 3, 4]);
+    // supported_versions; TLS 1.2 takımı sunuluyorsa 1.2 de
+    if cfg.suites.iter().any(|&s| v12::is_v12(s)) {
+        ext(&mut e, 43, &[4, 3, 4, 3, 3]);
+        ext(&mut e, 11, &[1, 0]); // ec_point_formats: sıkıştırılmamış
+        ext(&mut e, 23, &[]); // extended_master_secret
+        ext(&mut e, 0xff01, &[0]); // renegotiation_info: ilk el sıkışma
+    } else {
+        ext(&mut e, 43, &[2, 3, 4]);
+    }
     // cookie (HelloRetryRequest'ten)
     if let Some(c) = cookie {
         let mut cb = Vec::new();
@@ -643,7 +743,7 @@ fn parse_server_hello(body: &[u8], session_id: &[u8; 32], suites: &[u16]) -> Res
     }
     let mut i = 35 + sid_len;
     let suite = u16be(body, i).ok_or(bad.clone())? as u16;
-    if !suites.contains(&suite) {
+    if v12::is_v12(suite) || !suites.contains(&suite) {
         return Err(Error::Protocol("sunucu sunulmayan bir şifre takımı seçti"));
     }
     i += 3; // takım + sıkıştırma
@@ -677,7 +777,7 @@ fn parse_server_hello(body: &[u8], session_id: &[u8; 32], suites: &[u16]) -> Res
 }
 
 /// Gizli anahtar değişimi durumu
-enum KeyExchange {
+pub(super) enum KeyExchange {
     X25519([u8; 32]),
     P256(Vec<u8>),
 }
@@ -690,14 +790,14 @@ impl KeyExchange {
         }
     }
 
-    fn public(&self) -> Vec<u8> {
+    pub(super) fn public(&self) -> Vec<u8> {
         match self {
             KeyExchange::X25519(s) => x25519::public_key(s).to_vec(),
             KeyExchange::P256(s) => ecdsa::ecdh_public(Curve::P256, s).unwrap_or_default(),
         }
     }
 
-    fn shared(&self, peer: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn shared(&self, peer: &[u8]) -> Option<Vec<u8>> {
         match self {
             KeyExchange::X25519(s) => {
                 let p: [u8; 32] = peer.try_into().ok()?;
@@ -796,6 +896,36 @@ impl<T: Transport> Client<T> {
         let mut msg = read_plain_handshake(&mut rd, &mut hs)?;
         if msg[0] != HS_SERVER_HELLO {
             return Err(Error::Protocol("ServerHello bekleniyordu"));
+        }
+        if v12::chosen(&msg[4..]) && cfg.suites.iter().any(|&s| v12::is_v12(s)) {
+            // 0-RTT biletini veren sunucu 1.3 biliyordu
+            if early_keys.is_some() {
+                return Err(Error::Protocol("sunucu 0-RTT'den sonra TLS 1.2'ye düştü"));
+            }
+            transcript.extend_from_slice(&msg);
+            let d = v12::handshake(&mut rd, hs, transcript, &msg[4..], &client_random, &session_id, xsecret, cfg, rng)?;
+            return Ok(Client {
+                t,
+                suite: d.suite,
+                hk: HashKind::of(d.suite),
+                read: d.read,
+                write: d.write,
+                pending: Vec::new(),
+                pos: 0,
+                closed: false,
+                inbuf: d.leftover,
+                res_master: Vec::new(),
+                server_name: String::from(cfg.server_name),
+                now: cfg.now,
+                alpn: d.alpn,
+                peer_name: d.peer_name,
+                resumed: false,
+                ocsp_good: d.ocsp_good,
+                early_accepted: false,
+                sessions: Vec::new(),
+                group: d.group,
+                chain: d.chain,
+            });
         }
         let mut sh = parse_server_hello(&msg[4..], &session_id, cfg.suites)?;
 
@@ -937,19 +1067,7 @@ impl<T: Transport> Client<T> {
                             }
                             i += 2 + el;
                         }
-                        let chain: Vec<&[u8]> = certs.iter().map(|c| c.as_slice()).collect();
-                        let leaf = chain.first().and_then(|c| Certificate::parse(c)).ok_or(Error::Certificate(ChainError::Empty))?;
-                        if cfg.verify {
-                            x509::verify_chain(&chain, cfg.roots, cfg.server_name, cfg.now).map_err(Error::Certificate)?;
-                            if let Some(resp) = &ocsp {
-                                let issuer_der = x509::find_issuer(&leaf, &chain, cfg.roots)
-                                    .ok_or(Error::Certificate(ChainError::BadOcsp("düzenleyici bulunamadı")))?;
-                                let issuer = Certificate::parse(&issuer_der).ok_or(Error::Certificate(ChainError::Parse))?;
-                                x509::verify_ocsp(resp, &leaf, &issuer, cfg.now).map_err(Error::Certificate)?;
-                                ocsp_good = true;
-                            }
-                        }
-                        peer_name = leaf.subject_name();
+                        (peer_name, ocsp_good) = check_certs(&certs, ocsp.as_deref(), cfg)?;
                     }
                     HS_CERTIFICATE_VERIFY => {
                         let scheme = u16be(body, 0).ok_or(perr("CertificateVerify çözümlenemedi"))? as u16;
@@ -983,7 +1101,7 @@ impl<T: Transport> Client<T> {
                 CT_CCS => continue,
                 CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
                 CT_APPDATA => {
-                    let (inner, data) = decrypt(&mut s_keys, &body)?;
+                    let (inner, data) = decrypt(&mut s_keys, ty, &body)?;
                     match inner {
                         CT_HANDSHAKE => hs.extend_from_slice(&data),
                         CT_ALERT => return Err(Error::Alert(*data.get(1).unwrap_or(&0))),
@@ -1071,8 +1189,14 @@ impl<T: Transport> Client<T> {
         match self.suite {
             TLS_AES_128_GCM_SHA256 => "TLS_AES_128_GCM_SHA256",
             TLS_AES_256_GCM_SHA384 => "TLS_AES_256_GCM_SHA384",
-            _ => "TLS_CHACHA20_POLY1305_SHA256",
+            TLS_CHACHA20_POLY1305_SHA256 => "TLS_CHACHA20_POLY1305_SHA256",
+            s => v12::suite_name(s),
         }
+    }
+
+    /// Anlaşılan protokol sürümü
+    pub fn version(&self) -> &'static str {
+        if v12::is_v12(self.suite) { "TLS 1.2" } else { "TLS 1.3" }
     }
 
     pub fn write_all(&mut self, data: &[u8]) -> Result<(), Error> {
@@ -1107,13 +1231,15 @@ impl<T: Transport> Client<T> {
                 }
                 Err(e) => return Err(e),
             };
+            let v12 = v12::is_v12(self.suite);
             match ty {
-                CT_CCS => continue,
+                CT_CCS if !v12 => continue,
                 CT_APPDATA => {}
+                CT_ALERT | CT_HANDSHAKE if v12 => {}
                 CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
                 _ => return Err(Error::Protocol("beklenmeyen kayıt türü")),
             }
-            let (inner, data) = decrypt(&mut self.read, &body)?;
+            let (inner, data) = decrypt(&mut self.read, ty, &body)?;
             match inner {
                 CT_APPDATA => {
                     self.pending = data;
@@ -1125,6 +1251,14 @@ impl<T: Transport> Client<T> {
                         return Ok(0);
                     }
                     return Err(Error::Alert(*data.get(1).unwrap_or(&0)));
+                }
+                // TLS 1.2'de tek olasılık HelloRequest: no_renegotiation uyarısıyla geri çevrilir
+                CT_HANDSHAKE if v12 => {
+                    if data != [0, 0, 0, 0] {
+                        return Err(Error::Protocol("beklenmeyen el sıkışma sonrası ileti"));
+                    }
+                    let rec = encrypt_record(&mut self.write, CT_ALERT, &[1, 100]);
+                    self.t.write_all(&rec).map_err(|_| Error::Io)?;
                 }
                 CT_HANDSHAKE => self.post_handshake(&data)?,
                 _ => return Err(Error::Protocol("beklenmeyen iç kayıt türü")),

@@ -8,6 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::tls::client::{self, Client, Config, Transport};
+use crate::tls::v12;
 use crate::tls::x509::{self, Certificate, ChainError};
 
 fn now() -> u64 {
@@ -521,5 +522,190 @@ fn early_data_against_openssl() {
         body.extend_from_slice(&buf[..n]);
     }
     assert!(String::from_utf8_lossy(&body).contains("200 ok"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Yalnızca TLS 1.2 konuşan `openssl s_server`
+fn s_server12(dir: &Path, cert: &str, cipher: &str, extra: &[&str]) -> (Server, u16) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut cmd = Command::new("openssl");
+    cmd.args(["s_server", "-accept", &port.to_string(), "-cert", &format!("{cert}.pem"), "-key", &format!("{cert}.key")]);
+    cmd.args(["-tls1_2", "-cipher", cipher, "-www", "-naccept", "1"]).args(extra);
+    if cert == "ec" {
+        cmd.args(["-cert_chain", "int.pem"]);
+    }
+    // Genişletilmiş ana sırsız sunucu: OpenSSL 3.0'da yalnızca ayar dosyasıyla
+    let conf = dir.join("openssl.cnf");
+    if conf.exists() {
+        cmd.env("OPENSSL_CONF", conf);
+    }
+    let mut srv = Server(cmd.current_dir(dir).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(srv.0.stdout.take().unwrap());
+    while std::io::BufRead::read_line(&mut out, &mut line).unwrap_or(0) > 0 && !line.contains("ACCEPT") {
+        line.clear();
+    }
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    (srv, port)
+}
+
+const WITH12: [u16; 9] = [
+    client::TLS_CHACHA20_POLY1305_SHA256,
+    client::TLS_AES_128_GCM_SHA256,
+    client::TLS_AES_256_GCM_SHA384,
+    v12::ECDHE_ECDSA_CHACHA20_POLY1305,
+    v12::ECDHE_RSA_CHACHA20_POLY1305,
+    v12::ECDHE_ECDSA_AES_128_GCM_SHA256,
+    v12::ECDHE_RSA_AES_128_GCM_SHA256,
+    v12::ECDHE_ECDSA_AES_256_GCM_SHA384,
+    v12::ECDHE_RSA_AES_256_GCM_SHA384,
+];
+
+#[test]
+fn tls12_against_openssl() {
+    if !have_openssl() {
+        return;
+    }
+    let dir = make_pki("v12");
+    let roots = pem(&dir, "root.pem");
+    let run = |cert: &str, cipher: &str, extra: &[&str], offer: &[u16], host: &str| {
+        let (_s, port) = s_server12(&dir, cert, cipher, extra);
+        get_once(port, &roots, host, offer, None)
+    };
+    // Bütün takımlar, iki anahtar türü ve iki grupla
+    for (cert, kind) in [("ec", "ECDSA"), ("rsa", "RSA")] {
+        for (cipher, name) in [
+            ("CHACHA20-POLY1305", "CHACHA20_POLY1305_SHA256"),
+            ("AES128-GCM-SHA256", "AES_128_GCM_SHA256"),
+            ("AES256-GCM-SHA384", "AES_256_GCM_SHA384"),
+        ] {
+            for (group, id) in [("X25519", client::GROUP_X25519), ("P-256", client::GROUP_P256)] {
+                let (c, body) = run(cert, &format!("ECDHE-{kind}-{cipher}"), &["-groups", group], &WITH12, "localhost")
+                    .unwrap_or_else(|e| panic!("{kind} {cipher} {group}: {e}"));
+                assert_eq!(c.suite_name(), format!("TLS_ECDHE_{kind}_WITH_{name}"));
+                assert_eq!((c.version(), c.group), ("TLS 1.2", id));
+                assert!(body.contains("HTTP/1.0 200 ok") && body.contains("TLSv1.2"), "{body}");
+                assert!(body.contains("Extended master secret: yes"), "{body}");
+            }
+        }
+    }
+    // Sunucunun imza şeması: PKCS#1 ve PSS; genişletilmiş ana sırsız sunucu
+    for sigalg in ["RSA+SHA256", "RSA+SHA512", "RSA-PSS+SHA384"] {
+        run("rsa", "ECDHE-RSA-AES128-GCM-SHA256", &["-sigalgs", sigalg], &WITH12, "localhost").unwrap_or_else(|e| panic!("{sigalg}: {e}"));
+    }
+    let conf = "openssl_conf=c\n[c]\nssl_conf=s\n[s]\nsystem_default=d\n[d]\nOptions=-ExtendedMasterSecret\n";
+    std::fs::write(dir.join("openssl.cnf"), conf).unwrap();
+    let (_, body) = run("rsa", "ECDHE-RSA-AES128-GCM-SHA256", &[], &WITH12, "localhost").unwrap();
+    std::fs::remove_file(dir.join("openssl.cnf")).unwrap();
+    assert!(body.contains("Extended master secret: no"), "{body}");
+    // Kimlik denetimi 1.3'teki gibi
+    let r = run("ec", "ECDHE-ECDSA-AES128-GCM-SHA256", &[], &WITH12, "example.com").map(|_| ());
+    assert!(matches!(r, Err(client::Error::Certificate(ChainError::NameMismatch(_)))), "{r:?}");
+    ocsp_response(&dir, "ec.pem", "int.pem", "int.key", false, "good.der");
+    ocsp_response(&dir, "ec.pem", "int.pem", "int.key", true, "revoked.der");
+    let (c, _) = run("ec", "ECDHE-ECDSA-AES128-GCM-SHA256", &["-status_file", "good.der"], &WITH12, "localhost").unwrap();
+    assert!(c.ocsp_good);
+    let r = run("ec", "ECDHE-ECDSA-AES128-GCM-SHA256", &["-status_file", "revoked.der"], &WITH12, "localhost").map(|_| ());
+    assert!(matches!(r, Err(client::Error::Certificate(ChainError::Revoked(_)))), "{r:?}");
+    // Zayıf takımlar (CBC, RSA anahtar değişimi) ve 1.2 sunulmamışken 1.2 kabul edilmez
+    for cipher in ["ECDHE-RSA-AES128-SHA256", "AES128-GCM-SHA256"] {
+        let r = run("rsa", cipher, &[], &WITH12, "localhost").map(|_| ());
+        assert_eq!(r, Err(client::Error::Alert(40)), "{cipher}");
+    }
+    let r = run("rsa", "ECDHE-RSA-AES128-GCM-SHA256", &[], &ALL, "localhost").map(|_| ());
+    assert_eq!(r, Err(client::Error::Alert(70)));
+    // 1.3 bilen sunucuyla hâlâ 1.3
+    let (_s, port) = s_server(&dir, "ec.pem", "ec.key", Some("int.pem"), "TLS_AES_128_GCM_SHA256");
+    assert_eq!(get_once(port, &roots, "localhost", &WITH12, None).unwrap().0.version(), "TLS 1.3");
+    // İstemci sertifikası
+    let auth = client::ClientAuth { chain: pem(&dir, "rsa.pem"), key: x509::parse_private_key(&std::fs::read_to_string(dir.join("rsa.key")).unwrap()).unwrap() };
+    for (a, ok) in [(Some(&auth), true), (None, false)] {
+        let (_s, port) = s_server12(&dir, "ec", "ECDHE-ECDSA-AES256-GCM-SHA384", &["-Verify", "1", "-CAfile", "root.pem"]);
+        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &WITH12, alpn: None, session: None, client_auth: a, early_data: None };
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        assert_eq!(Client::connect(Tcp(tcp), &cfg, &mut rng()).is_ok(), ok);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sunucudan gelen kayıtları değiştiren araya girme
+struct Mitm<F: FnMut(usize, Vec<u8>) -> Vec<u8>> {
+    s: TcpStream,
+    n: usize,
+    out: Vec<u8>,
+    edit: F,
+}
+
+impl<F: FnMut(usize, Vec<u8>) -> Vec<u8>> Transport for Mitm<F> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, ()> {
+        if self.out.is_empty() {
+            let mut h = [0u8; 5];
+            if self.s.read_exact(&mut h).is_err() {
+                return Ok(0);
+            }
+            let mut rec = h.to_vec();
+            rec.resize(5 + u16::from_be_bytes([h[3], h[4]]) as usize, 0);
+            self.s.read_exact(&mut rec[5..]).map_err(|_| ())?;
+            self.out = (self.edit)(self.n, rec);
+            self.n += 1;
+        }
+        let n = buf.len().min(self.out.len());
+        buf[..n].copy_from_slice(&self.out[..n]);
+        self.out.drain(..n);
+        Ok(n)
+    }
+    fn write_all(&mut self, data: &[u8]) -> Result<(), ()> {
+        self.s.write_all(data).map_err(|_| ())
+    }
+}
+
+#[test]
+fn tls12_tampering_is_detected() {
+    if !have_openssl() {
+        return;
+    }
+    let dir = make_pki("v12mitm");
+    let roots = pem(&dir, "root.pem");
+    // OpenSSL her el sıkışma iletisini kendi kaydında gönderir:
+    // 0 ServerHello, 1 Certificate, 2 ServerKeyExchange, 3 ServerHelloDone, 4 CCS, 5 Finished
+    let run = |edit: &mut dyn FnMut(usize, Vec<u8>) -> Vec<u8>| {
+        let (_s, port) = s_server12(&dir, "ec", "ECDHE-ECDSA-AES128-GCM-SHA256", &[]);
+        let s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(1000))).unwrap();
+        let cfg = Config { server_name: "localhost", roots: &roots, now: now(), verify: true, suites: &WITH12, alpn: None, session: None, client_auth: None, early_data: None };
+        Client::connect(Mitm { s, n: 0, out: Vec::new(), edit }, &cfg, &mut rng()).map(|_| ())
+    };
+    let flip = |rec: usize, at: usize| move |n: usize, mut r: Vec<u8>| {
+        if n == rec {
+            let at = at.min(r.len() - 1);
+            r[at] ^= 1;
+        }
+        r
+    };
+    assert_eq!(run(&mut |_, r| r), Ok(()));
+    let err = |r: Result<(), client::Error>, want: &str| {
+        let e = r.expect_err(want).to_string();
+        assert!(e.contains(want), "{want}: {e}");
+    };
+    err(run(&mut flip(0, 5 + 4 + 2 + 5)), "ServerKeyExchange imzası"); // sunucu random'ı imzaya girer
+    err(run(&mut flip(2, 5 + 4 + 4 + 10)), "ServerKeyExchange imzası"); // anahtar noktası
+    err(run(&mut flip(2, usize::MAX)), "ServerKeyExchange imzası");
+    err(run(&mut flip(5, 20)), "bad_record_mac");
+    // Sürüm düşürme işareti
+    err(run(&mut |n, mut r| { if n == 0 { r[35..43].copy_from_slice(b"DOWNGRD\x01"); } r }), "sürüm düşürme");
+    // Erken CCS, atlanan ServerKeyExchange
+    err(run(&mut |n, r| if n == 1 { [&[20, 3, 3, 0, 1, 1][..], &r].concat() } else { r }), "beklenmeyen kayıt");
+    err(run(&mut |n, r| if n == 2 { Vec::from([22, 3, 3, 0, 4, 14, 0, 0, 0]) } else { r }), "ServerKeyExchange bekleniyordu");
+    // Rastgele bozulmalar: hata verir, çökmez
+    let mut seed = 0x2545_f491u32;
+    for _ in 0..40 {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let (rec, at) = ((seed % 6) as usize, 5 + (seed >> 8) as usize % 700);
+        let mut f = flip(rec, at);
+        assert!(run(&mut f).is_err(), "kayıt {rec}, bayt {at}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

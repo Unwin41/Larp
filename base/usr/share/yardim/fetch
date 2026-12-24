@@ -5,7 +5,8 @@ KULLANIM
     fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...
 
 AÇIKLAMA
-    HTTP/1.1 ya da TLS 1.3 üzerinden indirir, yönlendirmeleri izler.
+    HTTP/1.1 ile indirir, yönlendirmeleri izler. https:// için TLS 1.3,
+    sunucu onu bilmiyorsa TLS 1.2 kullanılır.
     Sertifika zinciri /etc/ssl/certs.pem'deki köklere göre denetlenir.
     Sunucu OCSP yanıtı zımbalamışsa o doğrulanır; zımbalamamışsa
     sertifikadaki OCSP yanıtlayıcısına sorulur (iptal edilmişse bağlantı

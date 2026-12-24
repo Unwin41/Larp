@@ -247,7 +247,7 @@ impl Net {
         ui(&format!("{}: güvenli bağlantı kuruluyor…", url.host));
         let t = self.handshake(sock, url)?;
         let revocation = if self.insecure || t.resumed { "" } else { self.revocation(&t, url)? };
-        self.security = format!("TLS 1.3, {}, sertifika: {}{}{revocation}", t.suite_name(), t.peer_name, if t.resumed { ", oturum sürdürüldü" } else { "" });
+        self.security = format!("{}, {}, sertifika: {}{}{revocation}", t.version(), t.suite_name(), t.peer_name, if t.resumed { ", oturum sürdürüldü" } else { "" });
         if self.insecure {
             self.security.push_str(" — SERTİFİKA DENETLENMEDİ (-k)");
         }

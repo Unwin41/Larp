@@ -1,4 +1,4 @@
-//! /bin/fetch — HTTP/1.1 ile indirir; https:// için TLS 1.3.
+//! /bin/fetch — HTTP/1.1 ile indirir; https:// için TLS 1.3 (gerekirse 1.2).
 //!
 //! Kalıcı bağlantı: aynı sunucuya giden URL'ler (-O ile birden çok URL ya da
 //! yönlendirmeler) tek bağlantıyı kullanır. Chunked yanıtlar çözülür,
@@ -150,7 +150,7 @@ fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), St
             extra.push_str(", 0-RTT reddedildi");
         }
         extra.push_str(ocsp_note);
-        eprintln!("TLS 1.3, {}, {group}, sertifika: {}{extra}", t.suite_name(), t.peer_name);
+        eprintln!("{}, {}, {group}, sertifika: {}{extra}", t.version(), t.suite_name(), t.peer_name);
     }
     let accepted = t.early_accepted;
     Ok((Conn::Tls(t), accepted))
@@ -300,7 +300,7 @@ fn main() -> i32 {
     let args = cli::parse("ocxdEK");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -0  saklı oturumla GET isteğini 0-RTT (erken veri) olarak gönder\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
+            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3 ya da 1.2) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -0  saklı oturumla GET isteğini 0-RTT (erken veri) olarak gönder\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
