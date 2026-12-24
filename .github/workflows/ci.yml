@@ -36,7 +36,7 @@ jobs:
       - name: Paketler
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso mtools
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xorriso mtools clang lld llvm
 
       - name: Rust araç zinciri (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
@@ -91,7 +91,7 @@ jobs:
       - name: Paketler
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xorriso
+          sudo apt-get install -y --no-install-recommends xorriso clang lld llvm
       - name: Optimize ISO
         run: |
           rustup show active-toolchain || rustup toolchain install
