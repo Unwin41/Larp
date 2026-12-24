@@ -71,7 +71,7 @@ Gerekenler: `rustup`, `make`, `git`, `xorriso`, `python3`, bir C derleyicisi,
 
 ```sh
 # Ubuntu / Debian
-sudo apt install make git xorriso gcc python3 qemu-system-x86 ovmf
+sudo apt install make git xorriso mtools gcc clang lld llvm python3 python3-pil qemu-system-x86 ovmf
 
 make run          # QEMU'da UEFI ile çalıştır (pencere, ses, ağ)
 make run-bios     # BIOS ile çalıştır

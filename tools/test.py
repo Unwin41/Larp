@@ -1710,14 +1710,21 @@ def t_games(vm):
     vm.keys("ret")
     time.sleep(1.5)
     a = vm.screenshot(os.path.join(vm.work, "oy_1.ppm"))
-    expect(a[2] != menu[2], "Kuyruk oyunu açılmadı")
-    time.sleep(1.5)
+    # Üst panel (saat, işlemci yüzdesi) kendiliğinden değişir; yalnızca altı karşılaştırılır.
+    below = lambda img: img[2][40 * img[0] * 3:]
+    expect(below(a) != below(menu), "Kuyruk oyunu açılmadı")
+    # Oyun ilk yön tuşunu bekler; sonra tuşa basılmadan ilerlemeli.
+    vm.keys("down")
+    time.sleep(0.4)
     b = vm.screenshot(os.path.join(vm.work, "oy_2.ppm"))
-    expect(b[2] != a[2], "Kuyruk oyunu ilerlemiyor")
+    expect(below(b) != below(a), "Kuyruk oyunu yön tuşuyla başlamadı")
+    time.sleep(0.5)
+    c = vm.screenshot(os.path.join(vm.work, "oy_2b.ppm"))
+    expect(below(c) != below(b), "Kuyruk oyunu ilerlemiyor")
     vm.keys("esc")
     time.sleep(1)
     back = vm.screenshot(os.path.join(vm.work, "oy_3.ppm"))
-    expect(back[2] != b[2], "Esc menüye dönmedi")
+    expect(below(back) != below(c), "Esc menüye dönmedi")
     vm.keys("ctrl-alt-backspace")
     time.sleep(3)
 
