@@ -1,11 +1,12 @@
-//! TLS 1.3 istemcisi ve X.509 sertifika doğrulaması.
+//! TLS 1.3 (ve eski sunucular için 1.2) istemcisi ve X.509 sertifika doğrulaması.
 //!
-//! `der`, `x509` ve `client` yalnızca `core`/`alloc` ve `crate::crypto`
+//! `der`, `x509`, `v12` ve `client` yalnızca `core`/`alloc` ve `crate::crypto`
 //! kullanır (ana makine testleri onları dosya yoluyla derler); bu dosya
 //! Larp'a özgü yapıştırıcıdır: TCP soketi, kök sertifikalar, saat, rastgelelik.
 
 pub mod client;
 pub mod der;
+pub mod v12;
 pub mod x509;
 
 use alloc::vec::Vec;
@@ -34,6 +35,19 @@ impl client::Transport for TcpStream {
 /// TCP üzerinde TLS bağlantısı
 pub type TlsStream = Client<TcpStream>;
 
+/// Öntanımlı şifre takımları: TLS 1.3, ardından yalnızca eski sunucular için TLS 1.2
+pub const SUITES: [u16; 9] = [
+    TLS_CHACHA20_POLY1305_SHA256,
+    TLS_AES_128_GCM_SHA256,
+    TLS_AES_256_GCM_SHA384,
+    v12::ECDHE_ECDSA_CHACHA20_POLY1305,
+    v12::ECDHE_RSA_CHACHA20_POLY1305,
+    v12::ECDHE_ECDSA_AES_128_GCM_SHA256,
+    v12::ECDHE_RSA_AES_128_GCM_SHA256,
+    v12::ECDHE_ECDSA_AES_256_GCM_SHA384,
+    v12::ECDHE_RSA_AES_256_GCM_SHA384,
+];
+
 /// Bağlantı seçenekleri
 pub struct Options<'a> {
     /// Ek güvenilen kökler (PEM dosyası); None: yalnızca sistem kökleri
@@ -56,7 +70,7 @@ impl Default for Options<'_> {
         Options {
             extra_roots: None,
             insecure: false,
-            suites: &[TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384],
+            suites: &SUITES,
             alpn: None,
             session: None,
             client_auth: None,

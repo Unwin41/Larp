@@ -1096,8 +1096,8 @@ def t_https(vm):
     try:
         def s_server(cert, key, suites, extra=()):
             port = free_port()
-            p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", cert, "-key", key, "-tls1_3",
-                                  "-ciphersuites", suites, "-www", *extra], cwd=d,
+            p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", cert, "-key", key,
+                                  *(["-tls1_3", "-ciphersuites", suites] if suites else []), "-www", *extra], cwd=d,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             servers.append(p)
             for line in p.stdout:
@@ -1134,6 +1134,15 @@ def t_https(vm):
                ["TLS_AES_256_GCM_SHA384", "P-256", "OCSP: geçerli", "TLSv1.3"])
         rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{revoked_port}/", 60)
         expect(rc != 0 and "iptal edilmiş" in out, f"iptal edilmiş sertifika kabul edildi:\n{out}")
+        # Yalnızca TLS 1.2 konuşan sunucular: güvenli takımla açılır, CBC ile açılmaz
+        v12 = ["-tls1_2", "-cipher"]
+        for cert, chain, cipher in (("ec", ["-cert_chain", "int.pem"], "ECDHE-ECDSA-CHACHA20-POLY1305"), ("rsa", [], "ECDHE-RSA-AES256-GCM-SHA384")):
+            port = s_server(f"{cert}.pem", f"{cert}.key", None, [*v12, cipher, *chain])
+            ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{port}/", 60, ["TLS 1.2, TLS_ECDHE_", "TLSv1.2"])
+            ok_run(vm, f"gez -d -c /tmp/kok.pem https://10.0.2.2:{port}/", 60, ["TLSv1.2"])
+        port = s_server("rsa.pem", "rsa.key", None, [*v12, "ECDHE-RSA-AES128-SHA256"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{port}/", 60)
+        expect(rc != 0 and "ortak şifre takımı" in out, f"CBC takımı kabul edildi:\n{out}")
         # İstemci sertifikası: sunucu ister (-Verify), fetch -E/-K ile gönderir
         sh = lambda c: subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         with open(os.path.join(d, "client.ext"), "w") as f:

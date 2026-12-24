@@ -6,3 +6,5 @@ pub mod client;
 pub mod der;
 #[path = "../../../userspace/liblarp/src/tls/x509.rs"]
 pub mod x509;
+#[path = "../../../userspace/liblarp/src/tls/v12.rs"]
+pub mod v12;

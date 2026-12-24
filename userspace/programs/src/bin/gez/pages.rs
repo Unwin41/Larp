@@ -7,7 +7,7 @@ use larp::{String, ToString, Vec, env, format, fs};
 use crate::doc::{Doc, Raw, escape};
 
 pub const HELP: &str = "<title>gez yardımı</title><h1>gez</h1>
-<p>Larp'ın metin tabanlı web tarayıcısı. HTML sayfaları biçimli metin olarak gösterir; http, https (TLS 1.3), yerel dosya ve dizinleri açar.
+<p>Larp'ın metin tabanlı web tarayıcısı. HTML sayfaları biçimli metin olarak gösterir; http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.
 <h2>Gezinme</h2><table>
 <tr><th>Tuş<th>İş
 <tr><td>↓ ↑<td>sonraki / önceki bağlantı; ekranda yoksa kaydır
@@ -144,7 +144,7 @@ pub fn error(url: &Url, msg: &str) -> Raw {
     if msg.contains("sertifika") {
         hint.push_str("<p>Sunucunun kimliği doğrulanamadığı için bağlantı kurulmadı. Saat yanlışsa <code>ntp</code> ile düzeltin.");
     } else if msg.contains("protokol sürümü") || msg.contains("el sıkışma") {
-        hint.push_str("<p>gez yalnızca TLS 1.3 konuşur; sunucu daha eski bir sürüm kullanıyor olabilir.");
+        hint.push_str("<p>gez TLS 1.3 ve 1.2'yi güvenli şifre takımlarıyla konuşur; sunucu yalnızca daha eskisini destekliyor olabilir.");
     }
     let mut r = raw("hata", format!("<title>Açılamadı</title><h1>Sayfa açılamadı</h1><p><a href=\"{0}\">{0}</a><p>{1}{hint}<p><b>r</b> yeniden dene · <b>←</b> geri", escape(&url.to_string()), escape(msg)));
     r.url = url.clone();
