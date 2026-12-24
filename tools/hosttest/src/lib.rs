@@ -7,6 +7,8 @@
 #![allow(dead_code)]
 
 extern crate alloc;
+// gui modülleri liblarp'a `larp::` adıyla ulaşır; burada bu kasanın kendisi.
+extern crate self as larp;
 
 #[path = "../../../kernel/src/net/frag.rs"]
 pub mod frag;
@@ -28,7 +30,47 @@ pub mod regex;
 #[path = "../../../kernel/src/aml/mod.rs"]
 pub mod aml;
 
+#[path = "../../../userspace/liblarp/src/http.rs"]
+pub mod http;
+#[path = "../../../userspace/liblarp/src/deflate.rs"]
+pub mod deflate;
+#[path = "../../../userspace/liblarp/src/audio.rs"]
+pub mod audio;
+#[path = "../../../userspace/gui/src/ttf.rs"]
+pub mod ttf;
+#[path = "../../../userspace/gui/src/image.rs"]
+pub mod image;
+#[path = "../../../userspace/gui/src/jpeg.rs"]
+pub mod jpeg;
+
+/// Yukarıdaki modüllerin Larp'a bağlı küçük parçalarının ana makine karşılıkları
+#[path = "shim.rs"]
+mod shim;
+pub use shim::{disk, fs, gfx};
+
+/// liblarp::crypto alt modülleri (mod.rs liblarp'a bağlı olduğundan tek tek)
+#[path = "crypto_mod.rs"]
+pub mod crypto;
+
+/// liblarp::tls'in Larp'tan bağımsız parçaları
+#[path = "tls_mod.rs"]
+pub mod tls;
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod crypto_tests;
+#[cfg(test)]
+mod image_tests;
+#[cfg(test)]
+mod audio_tests;
+#[cfg(test)]
+mod ttf_tests;
+#[cfg(test)]
+mod tls_tests;
+#[cfg(test)]
+mod deflate_tests;
+#[cfg(test)]
+mod http_tests;
 #[cfg(test)]
 mod aml_tests;

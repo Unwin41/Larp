@@ -1,0 +1,14 @@
+AD
+    fstest - dosya sistemi işlemlerini sınar
+
+KULLANIM
+    fstest dizin
+
+AÇIKLAMA
+    Verilen dizinde dosya oluşturma, yazma, okuma, yeniden adlandırma ve silme işlemlerini sınayıp sonucu bildirir (ör. yeni bir disk için).
+
+ÖRNEKLER
+    fstest /mnt/usb0p1
+
+BAKINIZ
+    systest, stress

@@ -1,0 +1,30 @@
+AD
+    grep - desene uyan satırları bulur
+
+KULLANIM
+    grep [-i] [-v] [-n] [-c] [-l] [-r] [-q] [-e desen] desen [dosya...]
+
+AÇIKLAMA
+    Dosyaların (yoksa standart girişin) desene uyan satırlarını yazar.
+    Desen genişletilmiş düzenli ifadedir: `.` `*` `+` `?` `|` `()` `[]` `{m,n}`
+    `^` `$`, `\d` `\w` `\s` `\b` ve geri başvurular (`\1`). Birden çok dosya
+    aranırken her satırın başına dosya adı yazılır.
+
+SEÇENEKLER
+    -i    büyük/küçük harf ayırma (Türkçe İ/ı dahil)
+    -v    uymayan satırları yaz
+    -n    satır numaralarını yaz
+    -c    yalnızca eşleşen satır sayısını yaz
+    -l    yalnızca eşleşme içeren dosyaların adını yaz
+    -r    dizinlerin içinde özyinelemeli ara
+    -q    hiçbir şey yazma; yalnızca çıkış kodu (0: bulundu)
+    -e    deseni açıkça ver (desen - ile başlıyorsa)
+
+ÖRNEKLER
+    grep -n hata /tmp/gunluk.txt
+    grep -ri 'larp' /etc
+    ps | grep -v lsh
+    grep -E '^[0-9]{3}-' liste.txt
+
+BAKINIZ
+    sed, find, sort, wc

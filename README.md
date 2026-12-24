@@ -9,7 +9,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 
 | | |
 |---|---|
-| ![Başlat menüsü](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
+| ![Dosya yöneticisi](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
 
 **Sürüm 1.0** · çekirdek ~20 000 satır, kullanıcı alanı ~14 000 satır Rust ·
@@ -34,8 +34,9 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 **Ağ**
 - Sürücüler: Intel e1000/e1000e (8254x, 82574, I217/82579), virtio-net
 - Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, pencere yönetimi), yerel döngü
-- DHCP ile otomatik adres, önbellekli DNS çözücü
-- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP), `nc`, `httpd` (web sunucusu), `netstat`
+- DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
+- TLS 1.3 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
+- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
 
 **Ses**
 - Intel HD Audio: codec keşfi, çıkış yolu kurma, 48 kHz/16 bit stereo DMA, çok programlı karıştırma
@@ -46,15 +47,20 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Türkçe Q ve ABD klavye düzenleri (`keymap tr` / `keymap us`)
 
 **Kullanıcı alanı**
-- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, `&` arka plan işleri, değişkenler, joker karakterler, betikler
+- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, `&` arka plan işleri, değişkenler, joker karakterler
+- Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, `read`, `test`/`[`
 - `edit` (sözdizimi renklendirme, arama/değiştirme, geri alma), `less`, `top`
 - 60'tan fazla araç: `ls`, `cat`, `cp`, `mv`, `rm`, `grep` (düzenli ifade), `find`, `sort`, `ps`, `kill`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
+- `yardim`: her komut için Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
 - `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, terminal, ağ, ses, matematik)
 
 **Grafik masaüstü (`masa`)**
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
-- Uygulamalar: Terminal (VT100), Dosyalar, Sistem İzleyici, Hesap Makinesi, Larp Hakkında
+- Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
+- Terminal (VT100), Dosyalar, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
+- Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
+- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, BMP) ve bileşenler
 
 ## Derleme ve çalıştırma
 
@@ -63,7 +69,7 @@ Gerekenler: `rustup`, `make`, `git`, `xorriso`, `python3`, bir C derleyicisi,
 
 ```sh
 # Ubuntu / Debian
-sudo apt install make git xorriso gcc python3 qemu-system-x86 ovmf
+sudo apt install make git xorriso mtools gcc clang lld llvm python3 python3-pil qemu-system-x86 ovmf
 
 make run          # QEMU'da UEFI ile çalıştır (pencere, ses, ağ)
 make run-bios     # BIOS ile çalıştır

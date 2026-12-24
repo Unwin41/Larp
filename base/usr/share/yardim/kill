@@ -1,0 +1,27 @@
+AD
+    kill - süreçlere sinyal gönderir
+
+KULLANIM
+    kill [-SİNYAL | -s SİNYAL] pid|ad|-pgid ...
+    kill -l [numara]
+
+AÇIKLAMA
+    Süreçlere sinyal gönderir; varsayılan SIGTERM'dir (kibarca kapanma
+    isteği). Süreç numarası yerine ad verilirse o addaki bütün süreçlere,
+    eksi işaretli numara verilirse süreç grubuna gönderilir. lsh'de `kill %1`
+    biçiminde iş numarası da kullanılabilir.
+
+    Sık kullanılan sinyaller: TERM (15) kapan, KILL (9) zorla öldür,
+    INT (2) Ctrl+C, STOP / CONT durdur / sürdür, HUP (1).
+
+SEÇENEKLER
+    -l    sinyalleri listele (numara verilirse adını yaz)
+
+ÖRNEKLER
+    kill 42
+    kill -9 42
+    kill -STOP -- -42
+    kill sayac
+
+BAKINIZ
+    ps, top, jobs (lsh)

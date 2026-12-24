@@ -1,0 +1,26 @@
+AD
+    tr - karakterleri çevirir ya da siler
+
+KULLANIM
+    tr [-c] [-d] [-s] KÜME1 [KÜME2]
+
+AÇIKLAMA
+    Standart girişteki karakterleri çevirir: KÜME1'deki her karakter
+    KÜME2'deki karşılığıyla değiştirilir. Kümelerde aralıklar (`a-z`), kaçışlar
+    (`\n`, `\t`) ve sınıflar (`[:upper:]`, `[:lower:]`, `[:digit:]`,
+    `[:space:]`, `[:alpha:]`, `[:alnum:]`, `[:punct:]`) kullanılabilir.
+    `[:lower:]` → `[:upper:]` çevirisi Türkçe harfleri (ı→I, i→İ) doğru çevirir.
+
+SEÇENEKLER
+    -d    KÜME1'deki karakterleri sil
+    -s    art arda yinelenen karakterleri teke indir
+    -c    KÜME1'in tümleyenini kullan (içinde olmayanlar)
+
+ÖRNEKLER
+    echo merhaba | tr a-z A-Z
+    tr -d '\r' < windows.txt > unix.txt
+    echo 'a   b    c' | tr -s ' '
+    tr -cd '0-9' < metin.txt
+
+BAKINIZ
+    sed, cut

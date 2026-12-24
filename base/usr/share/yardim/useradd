@@ -1,0 +1,23 @@
+AD
+    useradd - kullanıcı ekler
+
+KULLANIM
+    useradd [-c açıklama] [-G grup,...] [-s kabuk] [-p parola] ad
+
+AÇIKLAMA
+    Yeni bir kullanıcı ekler (yalnızca kök): /etc/passwd ve /etc/shadow'a
+    kayıt, ev dizini /home/ad, kabuk /bin/lsh. Parola verilmezse hesap
+    kilitli kalır; sonra `passwd ad` ile verilebilir.
+
+SEÇENEKLER
+    -c açıklama    tam ad vb.
+    -G gruplar     ek gruplar (virgülle; ör. wheel)
+    -s kabuk       giriş kabuğu
+    -p parola      parola
+
+ÖRNEKLER
+    useradd -c 'Ali Veli' -G wheel ali
+    passwd ali
+
+BAKINIZ
+    passwd, id

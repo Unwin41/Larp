@@ -1,0 +1,36 @@
+AD
+    saat - saat, takvim, alarm, kronometre ve zamanlayıcı
+
+KULLANIM
+    saat [-t | -a | -k | -z SÜRE]
+
+AÇIKLAMA
+    Masaüstünde Saat uygulamasını açar. Beş sekmesi vardır:
+
+      Saat          analog ve dijital saat, dünya saatleri
+      Takvim        aylık görünüm, resmî tatiller, günlere uzaklık
+      Alarm         her gün çalan alarmlar (ertelenebilir)
+      Kronometre    turlu kronometre (en hızlı tur yeşil, en yavaş kırmızı)
+      Zamanlayıcı   geri sayım; bitince sesli uyarı ve bildirim
+
+    Alarmlar ~/.config/saat.conf dosyasında saklanır ve uygulama açıkken
+    (simge durumunda da) çalar.
+
+SEÇENEKLER
+    -t          takvimle aç
+    -a          alarm sekmesiyle aç
+    -k          kronometreyle aç
+    -z SÜRE     zamanlayıcıyı kurup başlat: dakika ("-z 5") ya da saniye
+                ("-z 90s")
+
+    Kısayollar
+      1..5, Ctrl+Tab   sekmeler
+      Boşluk           kronometre/zamanlayıcıyı başlat ya da durdur
+      T                tur al (kronometre çalışırken)
+      R                sıfırla
+      + / -            zamanlayıcıya 1 dakika ekle / çıkar
+      PgUp / PgDn      takvimde önceki / sonraki ay; ok tuşlarıyla gün seç
+      Home             bugüne dön
+
+BAKINIZ
+    masa, date, ayarlar

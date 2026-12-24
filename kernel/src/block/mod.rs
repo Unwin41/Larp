@@ -163,7 +163,7 @@ pub fn rescan(name: &str) -> KResult<usize> {
         .into_iter()
         .filter(|d| d.dev_id == whole.dev_id && d.partition.is_some())
         .collect();
-    if parts.iter().any(|p| mounted.iter().any(|m| m.source == p.name)) {
+    if parts.iter().any(|p| mounted.iter().any(|m| m.source == p.name)) || crate::mm::swap::disk_in_use(whole.dev_id) {
         return Err(EBUSY);
     }
     cache::flush_device(whole.dev_id)?;

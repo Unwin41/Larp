@@ -1,0 +1,31 @@
+AD
+    resim - resim görüntüleyici
+
+KULLANIM
+    resim [DOSYA]
+    resim -i DOSYA...
+    resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ
+
+AÇIKLAMA
+    PNG, JPEG (temel ve aşamalı), BMP ve PPM resimlerini gösterir. Fare tekerleğiyle
+    yakınlaştırılır, sürükleyerek kaydırılır. Aynı klasördeki diğer
+    resimler arasında gezilebilir ve resim masaüstü duvar kâğıdı yapılabilir.
+    Dosyalar penceresinden resim sürükleyip bırakmak da onu açar.
+
+    Kısayollar
+      ← / →          önceki / sonraki resim
+      + / -          yakınlaştır / uzaklaştır
+      0              pencereye sığdır
+      1              gerçek boyut (1:1)
+      R              90° döndür
+      Ctrl+O         dosya aç
+
+    -i ve -o masaüstü olmadan da çalışır.
+
+SEÇENEKLER
+    -i           yalnızca biçimi ve boyutu yaz
+    -o DOSYA     PNG'ye dönüştür
+    -b GENxYÜK   dönüştürürken bu kutuya sığacak kadar küçült
+
+BAKINIZ
+    masa, dosyalar

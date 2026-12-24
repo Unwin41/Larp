@@ -1,0 +1,11 @@
+AD
+    systest - sistem çağrılarını sınar
+
+KULLANIM
+    systest
+
+AÇIKLAMA
+    Çekirdeğin sistem çağrılarını tek tek sınayan geliştirici programı; her test için GEÇTİ/KALDI yazar.
+
+BAKINIZ
+    stress, fstest

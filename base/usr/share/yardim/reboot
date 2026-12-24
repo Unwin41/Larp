@@ -1,0 +1,11 @@
+AD
+    reboot - bilgisayarı yeniden başlatır
+
+KULLANIM
+    reboot
+
+AÇIKLAMA
+    `shutdown -r` ile aynıdır: her şeyi diske yazıp bilgisayarı yeniden başlatır.
+
+BAKINIZ
+    shutdown

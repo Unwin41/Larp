@@ -1,0 +1,14 @@
+AD
+    which - komutun yolunu bulur
+
+KULLANIM
+    which komut...
+
+AÇIKLAMA
+    Komutun PATH içindeki tam yolunu yazar.
+
+ÖRNEKLER
+    which lsh
+
+BAKINIZ
+    type (lsh)

@@ -18,6 +18,16 @@ pub fn unix_time() -> u64 {
     sys::call(sys::nr::CLOCK, &[clock::REALTIME]).unwrap_or(0) as u64
 }
 
+/// Unix zamanı (nanosaniye, UTC).
+pub fn unix_time_ns() -> u64 {
+    sys::call(sys::nr::CLOCK, &[clock::REALTIME_NS]).unwrap_or(0) as u64
+}
+
+/// Sistem saatini ayarlar (kök). `rtc`: donanım saatine de yazar.
+pub fn set_unix_time_ns(t: u64, rtc: bool) -> crate::Result<()> {
+    sys::call(sys::nr::SETTIME, &[t as usize, rtc as usize]).map(|_| ())
+}
+
 /// Uyur; Ctrl+C ile kesilirse `false`.
 pub fn sleep_ns(ns: u64) -> bool {
     sys::call(sys::nr::SLEEP, &[ns as usize]).is_ok()
@@ -66,6 +76,34 @@ impl DateTime {
             second: (rem % 60) as u8,
             weekday,
         }
+    }
+
+    /// Takvim tarihinden Unix zamanı (alanlar UTC kabul edilir; `weekday`
+    /// kullanılmaz). Geçersiz tarihte `None`.
+    pub fn to_unix(&self) -> Option<u64> {
+        let leap = |y: u32| (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let mdays = [31, if leap(self.year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        if self.year < 1970
+            || !(1..=12).contains(&self.month)
+            || self.day == 0
+            || self.day > mdays[self.month as usize - 1]
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+        {
+            return None;
+        }
+        let (y, m) = if self.month <= 2 {
+            (self.year as i64 - 1, self.month as i64 + 12)
+        } else {
+            (self.year as i64, self.month as i64)
+        };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m - 3) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        Some((days * 86_400 + self.hour as i64 * 3600 + self.minute as i64 * 60 + self.second as i64) as u64)
     }
 
     /// Yerel saat (bkz. [`tz_offset`]).
@@ -129,19 +167,41 @@ impl core::fmt::Display for Duration {
 }
 
 /// Yerel saat farkı (saniye). `/etc/timezone` içinde "UTC+3", "+03:00" ya da "-5"
-/// biçiminde okunur; dosya yoksa 0 (UTC).
+/// biçiminde okunur; dosya yoksa 0 (UTC). Değer birkaç saniye önbellekte tutulur,
+/// böylece saat dilimi değişince çalışan programlar da kısa sürede uyar.
 pub fn tz_offset() -> i64 {
-    static CACHE: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
-    let c = CACHE.load(core::sync::atomic::Ordering::Relaxed);
-    if c != i64::MIN {
+    use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+    static CACHE: AtomicI64 = AtomicI64::new(i64::MIN);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    let now = uptime_ms();
+    let c = CACHE.load(Ordering::Relaxed);
+    if c != i64::MIN && now.wrapping_sub(AT.load(Ordering::Relaxed)) < 5000 {
         return c;
     }
     let v = crate::fs::read_to_string("/etc/timezone").ok().and_then(|s| parse_tz(s.trim())).unwrap_or(0);
-    CACHE.store(v, core::sync::atomic::Ordering::Relaxed);
+    CACHE.store(v, Ordering::Relaxed);
+    AT.store(now, Ordering::Relaxed);
     v
 }
 
-fn parse_tz(s: &str) -> Option<i64> {
+/// Saniye cinsinden saat farkını kurallı "UTC+3", "UTC+5:30", "UTC-4" ya da
+/// "UTC" biçimine çevirir.
+pub fn tz_name(off: i64) -> alloc::string::String {
+    let sign = if off < 0 { '-' } else { '+' };
+    let a = off.abs();
+    let (h, m) = (a / 3600, a % 3600 / 60);
+    if off == 0 {
+        alloc::string::String::from("UTC")
+    } else if m == 0 {
+        alloc::format!("UTC{sign}{h}")
+    } else {
+        alloc::format!("UTC{sign}{h}:{m:02}")
+    }
+}
+
+/// Saat dilimi yazısını ("UTC+3", "+03:30", "-5") saniyeye çevirir.
+/// Geçerli aralık -12:00 ile +14:00 arasıdır.
+pub fn parse_tz(s: &str) -> Option<i64> {
     let s = s.trim_start_matches("UTC").trim_start_matches("GMT");
     if s.is_empty() {
         return Some(0);
@@ -155,5 +215,12 @@ fn parse_tz(s: &str) -> Option<i64> {
         Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
         None => (rest.parse::<i64>().ok()?, 0),
     };
-    Some(sign * (h * 3600 + m * 60))
+    if !(0..60).contains(&m) || h < 0 {
+        return None;
+    }
+    let v = sign * (h * 3600 + m * 60);
+    if !(-12 * 3600..=14 * 3600).contains(&v) {
+        return None;
+    }
+    Some(v)
 }

@@ -16,7 +16,10 @@ pub const HZ: u64 = 250;
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static BOOT_TSC: AtomicU64 = AtomicU64::new(0);
 static APIC_TICKS_PER_SEC: AtomicU64 = AtomicU64::new(0);
-static BOOT_UNIX: AtomicU64 = AtomicU64::new(0);
+/// Gerçek zaman = açılış süresi + bu fark (nanosaniye). Açılışta RTC'den,
+/// sonra `set_unix_ns` (NTP, `date -s`) ile ayarlanır.
+static REAL_OFFSET_NS: AtomicU64 = AtomicU64::new(0);
+static CENTURY_REG: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 /// Zamanlayıcı tıkı başına çağrılacak fonksiyon (zamanlayıcı/planlayıcı).
@@ -72,8 +75,9 @@ pub fn init() {
         .and_then(|i| i.fadt)
         .map(|f| f.century_register)
         .unwrap_or(0);
+    CENTURY_REG.store(century, Ordering::Relaxed);
     let dt = rtc::read(century);
-    BOOT_UNIX.store(dt.to_unix(), Ordering::Relaxed);
+    REAL_OFFSET_NS.store((dt.to_unix() * 1_000_000_000).saturating_sub(uptime_ns()), Ordering::Relaxed);
     info!("Tarih        : {dt} (UTC)");
 
     pit::disable_channel0();
@@ -122,12 +126,24 @@ pub fn ticks() -> u64 {
 
 /// Unix zamanı (saniye).
 pub fn now_unix() -> u64 {
-    BOOT_UNIX.load(Ordering::Relaxed) + uptime_ns() / 1_000_000_000
+    now_unix_ns() / 1_000_000_000
 }
 
 /// Unix zamanı nanosaniye olarak
 pub fn now_unix_ns() -> u64 {
-    BOOT_UNIX.load(Ordering::Relaxed) * 1_000_000_000 + uptime_ns()
+    REAL_OFFSET_NS.load(Ordering::Relaxed) + uptime_ns()
+}
+
+/// Sistem saatini ayarlar (Unix nanosaniye). `rtc`: donanım saatine de yaz.
+/// Tekdüze saat (`uptime_ns`) etkilenmez.
+pub fn set_unix_ns(t: u64, rtc: bool) {
+    let old = now_unix_ns();
+    REAL_OFFSET_NS.store(t.saturating_sub(uptime_ns()), Ordering::Relaxed);
+    let diff = t as i128 - old as i128;
+    info!("Saat ayarlandı: {} UTC ({:+} ms)", rtc::DateTime::from_unix(t / 1_000_000_000), diff / 1_000_000);
+    if rtc {
+        rtc::write(rtc::DateTime::from_unix(t / 1_000_000_000), CENTURY_REG.load(Ordering::Relaxed));
+    }
 }
 
 pub fn now() -> rtc::DateTime {

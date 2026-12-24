@@ -189,6 +189,12 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             let f = crate::fs::File::new(Arc::new(crate::shm::ShmInode(obj)), path, larp_abi::open::READ | larp_abi::open::WRITE);
             p.alloc_fd(f)
         }
+        nr::LOCAL_LISTEN => crate::local::listen(p, &user_string(a[0] as u64, a[1])?),
+        nr::LOCAL_CONNECT => crate::local::connect(p, &user_string(a[0] as u64, a[1])?),
+        nr::LOCAL_ACCEPT => crate::local::accept(p, a[0], a[1] != 0),
+        nr::LOCAL_SENDFD => crate::local::send_fd(p, a[0], a[1]),
+        nr::LOCAL_RECVFD => crate::local::recv_fd(p, a[0]),
+        nr::LOCAL_PEER => crate::local::peer_pid(p, a[0]),
         nr::SHM_UNLINK => crate::shm::unlink(&user_string(a[0] as u64, a[1])?).map(|_| 0),
         nr::SLEEP => {
             if task::sleep_ns_interruptible(a[0] as u64) {
@@ -233,6 +239,32 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             larp_abi::clock::REALTIME_NS => Ok(crate::time::now_unix_ns() as usize),
             _ => Err(EINVAL),
         },
+        nr::NETCONF => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let cfg = match a[1] {
+                0 => {
+                    let c: larp_abi::net::NetConf = crate::proc::read_user(a[2] as u64)?;
+                    Some(crate::net::IpConfig { ip: c.ip, mask: c.netmask, gateway: c.gateway, dns: c.dns })
+                }
+                1 => None,
+                _ => return Err(EINVAL),
+            };
+            crate::net::configure(a[0], cfg).map(|_| 0)
+        }
+        nr::SETTIME => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            // 2000 ile 2200 arası makul kabul edilir.
+            let t = a[0] as u64;
+            if !(946_684_800_000_000_000..7_258_118_400_000_000_000).contains(&t) {
+                return Err(EINVAL);
+            }
+            crate::time::set_unix_ns(t, a[1] & 1 != 0);
+            Ok(0)
+        }
         nr::YIELD => {
             task::yield_now();
             Ok(0)
@@ -279,6 +311,13 @@ fn handle(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                 fs::check_access(&inode, larp_abi::mode::W)?;
             }
             inode.set_times(pick(a[2]), pick(a[3])).map(|_| 0)
+        }
+        nr::SWAPON | nr::SWAPOFF => {
+            if !p.creds.lock().is_root() {
+                return Err(EPERM);
+            }
+            let path = path_arg(p, a[0], a[1])?;
+            if n == nr::SWAPON { crate::mm::swap::swapon(&path) } else { crate::mm::swap::swapoff(&path) }.map(|_| 0)
         }
         nr::RESCAN => {
             if !p.creds.lock().is_root() {
@@ -650,6 +689,9 @@ fn sys_sysinfo(ptr: u64) -> KResult<usize> {
         total_memory: st.total_bytes,
         free_memory: st.free_bytes,
         heap_used: crate::mm::heap::used_bytes() as u64,
+        cache_memory: (crate::fs::pagecache::cached_pages() * crate::fs::pagecache::PAGE) as u64,
+        swap_total: crate::mm::swap::stats().0,
+        swap_free: crate::mm::swap::stats().1,
         cpu_count: crate::smp::cpu_count() as u32,
         process_count: proc::all().len() as u32,
         thread_count: task::thread_count() as u32,

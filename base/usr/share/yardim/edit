@@ -1,0 +1,26 @@
+AD
+    edit - metin düzenleyici
+
+KULLANIM
+    edit [dosya]
+
+AÇIKLAMA
+    Kipsiz, kolay bir metin düzenleyici: satır numaraları, sözdizimi
+    renklendirme (Rust, C, kabuk betikleri, yapılandırma dosyaları), arama ve
+    değiştirme, sınırsız geri alma, otomatik girinti ve fareyle kaydırma.
+
+    Tuşlar
+      Ctrl+S   kaydet                Ctrl+Q   çık (kaydedilmemişse sorar)
+      Ctrl+F   bul                   Ctrl+N   sonraki eşleşme
+      Ctrl+R   bul ve değiştir       Ctrl+G   satıra git
+      Ctrl+K   satırı kes            Ctrl+C   satırı kopyala
+      Ctrl+U   yapıştır              Ctrl+D   satırı çoğalt
+      Ctrl+Z   geri al               Ctrl+Y   yinele
+      Home/End, PgUp/PgDn, Ctrl+←/→ sözcük sözcük
+
+ÖRNEKLER
+    edit notlar.txt
+    edit /etc/motd
+
+BAKINIZ
+    less, sed

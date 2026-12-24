@@ -49,6 +49,18 @@ pub fn keyboard_layout() -> Result<usize> {
     sys::ioctl(io::STDIN, ioctl::KBD_GET_LAYOUT, 0)
 }
 
+/// Standart girdisi terminal olmayan programlar (masaüstü uygulamaları)
+/// için: düzeni `/dev/tty` üzerinden ayarlar ya da okur.
+pub fn set_keyboard_layout_global(layout: usize) -> Result<()> {
+    let f = crate::fs::File::open("/dev/tty")?;
+    sys::ioctl(f.fd(), ioctl::KBD_SET_LAYOUT, layout).map(|_| ())
+}
+
+pub fn keyboard_layout_global() -> Result<usize> {
+    let f = crate::fs::File::open("/dev/tty")?;
+    sys::ioctl(f.fd(), ioctl::KBD_GET_LAYOUT, 0)
+}
+
 /// Ekranı temizler ve imleci sol üste taşır.
 pub fn clear() {
     crate::print!("\x1b[2J\x1b[H");

@@ -94,6 +94,44 @@ pub fn read(century_reg: u8) -> DateTime {
     }
 }
 
+fn write_reg(reg: u8, v: u8) {
+    unsafe {
+        Port8::new(0x70).write(0x80 | reg);
+        Port8::new(0x71).write(v);
+    }
+}
+
+/// RTC'ye tarih/saat yazar (UTC). Saatin kipine (BCD/ikili, 12/24 saat)
+/// uyulur; yazma sırasında güncelleme durdurulur (SET biti).
+pub fn write(dt: DateTime, century_reg: u8) {
+    crate::arch::without_interrupts(|| {
+        let b = read_reg(0x0B);
+        let bcd = b & 0x04 == 0;
+        let h24 = b & 0x02 != 0;
+        let enc = |v: u8| if bcd { ((v / 10) << 4) | (v % 10) } else { v };
+        let hour = if h24 {
+            enc(dt.hour)
+        } else {
+            let h12 = match dt.hour % 12 {
+                0 => 12,
+                h => h,
+            };
+            enc(h12) | if dt.hour >= 12 { 0x80 } else { 0 }
+        };
+        write_reg(0x0B, b | 0x80); // SET: güncellemeyi durdur
+        write_reg(0x00, enc(dt.second));
+        write_reg(0x02, enc(dt.minute));
+        write_reg(0x04, hour);
+        write_reg(0x07, enc(dt.day));
+        write_reg(0x08, enc(dt.month));
+        write_reg(0x09, enc((dt.year % 100) as u8));
+        if century_reg != 0 {
+            write_reg(century_reg, enc((dt.year / 100) as u8));
+        }
+        write_reg(0x0B, b & !0x80);
+    });
+}
+
 impl DateTime {
     /// 1970-01-01'den bu yana geçen saniye.
     pub fn to_unix(&self) -> u64 {

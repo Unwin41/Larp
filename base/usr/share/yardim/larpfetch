@@ -1,0 +1,11 @@
+AD
+    larpfetch - logolu sistem özeti
+
+KULLANIM
+    larpfetch
+
+AÇIKLAMA
+    Larp logosunun yanında sürüm, çekirdek, işlemci, bellek, ekran ve açık kalma süresini gösterir.
+
+BAKINIZ
+    uname, free

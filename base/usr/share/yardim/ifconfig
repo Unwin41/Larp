@@ -1,0 +1,24 @@
+AD
+    ifconfig - ağ arayüzlerini gösterir ve yapılandırır
+
+KULLANIM
+    ifconfig
+    ifconfig ethN dhcp
+    ifconfig ethN ADRES/ÖNEK [gw AĞ_GEÇİDİ] [dns DNS]
+    ifconfig --acilis
+
+AÇIKLAMA
+    Seçeneksiz: ağ kartlarını, IP adreslerini, ağ geçidini, DNS sunucusunu
+    ve gönderilen/alınan paket sayılarını gösterir.
+
+    Arayüz adıyla: adresi DHCP'den ister ya da elle verir. Kök yetkisi
+    ister ve yeniden başlatınca unutulur. Kalıcı ayar için aynı satır
+    /etc/ag dosyasına yazılır; Ayarlar uygulaması ve `sistemayar ag` bunu
+    kendisi yapar. Açılışta init, --acilis ile bu dosyayı uygular.
+
+ÖRNEKLER
+    su -c 'ifconfig eth0 192.168.1.20/24 gw 192.168.1.1 dns 192.168.1.1'
+    su -c 'ifconfig eth0 dhcp'
+
+BAKINIZ
+    sistemayar, ayarlar, ping, netstat, host

@@ -1,0 +1,17 @@
+AD
+    uname - sistem adını ve sürümünü yazar
+
+KULLANIM
+    uname [-a] [-r] [-n] [-m]
+
+AÇIKLAMA
+    Seçenek verilmezse işletim sisteminin adını (Larp) yazar.
+
+SEÇENEKLER
+    -a    hepsi
+    -r    çekirdek sürümü
+    -n    bilgisayar adı (/etc/hostname)
+    -m    işlemci mimarisi (x86_64)
+
+BAKINIZ
+    larpfetch

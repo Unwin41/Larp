@@ -1,0 +1,14 @@
+AD
+    netstat - ağ bağlantılarını listeler
+
+KULLANIM
+    netstat [-a]
+
+AÇIKLAMA
+    Açık TCP bağlantılarını (durumlarıyla) ve dinlenen UDP portlarını gösterir.
+
+SEÇENEKLER
+    -a    kapanmakta olanları da göster
+
+BAKINIZ
+    nc, httpd, ifconfig

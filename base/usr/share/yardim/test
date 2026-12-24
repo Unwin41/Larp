@@ -1,0 +1,28 @@
+AD
+    test - koşul sınar
+
+KULLANIM
+    test ifade
+    [ ifade ]
+
+AÇIKLAMA
+    Koşul doğruysa 0, yanlışsa 1 ile çıkar; betiklerde `if` ile kullanılır.
+    lsh'nin yerleşik `test`/`[` komutu aşağıdakilerin hepsini destekler;
+    /bin/test yalnızca -e -f -d -s -z -n ve karşılaştırmaları bilir.
+
+    İfadeler:
+      -e yol / -f yol / -d yol    var / normal dosya / dizin
+      -s yol                      boş değil       -r -w -x yol   izinler
+      -L yol                      sembolik bağ    -t fd          uçbirim mi
+      a -nt b / a -ot b           a, b'den yeni / eski
+      -z dize / -n dize           boş / boş değil
+      a = b, a != b               dizeler eşit / farklı
+      a -eq b (-ne -lt -le -gt -ge)   sayı karşılaştırma
+      ! ifade, ifade -a ifade, ifade -o ifade, ( ifade )
+
+ÖRNEKLER
+    if [ -f /etc/motd ]; then cat /etc/motd; fi
+    [ "$a" -gt 10 ] && echo büyük
+
+BAKINIZ
+    lsh

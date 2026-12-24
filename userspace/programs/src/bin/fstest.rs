@@ -107,6 +107,10 @@ fn main() -> i32 {
         d.len() == 10_003 && d[5000..10_000].iter().all(|&b| b == 0) && d[..5000] == big[..5000],
     );
 
+    // Rastgele konumlara yazma, okuma ve kesme: bellekteki kopyayla karşılaştır
+    // (sayfa sınırlarını aşan ve kısmi sayfa yazmaları, delikler, büyütme).
+    check("rastgele yazma/okuma/kesme", random_ops(&fs::join(&base, "rastgele.bin")));
+
     // Çok sayıda dosya (dizin büyümesi)
     let many = fs::join(&base, "çok");
     let _ = fs::create_dir(&many);
@@ -163,6 +167,90 @@ fn main() -> i32 {
         println!("\x1b[1;31m{failed} test başarısız.\x1b[0m");
     }
     failed as i32
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+}
+
+fn read_all_at(f: &File, off: u64, buf: &mut [u8]) -> bool {
+    if f.seek(off as i64, larp::abi::seek::SET).is_err() {
+        return false;
+    }
+    let mut done = 0;
+    while done < buf.len() {
+        match f.read(&mut buf[done..]) {
+            Ok(0) => break,
+            Ok(n) => done += n,
+            Err(_) => return false,
+        }
+    }
+    done == buf.len()
+}
+
+fn random_ops(path: &str) -> bool {
+    const MAX: u64 = 3 * 1024 * 1024;
+    let Ok(f) = File::open_with(
+        path,
+        fs::flags::READ | fs::flags::WRITE | fs::flags::CREATE | fs::flags::TRUNCATE,
+    ) else {
+        return false;
+    };
+    let mut shadow: Vec<u8> = Vec::new();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for op in 0..400 {
+        match rng.below(10) {
+            0..=5 => {
+                let off = rng.below(MAX);
+                let big = rng.below(4) == 0;
+                let len = 1 + rng.below(if big { 40_000 } else { 3000 });
+                let data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+                if f.seek(off as i64, larp::abi::seek::SET).is_err() || f.write_all(&data).is_err() {
+                    println!("    yazma hatası (işlem {op})");
+                    return false;
+                }
+                let end = (off + len) as usize;
+                if shadow.len() < end {
+                    shadow.resize(end, 0);
+                }
+                shadow[off as usize..end].copy_from_slice(&data);
+            }
+            6 => {
+                let len = rng.below(shadow.len() as u64 + 8192);
+                if f.set_len(len).is_err() {
+                    println!("    kesme hatası (işlem {op})");
+                    return false;
+                }
+                shadow.resize(len as usize, 0);
+            }
+            _ => {
+                if shadow.is_empty() {
+                    continue;
+                }
+                let off = rng.below(shadow.len() as u64);
+                let len = (1 + rng.below(20_000)).min(shadow.len() as u64 - off) as usize;
+                let mut buf = alloc::vec![0u8; len];
+                if !read_all_at(&f, off, &mut buf) || buf[..] != shadow[off as usize..off as usize + len] {
+                    println!("    okuma uyuşmazlığı (işlem {op}, konum {off}, uzunluk {len})");
+                    return false;
+                }
+            }
+        }
+    }
+    let ok = f.stat().map(|s| s.size == shadow.len() as u64).unwrap_or(false);
+    drop(f);
+    fs::sync();
+    ok && fs::read(path).map(|d| d == shadow).unwrap_or(false)
 }
 
 fn cleanup(path: &str) -> larp::Result<()> {

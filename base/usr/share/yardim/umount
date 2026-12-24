@@ -1,0 +1,16 @@
+AD
+    umount - dosya sistemini ayırır
+
+KULLANIM
+    umount dizin...
+
+AÇIKLAMA
+    Dosya sistemini ayırır; önbellekteki veriler önce diske yazılır. İçinde
+    açık dosya ya da bulunulan dizin varsa ayrılamaz. USB belleği çıkarmadan
+    önce kullanın.
+
+ÖRNEKLER
+    umount /mnt/usb0p1
+
+BAKINIZ
+    mount, sync

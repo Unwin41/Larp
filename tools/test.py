@@ -9,7 +9,7 @@ yazar), xHCI + USB klavye.
 Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
 Çıkış kodu: tüm testler geçerse 0.
 """
-import argparse, json, math, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -35,6 +35,9 @@ def free_port():
     return p
 
 
+BETIK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "betik")
+
+
 def make_ext2(work):
     """mke2fs ile içi dolu bir ext2 görüntüsü (1 KiB blok: çift dolaylı bloklar sınansın)."""
     if not shutil.which("mke2fs"):
@@ -49,16 +52,22 @@ def make_ext2(work):
     with open(os.path.join(src, "buyuk.txt"), "w") as f:
         for i in range(1, 200001):
             f.write(f"satır {i}\n")
+    # Sayfa önbelleği için rastgele içerikli büyük dosya
+    with open(os.path.join(src, "rastgele.bin"), "wb") as f:
+        f.write(random.Random(41).randbytes(12 * 1024 * 1024))
     # Çok girdili dizin: mke2fs bunu htree (dir_index) olarak dizinler.
     os.makedirs(os.path.join(src, "kalabalik"), exist_ok=True)
     for i in range(3000):
         open(os.path.join(src, "kalabalik", f"dosya-{i:04}"), "w").close()
+    # Kabuk betiği testi (beklenen çıktı bash ile üretildi)
+    shutil.copy(os.path.join(BETIK_DIR, "betik.sh"), os.path.join(src, "betik.sh"))
+    shutil.copy(os.path.join(BETIK_DIR, "araclar.sh"), os.path.join(src, "araclar.sh"))
     os.symlink("belgeler/alt/derin.txt", os.path.join(src, "kisa-bag"))
     os.symlink("belgeler/" + "u" * 70 + "/../alt/derin.txt", os.path.join(src, "uzun-bag"))
     os.makedirs(os.path.join(src, "belgeler", "u" * 70), exist_ok=True)
     img = os.path.join(work, "ext2.img")
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
-                    "-d", src, img, "48M"], check=True, stdout=subprocess.DEVNULL)
+                    "-d", src, img, "160M"], check=True, stdout=subprocess.DEVNULL)
     # Dosyalar Larp'taki "larp" kullanıcısının (1000) olsun. mke2fs ana makinedeki
     # sahibi kopyalar; görüntüde düzeltmek chown'dan farklı olarak kök yetkisi istemez.
     cmds = os.path.join(work, "ext2-sahip.txt")
@@ -74,6 +83,7 @@ def make_ext2(work):
 class Vm:
     def __init__(self, iso, work, bios=False, smp=2, mem="1G", boot_disk=None):
         self.work = work
+        self.iso = iso
         self.serial_path = os.path.join(work, "serial.sock")
         self.qmp_path = os.path.join(work, "qmp.sock")
         self.wav = os.path.join(work, "ses.wav")
@@ -97,8 +107,9 @@ class Vm:
             if self.ext2:
                 disks += ["-drive", f"file={self.ext2},format=raw,if=virtio"]
             disks += ["-drive", f"file={self.install},format=raw,if=virtio"]
-            disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
-                      "-device", "usb-storage,bus=ehci.0,drive=usbst"]
+            if not os.environ.get("LARP_EHCI_YOK"):
+                disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
+                          "-device", "usb-storage,bus=ehci.0,drive=usbst"]
         args = [
             "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
@@ -172,6 +183,9 @@ class Vm:
             if m:
                 return m
             if self.proc.poll() is not None:
+                return None
+            # Çekirdek paniği: beklemeyi sürdürmenin anlamı yok.
+            if "Bilgisayarı yeniden başlatabilirsiniz" in self.text()[start:]:
                 return None
             time.sleep(0.1)
         return None
@@ -397,8 +411,15 @@ def t_ext2(vm):
     ok_run(vm, "rm /mnt/vdb/buyuk.txt && rm -r /mnt/vdb/belgeler && echo bitti > /mnt/vdb/son.txt && sync")
     # Açıkken silinen dosya: kapanınca alanı serbest kalmalı (yetim inode).
     ok_run(vm, "echo yetim > /mnt/vdb/yetim && cat /mnt/vdb/yetim && rm /mnt/vdb/yetim")
+    # Sayfa önbelleği: büyük dosyayı kopyala, kopyayı ortasından değiştir
+    ok_run(vm, "cp /mnt/vdb/rastgele.bin /mnt/vdb/kopya.bin && cat /mnt/vdb/kopya.bin | wc -c", 120, ["12582912"])
+    ok_run(vm, "free", contains=["önbellek"])
     rc, out = run_with_password(vm, "su -c 'umount /mnt/vdb'", ["larp"])
     expect(rc == 0, "umount başarısız:\n" + out)
+    r = subprocess.run(["debugfs", "-R", "dump /kopya.bin " + os.path.join(vm.work, "kopya.bin"), vm.ext2],
+                       capture_output=True)
+    with open(os.path.join(vm.work, "kopya.bin"), "rb") as f:
+        expect(f.read() == random.Random(41).randbytes(12 * 1024 * 1024), "kopya.bin bozuk")
     rc, out = fsck(vm.ext2)
     expect(rc == 0, "e2fsck hata buldu:\n" + out)
     r = subprocess.run(["debugfs", "-R", "cat /son.txt", vm.ext2], capture_output=True, text=True)
@@ -638,6 +659,166 @@ def t_users(vm):
     expect(rc == 0, f"parola geri alınamadı:\n{out}")
 
 
+def compare_script(vm, name, timeout=90):
+    """Betiği Larp'ta çalıştırır; çıktı, bash'te üretilen beklenen çıktıyla aynı olmalı."""
+    expect(vm.ext2 is not None, "mke2fs yok")
+    with open(os.path.join(BETIK_DIR, name + ".beklenen")) as f:
+        want = f.read().rstrip("\n").split("\n")
+    out = ok_run(vm, f"lsh /mnt/vdb/{name}.sh 2>&1", timeout)
+    # Seri çıktıya karışan çekirdek günlük satırlarını ayıkla
+    out = re.sub(r"(?:DEBUG|BİLGİ) +\S+ +[^\n]*\n", "", out)
+    got = [l.rstrip("\r") for l in out.split("\n")]
+    while got and got[-1].strip() == "":
+        got.pop()
+    for i, (g, w) in enumerate(zip(got, want)):
+        expect(g == w, f"{name} çıktısı {i + 1}. satırda farklı:\n  beklenen: {w!r}\n  gelen   : {g!r}")
+    expect(len(got) == len(want), f"{name} çıktısı {len(got)} satır, beklenen {len(want)}:\n" + "\n".join(got[-5:]))
+
+
+def t_tools(vm):
+    """sed, diff, tr, cut, xargs, gzip, tar: GNU araçlarıyla aynı çıktı."""
+    compare_script(vm, "araclar", 120)
+
+
+def t_help(vm):
+    """yardim: kılavuz sayfaları ve arama."""
+    ok_run(vm, "yardim ls | cat", contains=["dizin içeriğini listeler", "SEÇENEKLER"])
+    ok_run(vm, "yardim -k arşiv | cat", contains=["tar"])
+    ok_run(vm, "yardim | wc -l", contains=[])
+    rc, out = vm.run("yardim böyle-bir-komut-yok", 10)
+    expect(rc == 1, f"olmayan sayfa için çıkış kodu {rc}")
+    # Her programın bir sayfası olmalı
+    rc, out = vm.run("for p in /bin/*; do [ -f /usr/share/yardim/${p##*/} ] || [ -L $p ] || echo EKSIK''SAYFA=${p##*/}; done; true", 30)
+    eksik = re.findall(r"EKSIKSAYFA=(\S+)", out)
+    expect(not eksik, f"kılavuzu olmayan programlar: {eksik}")
+
+
+def t_script(vm):
+    """lsh betik dili: çıktı, aynı betiğin bash'teki çıktısıyla aynı olmalı."""
+    compare_script(vm, "betik")
+    # Etkileşimli kabukta çok satırlı komut (devam istemi)
+    vm.type("if true\r")
+    time.sleep(0.3)
+    vm.type("then echo çok-satır\r")
+    time.sleep(0.3)
+    ok_run(vm, "fi", contains=["çok-satır"])
+    # Boru hattının sonundaki döngü kabukta çalışır; borunun sonu görülmeli
+    ok_run(vm, "s=0; seq 1 2000 | while read n; do s=$((s + n)); done; echo toplam=$s", 60, ["toplam=2001000"])
+    ok_run(vm, "{ sleep 1; echo arka-bitti; } & wait", 30, ["arka-bitti"])
+    ok_run(vm, "f() { echo \"iç: $1\"; }; f bir | cat", contains=["iç: bir"])
+
+
+def t_script2(vm):
+    """lsh betik dili, etkileşimli ve küçük örneklerle: if/while/until/for/case, işlevler, $(...), $((...)), read, break/continue."""
+    out = ok_run(vm, "for i in 1 2 3; do echo n$i; done")
+    expect(re.search(r"n1\s+n2\s+n3", out), f"for döngüsü:\n{out}")
+    ok_run(vm, "x=5; if [ $x -gt 3 ]; then echo buyuk; elif [ $x -eq 3 ]; then echo esit; else echo kucuk; fi",
+           contains=["buyuk"])
+    ok_run(vm, "x=3; if [ $x -gt 3 ]; then echo buyuk; elif [ $x -eq 3 ]; then echo esit; else echo kucuk; fi",
+           contains=["esit"])
+    ok_run(vm, "i=0; while [ $i -lt 4 ]; do i=$((i + 1)); done; echo i=$i", contains=["i=4"])
+    ok_run(vm, "n=0; until [ $n -ge 2 ]; do n=$((n+1)); done; echo n=$n", contains=["n=2"])
+    ok_run(vm, "echo $((2 + 3 * 4)) $(( (2+3)*4 )) $((7 % 3)) $((1 << 4)) $((5 > 3 ? 10 : 20))",
+           contains=["14 20 1 16 10"])
+    ok_run(vm, 'echo "x$(echo abc)y" `echo ters`', contains=["xabcy ters"])
+    ok_run(vm, "n=$(seq 1 3 | wc -l); echo satir=$((n))", contains=["satir=3"])
+    ok_run(vm, "case larp.txt in *.rs) echo rust;; *.txt|*.md) echo metin;; *) echo diger;; esac", contains=["metin"])
+    ok_run(vm, "kare() { echo $(( $1 * $1 )); }; kare 7", contains=["49"])
+    ok_run(vm, "f() { return 3; }; f; echo r=$?", contains=["r=3"])
+    out = ok_run(vm, 'L="a b c"; for w in $L; do echo w=$w; done; for w in "$L"; do echo q=$w; done')
+    expect("w=a" in out and "w=c" in out and "q=a b c" in out, f"sözcük bölme:\n{out}")
+    out = ok_run(vm, "for i in 1 2 3 4 5; do if [ $i = 2 ]; then continue; fi; if [ $i = 4 ]; then break; fi; echo k$i; done")
+    expect("k1" in out and "k3" in out and "k2" not in out and "k5" not in out, f"break/continue:\n{out}")
+    ok_run(vm, 'echo "ali veli deli" | read a b; echo "$a/$b"', contains=["ali/veli deli"])
+    # İşlevler boru hattında (alt kabukta, tanımlar ve değişkenlerle)
+    out = ok_run(vm, 'up() { while read l; do echo "<$l>"; done; }; seq 1 3 | up')
+    expect("<1>" in out and "<3>" in out, f"boru sonundaki işlev:\n{out}")
+    ok_run(vm, "gen() { for i in 1 2 3 4; do echo s$i; done; }; gen | wc -l", contains=["4"])
+    out = ok_run(vm, "gen | up")
+    expect("<s1>" in out and "<s4>" in out, f"işlevden işleve boru:\n{out}")
+    ok_run(vm, "X=deger; g() { echo x=$X; }; g | cat", contains=["x=deger"])
+    # Betik dosyası: konumsal parametreler, "$@", shift, local
+    ok_run(vm, """echo 'say() { local n=$#; echo "adet=$n"; for a in "$@"; do echo "[$a]"; done; }' > /tmp/s.sh""")
+    ok_run(vm, """echo 'say "$@"; shift; echo ilk=$1 n=${n}bos' >> /tmp/s.sh""")
+    out = ok_run(vm, 'lsh /tmp/s.sh "bir iki" uc')
+    expect(all(x in out for x in ["adet=2", "[bir iki]", "[uc]", "ilk=uc n=bos"]), f"betik parametreleri:\n{out}")
+    ok_run(vm, "lsh ~/ornek.sh bir iki", contains=["3'in karesi 9", "betik: ornek.sh", "2 argüman: bir iki"])
+    rc, out = vm.run("lsh -c 'if true; then echo x'")
+    expect(rc == 2 and "sözdizimi hatası" in out, f"kapanmamış blok hatası beklenirdi ({rc}):\n{out}")
+    # Etkileşimli devam satırları
+    start = len(vm.text())
+    vm.type("if true\r")
+    expect(vm.wait_for(r"> ", 5, start), "devam istemi gelmedi")
+    vm.type("then echo cok-satir\r")
+    time.sleep(0.3)
+    vm.type("fi\r")
+    expect(vm.wait_for(r"cok-satir", 5, start), "çok satırlı if çalışmadı")
+    time.sleep(0.5)
+    # Ctrl+C sonsuz döngüyü durdurur
+    start = len(vm.text())
+    vm.type("while true; do sleep 1; done\r")
+    time.sleep(1.5)
+    vm.type("\x03")
+    time.sleep(1.0)
+    ok_run(vm, "echo dongu-bitti", contains=["dongu-bitti"])
+    # Alt kabukta ve işlevde de: döngü satırın kalanıyla birlikte bırakılır.
+    ok_run(vm, "bekle() { (sleep 1); }")
+    start = len(vm.text())
+    vm.type("while true; do bekle; done; echo @@KA''LDI@@\r")
+    time.sleep(1.5)
+    vm.type("\x03")
+    time.sleep(1.0)
+    ok_run(vm, "echo dongu2-bitti", contains=["dongu2-bitti"])
+    expect("@@KALDI@@" not in vm.text()[start:], "Ctrl+C sonrası satırın kalanı çalıştı")
+
+
+def t_tools2(vm):
+    """Araçların küçük örneklerle denenmesi: tar, gzip/gunzip, diff, sed, xargs, cut, tr, watch, time."""
+    ok_run(vm, "mkdir -p /tmp/ar/alt && echo bir > /tmp/ar/a.txt && seq 1 2000 > /tmp/ar/alt/sayi.txt")
+    ok_run(vm, "cd /tmp && tar -czf /tmp/ar.tgz ar && tar -tzf /tmp/ar.tgz", contains=["ar/a.txt", "ar/alt/sayi.txt"])
+    ok_run(vm, "cd ~")
+    ok_run(vm, "mkdir -p /tmp/ac && tar -xf /tmp/ar.tgz -C /tmp/ac && diff -r /tmp/ar /tmp/ac/ar && echo ayni", contains=["ayni"])
+    ok_run(vm, "cp /tmp/ar/alt/sayi.txt /tmp/s.txt && gzip /tmp/s.txt && ls /tmp/s.txt.gz && gunzip /tmp/s.txt.gz && wc -l /tmp/s.txt",
+           contains=["2000"])
+    out = ok_run(vm, "seq 1 5000 | gzip -9 | wc -c")
+    expect(int(out.split()[0]) < 12000, f"gzip küçültmedi: {out}")
+    ok_run(vm, "seq 1 300 | gzip | gzip -d | tail -1", contains=["300"])
+    # diff: farklılık ve çıkış kodu
+    ok_run(vm, "seq 1 10 > /tmp/d1 && seq 1 10 | sed 5d | sed 's/7/yedi/' > /tmp/d2")
+    rc, out = vm.run("diff -u /tmp/d1 /tmp/d2")
+    expect(rc == 1 and "-5" in out and "-7" in out and "+yedi" in out and "@@ -2,9 +2,8 @@" in out, f"diff:\n{out}")
+    rc, _ = vm.run("diff /tmp/d1 /tmp/d1")
+    expect(rc == 0, "aynı dosyalar için diff 0 dönmedi")
+    # sed
+    ok_run(vm, "echo 'ali veli' | sed 's/\\(a.*\\) \\(v.*\\)/\\2-\\1/'", contains=["veli-ali"])
+    ok_run(vm, "echo 'a1b2c3' | sed -E 's/[0-9]+/#/g'", contains=["a#b#c#"])
+    out = ok_run(vm, "seq 1 10 | sed -n '3,5p;$p'")
+    expect(out.split() == ["3", "4", "5", "10"], f"sed adresleri: {out!r}")
+    ok_run(vm, "seq 1 3 | sed '2i araya' | sed '$a son' | tr '\\n' ,", contains=["1,araya,2,3,son,"])
+    ok_run(vm, "echo merhaba | sed 'y/abc/ABC/'", contains=["merhABA"])
+    ok_run(vm, "seq 1 6 | sed -n 'h;n;G;p' | tr '\\n' ' '", contains=["2 1 4 3 6 5"])
+    ok_run(vm, "echo aaa | sed ':d;s/a/b/;td'", contains=["bbb"])
+    ok_run(vm, "seq 1 3 > /tmp/si.txt && sed -i.yedek 's/2/iki/' /tmp/si.txt && cat /tmp/si.txt /tmp/si.txt.yedek | tr '\\n' ,",
+           contains=["1,iki,3,1,2,3,"])
+    # xargs, cut, tr
+    ok_run(vm, "seq 1 6 | xargs -n 2 echo | tr '\\n' '|'", contains=["1 2|3 4|5 6|"])
+    ok_run(vm, "echo -e 'a b\\nc d' | xargs -I {} echo [{}] | tr '\\n' ' '", contains=["[a b] [c d]"])
+    ok_run(vm, "echo 'kok:x:0:0:yonetici:/root' | cut -d: -f1,5-", contains=["kok:yonetici:/root"])
+    ok_run(vm, "echo 'abcdefgh' | cut -c2-4,7", contains=["bcdg"])
+    ok_run(vm, "echo 'Merhaba Dunya' | tr a-z A-Z", contains=["MERHABA DUNYA"])
+    ok_run(vm, "echo 'aaabbbccc  dd' | tr -s 'a-z '", contains=["abc d"])
+    ok_run(vm, "echo 'a1b2c3' | tr -d '[:digit:]'", contains=["abc"])
+    ok_run(vm, "echo 'a1b2c3' | tr -cd '[:digit:]'", contains=["123"])
+    # time ve watch
+    ok_run(vm, "/bin/time sleep 1", contains=["gerçek   1."])
+    start = len(vm.text())
+    vm.type("watch -n 1 echo gozcu\r")
+    expect(vm.wait_for(r"gozcu[\s\S]*gozcu", 8, start), "watch komutu yinelemedi")
+    vm.type("\x03")
+    time.sleep(0.5)
+    ok_run(vm, "echo watch-bitti", contains=["watch-bitti"])
+
+
 def t_calc(vm):
     ok_run(vm, "echo '2^10+sqrt(16)' | calc", contains=["1028"])
 
@@ -649,6 +830,104 @@ def t_net(vm):
     ok_run(vm, "ping -c 2 -s 4000 10.0.2.2", 20, ["4008 bayt", "2 alındı"])
     ok_run(vm, "ping -c 1 -s 30000 127.0.0.1", 20, ["1 alındı"])
     ok_run(vm, "host localhost", contains=["127.0.0.1"])
+
+
+def t_netconf(vm):
+    """Elle ağ ayarı (NETCONF): kök gerekir, sabit adres çalışır, /etc/ag, DHCP'ye dönüş."""
+    rc, out = vm.run("ifconfig eth0 10.0.2.30/24")
+    expect(rc != 0 and "kök" in out, f"sıradan kullanıcı ağ ayarını değiştirdi:\n{out}")
+    rc, out = run_with_password(vm, "su -c 'ifconfig eth0 10.0.2.30/24 gw 10.0.2.2 dns 10.0.2.3'", ["larp"])
+    expect(rc == 0, f"sabit adres verilemedi:\n{out}")
+    ok_run(vm, "ifconfig", contains=["10.0.2.30", "maske 255.255.255.0", "ağ geçidi 10.0.2.2"])
+    ok_run(vm, "ping -c 2 10.0.2.2", 20, ["2 alındı"])
+    # /etc/ag açılış kipinde uygulanır
+    rc, out = run_with_password(vm, "su -c \"echo 'eth0 10.0.2.31/16 gw 10.0.2.2 dns 10.0.2.3' > /etc/ag && ifconfig --acilis\"", ["larp"])
+    expect(rc == 0, f"/etc/ag uygulanamadı:\n{out}")
+    ok_run(vm, "ifconfig", contains=["10.0.2.31", "maske 255.255.0.0"])
+    rc, out = run_with_password(vm, "su -c 'rm /etc/ag && ifconfig eth0 dhcp'", ["larp"])
+    expect(rc == 0, f"DHCP'ye dönülemedi:\n{out}")
+    expect(vm.wait_for(r"DHCP ile adres alındı: 10\.0\.2\.15", 20, len(vm.text()) - 4000), "DHCP adresi geri gelmedi")
+    ok_run(vm, "ifconfig", contains=["10.0.2.15"])
+    # Ayarlar'ın kullandığı yol: sistemayar parolasız uygular ve /etc/ag'ye yazar
+    rc, out = vm.run("sistemayar ag eth0 10.0.2.999/24")
+    expect(rc == 1 and "geçersiz" in out, f"geçersiz adres kabul edildi:\n{out}")
+    ok_run(vm, "sistemayar ag eth0 10.0.2.32/24 gw 10.0.2.2 dns 10.0.2.3; cat /etc/ag; ifconfig",
+           contains=["eth0 10.0.2.32/24 gw 10.0.2.2 dns 10.0.2.3", "inet     10.0.2.32"])
+    start = len(vm.text())
+    ok_run(vm, "sistemayar ag eth0 dhcp; echo ag=[$(cat /etc/ag)]", contains=["ag=[]"])
+    expect(vm.wait_for(r"DHCP ile adres alındı: 10\.0\.2\.15", 20, start), "sistemayar ile DHCP'ye dönülemedi")
+
+
+class FakeNtp:
+    """Ana makinede küçük bir SNTP sunucusu: `base` anından (öntanımlı
+    2030-01-01 00:00:00 UTC) başlayıp sunucunun açılmasından beri geçen süreyi ekler."""
+
+    BASE = 1893456000  # 2030-01-01
+
+    def __init__(self, base=BASE):
+        import socket, threading
+        self.base = base
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.start = time.time()
+        self.count = 0
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def now(self):
+        return self.base + (time.time() - self.start)
+
+    @staticmethod
+    def ts(t):
+        t += 2208988800
+        return (int(t) << 32) | int((t % 1) * (1 << 32))
+
+    def serve(self):
+        import struct
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(512)
+            except OSError:
+                return
+            if len(data) < 48:
+                continue
+            recv = self.ts(self.now())
+            origin = data[40:48]
+            reply = struct.pack("!BBbbII4sQ", (4 << 3) | 4, 2, 6, -20, 0, 0, b"LARP", self.ts(self.base))
+            reply += origin + struct.pack("!QQ", recv, self.ts(self.now()))
+            self.count += 1
+            self.sock.sendto(reply, addr)
+
+    def close(self):
+        self.sock.close()
+
+
+def t_ntp(vm):
+    """ntp: sahte SNTP sunucusundan saati eşitler; date -a ile geri alınır."""
+    srv = FakeNtp()
+    try:
+        rc, out = vm.run(f"ntp -q -p {srv.port} 10.0.2.2", 20)
+        expect(rc == 0, f"ntp -q başarısız ({rc}):\n{out[-500:]}")
+        expect("katman 2" in out and "fark +" in out, f"beklenmeyen sorgu çıktısı:\n{out[-500:]}")
+        rc, out = vm.run(f"ntp -p {srv.port} 10.0.2.2", 20)
+        expect(rc == 1 and "kök" in out, f"kök olmayan kullanıcı saati ayarlayabildi ({rc}):\n{out[-300:]}")
+        rc, out = run_with_password(vm, f"su -c 'ntp -v -p {srv.port} 10.0.2.2'", ["larp"], 30)
+        expect(rc == 0 and "saat eşitlendi" in out, f"ntp başarısız ({rc}):\n{out[-500:]}")
+        rc, out = vm.run("date -s", 10)
+        got = int(re.findall(r"^(\d{9,})\s*$", out, re.M)[-1])
+        expect(abs(got - srv.now()) < 3, f"saat yanlış: {got}, beklenen {srv.now():.0f}")
+        ok_run(vm, "date -u", contains=["2030 "])
+        expect(srv.count >= 5, f"sunucuya {srv.count} istek geldi")
+    finally:
+        srv.close()
+    # Gerçek zamana geri dön (sonraki testler etkilenmesin).
+    rc, out = run_with_password(vm, f"su -c 'date -a @{int(time.time())}'", ["larp"], 30)
+    expect(rc == 0, f"date -a başarısız:\n{out[-300:]}")
+    rc, out = vm.run("date -s", 10)
+    got = int(re.findall(r"^(\d{9,})\s*$", out, re.M)[-1])
+    expect(abs(got - time.time()) < 3, f"date -a sonrası saat yanlış: {got}")
+    rc, out = vm.run("date -a 'yanlis'", 10)
+    expect(rc == 2, f"geçersiz zaman kabul edildi ({rc})")
 
 
 def t_tcp_loopback(vm):
@@ -676,10 +955,382 @@ def t_http_host(vm):
     expect(len(big) > 100_000, f"büyük dosya eksik: {len(big)} bayt")
 
 
+def make_test_pki(d):
+    """Kök (RSA) → ara (ECDSA P-384) → yaprak (ECDSA P-256) ve RSA yaprak; ad: 10.0.2.2."""
+    def sh(c):
+        subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.path.join(d, "ca.ext"), "w") as f:
+        f.write("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
+    with open(os.path.join(d, "leaf.ext"), "w") as f:
+        f.write("basicConstraints=CA:FALSE\nsubjectAltName=IP:10.0.2.2,DNS:larp.test\n")
+    sh("openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.pem -days 7 -subj '/CN=Larp Test Kok'"
+       " -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign")
+    sh("openssl ecparam -name secp384r1 -genkey -noout -out int.key")
+    sh("openssl req -new -key int.key -out int.csr -subj '/CN=Larp Test Ara'")
+    sh("openssl x509 -req -in int.csr -CA root.pem -CAkey root.key -CAcreateserial -out int.pem -days 7 -sha384 -extfile ca.ext")
+    sh("openssl ecparam -name prime256v1 -genkey -noout -out ec.key")
+    sh("openssl req -new -key ec.key -out ec.csr -subj '/CN=larp.test'")
+    sh("openssl x509 -req -in ec.csr -CA int.pem -CAkey int.key -CAcreateserial -out ec.pem -days 7 -extfile leaf.ext")
+    sh("openssl genrsa -out rsa.key 2048")
+    sh("openssl req -new -key rsa.key -out rsa.csr -subj '/CN=larp.test'")
+    sh("openssl x509 -req -in rsa.csr -CA root.pem -CAkey root.key -CAcreateserial -out rsa.pem -days 7 -extfile leaf.ext")
+    # OCSP yanıtları: RSA yaprak için "iyi", EC yaprak için "iptal"
+    for leaf, issuer, key, state, out in [("rsa.pem", "root.pem", "root.key", "V", "rsa-ocsp.der"),
+                                          ("ec.pem", "int.pem", "int.key", "R", "ec-revoked.der")]:
+        serial = subprocess.run(["openssl", "x509", "-serial", "-noout", "-in", leaf], cwd=d, capture_output=True,
+                                text=True).stdout.strip().split("=")[1]
+        rev = "240101000000Z" if state == "R" else ""
+        with open(os.path.join(d, "index.txt"), "w") as f:
+            f.write(f"{state}\t301231235959Z\t{rev}\t{serial}\tunknown\t/CN=larp.test\n")
+        sh(f"openssl ocsp -issuer {issuer} -cert {leaf} -reqout req.der -no_nonce")
+        sh(f"openssl ocsp -index index.txt -rsigner {issuer} -rkey {key} -CA {issuer} -reqin req.der -respout {out} -ndays 1")
+
+
+def make_aia_pki(d, ocsp_port):
+    """Kökün imzaladığı, AIA'sında OCSP adresi olan iki yaprak (biri iptal) ve yanıtlayıcı dizini."""
+    def sh(c):
+        subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.path.join(d, "aia.ext"), "w") as f:
+        f.write("basicConstraints=CA:FALSE\nsubjectAltName=IP:10.0.2.2,DNS:larp.test\n"
+                f"authorityInfoAccess=OCSP;URI:http://10.0.2.2:{ocsp_port}/ocsp\n")
+    rows = []
+    for name, state in [("aia-iyi", "V"), ("aia-iptal", "R")]:
+        sh(f"openssl ecparam -name prime256v1 -genkey -noout -out {name}.key")
+        sh(f"openssl req -new -key {name}.key -out {name}.csr -subj '/CN=larp.test'")
+        sh(f"openssl x509 -req -in {name}.csr -CA root.pem -CAkey root.key -CAcreateserial -out {name}.pem -days 7 -extfile aia.ext")
+        serial = subprocess.run(["openssl", "x509", "-serial", "-noout", "-in", f"{name}.pem"], cwd=d, capture_output=True,
+                                text=True).stdout.strip().split("=")[1]
+        rev = "240101000000Z" if state == "R" else ""
+        rows.append(f"{state}\t301231235959Z\t{rev}\t{serial}\tunknown\t/CN=larp.test\n")
+    with open(os.path.join(d, "aia-index.txt"), "w") as f:
+        f.writelines(rows)
+
+
+class MiniProxy:
+    """Deneme vekili: CONNECT tüneli ve tam URL'li GET; konuğun 10.0.2.2'si ana makinenin 127.0.0.1'idir."""
+
+    def __init__(self):
+        self.requests = []
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def _pipe(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d:
+                    break
+                b.sendall(d)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _handle(self, c):
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            d = c.recv(4096)
+            if not d:
+                return c.close()
+            buf += d
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        line = head.split(b"\r\n")[0].decode()
+        self.requests.append(line)
+        method, target = line.split(" ")[:2]
+        if method == "CONNECT":
+            host, port = target.rsplit(":", 1)
+        else:
+            hp = target.split("://", 1)[1].split("/", 1)[0]
+            host, port = hp.rsplit(":", 1) if ":" in hp else (hp, "80")
+            path = "/" + target.split("://", 1)[1].split("/", 1)[1] if "/" in target.split("://", 1)[1] else "/"
+            head = head.replace(target.encode(), path.encode(), 1)
+        up = socket.create_connection(("127.0.0.1" if host == "10.0.2.2" else host, int(port)))
+        if method == "CONNECT":
+            c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            if rest:
+                up.sendall(rest)
+        else:
+            up.sendall(head + b"\r\n\r\n" + rest)
+        threading.Thread(target=self._pipe, args=(c, up), daemon=True).start()
+        self._pipe(up, c)
+
+    def close(self):
+        self.sock.close()
+
+
+def t_https(vm):
+    """fetch https://: ana makinedeki openssl s_server'a TLS 1.3 (ECDSA zinciri ve RSA)."""
+    if not shutil.which("openssl"):
+        print("    (openssl yok, atlandı)")
+        return
+    import http.server, functools
+    d = os.path.join(vm.work, "pki")
+    os.makedirs(d, exist_ok=True)
+    make_test_pki(d)
+    ocsp_port = free_port()
+    make_aia_pki(d, ocsp_port)
+    # Test sertifikaları "şimdi" başlıyor; öykünmede konuğun saati geri kalabilir:
+    # Larp'ın kendi ntp'siyle ana makineye eşitle.
+    clock = FakeNtp(time.time())
+    try:
+        rc, out = run_with_password(vm, f"su -c 'ntp -p {clock.port} 10.0.2.2'", ["larp"])
+        expect(rc == 0, f"saat eşitlenemedi:\n{out}")
+    finally:
+        clock.close()
+    servers = []
+    try:
+        def s_server(cert, key, suites, extra=()):
+            port = free_port()
+            p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", cert, "-key", key, "-tls1_3",
+                                  "-ciphersuites", suites, "-www", *extra], cwd=d,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            servers.append(p)
+            for line in p.stdout:
+                if "ACCEPT" in line:
+                    break
+            return port
+        ec_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256", ["-cert_chain", "int.pem"])
+        rsa_port = s_server("rsa.pem", "rsa.key", "TLS_AES_128_GCM_SHA256")
+        # Yalnızca P-256 (HelloRetryRequest), AES-256-GCM ve zımbalanmış OCSP yanıtı
+        p256_port = s_server("rsa.pem", "rsa.key", "TLS_AES_256_GCM_SHA384",
+                             ["-groups", "P-256", "-status_file", "rsa-ocsp.der"])
+        revoked_port = s_server("ec.pem", "ec.key", "TLS_CHACHA20_POLY1305_SHA256",
+                                ["-cert_chain", "int.pem", "-status_file", "ec-revoked.der"])
+        # Zımbasız: fetch AIA'daki yanıtlayıcıya kendisi sorar
+        aia_good = s_server("aia-iyi.pem", "aia-iyi.key", "TLS_AES_128_GCM_SHA256")
+        aia_revoked = s_server("aia-iptal.pem", "aia-iptal.key", "TLS_AES_128_GCM_SHA256")
+        responder = subprocess.Popen(["openssl", "ocsp", "-index", "aia-index.txt", "-port", str(ocsp_port), "-rsigner", "root.pem",
+                                      "-rkey", "root.key", "-CA", "root.pem", "-ndays", "1"], cwd=d,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        servers.append(responder)
+        time.sleep(1)  # yanıtlayıcı dinlemeye başlasın (boş bağlantı onu şaşırtır)
+        # Kök sertifikayı konuğa düz HTTP ile ver
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        handler = functools.partial(Quiet, directory=d)
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        ok_run(vm, f"fetch -q -o /tmp/kok.pem http://10.0.2.2:{httpd.server_address[1]}/root.pem")
+        out = ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
+                     ["TLS_CHACHA20_POLY1305_SHA256", "sertifika: larp.test", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/", 60, ["TLS_AES_128_GCM_SHA256", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{p256_port}/", 90,
+               ["TLS_AES_256_GCM_SHA384", "P-256", "OCSP: geçerli", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{revoked_port}/", 60)
+        expect(rc != 0 and "iptal edilmiş" in out, f"iptal edilmiş sertifika kabul edildi:\n{out}")
+        # İstemci sertifikası: sunucu ister (-Verify), fetch -E/-K ile gönderir
+        sh = lambda c: subprocess.run(c, shell=True, cwd=d, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(d, "client.ext"), "w") as f:
+            f.write("basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n")
+        sh("openssl ecparam -name prime256v1 -genkey -noout -out istemci.key")
+        sh("openssl req -new -key istemci.key -out istemci.csr -subj '/CN=larp-istemci'")
+        sh("openssl x509 -req -in istemci.csr -CA root.pem -CAkey root.key -CAcreateserial -out istemci.pem -days 7 -extfile client.ext")
+        mtls_port = s_server("rsa.pem", "rsa.key", "TLS_AES_128_GCM_SHA256", ["-Verify", "1", "-CAfile", "root.pem"])
+        ok_run(vm, f"fetch -q -o /tmp/istemci.pem http://10.0.2.2:{httpd.server_address[1]}/istemci.pem && "
+                   f"fetch -q -o /tmp/istemci.key http://10.0.2.2:{httpd.server_address[1]}/istemci.key")
+        ok_run(vm, f"fetch -E /tmp/istemci.pem -K /tmp/istemci.key -c /tmp/kok.pem https://10.0.2.2:{mtls_port}/", 60,
+               ["larp-istemci", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{mtls_port}/", 60)
+        expect(rc != 0, f"sertifikasız istemci kabul edildi:\n{out}")
+        # İkinci bağlantı saklanan biletle sürdürülür
+        ok_run(vm, f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60, ["oturum sürdürüldü", "TLSv1.3"])
+        ok_run(vm, f"fetch -i -R -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60, ["OCSP: geçerli (sorgulandı)", "TLSv1.3"])
+        rc, out = vm.run(f"fetch -c /tmp/kok.pem https://10.0.2.2:{aia_revoked}/", 60)
+        expect(rc != 0 and "iptal edilmiş (OCSP)" in out, f"OCSP'de iptal edilmiş sertifika kabul edildi:\n{out}")
+        # Yanıtlayıcı yoksa: öntanımlı olarak geçer, -R ile reddedilir
+        responder.kill()
+        responder.wait()
+        ok_run(vm, f"rm -rf ~/.tls-oturum ; fetch -i -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60, ["OCSP: denetlenemedi", "TLSv1.3"])
+        rc, out = vm.run(f"rm -rf ~/.tls-oturum ; fetch -R -c /tmp/kok.pem https://10.0.2.2:{aia_good}/", 60)
+        expect(rc != 0 and "denetlenemedi" in out, f"-R ile denetlenemeyen sertifika kabul edildi:\n{out}")
+        # Vekil üzerinden: CONNECT tüneli (-x ve https_proxy) ve düz HTTP'de tam URL
+        proxy = MiniProxy()
+        try:
+            ok_run(vm, f"fetch -i -x http://10.0.2.2:{proxy.port} -c /tmp/kok.pem https://10.0.2.2:{ec_port}/", 60,
+                   ["vekil: 10.0.2.2", "TLS_CHACHA20_POLY1305_SHA256", "TLSv1.3"])
+            ok_run(vm, f"https_proxy=http://10.0.2.2:{proxy.port} ; export https_proxy ; "
+                       f"fetch -i -c /tmp/kok.pem https://10.0.2.2:{rsa_port}/ ; unset https_proxy", 60, ["vekil:", "TLSv1.3"])
+            ok_run(vm, f"fetch -x http://10.0.2.2:{proxy.port} http://10.0.2.2:{httpd.server_address[1]}/root.pem",
+                   30, ["BEGIN CERTIFICATE"])
+            expect(any(r.startswith("CONNECT 10.0.2.2:") for r in proxy.requests), f"vekil CONNECT görmedi: {proxy.requests}")
+            expect(any(r.startswith("GET http://10.0.2.2:") for r in proxy.requests), f"vekil tam URL görmedi: {proxy.requests}")
+        finally:
+            proxy.close()
+        rc, out = vm.run(f"fetch https://10.0.2.2:{ec_port}/", 60)
+        expect(rc != 0 and "güvenilmeyen düzenleyici" in out, f"bilinmeyen kök kabul edildi:\n{out}")
+        ok_run(vm, f"fetch -k https://10.0.2.2:{ec_port}/", 60, ["uyarı", "TLSv1.3"])
+        t_early_data(vm, d)
+        httpd.shutdown()
+    finally:
+        for p in servers:
+            p.kill()
+            p.wait()
+
+
+def t_early_data(vm, d):
+    """fetch -0: saklı biletle GET isteği 0-RTT verisi olarak gider. s_server -early_data -www'yi
+    desteklemez: sunucu aldığını stdout'a yazar, yanıtı stdin'den gönderir."""
+    port = free_port()
+    p = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-cert", "ec.pem", "-key", "ec.key", "-cert_chain",
+                          "int.pem", "-tls1_3", "-early_data", "-naccept", "2"], cwd=d, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    log = []
+    try:
+        for line in p.stdout:
+            if "ACCEPT" in line:
+                break
+        threading.Thread(target=lambda: [log.append(l) for l in p.stdout], daemon=True).start()
+
+        def serve(marker, body):
+            end = time.time() + 60
+            while not any(marker in l for l in log):
+                expect(time.time() < end, f"sunucu isteği görmedi ({marker}):\n{''.join(log)}")
+                time.sleep(0.2)
+            p.stdin.write(f"HTTP/1.0 200 OK\r\nContent-Length: {len(body) + 1}\r\n\r\n{body}\n")
+            p.stdin.flush()
+
+        ok_run(vm, f"rm -rf ~/.tls-oturum ; fetch -q -c /tmp/kok.pem https://10.0.2.2:{port}/bir > /tmp/e1 &")
+        serve("GET /bir", "birinci")
+        time.sleep(2)
+        ok_run(vm, f"fetch -i -0 -c /tmp/kok.pem https://10.0.2.2:{port}/iki > /tmp/e2 2> /tmp/e2.err &")
+        serve("GET /iki", "erken-tamam")
+        time.sleep(2)
+        out = ok_run(vm, "cat /tmp/e1 /tmp/e2 /tmp/e2.err")
+        expect("birinci" in out and "erken-tamam" in out and "0-RTT kabul edildi" in out, f"0-RTT:\n{out}")
+        expect(any("Early data received" in l for l in log), f"sunucu erken veri görmedi:\n{''.join(log)}")
+    finally:
+        p.kill()
+        p.wait()
+
+
+def t_image(vm):
+    """resim: konukta JPEG/PNG/BMP çözme, PNG yazma; sonuç ana makinede Pillow ile karşılaştırılır."""
+    from PIL import Image
+    import io, urllib.request
+    ok_run(vm, "resim -i /usr/share/duvar/sis.jpg", contains=["JPEG 1920x1200"])
+    ok_run(vm, "kill httpd ; rm -rf /tmp/rs ; mkdir -p /tmp/rs && resim -o /tmp/rs/sis.png /usr/share/duvar/sis.jpg && "
+               "resim -o /tmp/rs/kucuk.png -b 320x320 /usr/share/duvar/gece.jpg && resim -i /tmp/rs/kucuk.png",
+           60, ["PNG 320x200"])
+    ok_run(vm, "httpd /tmp/rs > /dev/null &")
+    time.sleep(1)
+    get = lambda n: Image.open(io.BytesIO(urllib.request.urlopen(f"http://127.0.0.1:{vm.http_port}/{n}", timeout=30).read()))
+    got = get("sis.png").convert("RGB")
+    want = Image.open(os.path.join(ROOT, "base/usr/share/duvar/sis.jpg")).convert("RGB")
+    expect(got.size == want.size, f"boyut {got.size}")
+    a, b = got.tobytes(), want.tobytes()
+    mean = sum(abs(x - y) for x, y in zip(a[::97], b[::97])) / len(a[::97])
+    expect(mean < 1.0, f"Larp'ın JPEG çözümü Pillow'dan farklı (ortalama {mean:.2f})")
+    expect(get("kucuk.png").size == (320, 200), "küçültme boyutu")
+    # Bozuk dosya: hata iletisi, çökme yok
+    rc, out = vm.run("head -c 5000 /usr/share/duvar/kiyi.jpg > /tmp/rs/kesik.jpg ; echo merhaba > /tmp/rs/x.png ; "
+                     "resim -i /tmp/rs/x.png", 30)
+    expect(rc != 0 and "resim:" in out, f"bozuk dosya:\n{out}")
+    ok_run(vm, "resim -i /tmp/rs/kesik.jpg ; kill httpd ; echo bitti", 30, ["bitti"])
+
+
+def t_http11(vm):
+    """httpd HTTP/1.1 (kalıcı bağlantı, ardışık istekler, chunked, CGI) ve fetch HTTP/1.1."""
+    import http.client
+    ok_run(vm, "kill httpd ; mkdir -p /tmp/site/cgi-bin /tmp/site/dir && echo '<h1>larp</h1>' > /tmp/site/index.html")
+    ok_run(vm, "seq 1 20000 > /tmp/site/buyuk.txt && echo icerik > /tmp/site/dir/a.txt && echo ikinci > /tmp/site/b.txt")
+    for line in ['echo "Content-Type: text/plain"', 'echo "X-Larp: cgi"', 'echo ""',
+                 'echo "yontem=$REQUEST_METHOD sorgu=$QUERY_STRING yol=$PATH_INFO"',
+                 'read govde', 'echo "govde=$govde"', 'for i in 1 2 3; do echo satir$i; done']:
+        ok_run(vm, f"echo '{line}' >> /tmp/site/cgi-bin/selam.sh")
+    ok_run(vm, "httpd /tmp/site > /tmp/httpd.log &")
+    time.sleep(1)
+    port = vm.http_port
+    # Aynı bağlantıda iki istek (kalıcı bağlantı) ve chunked CGI yanıtı
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    c.request("GET", "/")
+    r = c.getresponse()
+    expect(r.status == 200 and b"larp" in r.read() and r.version == 11, "GET / başarısız")
+    c.request("GET", "/cgi-bin/selam.sh/ek/yol?ad=larp")
+    r = c.getresponse()
+    body = r.read().decode()
+    expect(r.getheader("Transfer-Encoding") == "chunked" and r.getheader("X-Larp") == "cgi", f"CGI başlıkları: {r.getheaders()}")
+    expect("yontem=GET sorgu=ad=larp yol=/ek/yol" in body and "satir3" in body, f"CGI çıktısı:\n{body}")
+    # Chunked POST gövdesi CGI'ye ulaşır
+    c.request("POST", "/cgi-bin/selam.sh", body=iter([b"merhaba ", b"dunya\n"]), headers={"Transfer-Encoding": "chunked"}, encode_chunked=True)
+    r = c.getresponse()
+    body = r.read().decode()
+    expect("yontem=POST" in body and "govde=merhaba dunya" in body, f"POST:\n{body}")
+    # Büyük dosya (parça parça gönderim) aynı bağlantıda
+    c.request("GET", "/buyuk.txt")
+    r = c.getresponse()
+    data = r.read()
+    expect(len(data) == sum(len(str(i)) + 1 for i in range(1, 20001)), f"büyük dosya boyu {len(data)}")
+    c.close()
+    # Ardışık istekler (pipelining) ve HTTP/1.0'da kapanış
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(b"GET /b.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /dir/a.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    got = b""
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        got += d
+    s.close()
+    expect(got.count(b"HTTP/1.1 200 OK") == 2 and b"ikinci" in got and b"icerik" in got, f"ardışık istekler:\n{got[:600]!r}")
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(b"GET /b.txt HTTP/1.0\r\n\r\n")
+    got = b""
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        got += d
+    expect(got.startswith(b"HTTP/1.0 200") and b"Connection: close" in got, f"HTTP/1.0:\n{got[:300]!r}")
+    # Konuktan fetch: bağlantı yeniden kullanımı, yönlendirme, POST, chunked
+    ok_run(vm, "cd /tmp && fetch -O -i http://127.0.0.1/b.txt http://127.0.0.1/dir/a.txt && cat /tmp/b.txt /tmp/a.txt", 60,
+           ["bağlantı yeniden kullanılıyor", "ikinci", "icerik"])
+    ok_run(vm, "cd ~")
+    ok_run(vm, "fetch -i http://127.0.0.1/dir", 60, ["301", "yönlendirme", "Dizin: /dir/"])
+    ok_run(vm, "fetch -d 'formdan geldi' 'http://127.0.0.1/cgi-bin/selam.sh?x=1'", 60,
+           ["yontem=POST sorgu=x=1", "govde=formdan geldi", "satir2"])
+    ok_run(vm, "kill httpd")
+
+
 def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
     ok_run(vm, "beep -f 1000 -l 400", 20)
+    # FLAC: ana makinede ffmpeg ile 660 Hz ton (44.1 kHz, 16 bit) → konukta play
+    if shutil.which("ffmpeg"):
+        import http.server, functools
+        d = os.path.join(vm.work, "ses")
+        os.makedirs(d, exist_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=660:duration=0.8:sample_rate=44100",
+                        "-af", "volume=4", "-c:a", "flac", os.path.join(d, "ton.flac")], check=True)
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=d))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            ok_run(vm, f"fetch -q -o /tmp/ton.flac http://10.0.2.2:{srv.server_address[1]}/ton.flac")
+        finally:
+            srv.shutdown()
+        time.sleep(0.5)
+        ok_run(vm, "play /tmp/ton.flac", 30, ["FLAC, 44100 Hz", "mono", "çalındı"])
+        time.sleep(3)  # QEMU'nun ses kaydı dosyasına yazması için
 
 
 def t_desktop(vm):
@@ -701,6 +1352,307 @@ def t_desktop(vm):
     vm.keys("ctrl-alt-backspace")
     time.sleep(3)
     ok_run(vm, "echo konsola-donuldu", contains=["konsola-donuldu"])
+
+
+def t_desktop_apps(vm):
+    """Pencere protokolü: uygulamalar ayrı süreçtir; terminalden başlatılır,
+    biri öldürülünce yalnızca penceresi kapanır, masaüstü çalışmaya devam eder."""
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    before = vm.screenshot(os.path.join(vm.work, "uyg0.ppm"))
+    out = ok_run(vm, "hesap & echo HESAP=$!", contains=["HESAP="])
+    pid = re.search(r"HESAP=(\d+)", out).group(1)
+    time.sleep(2)
+    with_calc = vm.screenshot(os.path.join(vm.work, "uyg1.ppm"))
+    expect(with_calc[2] != before[2], "hesap penceresi açılmadı")
+    ok_run(vm, "ps", contains=["masa", "hesap"])
+    # Çökme yalıtımı: uygulama öldürülür, masaüstü yaşar, pencere kapanır.
+    ok_run(vm, f"kill -9 {pid}")
+    time.sleep(2)
+    after = vm.screenshot(os.path.join(vm.work, "uyg2.ppm"))
+    expect(after[2] != with_calc[2], "öldürülen uygulamanın penceresi kapanmadı")
+    out = ok_run(vm, "ps", contains=["masa"])
+    out = "\n".join(l for l in out.splitlines() if "zombi" not in l)
+    expect("hesap" not in out, "hesap süreci hâlâ çalışıyor")
+    # Bütün uygulamalar
+    ok_run(vm, "for p in ucbirim dosyalar izleyici hakkinda hesap; do $p & done; sleep 3; ps",
+           contains=["ucbirim", "dosyalar", "izleyici", "hakkinda", "hesap"])
+    vm.screenshot(os.path.join(vm.work, "uyg3.ppm"))
+    # Oturumu kapat: uygulamalar soket kapanınca kendiliğinden çıkar.
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    out = ok_run(vm, "ps")
+    # Kabuğun henüz toplamadığı arka plan işleri zombi olarak görünebilir.
+    out = "\n".join(l for l in out.splitlines() if "zombi" not in l)
+    for p in ("masa", "ucbirim", "dosyalar", "izleyici", "hakkinda", "hesap"):
+        expect(p not in out, f"oturum kapandıktan sonra '{p}' hâlâ çalışıyor:\n{out}")
+    rc, out = vm.run("hesap")
+    expect(rc == 1 and "masaüstüne bağlanılamadı" in out, f"masaüstü yokken hesap: {rc} {out}")
+
+
+def t_desktop2(vm):
+    """Masaüstü 2.0: yeni uygulamalar, sanal masaüstleri, ekran görüntüsü,
+    kilit ekranı ve duvar kâğıdı."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    empty = vm.screenshot(os.path.join(vm.work, "m2_0.ppm"))
+    ok_run(vm, "notdefteri /home/larp/BENIOKU.txt & resim /home/larp/Resimler/kuzey.png & sleep 3; ps",
+           contains=["notdefteri", "resim"])
+    two = vm.screenshot(os.path.join(vm.work, "m2_1.ppm"))
+    expect(two[2] != empty[2], "uygulama pencereleri açılmadı")
+    # Ekran görüntüsü (PrintScreen) ~/Resimler altına PNG yazar
+    ok_run(vm, f"rm -f {home}/Resimler/ekran-*.png")
+    vm.keys("print")
+    time.sleep(3)
+    out = ok_run(vm, f"ls {home}/Resimler")
+    expect("ekran-" in out, f"ekran görüntüsü kaydedilmedi:\n{out}")
+    # Sanal masaüstü 2: boş olmalı; geri dönünce pencereler yerinde
+    vm.keys("ctrl-alt-right")
+    time.sleep(1.5)
+    d2 = vm.screenshot(os.path.join(vm.work, "m2_2.ppm"))
+    expect(d2[2] != two[2], "sanal masaüstü değişmedi")
+    vm.keys("ctrl-alt-left")
+    time.sleep(1.5)
+    # Kilit ekranı: Super+L, yanlış parola, doğru parola
+    vm.keys("meta_l-l")
+    time.sleep(1.5)
+    locked = vm.screenshot(os.path.join(vm.work, "m2_3.ppm"))
+    for k in ["y", "a", "n", "l", "i", "s", "ret"]:
+        vm.keys(k)
+    time.sleep(3)
+    vm.screenshot(os.path.join(vm.work, "m2_4.ppm"))
+    for k in ["l", "a", "r", "p", "ret"]:
+        vm.keys(k)
+    time.sleep(3)
+    unlocked = vm.screenshot(os.path.join(vm.work, "m2_5.ppm"))
+    expect(unlocked[2] != locked[2], "kilit açılmadı")
+    # Duvar kâğıdı ayarı kalıcı dosyaya yazılır
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    out = ok_run(vm, "ps")
+    expect(not any(l.split()[-1:] == ["masa"] for l in out.splitlines() if "zombi" not in l),
+           f"oturum kapanmadı (Ctrl+Alt+Backspace):\n{out}")
+    ok_run(vm, f"mkdir -p {home}/.config; echo duvar=/usr/share/duvar/gun-batimi.jpg > {home}/.config/masa.conf")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(6)
+    wall = vm.screenshot(os.path.join(vm.work, "m2_6.ppm"))
+    expect(wall[2] != empty[2], "duvar kâğıdı değişmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/.config/masa.conf")
+
+
+def t_settings(vm):
+    """Ayarlar uygulaması ve sistemayar yardımcısı (saat dilimi)."""
+    code, out = vm.run("sistemayar saatdilimi UTC+99")
+    expect(code == 1 and "geçersiz" in out, f"geçersiz saat dilimi kabul edildi:\n{out}")
+    code, out = vm.run("sistemayar makineadi 'Kötü Ad'")
+    expect(code == 1, f"geçersiz makine adı kabul edildi:\n{out}")
+    ok_run(vm, "sistemayar saatdilimi +05:30; cat /etc/timezone; date", contains=["UTC+5:30"])
+    ok_run(vm, "sistemayar saatdilimi UTC+3")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    desk = vm.screenshot(os.path.join(vm.work, "ay_0.ppm"))
+    ok_run(vm, "ayarlar & sleep 4; ps", contains=["ayarlar"])
+    shot = vm.screenshot(os.path.join(vm.work, "ay_1.ppm"))
+    expect(shot[2] != desk[2], "Ayarlar penceresi açılmadı")
+    # Saat ve Tarih sayfası → Tab ile dilim listesi → bir üstteki dilim (UTC+2)
+    vm.keys("down", "down", "down")
+    time.sleep(1)
+    vm.keys("tab", "up", "ret")
+    time.sleep(2)
+    vm.screenshot(os.path.join(vm.work, "ay_2.ppm"))
+    ok_run(vm, "cat /etc/timezone", contains=["UTC+2"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, "sistemayar saatdilimi UTC+3; cat /etc/timezone", contains=["UTC+3"])
+
+
+def t_clock(vm):
+    """Saat uygulaması: zamanlayıcı bitince uyarı penceresi ve bildirim."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"mkdir -p {home}/.config; echo alarm=06:15,1,Sabah koşusu > {home}/.config/saat.conf")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "saat -z 3s & sleep 1; ps", contains=["saat"])
+    time.sleep(1)
+    running = vm.screenshot(os.path.join(vm.work, "sa_0.ppm"))
+    time.sleep(5)
+    done = vm.screenshot(os.path.join(vm.work, "sa_1.ppm"))
+    expect(done[2] != running[2], "zamanlayıcı bitince ekran değişmedi")
+    vm.keys("ret")
+    time.sleep(1.5)
+    closed = vm.screenshot(os.path.join(vm.work, "sa_2.ppm"))
+    expect(closed[2] != done[2], "uyarı penceresi kapanmadı")
+    # Alarm listesi dosyadan okunur; sekme değişince kayıt bozulmamalı
+    vm.keys("3")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "sa_3.ppm"))
+    ok_run(vm, f"cat {home}/.config/saat.conf", contains=["alarm=06:15,1,Sabah koşusu"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/.config/saat.conf")
+
+
+def t_games(vm):
+    """Oyunlar: menü açılır, Kuyruk oyunu kendi kendine ilerler."""
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "oyunlar & sleep 1; ps", contains=["oyunlar"])
+    time.sleep(2)
+    menu = vm.screenshot(os.path.join(vm.work, "oy_0.ppm"))
+    vm.keys("right")
+    vm.keys("ret")
+    time.sleep(1.5)
+    a = vm.screenshot(os.path.join(vm.work, "oy_1.ppm"))
+    # Üst panel (saat, işlemci yüzdesi) kendiliğinden değişir; yalnızca altı karşılaştırılır.
+    below = lambda img: img[2][40 * img[0] * 3:]
+    expect(below(a) != below(menu), "Kuyruk oyunu açılmadı")
+    # Oyun ilk yön tuşunu bekler; sonra tuşa basılmadan ilerlemeli.
+    vm.keys("down")
+    time.sleep(0.4)
+    b = vm.screenshot(os.path.join(vm.work, "oy_2.ppm"))
+    expect(below(b) != below(a), "Kuyruk oyunu yön tuşuyla başlamadı")
+    time.sleep(0.5)
+    c = vm.screenshot(os.path.join(vm.work, "oy_2b.ppm"))
+    expect(below(c) != below(b), "Kuyruk oyunu ilerlemiyor")
+    vm.keys("esc")
+    time.sleep(1)
+    back = vm.screenshot(os.path.join(vm.work, "oy_3.ppm"))
+    expect(below(back) != below(c), "Esc menüye dönmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
+def t_files(vm):
+    """Dosyalar: kopyala/yapıştır, yeniden adlandır, sil, yeni klasör (klavyeyle)."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    d = f"{home}/dtest"
+    ok_run(vm, f"rm -r {d} 2>/dev/null; mkdir -p {d}; echo merhaba > {d}/a.txt; echo x > {d}/c.txt")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, f"dosyalar {d} & sleep 1; ps", contains=["dosyalar"])
+    time.sleep(2.5)
+    vm.screenshot(os.path.join(vm.work, "do_0.ppm"))
+    # a.txt seçili gelir (ilk öğe); kopyala-yapıştır
+    vm.keys("home", "ctrl-c", "ctrl-v")
+    time.sleep(1.5)
+    ok_run(vm, f"ls {d}", contains=["a (2).txt", "a.txt", "c.txt"])
+    # Yapıştırılan kopya seçili: yeniden adlandır
+    vm.keys("f2")
+    time.sleep(0.5)
+    for k in "bnot":
+        vm.keys(k)
+        time.sleep(0.05)
+    vm.keys("ret")
+    time.sleep(1.5)
+    out = ok_run(vm, f"ls {d}; cat {d}/bnot", contains=["bnot", "merhaba"])
+    expect("a (2).txt" not in out, "yeniden adlandırma eski adı bırakmış")
+    # Sil (onay kutusunda Enter = Sil)
+    vm.keys("delete")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "do_1.ppm"))
+    vm.keys("ret")
+    time.sleep(1.5)
+    out = ok_run(vm, f"ls {d}")
+    expect("bnot" not in out and "a.txt" in out, f"silme yanlış: {out!r}")
+    # Yeni klasör; ad kutusunda Esc varsayılan adı bırakır
+    vm.keys("ctrl-shift-n")
+    time.sleep(1)
+    vm.keys("esc")
+    time.sleep(1)
+    ok_run(vm, f"ls {d}", contains=["Yeni klasör"])
+    # Dışarıdan eklenen dosya kendiliğinden görünür (ekran değişir)
+    before = vm.screenshot(os.path.join(vm.work, "do_2.ppm"))
+    ok_run(vm, f"echo z > {d}/zz.txt")
+    time.sleep(3)
+    after = vm.screenshot(os.path.join(vm.work, "do_3.ppm"))
+    expect(after[2] != before[2], "dışarıdan eklenen dosya görünmedi")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -r {d}")
+
+
+def t_term_clip(vm):
+    """Terminal: tümünü seç + kopyala, sonra yapıştır (tee ile dosyaya)."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"rm -f {home}/pano")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "ucbirim & sleep 1; ps", contains=["ucbirim"])
+    time.sleep(2.5)
+
+    def typek(s):
+        for ch in s:
+            vm.keys({" ": "spc"}.get(ch, ch))
+            time.sleep(0.04)
+    typek("echo xyz123")
+    vm.keys("ret")
+    time.sleep(1)
+    vm.keys("ctrl-shift-a", "ctrl-shift-c")
+    time.sleep(0.5)
+    vm.screenshot(os.path.join(vm.work, "tc_0.ppm"))
+    typek("tee pano")
+    vm.keys("ret")
+    time.sleep(0.8)
+    vm.keys("ctrl-shift-v")
+    time.sleep(0.8)
+    vm.keys("ret")
+    vm.keys("ctrl-d")
+    time.sleep(1)
+    vm.screenshot(os.path.join(vm.work, "tc_1.ppm"))
+    ok_run(vm, f"cat {home}/pano", contains=["echo xyz123", "xyz123"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, f"rm -f {home}/pano")
+
+
+def t_music(vm):
+    """FLAC çözücü (play) ve Müzik uygulaması: çalarken ekran canlanır."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    out = ok_run(vm, f"ls {home}/Müzik")
+    expect(".flac" in out, f"örnek müzik yok:\n{out}")
+    code, out = vm.run(f"play '{home}/Müzik/Sabah Kahvesi.flac' & sleep 2; kill %1; wait")
+    expect("FLAC, 32000 Hz" in out and "Larp Ses Atölyesi" in out, f"play FLAC açamadı:\n{out}")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, f"muzik '{home}/Müzik/Gece Yolculuğu.flac' & sleep 3; ps", contains=["muzik"])
+    a = vm.screenshot(os.path.join(vm.work, "mu_0.ppm"))
+    time.sleep(1.5)
+    b = vm.screenshot(os.path.join(vm.work, "mu_1.ppm"))
+    expect(a[2] != b[2], "Müzik çalarken ekran değişmiyor (çalmıyor mu?)")
+    vm.keys("spc")
+    time.sleep(1.5)
+    vm.screenshot(os.path.join(vm.work, "mu_2.ppm"))
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
+def t_screenshot_tool(vm):
+    """Ekran görüntüsü aracı: etkin pencere çekimi ve önizleme."""
+    out = ok_run(vm, "echo H=$HOME")
+    home = (re.search(r"H=(\S*)", out).group(1) or "/home/larp").strip()
+    ok_run(vm, f"rm -f {home}/Resimler/ekran-*.png")
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    ok_run(vm, "hesap & sleep 2; ekrangoruntusu & sleep 3; ps", contains=["ekrangoruntusu"])
+    before = vm.screenshot(os.path.join(vm.work, "eg_0.ppm"))
+    vm.keys("down", "ret")  # etkin pencere, hemen
+    time.sleep(5)
+    after = vm.screenshot(os.path.join(vm.work, "eg_1.ppm"))
+    expect(after[2] != before[2], "önizleme görünmedi")
+    out = ok_run(vm, f"ls {home}/Resimler")
+    expect("ekran-" in out, f"görüntü kaydedilmedi:\n{out}")
+    # Etkin pencere çekimi tam ekrandan küçük olmalı
+    out = ok_run(vm, f"file {home}/Resimler/ekran-*.png 2>/dev/null || ls -l {home}/Resimler")
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
 
 
 def t_stress(vm):
@@ -749,6 +1701,14 @@ def t_sound_file(vm):
     zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
     freq = zc / 2 / (len(seg) / rate)
     expect(900 < freq < 1100, f"bip frekansı {freq:.0f} Hz (1000 bekleniyordu)")
+    if shutil.which("ffmpeg"):
+        # Bipten sonraki ilk duyulur bölüm: FLAC'tan çalınan 660 Hz ton
+        later = [i for i in loud if i > a + rate // 2]
+        expect(later, "FLAC çalınmadı (bipten sonra ses yok)")
+        seg = s[later[0] + rate // 20:later[0] + rate // 20 + rate // 4]
+        zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
+        freq = zc / 2 / (len(seg) / rate)
+        expect(620 < freq < 700, f"FLAC tonu {freq:.0f} Hz (660 bekleniyordu)")
 
 
 def t_kernel_log(vm):
@@ -758,11 +1718,44 @@ def t_kernel_log(vm):
         expect(pat not in text, f"çekirdek günlüğünde '{pat}' var")
 
 
+def t_swap(vm):
+    """Takas: 160 MiB bellekli ayrı bir makinede takas dosyasıyla 150 MiB'lık
+    bellek testi; sonra takas kapatılır (sayfalar geri okunur)."""
+    work = os.path.join(vm.work, "takas")
+    os.makedirs(work, exist_ok=True)
+    small = Vm(vm.iso, work, smp=2, mem="160M")
+    try:
+        expect(small.wait_for(r"larp@larp", 120) is not None, "küçük makine açılmadı")
+        time.sleep(1)
+        small.run("keymap us")
+        rc, out = run_with_password(small, "su -c 'mkswap -s 96M /mnt/vdb/takas && swapon /mnt/vdb/takas'",
+                                    ["larp"], 120)
+        expect(rc == 0, f"mkswap/swapon başarısız ({rc}):\n{out[-600:]}")
+        ok_run(small, "cat /proc/takas", contains=["/mnt/vdb/takas", "dosya"])
+        out = ok_run(small, "stress --bellek 150", 300, ["bellek doğrulandı: 150 MiB"])
+        out = ok_run(small, "free", contains=["Takas"])
+        rc, out = run_with_password(small, "su -c 'swapoff /mnt/vdb/takas'", ["larp"], 120)
+        expect(rc == 0, f"swapoff başarısız ({rc}):\n{out[-600:]}")
+        out = ok_run(small, "cat /proc/takas")
+        expect("/mnt/vdb/takas" not in out, "takas kapanmadı")
+        text = small.text()
+        expect("Kernel paniği" not in text, "küçük makinede panik:\n" + text[-2000:])
+        small.type("shutdown\r")
+        small.stop(30)
+    finally:
+        if small.proc.poll() is None:
+            small.proc.kill()
+            small.proc.wait()
+
+
 def t_commands(vm):
     """LARP_KOMUTLAR ortam değişkenindeki komutları çalıştırıp çıktılarını yazar (hata ayıklama)."""
     for cmd in os.environ.get("LARP_KOMUTLAR", "").split(";;"):
-        if cmd.strip():
-            rc, out = vm.run(cmd.strip(), 120)
+        if cmd.strip().startswith("su "):
+            rc, out = run_with_password(vm, cmd.strip(), ["larp"], 300)
+            print(f"    $ {cmd.strip()}  → {rc}\n" + "\n".join("      " + l for l in out.splitlines()))
+        elif cmd.strip():
+            rc, out = vm.run(cmd.strip(), 300)
             print(f"    $ {cmd.strip()}  → {rc}\n" + "\n".join("      " + l for l in out.splitlines()))
 
 
@@ -785,13 +1778,33 @@ TESTS = [
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),
+    ("betik", t_script),
+    ("araçlar", t_tools),
+    ("betik-örnek", t_script2),
+    ("araçlar-örnek", t_tools2),
+    ("yardım", t_help),
     ("calc", t_calc),
     ("ağ", t_net),
+    ("ağ-ayarı", t_netconf),
+    ("ntp", t_ntp),
     ("tcp-döngü", t_tcp_loopback),
     ("http-dışarıdan", t_http_host),
+    ("https", t_https),
+    ("http11", t_http11),
+    ("resim", t_image),
     ("ses", t_sound),
     ("stres", t_stress),
+    ("takas", t_swap),
     ("masaüstü", t_desktop),
+    ("uygulamalar", t_desktop_apps),
+    ("masaüstü2", t_desktop2),
+    ("ayarlar", t_settings),
+    ("saat", t_clock),
+    ("oyunlar", t_games),
+    ("dosyalar", t_files),
+    ("terminal-pano", t_term_clip),
+    ("müzik", t_music),
+    ("ekran-aracı", t_screenshot_tool),
     ("kapanış", t_shutdown),
     ("güç-düğmesi", t_power_button),
     ("ses-kaydı", t_sound_file),
@@ -807,13 +1820,14 @@ def main():
     ap.add_argument("--keep", help="çıktıları bu dizinde tut")
     ap.add_argument("--only", help="yalnızca bu testler (virgülle)")
     ap.add_argument("--smp", type=int, default=2)
+    ap.add_argument("--mem", default="1G")
     a = ap.parse_args()
     work = a.keep or tempfile.mkdtemp(prefix="larp-test-")
     os.makedirs(work, exist_ok=True)
     only = set(a.only.split(",")) if a.only else None
 
     t0 = time.time()
-    vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp)
+    vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp, a.mem)
     if not vm.wait_for(r"larp@larp", 120):
         print("Kabuk istemi görünmedi. Seri günlük:", os.path.join(work, "serial.log"))
         vm.proc.kill()

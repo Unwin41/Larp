@@ -1,0 +1,46 @@
+AD
+    sed - akış düzenleyici
+
+KULLANIM
+    sed [-n] [-E] [-i[sonek]] [-s] [-z] [-e betik | -f dosya | betik] [dosya...]
+
+AÇIKLAMA
+    Girişi satır satır okuyup betikteki komutları uygular ve sonucu yazar.
+    Her komutun önünde bir adres olabilir: satır numarası, `$` (son satır),
+    `/düzenli ifade/`, `ilk~adım`, aralık `a1,a2` ya da `a1,+N`; adresten sonra
+    `!` seçimi tersine çevirir. Komutlar `;` ya da satır sonuyla ayrılır,
+    `{ }` ile gruplanır.
+
+    Komutlar:
+      s/desen/yeni/bayraklar   değiştir (bayraklar: g tümü, N N'inci, p yaz, I harf
+                               ayırma, w dosya); yenide & eşleşme, \1-\9 gruplar,
+                               \n satır sonu, \U \L \u \l \E büyük/küçük harf
+      y/abc/xyz/   karakter çevir       d   sil               p   yaz
+      a metin      sonrasına ekle       i metin   öncesine ekle
+      c metin      satırı değiştir      =   satır numarasını yaz
+      n / N        sonraki satırı oku / desen alanına ekle
+      D / P        ilk satırı sil / yaz
+      h H g G x    tutma alanı: kopyala, ekle, geri al, ekleyerek al, değiş
+      :etiket  b etiket  t etiket  T etiket   dallanma
+      q / Q        çık (yazarak / yazmadan)
+      r dosya  w dosya   dosya oku / yaz     l   görünmez karakterleri göster
+
+SEÇENEKLER
+    -n           satırları kendiliğinden yazma (yalnızca p ile yazılanlar)
+    -E, -r       genişletilmiş düzenli ifade (varsayılan: temel, BRE)
+    -e betik     betik parçası ekle (birden çok kez verilebilir)
+    -f dosya     betiği dosyadan oku
+    -i[sonek]    dosyayı yerinde değiştir; sonek verilirse eskisini yedekle
+    -s           dosyaları ayrı ayrı işle ($ her dosyanın sonudur)
+    -z           satır ayracı olarak NUL kullan
+
+ÖRNEKLER
+    sed 's/eski/yeni/g' dosya
+    sed -n '10,20p' uzun.txt
+    sed '/^#/d' ayarlar.conf
+    sed -i.yedek 's/8080/80/' /etc/sunucu.conf
+    sed -E 's/([0-9]+)-([0-9]+)/\2-\1/'
+    sed '$!N;s/\n/ /'           iki satırı birleştir
+
+BAKINIZ
+    grep, tr, cut, diff

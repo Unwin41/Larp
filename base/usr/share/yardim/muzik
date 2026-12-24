@@ -1,0 +1,30 @@
+AD
+    muzik - müzik çalar (WAV ve FLAC)
+
+KULLANIM
+    muzik [DOSYA | KLASÖR ...]
+
+AÇIKLAMA
+    Masaüstünde müzik çaları açar. Argüman verilmezse ~/Müzik klasöründeki
+    parçalar listelenir; verilirse liste onlardan oluşur ve ilk parça
+    çalmaya başlar.
+
+    Kapak resmi, ad, sanatçı ve albüm FLAC etiketlerinden (Vorbis yorumu,
+    gömülü resim) ya da WAV LIST/INFO bölümünden okunur. İlerleme çubuğuna
+    tıklanarak ya da sürüklenerek parçada gezinilir. Karıştırma ve
+    yineleme (kapalı / liste / tek parça) kipleri, uygulamaya özgü ses
+    düzeyi ve canlı spektrum göstergesi vardır. Dosya ya da klasörler
+    Dosyalar penceresinden sürüklenip bırakılabilir.
+
+    Kısayollar
+      Boşluk         çal / duraklat
+      Enter          seçili parçayı çal
+      ← / →          5 saniye geri / ileri
+      N / P          sonraki / önceki parça
+      S / R          karıştırma / yineleme kipi
+      + / -          ses düzeyi
+      Delete         seçili parçayı listeden çıkar
+      Ctrl+O         dosya ekle
+
+BAKINIZ
+    play, volume, masa

@@ -1,0 +1,25 @@
+AD
+    find - dizin ağacında dosya arar
+
+KULLANIM
+    find [yol...] [-name desen] [-iname desen] [-type f|d] [-maxdepth n]
+
+AÇIKLAMA
+    Verilen yollardan (yoksa bulunulan dizinden) başlayarak bütün alt
+    dizinleri gezer ve koşullara uyan yolları yazar. Desenlerde `*`, `?` ve
+    `[a-z]` gibi joker karakterler kullanılabilir; kabuğun genişletmemesi için
+    deseni tırnak içine alın.
+
+SEÇENEKLER
+    -name desen     dosya adı desene uyanlar
+    -iname desen    büyük/küçük harf ayırmadan
+    -type f|d       yalnızca dosyalar (f) ya da dizinler (d)
+    -maxdepth n     en çok n düzey aşağı in
+
+ÖRNEKLER
+    find / -name '*.wav'
+    find . -type d -maxdepth 2
+    find /mnt -iname 'rapor*'
+
+BAKINIZ
+    grep, ls, tree

@@ -39,8 +39,28 @@ pub fn crash(title: &str, details: impl FnOnce(&mut dyn Write)) -> ! {
     crate::arch::interrupts::disable();
 
     if CRASHING.swap(true, Ordering::SeqCst) {
-        // İç içe çökme: yalnızca seri porta kısa not düş ve dur.
-        let _ = writeln!(serial::SERIAL.lock(), "\n*** iç içe çökme: {title} ***");
+        // İç içe çökme (ya da başka işlemcide eşzamanlı çökme): yalnızca seri
+        // porta yaz. Ayrıntı yazarken yeniden çökülürse kısa not yeter.
+        static NESTED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        let depth = NESTED.fetch_add(1, Ordering::SeqCst);
+        if let Some(mut s) = serial::SERIAL.try_lock() {
+            let _ = writeln!(s, "\n*** iç içe çökme: {title} (CPU {}) ***", if crate::smp::percpu_ready() { crate::smp::percpu().index } else { 0 });
+        }
+        if depth == 0 {
+            struct SerialOnly;
+            impl Write for SerialOnly {
+                fn write_str(&mut self, s: &str) -> fmt::Result {
+                    unsafe {
+                        if serial::SERIAL.is_locked() {
+                            serial::SERIAL.force_unlock();
+                        }
+                    }
+                    let _ = serial::SERIAL.lock().write_str(s);
+                    Ok(())
+                }
+            }
+            details(&mut SerialOnly);
+        }
         crate::arch::halt_forever();
     }
 
@@ -94,6 +114,11 @@ fn panic(info: &PanicInfo) -> ! {
             let _ = writeln!(w, "Konum : {}:{}:{}", loc.file(), loc.line(), loc.column());
         }
         let _ = writeln!(w, "Mesaj : {}\n", info.message());
+        let fp = crate::mm::frame::POISONED.load(core::sync::atomic::Ordering::Relaxed);
+        let hp = crate::mm::heap::POISON_HIT.load(core::sync::atomic::Ordering::Relaxed);
+        if fp != 0 || hp != 0 {
+            let _ = writeln!(w, "Zehir : çerçeve {fp:#x}, yığın {hp:#x}\n");
+        }
         let _ = crate::debug::backtrace::write_current(w);
     })
 }

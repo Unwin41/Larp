@@ -1,0 +1,11 @@
+AD
+    df - dosya sistemlerinin doluluğunu gösterir
+
+KULLANIM
+    df
+
+AÇIKLAMA
+    Bağlı her dosya sisteminin toplam, kullanılan ve boş alanını gösterir.
+
+BAKINIZ
+    du, mount, lsblk

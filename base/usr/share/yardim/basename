@@ -1,0 +1,15 @@
+AD
+    basename - yolun son bileşenini yazar
+
+KULLANIM
+    basename yol [sonek]
+
+AÇIKLAMA
+    Yolun son bileşenini yazar; sonek verilirse sondan atılır.
+
+ÖRNEKLER
+    basename /usr/share/yardim/ls
+    basename rapor.txt .txt
+
+BAKINIZ
+    dirname

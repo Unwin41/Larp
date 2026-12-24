@@ -1,0 +1,17 @@
+AD
+    hexdump - dosyanın onaltılık dökümünü çıkarır
+
+KULLANIM
+    hexdump [-n bayt] [dosya]
+
+AÇIKLAMA
+    Baytları onaltılık ve yanında yazdırılabilir karakter olarak gösterir.
+
+SEÇENEKLER
+    -n bayt    yalnızca ilk N bayt
+
+ÖRNEKLER
+    hexdump -n 64 /bin/hello
+
+BAKINIZ
+    cat

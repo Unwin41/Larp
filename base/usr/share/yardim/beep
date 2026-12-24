@@ -1,0 +1,21 @@
+AD
+    beep - bip sesi çalar
+
+KULLANIM
+    beep [-f hz] [-l ms] [-r sayı] [-d ms]
+
+AÇIKLAMA
+    Ses kartından kısa bir ton çalar.
+
+SEÇENEKLER
+    -f hz     frekans (varsayılan 880)
+    -l ms     süre (varsayılan 150)
+    -r sayı   tekrar
+    -d ms     tekrarlar arası bekleme (varsayılan 100)
+
+ÖRNEKLER
+    beep -f 440 -l 500
+    beep -r 3
+
+BAKINIZ
+    play, volume

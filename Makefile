@@ -171,11 +171,12 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/limine-bios.sys $(INITRD_ROOT)/usr/share/larp/
 	@cp $(LIMINE)/LICENSE $(INITRD_ROOT)/usr/share/larp/LIMINE-LISANS
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
+	@ln -sf gzip $(INITRD_ROOT)/bin/gunzip && ln -sf gzip $(INITRD_ROOT)/bin/zcat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
-	@# su ve passwd setuid kök, /home/larp kullanıcının (uid 1000).
+	@# su, passwd, kilitac ve sistemayar setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
 	@find $(INITRD_ROOT)/bin -type f -exec chmod 0755 {} +
-	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd
+	@chmod 4755 $(INITRD_ROOT)/bin/su $(INITRD_ROOT)/bin/passwd $(INITRD_ROOT)/bin/kilitac $(INITRD_ROOT)/bin/sistemayar
 	@chmod 0700 $(INITRD_ROOT)/root
 	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow
@@ -197,7 +198,8 @@ $(LIMINE)/limine: $(LIMINE)/BOOTX64.EFI
 iso: kernel initrd $(LIMINE)/limine
 	@rm -rf $(ISO_ROOT)
 	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
-	cp $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
+	@# Hata ayıklama bölümleri (~9 MB) önyükleyicide boşuna bellek tutar; .symtab kalır (geri izleme).
+	llvm-objcopy --strip-debug $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
 	cp $(INITRD) $(ISO_ROOT)/boot/initrd.tar
 	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/

@@ -11,8 +11,21 @@ use crate::fs::KResult;
 use crate::sync::Mutex;
 
 pub const BLOCK: usize = 4096;
-/// Önbellekte tutulacak en fazla blok (16 MiB).
-const CAPACITY: usize = 4096;
+/// Önbellekte tutulacak en fazla blok: belleğin 1/32'si, 256 ile 4096
+/// (1–16 MiB) arası. Küçük bellekli makinede üst veri önbelleği dosya
+/// sayfalarına ve süreçlere yer bırakır.
+fn capacity() -> usize {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static CAP: AtomicUsize = AtomicUsize::new(0);
+    let c = CAP.load(Ordering::Relaxed);
+    if c != 0 {
+        return c;
+    }
+    let total = crate::mm::frame::stats().total_bytes as usize;
+    let c = (total / 32 / BLOCK).clamp(256, 4096);
+    CAP.store(c, Ordering::Relaxed);
+    c
+}
 
 struct Entry {
     data: Box<[u8; BLOCK]>,
@@ -53,7 +66,7 @@ impl Cache {
             self.hits += 1;
         } else {
             self.misses += 1;
-            if self.blocks.len() >= CAPACITY {
+            if self.blocks.len() >= capacity() {
                 self.evict()?;
             }
             let dev = &disk.dev;
@@ -90,7 +103,7 @@ impl Cache {
         let mut by_age: Vec<(u64, (usize, u64))> =
             self.blocks.iter().map(|(k, e)| (e.last_use, *k)).collect();
         by_age.sort_unstable();
-        for (_, key) in by_age.into_iter().take(CAPACITY / 8) {
+        for (_, key) in by_age.into_iter().take(capacity() / 8) {
             let e = self.blocks.remove(&key).unwrap();
             if e.dirty {
                 if let Some(dev) = self.devices.get(&key.0) {
@@ -168,4 +181,66 @@ pub fn stats() -> (usize, usize, u64, u64) {
     let c = CACHE.lock();
     let dirty = c.blocks.values().filter(|e| e.dirty).count();
     (c.blocks.len(), dirty, c.hits, c.misses)
+}
+
+/// Önbelleği atlayarak (dosya sayfa önbelleği için) aygıttan okur. `offset`
+/// ve uzunluk sektör hizalı olmalı. Önbellekte bulunan (ör. ham aygıt
+/// üzerinden yazılmış) bloklar okunan verinin üzerine bindirilir.
+pub fn read_direct(disk: &Disk, offset: u64, buf: &mut [u8]) -> KResult<()> {
+    let ss = disk.dev.sector_size() as u64;
+    if offset % ss != 0 || buf.len() as u64 % ss != 0 || offset + buf.len() as u64 > disk.size {
+        return Err(EINVAL);
+    }
+    let abs = disk.start + offset;
+    const CHUNK: usize = 64 * 1024;
+    for (i, part) in buf.chunks_mut(CHUNK).enumerate() {
+        disk.dev.read_sectors((abs + (i * CHUNK) as u64) / ss, part)?;
+    }
+    let c = CACHE.lock();
+    let first = abs / BLOCK as u64;
+    let last = (abs + buf.len() as u64 - 1) / BLOCK as u64;
+    for ((_, block), e) in c.blocks.range((disk.dev_id, first)..=(disk.dev_id, last)) {
+        let bstart = block * BLOCK as u64;
+        let s = bstart.max(abs);
+        let end = (bstart + e.valid as u64).min(abs + buf.len() as u64);
+        if s < end {
+            buf[(s - abs) as usize..(end - abs) as usize]
+                .copy_from_slice(&e.data[(s - bstart) as usize..(end - bstart) as usize]);
+        }
+    }
+    Ok(())
+}
+
+/// Önbelleği atlayarak aygıta yazar; önbellekteki kopyalar güncellenir.
+pub fn write_direct(disk: &Disk, offset: u64, buf: &[u8]) -> KResult<()> {
+    if disk.dev.read_only() {
+        return Err(EROFS);
+    }
+    let ss = disk.dev.sector_size() as u64;
+    if offset % ss != 0 || buf.len() as u64 % ss != 0 || offset + buf.len() as u64 > disk.size {
+        return Err(EINVAL);
+    }
+    let abs = disk.start + offset;
+    // Önbellekteki kopyalar önce güncellenir: aynı blok (ör. serbest bırakılmış
+    // eski bir dolaylı blok) kirli bekliyorsa sonraki boşaltma bu veriyi yazar,
+    // eski içerik diske dönmez.
+    {
+        let mut c = CACHE.lock();
+    let first = abs / BLOCK as u64;
+    let last = (abs + buf.len() as u64 - 1) / BLOCK as u64;
+    for ((_, block), e) in c.blocks.range_mut((disk.dev_id, first)..=(disk.dev_id, last)) {
+        let bstart = *block * BLOCK as u64;
+        let s = bstart.max(abs);
+        let end = (bstart + e.valid as u64).min(abs + buf.len() as u64);
+        if s < end {
+            e.data[(s - bstart) as usize..(end - bstart) as usize]
+                .copy_from_slice(&buf[(s - abs) as usize..(end - abs) as usize]);
+        }
+    }
+    }
+    const CHUNK: usize = 64 * 1024;
+    for (i, part) in buf.chunks(CHUNK).enumerate() {
+        disk.dev.write_sectors((abs + (i * CHUNK) as u64) / ss, part)?;
+    }
+    Ok(())
 }

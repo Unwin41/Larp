@@ -32,7 +32,7 @@ fn main() -> i32 {
     let (cols, rows) = tty::size();
     let disks = fs::read_to_string("/proc/disks").map(|s| s.lines().filter(|l| l.contains(" disk")).count()).unwrap_or(0);
     let shell_procs = larp::process::list().map(|l| l.len()).unwrap_or(0);
-    let used = si.total_memory - si.free_memory;
+    let used = si.total_memory.saturating_sub(si.free_memory + si.cache_memory);
     let mut info: Vec<String> = Vec::new();
     info.push(format!("\x1b[1;34mlarp\x1b[0m@\x1b[1;34m{host}\x1b[0m"));
     info.push(String::from("\x1b[90m─────────────────\x1b[0m"));

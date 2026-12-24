@@ -1,0 +1,14 @@
+AD
+    touch - dosya oluşturur ya da zamanını günceller
+
+KULLANIM
+    touch dosya...
+
+AÇIKLAMA
+    Dosya yoksa boş olarak oluşturur; varsa değişiklik zamanını şimdiye ayarlar.
+
+ÖRNEKLER
+    touch yeni.txt
+
+BAKINIZ
+    stat, ls

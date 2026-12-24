@@ -1,0 +1,12 @@
+AD
+    free - bellek kullanımını gösterir
+
+KULLANIM
+    free
+
+AÇIKLAMA
+    Toplam, kullanılan ve boş belleği; sayfa önbelleğini, takas alanını ve
+    çekirdek yığınının boyutunu gösterir.
+
+BAKINIZ
+    top, swapon

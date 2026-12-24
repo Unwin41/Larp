@@ -137,6 +137,8 @@ pub use crate::task::WaitQueue;
 /// Sahibi tarafından tutulurken diğer görevleri uyutan kilit.
 pub struct Mutex<T> {
     locked: AtomicBool,
+    /// Hata ayıklama: kilidi tutan görev (+1; 0 = boş)
+    owner: core::sync::atomic::AtomicU64,
     waiters: WaitQueue,
     data: UnsafeCell<T>,
 }
@@ -152,6 +154,7 @@ impl<T> Mutex<T> {
     pub const fn new(v: T) -> Self {
         Self {
             locked: AtomicBool::new(false),
+            owner: core::sync::atomic::AtomicU64::new(0),
             waiters: WaitQueue::new(),
             data: UnsafeCell::new(v),
         }
@@ -163,9 +166,18 @@ impl<T> Mutex<T> {
     }
 
     fn try_acquire(&self) -> bool {
-        self.locked
+        let ok = self
+            .locked
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
+            .is_ok();
+        if ok {
+            let me = crate::task::current_tid() + 1;
+            let prev = self.owner.swap(me, Ordering::Relaxed);
+            if prev != 0 {
+                panic!("kilit {:p}: görev {} alırken görev {} hâlâ sahip", self, me - 1, prev - 1);
+            }
+        }
+        ok
     }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
@@ -182,12 +194,20 @@ impl<T> Mutex<T> {
     }
 
     pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
-        self.try_acquire().then_some(MutexGuard { m: self })
+        // Dikkat: `then_some(MutexGuard { .. })` olmaz; argüman her durumda
+        // oluşturulur ve kilit alınamadığında düşürülen bekçi, başka görevin
+        // tuttuğu kilidi açar.
+        if self.try_acquire() { Some(MutexGuard { m: self }) } else { None }
     }
 }
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
+        let me = crate::task::current_tid() + 1;
+        let prev = self.m.owner.swap(0, Ordering::Relaxed);
+        if prev != me {
+            panic!("kilit {:p}: görev {} bırakıyor ama sahibi {}", self.m, me as i64 - 1, prev as i64 - 1);
+        }
         self.m.locked.store(false, Ordering::Release);
         self.m.waiters.wake_one();
     }

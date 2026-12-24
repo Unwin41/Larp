@@ -1,0 +1,22 @@
+AD
+    sort - satırları sıralar
+
+KULLANIM
+    sort [-n] [-r] [-u] [-f] [-k alan] [dosya...]
+
+AÇIKLAMA
+    Satırları sıralayıp yazar. Varsayılan sıralama Unicode kod noktasına göredir.
+
+SEÇENEKLER
+    -n        sayısal sırala
+    -r        ters sırala
+    -u        tekrarlayan satırları bir kez yaz
+    -f        büyük/küçük harf ayırma
+    -k alan   boşlukla ayrılmış alana göre (1'den başlar)
+
+ÖRNEKLER
+    sort -n sayilar.txt
+    du /bin | sort -n -k 1 | tail -5
+
+BAKINIZ
+    uniq, wc

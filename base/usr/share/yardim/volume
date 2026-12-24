@@ -1,0 +1,15 @@
+AD
+    volume - ses düzeyini gösterir ya da ayarlar
+
+KULLANIM
+    volume [düzey | +N | -N]
+
+AÇIKLAMA
+    Ana ses düzeyini (0-100) gösterir ya da ayarlar. Masaüstünde paneldeki hoparlör simgesi de aynı ayarı değiştirir.
+
+ÖRNEKLER
+    volume 60
+    volume +10
+
+BAKINIZ
+    play, beep

@@ -1,0 +1,22 @@
+AD
+    play - WAV ve FLAC dosyası çalar
+
+KULLANIM
+    play [-v ses] [-q] dosya...
+
+AÇIKLAMA
+    WAV (8/16/24/32 bit PCM ve kayan nokta) ve FLAC (4-32 bit, her
+    sıkıştırma düzeyi) dosyalarını ses kartından çalar; her örnekleme hızı
+    48 kHz'e dönüştürülür. FLAC etiketlerindeki ad ve sanatçı gösterilir.
+    Aynı anda birden çok program ses çalabilir.
+
+SEÇENEKLER
+    -v ses    bu çalma için ses düzeyi (0-100)
+    -q        bilgi yazma
+
+ÖRNEKLER
+    play /usr/share/sounds/acilis.wav
+    play ~/Müzik/*.flac
+
+BAKINIZ
+    volume, beep, muzik

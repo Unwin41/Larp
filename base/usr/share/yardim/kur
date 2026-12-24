@@ -1,0 +1,22 @@
+AD
+    kur - Larp'ı bir diske kurar
+
+KULLANIM
+    kur disk
+
+AÇIKLAMA
+    Larp'ı verilen diske kurar. Disk baştan bölümlenir (GPT): 64 MiB EFI
+    sistem bölümü (FAT32: önyükleyici ve çekirdek), 1 MiB BIOS önyükleme
+    bölümü ve kalan alanda ext2 kök bölümü. Çalışan sistemin dosyaları köke
+    kopyalanır; açılışta kök diskten bağlanır, yaptığınız değişiklikler kalıcı
+    olur. UEFI ile açılır; mümkünse eski BIOS'lu bilgisayarlar için de
+    önyükleyici kurulur.
+
+    DİSKTEKİ HER ŞEY SİLİNİR: onay için "evet" yazmanız istenir.
+
+ÖRNEKLER
+    lsblk
+    kur nvme0
+
+BAKINIZ
+    bolum, lsblk

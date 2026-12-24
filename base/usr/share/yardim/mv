@@ -1,0 +1,17 @@
+AD
+    mv - dosya taşır ya da yeniden adlandırır
+
+KULLANIM
+    mv kaynak... hedef
+
+AÇIKLAMA
+    Kaynağı hedefe taşır. Aynı dosya sistemi içinde bu bir yeniden
+    adlandırmadır; farklı dosya sistemleri arasında dosya kopyalanıp eskisi
+    silinir. Birden çok kaynak verilirse hedef bir dizin olmalıdır.
+
+ÖRNEKLER
+    mv eski.txt yeni.txt
+    mv *.txt belgeler/
+
+BAKINIZ
+    cp, rm

@@ -11,7 +11,7 @@ Bazı komutlar:
   ps, top, kill, free, df      sistem
   lsblk, lspci, dmesg          donanım
   ifconfig, ping, host         ağ (adres DHCP ile otomatik alınır)
-  fetch http://adres/yol       HTTP ile indir (-o dosya)
+  fetch https://adres/yol      HTTP/HTTPS ile indir (-o dosya)
   nc, httpd, netstat           TCP: bağlantı, dosya sunucusu, bağlantı listesi
   play dosya.wav, beep, volume ses (Intel HDA)
   larpfetch, date, calc        diğer

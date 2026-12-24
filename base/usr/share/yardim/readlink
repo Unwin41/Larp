@@ -1,0 +1,17 @@
+AD
+    readlink - sembolik bağın hedefini yazar
+
+KULLANIM
+    readlink [-f] yol...
+
+AÇIKLAMA
+    Sembolik bağın tuttuğu yolu yazar.
+
+SEÇENEKLER
+    -f    bütün bağları çözüp tam (kanonik) yolu yaz
+
+ÖRNEKLER
+    readlink -f /bin/zcat
+
+BAKINIZ
+    ln, stat

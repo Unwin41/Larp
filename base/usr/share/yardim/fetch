@@ -1,0 +1,34 @@
+AD
+    fetch - HTTP ve HTTPS ile dosya indirir
+
+KULLANIM
+    fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...
+
+AÇIKLAMA
+    HTTP/1.1 ya da TLS 1.3 üzerinden indirir, yönlendirmeleri izler.
+    Sertifika zinciri /etc/ssl/certs.pem'deki köklere göre denetlenir.
+    Sunucu OCSP yanıtı zımbalamışsa o doğrulanır; zımbalamamışsa
+    sertifikadaki OCSP yanıtlayıcısına sorulur (iptal edilmişse bağlantı
+    reddedilir). Oturum biletleri ~/.tls-oturum altında saklanır ve aynı
+    güven ayarıyla sonraki bağlantıda kullanılır.
+
+SEÇENEKLER
+    -o DOSYA           çıktıyı dosyaya yaz
+    -i                 yanıt başlıklarını ve TLS bilgisini göster
+    -q                 ilerleme yazma
+    -c DOSYA           ek güvenilen kökler (PEM)
+    -k                 sertifikayı denetleme (güvensiz)
+    -R                 iptal durumu denetlenemezse reddet
+    -E DOSYA           sunucu isterse gönderilecek istemci sertifikası (PEM)
+    -K DOSYA           istemci sertifikasının gizli anahtarı (verilmezse -E dosyasında aranır)
+    -0                 saklı oturum izin veriyorsa GET isteğini 0-RTT erken veri olarak gönder (yeniden oynatılabilir)
+    -O                 her URL'yi kendi adıyla kaydet
+    -d VERİ            POST ile gönder
+    -x http://ad:port  vekil; verilmezse https_proxy / http_proxy
+
+ÖRNEKLER
+    fetch -o sayfa.html https://www.lua.org/
+    fetch -i https://pypi.org/simple/
+
+BAKINIZ
+    httpd, ntp

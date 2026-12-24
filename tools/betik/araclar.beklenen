@@ -1,0 +1,136 @@
+== sed
+elmA 3
+Armut 12
+kirAz 7
+# yorum
+erik 30
+elma <3>
+armut <12>
+kiraz <7>
+erik <30>
+3=elma
+12=armut
+7=kiraz
+# yorum
+30=erik
+elma 3
+# yorum
+erik 30
+erik 30
+armut 12
+# yorum
+elma 3
+armut 12
+> kiraz 7
+> # yorum
+> erik 30
+BAŞLIK
+elma 3
+SON
+elma 3
+DEĞİŞTİ
+kiraz 7
+# yorum
+erik 30
+kiraz 7
+1: elma 3
+2: armut 12
+3: kiraz 7
+4: # yorum
+5: erik 30
+elma 3 + armut 12
+kiraz 7 + # yorum
+erik 30
+elma 3,armut 12,kiraz 7,# yorum,erik 30
+dünya merhaba
+aaa bbb X
+Larp sistemi
+xyz
+a-b-c
+x
+yol::bir::iki
+bir
+iki
+üç
+sayı (42) ve (7)
+dongü
+ELMA 3
+== tr
+MERHABA DUNYA
+çok boşluk var
+abc
+123x
+y
+z
+== cut
+b
+2
+a,c
+1,3
+bcd
+ad 1000
+kök 0
+== xargs
+bir iki üç
+öğe bir
+öğe iki
+öğe üç
+<a>
+<b>
+a b
+c d
+e
+== diff
+2c2
+< iki
+---
+> İKİ
+4d3
+< dört
+5a5
+> altı
+kod 1
+@@ -1,5 +1,5 @@
+ bir
+-iki
++İKİ
+ üç
+-dört
+ beş
++altı
+kod 0
+q kod 1
+0a1
+> w
+harf farkı yok sayıldı
+boşluk farkı yok sayıldı
+@@ -13,5 +13,5 @@
+ 13
+ 14
+-15
++on beş
+ 16
+ 17
+== gzip
+sayilar.txt sayilar.txt.gz
+sınama tamam
+aynı
+sayilar.txt
+2000
+akış verisi
+boş girdi kodu 1
+== tar
+ağaç/
+ağaç/alt/
+ağaç/alt/derin/
+ağaç/alt/derin/üç.txt
+ağaç/alt/iki.txt
+ağaç/bağ
+ağaç/bir.txt
+derindeki
+birinci
+ağaçlar aynı
+ikinci
+soyulmuş/alt soyulmuş/bağ soyulmuş/bir.txt
+ağaç/bir.txt
+== bitti

@@ -33,6 +33,7 @@ const FILES: &[(&str, Generator)] = &[
     ("pci", crate::drivers::pci::describe),
     ("disks", crate::block::describe),
     ("cache", gen_cache),
+    ("takas", crate::mm::swap::report),
     ("net", crate::net::describe),
     ("sound", crate::drivers::hda::describe),
     ("codec", crate::drivers::hda::describe_codecs),
@@ -213,6 +214,11 @@ fn gen_meminfo() -> String {
     let _ = writeln!(s, "Toplam:      {}", Bytes(st.total_bytes));
     let _ = writeln!(s, "Boş:         {}", Bytes(st.free_bytes));
     let _ = writeln!(s, "Kullanılan:  {}", Bytes(st.total_bytes - st.free_bytes));
+    let _ = writeln!(
+        s,
+        "Dosya önbelleği: {}",
+        Bytes((super::pagecache::cached_pages() * super::pagecache::PAGE) as u64)
+    );
     let _ = writeln!(
         s,
         "Kernel heap: {}",

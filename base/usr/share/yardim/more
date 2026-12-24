@@ -1,0 +1,11 @@
+AD
+    more - metni sayfa sayfa gösterir
+
+KULLANIM
+    more [dosya]
+
+AÇIKLAMA
+    `less` ile aynı programdır; ayrıntılar için `yardim less`.
+
+BAKINIZ
+    less

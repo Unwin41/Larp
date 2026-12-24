@@ -1,0 +1,23 @@
+AD
+    httpd - HTTP/1.1 dosya sunucusu ve CGI
+
+KULLANIM
+    httpd [-p PORT] [DİZİN]
+
+AÇIKLAMA
+    Dizini (öntanımlı /) HTTP/1.1 ile sunar; index.html yoksa içerik listesi
+    üretir. Her bağlantı ayrı iş parçacığındadır ve istekler arasında açık
+    kalır. Öntanımlı port 80'dir. Arka planda çalıştırmak için `httpd &`.
+
+    DİZİN/cgi-bin/ altındaki programlar ve .sh / .lsh betikleri CGI olarak
+    çalıştırılır: istek REQUEST_METHOD, QUERY_STRING, PATH_INFO gibi ortam
+    değişkenlerinden, gövde standart girişten okunur.
+
+SEÇENEKLER
+    -p PORT    dinlenecek port
+
+ÖRNEKLER
+    httpd -p 8080 /home/larp &
+
+BAKINIZ
+    fetch, nc

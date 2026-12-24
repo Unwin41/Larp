@@ -1,0 +1,21 @@
+AD
+    lua - Lua betik dili yorumlayıcısı
+
+KULLANIM
+    lua [betik.lua [argüman...]]
+    lua -e 'kod'
+
+AÇIKLAMA
+    Lua 5.4 yorumlayıcısı (Larp'ın C kütüphanesiyle derlenmiş). Argümansız
+    çağrılırsa etkileşimli çalışır. Örnekler /usr/share/lua altındadır.
+
+SEÇENEKLER
+    -e kod    kodu çalıştır
+    -i        betikten sonra etkileşimli kipe geç
+
+ÖRNEKLER
+    lua -e 'print(2^10)'
+    lua /usr/share/lua/deneme.lua
+
+BAKINIZ
+    tcc

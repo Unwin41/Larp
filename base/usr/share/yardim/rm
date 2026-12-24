@@ -1,0 +1,21 @@
+AD
+    rm - dosya ve dizinleri siler
+
+KULLANIM
+    rm [-r] [-f] [-v] yol...
+
+AÇIKLAMA
+    Dosyaları siler. Dizinler yalnızca `-r` ile, içerikleriyle birlikte
+    silinir. Silinen dosyalar geri alınamaz.
+
+SEÇENEKLER
+    -r, -R    dizinleri içerikleriyle birlikte sil
+    -f        olmayan dosyalar için hata verme
+    -v        silinen her yolu yaz
+
+ÖRNEKLER
+    rm eski.txt
+    rm -rf /tmp/deneme
+
+BAKINIZ
+    rmdir, mv

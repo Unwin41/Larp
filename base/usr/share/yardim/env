@@ -1,0 +1,20 @@
+AD
+    env - ortamı gösterir ya da değiştirerek komut çalıştırır
+
+KULLANIM
+    env [-i] [-u AD] [AD=DEĞER...] [komut [argüman...]]
+
+AÇIKLAMA
+    Komut verilmezse ortam değişkenlerini yazar; verilirse değiştirilmiş ortamla çalıştırır.
+
+SEÇENEKLER
+    -i       boş ortamla başla
+    -u AD    AD değişkenini çıkar
+
+ÖRNEKLER
+    env
+    env DIL=en ls
+    env -i /bin/lsh
+
+BAKINIZ
+    lsh

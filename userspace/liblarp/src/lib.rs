@@ -15,13 +15,18 @@
 extern crate alloc;
 
 pub mod allocator;
+pub mod audio;
 pub mod cli;
 pub mod disk;
 pub mod crypto;
+pub mod deflate;
 pub mod env;
 pub mod fb;
 pub mod fs;
+pub mod glob;
+pub mod http;
 pub mod io;
+pub mod local;
 pub mod math;
 pub mod mem;
 pub mod net;
@@ -35,6 +40,7 @@ pub mod system;
 pub mod term;
 pub mod thread;
 pub mod time;
+pub mod tls;
 pub mod tty;
 pub mod users;
 

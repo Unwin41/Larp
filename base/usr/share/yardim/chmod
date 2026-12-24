@@ -1,0 +1,22 @@
+AD
+    chmod - dosya izinlerini değiştirir
+
+KULLANIM
+    chmod [-R] kip dosya...
+
+AÇIKLAMA
+    İzinleri sekizli (`755`) ya da simgesel biçimde değiştirir. Simgesel kipte
+    kim (`u` sahip, `g` grup, `o` diğerleri, `a` hepsi), işlem (`+` ekle,
+    `-` çıkar, `=` ata) ve izinler (`r` okuma, `w` yazma, `x` çalıştırma,
+    `s` setuid/setgid, `t` yapışkan bit) virgülle birleştirilebilir.
+
+SEÇENEKLER
+    -R    dizinlerin içindekileri de değiştir
+
+ÖRNEKLER
+    chmod 755 betik.sh
+    chmod u+x,go-w dosya
+    chmod -R a+r paylasim/
+
+BAKINIZ
+    chown, ls, stat

@@ -1,0 +1,14 @@
+AD
+    swapoff - takas alanını kapatır
+
+KULLANIM
+    swapoff aygıt|dosya ...
+
+AÇIKLAMA
+    Takas alanını kapatır; içindeki sayfalar önce belleğe geri okunur (yeterli boş bellek gerekir).
+
+ÖRNEKLER
+    swapoff /mnt/vdb/takas
+
+BAKINIZ
+    swapon

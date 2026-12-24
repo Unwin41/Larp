@@ -1,0 +1,19 @@
+AD
+    seq - sayı dizisi yazar
+
+KULLANIM
+    seq [-s ayraç] [ilk [artış]] son
+
+AÇIKLAMA
+    İlk sayıdan (varsayılan 1) sona kadar sayıları artışla (varsayılan 1) yazar.
+
+SEÇENEKLER
+    -s ayraç    sayılar arasına satır sonu yerine bunu koy
+
+ÖRNEKLER
+    seq 5
+    seq 0 5 100
+    seq -s , 1 10
+
+BAKINIZ
+    xargs

@@ -1,0 +1,17 @@
+AD
+    tee - girişi hem çıkışa hem dosyalara yazar
+
+KULLANIM
+    tee [-a] dosya...
+
+AÇIKLAMA
+    Standart girişi okur; hem standart çıktıya hem de verilen dosyalara yazar.
+
+SEÇENEKLER
+    -a    dosyaların üzerine yazma, sonuna ekle
+
+ÖRNEKLER
+    make 2>&1 | tee derleme.txt
+
+BAKINIZ
+    cat

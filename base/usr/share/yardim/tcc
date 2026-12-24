@@ -1,0 +1,24 @@
+AD
+    tcc - C derleyicisi (TinyCC)
+
+KULLANIM
+    tcc [-o çıktı] [-c] [-I dizin] dosya.c...
+    tcc -run dosya.c [argüman...]
+
+AÇIKLAMA
+    Larp üzerinde C programı derler. Başlıklar /usr/include, C kütüphanesi
+    /usr/lib/libc.a'dadır. `-run` ile program derlenip hemen çalıştırılır.
+    Örnekler /usr/share/c altındadır.
+
+SEÇENEKLER
+    -o çıktı   çıktı dosyası
+    -c         yalnızca nesne dosyası üret
+    -run       derleyip hemen çalıştır
+    -Wall      bütün uyarılar
+
+ÖRNEKLER
+    tcc -o merhaba merhaba.c && ./merhaba
+    tcc -run /usr/share/c/tcctest.c
+
+BAKINIZ
+    lua

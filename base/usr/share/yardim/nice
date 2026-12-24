@@ -1,0 +1,16 @@
+AD
+    nice - komutu değiştirilmiş öncelikle çalıştırır
+
+KULLANIM
+    nice [-n N] komut [argüman...]
+
+AÇIKLAMA
+    Komutu N kadar düşük öncelikle (varsayılan 10) çalıştırır. Öncelik -20
+    (en yüksek) ile 19 (en düşük) arasındadır; önceliği yükseltmek (eksi N)
+    yalnızca kök içindir. Argümansız çağrılırsa geçerli önceliği yazar.
+
+ÖRNEKLER
+    nice -n 19 gzip -9 buyuk.dosya
+
+BAKINIZ
+    renice, ps

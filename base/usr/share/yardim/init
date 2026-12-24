@@ -1,0 +1,14 @@
+AD
+    init - ilk kullanıcı süreci
+
+KULLANIM
+    init
+
+AÇIKLAMA
+    Çekirdeğin başlattığı ilk programdır (PID 1). Sistem dizinlerini hazırlar,
+    saat dilimini ve bilgisayar adını ayarlar, her konsolda `login`
+    başlatır, sahipsiz kalan süreçleri toplar ve kapanışı yönetir. Elle
+    çalıştırılmaz.
+
+BAKINIZ
+    login, shutdown

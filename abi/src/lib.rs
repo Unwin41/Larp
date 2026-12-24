@@ -132,6 +132,27 @@ pub mod syscall {
     pub const UTIMES: usize = 82;
     /// (aygıt adı, uzunluk): bölüm tablosunu yeniden okur
     pub const RESCAN: usize = 83;
+    /// swapon(yol, uzunluk): takas alanını etkinleştir (kök)
+    pub const SWAPON: usize = 84;
+    /// swapoff(yol, uzunluk): takas alanını kapat (kök)
+    pub const SWAPOFF: usize = 85;
+    /// settime(unix_ns, bayraklar): sistem saatini ayarla (kök).
+    /// Bayrak 1: donanım saatine (RTC) de yaz.
+    pub const SETTIME: usize = 86;
+    /// (ad, uzunluk) → dinleyici: yerel soket adını dinle
+    pub const LOCAL_LISTEN: usize = 87;
+    /// (ad, uzunluk) → bağlı uç
+    pub const LOCAL_CONNECT: usize = 88;
+    /// (dinleyici, engellemesiz) → bağlı uç
+    pub const LOCAL_ACCEPT: usize = 89;
+    /// (uç, tanımlayıcı): açık dosyayı karşı uca gönder
+    pub const LOCAL_SENDFD: usize = 90;
+    /// (uç) → gönderilmiş tanımlayıcı (yoksa EAGAIN)
+    pub const LOCAL_RECVFD: usize = 91;
+    /// (uç) → bağlanan sürecin kimliği (kabul edilen uçta)
+    pub const LOCAL_PEER: usize = 92;
+    /// (arayüz, kip: 0 sabit / 1 DHCP, &net::NetConf): ağ ayarı; yalnızca kök
+    pub const NETCONF: usize = 93;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -291,6 +312,7 @@ pub mod errno {
     pub const EINVAL: isize = 22;
     pub const EMFILE: isize = 24;
     pub const ENOTTY: isize = 25;
+    pub const ETXTBSY: isize = 26;
     pub const EFBIG: isize = 27;
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
@@ -311,6 +333,7 @@ pub mod errno {
     pub const ECONNREFUSED: isize = 111;
     pub const EHOSTUNREACH: isize = 113;
     pub const EADDRINUSE: isize = 98;
+    pub const ENOTSOCK: isize = 88;
     pub const ECONNRESET: isize = 104;
     pub const ENETUNREACH: isize = 101;
 
@@ -344,6 +367,7 @@ pub mod errno {
             ESPIPE => "geçersiz konumlama",
             EROFS => "salt okunur dosya sistemi",
             EMLINK => "çok fazla bağ",
+            ETXTBSY => "dosya kullanımda (takas)",
             EPIPE => "kırık boru",
             ERANGE => "sonuç çok büyük",
             ENAMETOOLONG => "dosya adı çok uzun",
@@ -356,6 +380,7 @@ pub mod errno {
             ECONNREFUSED => "bağlantı reddedildi",
             EHOSTUNREACH => "sunucuya ulaşılamıyor",
             EADDRINUSE => "adres kullanımda",
+            ENOTSOCK => "soket değil",
             ECONNRESET => "bağlantı karşı taraftan kapatıldı",
             ENETUNREACH => "ağa ulaşılamıyor",
             _ => "bilinmeyen hata",
@@ -645,6 +670,11 @@ pub struct SysInfo {
     pub cpu_total_ticks: u64,
     pub kernel_version: [u8; 16],
     pub cpu_brand: [u8; 48],
+    /// Dosya sayfa önbelleğinin kapladığı bellek (gerektiğinde bırakılır)
+    pub cache_memory: u64,
+    /// Takas alanlarının toplam ve boş boyutu
+    pub swap_total: u64,
+    pub swap_free: u64,
 }
 
 impl Default for SysInfo {
@@ -734,6 +764,16 @@ pub mod net {
         pub ip: [u8; 4],
         pub port: u16,
         pub _pad: u16,
+    }
+
+    /// NETCONF ile verilen sabit IPv4 ayarı
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct NetConf {
+        pub ip: [u8; 4],
+        pub netmask: [u8; 4],
+        pub gateway: [u8; 4],
+        pub dns: [u8; 4],
     }
 
     #[repr(C)]

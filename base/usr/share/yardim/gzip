@@ -1,0 +1,33 @@
+AD
+    gzip - dosyaları sıkıştırır ya da açar
+
+KULLANIM
+    gzip [-d] [-c] [-k] [-f] [-t] [-l] [-v] [-n] [-1..-9] [dosya...]
+    gunzip [dosya.gz...]
+    zcat [dosya.gz...]
+
+AÇIKLAMA
+    DEFLATE algoritmasıyla gzip biçiminde sıkıştırır: `dosya` → `dosya.gz`
+    ve özgün dosya silinir. `gunzip` (`gzip -d`) tersini yapar; `zcat`
+    açılan veriyi ekrana yazar. Dosya verilmezse standart girişten standart
+    çıktıya çalışır. Larp'ın sıkıştırıcısı GNU gzip ile tam uyumludur.
+
+SEÇENEKLER
+    -d          aç (gunzip)
+    -c          standart çıktıya yaz, dosyalara dokunma
+    -k          özgün dosyayı silme
+    -f          var olan dosyanın üzerine yaz
+    -t          bütünlüğü sına
+    -l          sıkıştırılmış/özgün boyutları ve oranı listele
+    -v          oranı ve yeni adı yaz
+    -n          özgün adı ve zamanı başlığa yazma
+    -1 .. -9    hız/oran dengesi (1 hızlı, 9 en iyi; varsayılan 6)
+
+ÖRNEKLER
+    gzip -k buyuk.txt
+    gunzip arsiv.tar.gz
+    zcat gunluk.gz | grep hata
+    tar -cf - belgeler | gzip -9 > belgeler.tar.gz
+
+BAKINIZ
+    tar

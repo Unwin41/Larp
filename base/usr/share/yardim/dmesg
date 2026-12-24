@@ -1,0 +1,15 @@
+AD
+    dmesg - çekirdek günlüğünü gösterir
+
+KULLANIM
+    dmesg
+
+AÇIKLAMA
+    Açılıştan beri çekirdeğin yazdığı iletileri gösterir.
+
+ÖRNEKLER
+    dmesg | grep -i usb
+    dmesg | less
+
+BAKINIZ
+    larp-rapor

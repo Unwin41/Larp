@@ -1,0 +1,19 @@
+AD
+    chown - dosya sahibini değiştirir
+
+KULLANIM
+    chown [-R] kullanıcı[:grup] dosya...
+
+AÇIKLAMA
+    Dosyanın sahibini ve/veya grubunu değiştirir (yalnızca kök).
+
+SEÇENEKLER
+    -R    dizinlerin içindekileri de değiştir
+
+ÖRNEKLER
+    chown ali dosya
+    chown ali:ogrenci dosya
+    chown :ogrenci dosya
+
+BAKINIZ
+    chmod, id

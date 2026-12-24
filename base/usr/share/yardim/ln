@@ -1,0 +1,21 @@
+AD
+    ln - dosyaya bağ oluşturur
+
+KULLANIM
+    ln [-s] [-f] hedef [bağ]
+
+AÇIKLAMA
+    Sabit bağ (aynı dosyaya ikinci ad) ya da `-s` ile sembolik bağ (hedefin
+    yolunu tutan özel dosya) oluşturur. Bağ adı verilmezse hedefin son adı
+    bulunulan dizinde kullanılır.
+
+SEÇENEKLER
+    -s    sembolik bağ oluştur
+    -f    bağ adında bir dosya varsa üzerine yaz
+
+ÖRNEKLER
+    ln -s /mnt/vdb/belgeler belgeler
+    ln veri.txt veri-ikinci-ad.txt
+
+BAKINIZ
+    readlink, ls, stat

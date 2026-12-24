@@ -1,0 +1,11 @@
+AD
+    lspci - PCI aygıtlarını listeler
+
+KULLANIM
+    lspci
+
+AÇIKLAMA
+    Bilgisayardaki PCI aygıtlarını adres, sınıf, üretici/aygıt numarası ve (biliniyorsa) adıyla listeler.
+
+BAKINIZ
+    lsblk, larp-rapor
