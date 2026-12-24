@@ -1307,6 +1307,208 @@ def t_http11(vm):
     ok_run(vm, "kill httpd")
 
 
+class GezSite:
+    """gez'in gezdiği küçük site: Türkçe kodlama, gzip, chunked, yönlendirme, çerez, form, resim."""
+    def __init__(self, d, tls=None):
+        import gzip, http.server, ssl
+        self.requests = []
+        site = self
+        with open(os.path.join(ROOT, "tools/hosttest/data/gez/kopru.png"), "rb") as f:
+            png = f.read()
+        pages = {
+            "/": ("text/html; charset=iso-8859-9", """<html lang=tr><head><title>Deneme sitesi</title>
+                <style>.gizli { display: none } h2 { text-transform: uppercase }</style></head><body>
+                <h1>Işıklı Köprü</h1><p>Şu <a href="/yazi?bolum=1#orta">uzun yazı</a> ve <a href='tablo.html'>tablo</a>.
+                <p class=gizli>GORUNMEMELI</p><script>document.write("BETIK")</script>
+                <h2>istatistik</h2><ul><li><a href=/yonlen>yönlendirme</a><li><a href=/arsiv.bin>arşiv</a><li><a href="file:///etc/passwd">yerel</a></ul>
+                <form action=/ara><input name=q placeholder=Ara><input type=hidden name=dil value=tr></form>
+                <form action=/kayit method=post><label>Ad <input name=ad></label> <label><input type=checkbox name=kabul value=evet> Kabul</label>
+                <select name=sehir><option value=34>İstanbul<option value=6>Ankara</select> <button>Kaydet</button></form>
+                <p><img src=/kopru.png alt="Köprü resmi" width=160></body>""".encode("iso-8859-9")),
+            "/tablo.html": ("text/html; charset=utf-8", "<title>Tablo</title><table border=1><tr><th>Şehir<th>Nüfus<tr><td>İzmir<td align=right>4400000<tr><td>Bursa<td align=right>3200000</table>".encode()),
+            "/kopru.png": ("image/png", png),
+            "/arsiv.bin": ("application/octet-stream", bytes(range(256)) * 16),
+        }
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def reply(self, ty, body, status=200, extra=()):
+                self.send_response(status)
+                self.send_header("Content-Type", ty)
+                for k, v in extra:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                site.requests.append(("GET", self.path, self.headers.get("Cookie"), b"", self.client_address))
+                html = "text/html; charset=utf-8"
+                if path in pages:
+                    self.reply(*pages[path], extra=[("Set-Cookie", "oturum=abc123; Path=/; HttpOnly")])
+                elif path == "/yazi":
+                    # gzip + chunked
+                    text = "<title>Uzun yazı</title>" + "".join(f"<p>Paragraf {i}: çok uzun bir yazının parçası." + (" <b id=orta>ORTA NOKTA</b>" if i == 60 else "") for i in range(1, 121))
+                    z = gzip.compress(text.encode())
+                    self.send_response(200)
+                    for k, v in [("Content-Type", html), ("Content-Encoding", "gzip"), ("Transfer-Encoding", "chunked")]:
+                        self.send_header(k, v)
+                    self.end_headers()
+                    for i in range(0, len(z), 100):
+                        c = z[i:i + 100]
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(c), c))
+                    self.wfile.write(b"0\r\n\r\n")
+                elif path == "/yonlen":
+                    self.reply(html, b"", 302, [("Location", "tablo.html")])
+                elif path == "/dongu":
+                    self.reply(html, b"", 302, [("Location", "/dongu")])
+                elif path == "/dosyaya":
+                    self.reply(html, b"", 302, [("Location", "file:///etc/passwd")])
+                elif path == "/yavas":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "1000")
+                    self.end_headers()
+                    self.wfile.flush()
+                    time.sleep(20)
+                elif path == "/ara":
+                    self.reply(html, f"<title>Sonuç</title><p>Aranan: {self.path}".encode())
+                else:
+                    self.reply(html, "<title>Yok</title><h1>Bulunamadı</h1>".encode(), 404)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                site.requests.append(("POST", self.path, self.headers.get("Cookie"), body, self.client_address))
+                self.reply("text/html; charset=utf-8", b"<title>Tamam</title><p>Alindi: " + body.replace(b"&", b"&amp;"))
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        if tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*tls)
+            self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def t_gez(vm):
+    """gez: metin dökümü, HTTP ayrıntıları ve tam ekran gezinme."""
+    d = os.path.join(vm.work, "gez")
+    os.makedirs(d, exist_ok=True)
+    site = GezSite(d)
+    base = f"http://10.0.2.2:{site.port}"
+    try:
+        # Metin dökümü: ISO-8859-9, stil, Türkçe büyük harf, form
+        out = ok_run(vm, f"gez -d -b -w 70 {base}/", 60, ["Işıklı Köprü", "════", "İSTATİSTİK", "[1]uzun yazı", "• [3]yönlendirme",
+                                                          "[Ara_____", "[ ] Kabul [İstanbul ▾] [ Kaydet ]", "[Köprü resmi]", f"2. {base}/tablo.html"])
+        expect("GORUNMEMELI" not in out and "BETIK" not in out, f"gizli içerik göründü:\n{out}")
+        ok_run(vm, f"gez -d {base}/yonlen", 60, ["Şehir │ Nüfus", "──────┼────────", "İzmir │ 4400000"])
+        ok_run(vm, f"gez -d {base}/yazi | tail -n 1", 60, ["Paragraf 120: çok uzun"])
+        ok_run(vm, f"gez {base}/yazi | grep -c Paragraf", 60, ["120"])
+        for path, why in [("yok", "404"), ("dongu", "çok fazla yönlendirme"), ("dosyaya", "izin verilmeyen yönlendirme"), ("arsiv.bin", "gösterilemiyor")]:
+            rc, out = vm.run(f"gez -d {base}/{path}", 60)
+            expect(rc == 1 and why in out, f"/{path}: {rc}\n{out}")
+        rc, out = vm.run("gez -d http://10.0.2.2:1/", 60)
+        expect(rc == 1 and "gez:" in out, f"kapalı port: {rc}\n{out}")
+        ok_run(vm, "echo '<p>boru <b>hatt&#305;</b><p>iki' | gez -d -", 30, ["boru hattı", "iki"])
+        ok_run(vm, "gez -d /etc", 30, ["hostname", "bayt"])
+        # Larp'ın kendi httpd'si: dizin listesi
+        ok_run(vm, "httpd -p 8099 /usr/share > /dev/null &")
+        time.sleep(1)
+        ok_run(vm, "gez -d http://127.0.0.1:8099/yardim/fetch", 30, ["KULLANIM"])
+        ok_run(vm, "gez -d -b http://127.0.0.1:8099/", 30, ["Dizin: /", "http://127.0.0.1:8099/yardim/"])
+        ok_run(vm, "kill httpd ; echo tamam")
+
+        # Tam ekran: tuşlar seri porttan
+        def step(keys, pattern, what, timeout=20):
+            start = len(vm.text())
+            vm.type(keys)
+            expect(vm.wait_for(pattern, timeout, start), f"{what}: '{pattern}' görünmedi:\n{vm.text()[start:][-1500:]}")
+
+        ok_run(vm, "rm -rf ~/.gez ~/indirilen.bin")
+        del site.requests[:]
+        step(f"gez {base}/\r", "Deneme sitesi", "açılış")
+        step("\t", r"/yazi\?bolum=1#orta", "ilk bağlantı seçimi")
+        step("\r", "ORTA NOKTA", "bağlantıyı açma ve #parça")
+        step("/paragraf 99\r", "Paragraf 99", "sayfada arama")
+        step("\x7f", "Işıklı Köprü", "geri")
+        step("o", "Uzun yazı", "ileri")
+        step("\x7f", "Işıklı Köprü", "geri (2)")
+        step("4\r", r"gösterilemiyor\. Kaydet: ", "ikili dosya kaydetme sorusu")
+        step("\x15/home/larp/indirilen.bin\r", r"kaydedildi \(4096 bayt\)", "kaydetme")
+        step("5\r", "yerel dosyalara bağlanamaz", "web'den yerel dosya")
+        # Arama formu: alan → yaz → Enter gönderir
+        step("\x1b[H", "Deneme|Işıklı|%|tümü", "başa dön")
+        step("\t" * 5, "Enter: düzenle", "alana gelme")
+        step("\r", "Ara: ", "alan düzenleme")
+        step("çay & kahve\r", r"Aranan: /ara\?q=%C3%A7ay\+%26\+kahve&dil=tr", "GET formu")
+        step("\x7f", "Işıklı Köprü", "formdan geri")
+        # POST formu: metin, onay kutusu, liste, düğme
+        step("\t\r", "ad: ", "metin alanı")
+        step("Mete\r", r"\[Mete_", "metin yazma")
+        step("\r", r"\[x\] Kabul", "onay kutusu")
+        step("\t\r", "İstanbul", "liste açma")
+        step("\x1b[B\r", "Ankara ▾", "liste seçimi")
+        step("\t\r", "Alindi: ad=Mete&kabul=evet&sehir=6", "POST formu")
+        expect(any(r[0] == "POST" and r[3] == b"ad=Mete&kabul=evet&sehir=6" for r in site.requests), "POST gövdesi")
+        expect(all(r[2] == "oturum=abc123" for r in site.requests[1:]), f"çerez gönderilmedi: {site.requests}")
+        step("\x7f", "Işıklı Köprü", "POST'tan geri")
+        # Yer imi, geçmiş, resim, kaynak, yardım
+        step("a", "yer imi eklendi", "yer imi")
+        step("y", r"Deneme sitesi — sil", "yer imleri")
+        step("\x7f", "Işıklı Köprü", "yer imlerinden geri")
+        step("m", "▀▀▀▀", "resimler")
+        step("m", "resimler kapalı", "resimleri kapatma")
+        step("v", "<title>Deneme sitesi</title>", "kaynak")
+        step("i", "Bağlantı sayısı", "bilgi")
+        step("t", "Bu oturumda gezilenler", "geçmiş")
+        step("h", "Larp'ın metin tabanlı", "yardım")
+        # Yavaş sunucuda Esc durdurur
+        step(f"g{base}/yavas\r", "KB|yanıt bekleniyor", "yavaş sayfa")
+        time.sleep(1)
+        step("\x1b", "durduruldu", "Esc ile durdurma", 5)
+        step("glarp-olmayan-ad.invalid\r", "Sayfa açılamadı", "hata sayfası", 60)
+        vm.type("q")
+        ok_run(vm, "wc -c /home/larp/indirilen.bin ; cat ~/.gez/yerimleri", 20, ["4096", base])
+        if shutil.which("openssl"):
+            gez_tls(vm, d)
+    finally:
+        site.close()
+
+
+def gez_tls(vm, d):
+    """gez https: güvenilen kökle açılır, bilinmeyen kökte açılmaz."""
+    make_test_pki(d)
+    clock = FakeNtp(time.time())
+    try:
+        rc, out = run_with_password(vm, f"su -c 'ntp -q -p {clock.port} 10.0.2.2'", ["larp"])
+        expect(rc == 0, f"saat eşitlenemedi:\n{out}")
+    finally:
+        clock.close()
+    with open(os.path.join(d, "zincir.pem"), "w") as f:
+        for n in ("ec.pem", "int.pem"):
+            f.write(open(os.path.join(d, n)).read())
+    tls = GezSite(d, (os.path.join(d, "zincir.pem"), os.path.join(d, "ec.key")))
+    pem = "".join(open(os.path.join(d, "root.pem")).read())
+    try:
+        ok_run(vm, "rm -f /tmp/gez-kok.pem")
+        for line in pem.strip().split("\n"):
+            vm.run(f"echo '{line}' >> /tmp/gez-kok.pem")
+        ok_run(vm, f"gez -d -c /tmp/gez-kok.pem https://10.0.2.2:{tls.port}/tablo.html", 90, ["İzmir │ 4400000"])
+        rc, out = vm.run(f"gez -d https://10.0.2.2:{tls.port}/", 60)
+        expect(rc == 1 and "sertifika: güvenilmeyen düzenleyici" in out, f"bilinmeyen kök kabul edildi: {rc}\n{out}")
+        ok_run(vm, f"gez -d --guvensiz https://10.0.2.2:{tls.port}/tablo.html", 60, ["İzmir"])
+    finally:
+        tls.close()
+
+
 def t_sound(vm):
     ok_run(vm, "cat /proc/sound", contains=["Intel HDA"])
     ok_run(vm, "volume 100")
@@ -1784,6 +1986,7 @@ TESTS = [
     ("http-dışarıdan", t_http_host),
     ("https", t_https),
     ("http11", t_http11),
+    ("gez", t_gez),
     ("resim", t_image),
     ("ses", t_sound),
     ("stres", t_stress),

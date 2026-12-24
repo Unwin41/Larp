@@ -1,0 +1,38 @@
+AD
+    gez - metin tabanlı web tarayıcısı
+
+KULLANIM
+    gez [-d [-b] [-w SÜTUN] | -k | -m | -s] [-c KÖKLER.pem] [-x VEKİL] [ADRES | DOSYA | DİZİN | -]
+
+AÇIKLAMA
+    HTML sayfaları biçimli metin olarak gösterir: başlıklar, listeler,
+    tablolar, bağlantılar ve formlar. http, https (TLS 1.3), yerel dosya ve
+    dizinleri açar; adres yerine sözcük yazılırsa web'de arar. Adres
+    verilmezse başlangıç sayfası (yer imleri) açılır. Tuşlar: ↓/↑ bağlantı
+    seç ya da kaydır, Tab/p sonraki/önceki bağlantı, Enter aç, ← geri, o
+    ileri, Boşluk/b sayfa, g adrese git, r yenile, / ara, n/N
+    sonraki/önceki, a yer imi ekle, y yer imleri, t geçmiş, l bağlantı
+    listesi, i bilgi, v kaynak, s/S bağlantıyı/sayfayı kaydet, m resimler, #
+    numaralar, w genişlik, c sayfa stilleri, h yardım, q çık. Yüklenirken
+    Esc durdurur. JavaScript çalıştırılmaz. Çerezler yalnızca bellekte
+    tutulur; yer imleri ~/.gez/yerimleri dosyasındadır.
+
+SEÇENEKLER
+    -d                 sayfayı düz metin olarak yaz ve çık (çıktı terminal değilse kendiliğinden)
+    -b                 bağlantıları numarala, adreslerini sonda listele
+    -w SÜTUN           düz metinde satır genişliği (öntanımlı 80 ya da terminal)
+    -k                 HTML kaynağını yaz
+    -m                 resimleri de göster
+    -s                 sayfaların kendi stillerini uygulama
+    -c DOSYA           ek güvenilen kökler (PEM)
+    -x http://ad:port  vekil; verilmezse https_proxy / http_proxy
+    --guvensiz         sertifikaları denetleme (yalnızca deneme için)
+
+ÖRNEKLER
+    gez lua.org
+    gez -d https://www.lua.org/about.html | less
+    gez /usr/share/yardim
+    echo '<b>merhaba</b>' | gez -d -
+
+BAKINIZ
+    fetch, httpd, less

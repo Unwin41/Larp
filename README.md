@@ -11,6 +11,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 |---|---|
 | ![Dosya yöneticisi](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
+| ![Web tarayıcısı](docs/screenshots/browser.png) | |
 
 **Sürüm 1.0** · çekirdek ~20 000 satır, kullanıcı alanı ~14 000 satır Rust ·
 68 program · [ayrıntılı geliştirme planı](PLAN.md)
@@ -36,6 +37,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, pencere yönetimi), yerel döngü
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
+- `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
 
 **Ses**
@@ -106,6 +108,7 @@ larpfetch                   # sistem özeti
 edit notlar.txt             # metin editörü
 ping 10.0.2.2               # ağ
 fetch http://example.com/   # HTTP ile indir
+gez https://nodejs.org      # web'de gez (h: yardım)
 play /usr/share/sounds/acilis.wav
 keymap us                   # ABD klavye düzeni (varsayılan Türkçe Q)
 shutdown                    # kapat

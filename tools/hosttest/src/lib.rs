@@ -32,6 +32,8 @@ pub mod aml;
 
 #[path = "../../../userspace/liblarp/src/http.rs"]
 pub mod http;
+#[path = "../../../userspace/liblarp/src/web/mod.rs"]
+pub mod web;
 #[path = "../../../userspace/liblarp/src/deflate.rs"]
 pub mod deflate;
 #[path = "../../../userspace/liblarp/src/audio.rs"]
@@ -72,5 +74,7 @@ mod tls_tests;
 mod deflate_tests;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod web_tests;
 #[cfg(test)]
 mod aml_tests;
