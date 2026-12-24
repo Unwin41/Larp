@@ -56,14 +56,18 @@ def make_ext2(work):
     os.symlink("belgeler/alt/derin.txt", os.path.join(src, "kisa-bag"))
     os.symlink("belgeler/" + "u" * 70 + "/../alt/derin.txt", os.path.join(src, "uzun-bag"))
     os.makedirs(os.path.join(src, "belgeler", "u" * 70), exist_ok=True)
-    # Larp'taki "larp" kullanıcısının (1000) diski gibi
-    if os.geteuid() == 0:
-        for d, dirs, files in os.walk(src):
-            for n in dirs + files:
-                os.lchown(os.path.join(d, n), 1000, 1000)
     img = os.path.join(work, "ext2.img")
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
                     "-d", src, img, "48M"], check=True, stdout=subprocess.DEVNULL)
+    # Dosyalar Larp'taki "larp" kullanıcısının (1000) olsun. mke2fs ana makinedeki
+    # sahibi kopyalar; görüntüde düzeltmek chown'dan farklı olarak kök yetkisi istemez.
+    cmds = os.path.join(work, "ext2-sahip.txt")
+    with open(cmds, "w") as f:
+        for d, dirs, files in os.walk(src):
+            for n in dirs + files:
+                path = "/" + os.path.relpath(os.path.join(d, n), src)
+                f.write(f"sif {path} uid 1000\nsif {path} gid 1000\n")
+    subprocess.run(["debugfs", "-w", "-f", cmds, img], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return img
 
 
