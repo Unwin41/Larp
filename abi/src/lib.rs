@@ -151,6 +151,8 @@ pub mod syscall {
     pub const LOCAL_RECVFD: usize = 91;
     /// (uç) → bağlanan sürecin kimliği (kabul edilen uçta)
     pub const LOCAL_PEER: usize = 92;
+    /// (arayüz, kip: 0 sabit / 1 DHCP, &net::NetConf): ağ ayarı; yalnızca kök
+    pub const NETCONF: usize = 93;
 }
 
 /// Sinyaller (numaralar Linux/x86-64 ile aynı).
@@ -762,6 +764,16 @@ pub mod net {
         pub ip: [u8; 4],
         pub port: u16,
         pub _pad: u16,
+    }
+
+    /// NETCONF ile verilen sabit IPv4 ayarı
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct NetConf {
+        pub ip: [u8; 4],
+        pub netmask: [u8; 4],
+        pub gateway: [u8; 4],
+        pub dns: [u8; 4],
     }
 
     #[repr(C)]

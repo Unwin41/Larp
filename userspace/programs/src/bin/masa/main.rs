@@ -118,8 +118,8 @@ fn draw_speaker(c: &mut Canvas, r: Rect, vol: u32, muted: bool) {
         c.fill(Rect::new(x + 4 + i, cy - 3 - i, 1, 7 + 2 * i), col);
     }
     if vol == 0 || muted {
-        c.line(x + 13, cy - 4, x + 20, cy + 3, 2, 0xe05d5d);
-        c.line(x + 20, cy - 4, x + 13, cy + 3, 2, 0xe05d5d);
+        c.line(x + 13, cy - 4, x + 20, cy + 3, 2, RED);
+        c.line(x + 20, cy - 4, x + 13, cy + 3, 2, RED);
     } else {
         let waves = if vol > 66 { 3 } else if vol > 33 { 2 } else { 1 };
         for k in 0..waves {
@@ -862,7 +862,7 @@ impl Desk {
     // ───────────────────────── Yerleşim ─────────────────────────
 
     fn menu_button_rect(&self) -> Rect {
-        Rect::new(6, 3, 86, PANEL_H - 6)
+        Rect::new(4, 4, 88, PANEL_H - 8)
     }
 
     fn pager_rect(&self, d: u8) -> Rect {
@@ -1735,6 +1735,11 @@ impl Desk {
                 self.pending.remove(i);
             }
             Ok(None) => {}
+            // Penceresiz istemci (`bildir`): bildirimi göster, bağlantıyı bırak
+            Ok(Some(gui::proto::Msg::Notify { title, body })) => {
+                self.pending.remove(i);
+                self.notify(title, body);
+            }
             Ok(Some(m)) => {
                 let p = self.pending.remove(i);
                 if let Some(r) = Remote::new(p, m, (self.sw, self.sh)) {
@@ -1806,7 +1811,7 @@ impl Desk {
         // Kullanıcı
         let name = larp::users::user_name(larp::users::uid());
         let (cx, cy) = (sw / 2, sh / 2 + 10);
-        c.circle(cx, cy, 36, mix(ACCENT, ACCENT_2, 120));
+        c.circle(cx, cy, 36, ACCENT_STRONG);
         let ini: String = name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
         let iw = Font::LargeBold.width(&ini);
         c.text(cx - iw / 2, cy - Font::LargeBold.height() / 2, &ini, WHITE, Font::LargeBold);
@@ -1956,32 +1961,32 @@ impl Desk {
         let c = &mut self.back;
         let p = Rect::new(0, 0, self.sw, PANEL_H);
         c.blend(p, PANEL_BG, PANEL_ALPHA);
-        c.hline(0, PANEL_H - 1, self.sw, 0x272b40);
+        c.hline(0, PANEL_H - 1, self.sw, HAIRLINE);
         // Menü düğmesi
-        let mb = Rect::new(6, 3, 86, PANEL_H - 6);
+        let mb = Rect::new(4, 4, 88, PANEL_H - 8);
         if self.menu {
             c.round_rect(mb, 6, SELECTION);
         }
-        icons::logo(c, mb.x + 10, mb.y + 4, 4);
-        let fh = Font::Bold.height();
-        c.text(mb.x + 30, mb.y + (mb.h - fh) / 2, "Larp", WHITE, Font::Bold);
-        c.text(mb.x + 68, mb.y + (mb.h - fh) / 2, "▾", MUTED, Font::Regular);
+        icons::logo(c, mb.x + 12, mb.y + 4, 4);
+        let fh = Font::Regular.height();
+        c.text(mb.x + 32, mb.y + (mb.h - fh) / 2, "Larp", TEXT, Font::Regular);
+        c.text(mb.x + 70, mb.y + (mb.h - fh) / 2, "▾", MUTED, Font::Regular);
         // Sanal masaüstleri
         for d in 0..DESKS {
             let r = Rect::new(100 + d as i32 * 24, 6, 20, PANEL_H - 12);
             let used = self.wins.iter().any(|w| w.desk == d);
             let cur = d == self.cur_desk;
-            c.round_rect(r, 5, if cur { ACCENT } else if used { 0x2f3550 } else { 0x1a1d2c });
+            c.round_rect(r, 5, if cur { ACCENT } else if used { HOVER } else { SURFACE });
             let t = alloc::format!("{}", d + 1);
             let sf = Font::SmallBold;
             let tw = sf.width(&t);
-            c.text(r.x + (r.w - tw) / 2, r.y + (r.h - sf.height()) / 2, &t, if cur { 0x101420 } else { TEXT_DIM }, sf);
+            c.text(r.x + (r.w - tw) / 2, r.y + (r.h - sf.height()) / 2, &t, if cur { PANEL_BG } else { TEXT_DIM }, sf);
         }
         // Görev düğmeleri
         for (id, r) in tasks {
             let Some(w) = self.wins.iter().find(|w| w.id == id) else { continue };
             let focused = self.focused == Some(id);
-            let bg = if focused { 0x2a3150 } else { 0x1a1d2c };
+            let bg = if focused { SURFACE_2 } else { SURFACE };
             c.round_rect(r, 6, bg);
             if focused {
                 c.fill(Rect::new(r.x + 8, r.bottom() - 2, r.w - 16, 2), ACCENT);
@@ -1991,10 +1996,10 @@ impl Desk {
             c.text_fit(r.x + 30, r.y + (r.h - Font::Regular.height()) / 2, &w.title, color, Font::Regular, r.w - 36);
         }
         // Sağ: durum ve saat
-        let cw = Font::Bold.width(&self.clock);
+        let cw = Font::Regular.width(&self.clock);
         let x_clock = self.sw - 12 - cw;
         let ty = (PANEL_H - Font::Regular.height()) / 2;
-        c.text(x_clock, ty, &self.clock, WHITE, Font::Bold);
+        c.text(x_clock, ty, &self.clock, TEXT, Font::Regular);
         let dw = Font::Regular.width(&self.date);
         c.text(x_clock - 12 - dw, ty, &self.date, TEXT_DIM, Font::Regular);
         let sw_ = Font::Regular.width(&self.stats);
@@ -2008,7 +2013,7 @@ impl Desk {
     }
 
     fn vol_rect(&self) -> Rect {
-        let cw = Font::Bold.width(&self.clock);
+        let cw = Font::Regular.width(&self.clock);
         let dw = Font::Regular.width(&self.date);
         vol_rect_at(self.sw - 12 - cw - 12 - dw)
     }
@@ -2040,18 +2045,18 @@ impl Desk {
         let items = self.menu_item_rects();
         let c = &mut self.back;
         shadow(c, m, 8);
-        c.round_rect(m, 10, 0x30354f);
-        c.round_rect(m.inset(1), 9, 0x191b28);
+        c.round_rect(m, 12, BORDER);
+        c.round_rect(m.inset(1), 11, WIN_BG);
         for (i, (it, r)) in MENU.iter().zip(items.iter()).enumerate() {
             match *it {
-                MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, 0x2c3049),
+                MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, HAIRLINE),
                 MenuItem::Launch(..) | MenuItem::Quit(..) | MenuItem::Lock => {
                     let (icon, label) = match *it {
                         MenuItem::Launch(i, l, _) | MenuItem::Quit(i, l, _) => (i, l),
                         _ => (Icon::Lock, "Ekranı kilitle"),
                     };
                     if self.menu_hover == Some(i) {
-                        c.round_rect(*r, 6, SELECTION);
+                        c.round_rect(*r, 8, SELECTION);
                     }
                     icons::draw(c, icon, r.x + 8, r.y + (r.h - 22) / 2, 22);
                     c.text(r.x + 40, r.y + (r.h - Font::Regular.height()) / 2, label, TEXT, Font::Regular);
@@ -2077,7 +2082,7 @@ fn draw_cursor(c: &mut Canvas, x: i32, y: i32) {
     for (dy, row) in CURSOR.iter().enumerate() {
         for (dx, &p) in row.iter().enumerate() {
             let color = match p {
-                b'X' => 0x101018,
+                b'X' => PANEL_BG,
                 b'.' => WHITE,
                 _ => continue,
             };
@@ -2159,26 +2164,29 @@ fn draw_window(c: &mut Canvas, w: &Window, focused: bool, hover: bool) {
     c.clip = saved.intersect(&Rect::new(r.x, r.y, r.w, TITLE_H));
     if !c.clip.is_empty() {
         c.round_rect(inner, RADIUS - 1, if focused { TITLE_ACTIVE } else { TITLE_INACTIVE });
-        c.hline(inner.x, r.y + TITLE_H - 1, inner.w, if focused { 0x1a1d2e } else { 0x181a28 });
+        c.hline(inner.x, r.y + TITLE_H - 1, inner.w, HAIRLINE);
         icons::draw(c, w.app.icon(), r.x + 10, r.y + (TITLE_H - 20) / 2, 20);
         let tc = if focused { TEXT } else { MUTED };
-        c.text_fit(r.x + 38, r.y + (TITLE_H - Font::Bold.height()) / 2, &w.title, tc, Font::Bold, r.w - 38 - 90);
-        let colors = [RED, GREEN, YELLOW];
+        c.text_fit(r.x + 38, r.y + (TITLE_H - Font::Regular.height()) / 2, &w.title, tc, Font::Regular, r.w - 38 - 90);
+        // Düğmeler nötr; üzerine gelince simgeleri belirir, kapat kırmızıya döner.
         for k in 0..3 {
             let (cx, cy) = w.button_center(k);
-            let col = if focused || hover { colors[k] } else { 0x3b4261 };
+            let col = match (hover, k) {
+                (true, 0) => RED,
+                (true, _) => HOVER,
+                (false, _) if focused => BORDER_ACTIVE,
+                _ => BORDER,
+            };
             c.circle(cx, cy, 7, col);
             if hover {
-                let d = 0x3a1d26;
+                let g = if k == 0 { WHITE } else { TEXT_DIM };
                 match k {
                     0 => {
-                        c.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, d);
-                        c.line(cx + 3, cy - 3, cx - 3, cy + 3, 1, d);
+                        c.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, g);
+                        c.line(cx + 3, cy - 3, cx - 3, cy + 3, 1, g);
                     }
-                    1 => {
-                        c.outline(Rect::new(cx - 3, cy - 3, 7, 7), 0x1e3a1a);
-                    }
-                    _ => c.fill(Rect::new(cx - 3, cy, 7, 1), 0x4a3412),
+                    1 => c.outline(Rect::new(cx - 3, cy - 3, 7, 7), g),
+                    _ => c.fill(Rect::new(cx - 3, cy, 7, 1), g),
                 }
             }
         }
@@ -2277,8 +2285,8 @@ fn sel_rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
 fn draw_cross(c: &mut Canvas, x: i32, y: i32) {
     c.fill(Rect::new(x - 10, y, 21, 1), WHITE);
     c.fill(Rect::new(x, y - 10, 1, 21), WHITE);
-    c.fill(Rect::new(x - 10, y + 1, 21, 1), 0x101018);
-    c.fill(Rect::new(x + 1, y - 10, 1, 21), 0x101018);
+    c.fill(Rect::new(x - 10, y + 1, 21, 1), PANEL_BG);
+    c.fill(Rect::new(x + 1, y - 10, 1, 21), PANEL_BG);
 }
 
 // ───────────────────────────── Ana döngü ─────────────────────────────

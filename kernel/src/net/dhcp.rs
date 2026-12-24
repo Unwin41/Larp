@@ -121,6 +121,7 @@ pub fn run(iface: Arc<Interface>) {
         }
         crate::task::sleep_ns(250_000_000);
     }
+    let generation = iface.generation.load(core::sync::atomic::Ordering::SeqCst);
     let xid = crate::fs::devfs::random_u64() as u32;
     for attempt in 0..4u64 {
         let send = |p: &[u8]| udp::send_raw(&iface, [0; 4], BROADCAST_IP, 68, 67, p);
@@ -134,7 +135,16 @@ pub fn run(iface: Arc<Interface>) {
             continue;
         }
         let cfg = IpConfig { ip: ack.yiaddr, mask: ack.mask, gateway: ack.router, dns: ack.dns };
-        *iface.config.lock() = cfg;
+        // Bu arada elle yapılandırıldıysa (ya da DHCP yeniden başlatıldıysa) dokunma
+        {
+            let mut g = iface.config.lock();
+            if iface.generation.load(core::sync::atomic::Ordering::SeqCst) != generation {
+                drop(g);
+                info!("{}: DHCP yanıtı geldi ama arayüz yeniden yapılandırılmış; yok sayıldı", iface.name);
+                return;
+            }
+            *g = cfg;
+        }
         info!(
             "{}: DHCP ile adres alındı: {} / {}, ağ geçidi {}, DNS {} (kira {} sn)",
             iface.name,

@@ -1,4 +1,4 @@
-//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG (temel), PPM/PGM okuma;
+//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG ([`crate::jpeg`]), PPM/PGM okuma;
 //! PNG yazma; ölçekleme ve tuvale çizme.
 //!
 //! Pikseller 0xAARRGGBB biçimindedir (AA = 255 tam opak).
@@ -162,12 +162,23 @@ impl Canvas {
     }
 }
 
+/// Dosya türünün adı (içeriğinden)
+pub fn kind(data: &[u8]) -> &'static str {
+    match data {
+        [0x89, b'P', b'N', b'G', ..] => "PNG",
+        [0xFF, 0xD8, ..] => "JPEG",
+        [b'B', b'M', ..] => "BMP",
+        [b'P', b'5' | b'6', ..] => "PPM",
+        _ => "?",
+    }
+}
+
 /// Dosya türünü içeriğinden tanır ve çözer.
 pub fn decode(data: &[u8]) -> Result<Image> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(data)
     } else if data.starts_with(&[0xFF, 0xD8]) {
-        jpeg(data)
+        crate::jpeg::decode(data)
     } else if data.starts_with(b"BM") {
         bmp(data)
     } else if data.starts_with(b"P6") || data.starts_with(b"P5") {
@@ -185,7 +196,7 @@ pub fn load(path: &str) -> core::result::Result<Image, String> {
 /// Çok büyük resimleri reddet (bellek)
 const MAX_PIXELS: u64 = 40_000_000;
 
-fn check_size(w: u64, h: u64) -> Result<()> {
+pub(crate) fn check_size(w: u64, h: u64) -> Result<()> {
     if w == 0 || h == 0 {
         return Err("resim boyutu sıfır");
     }
@@ -418,8 +429,11 @@ pub fn png(d: &[u8]) -> Result<Image> {
             pal[i] = (pal[i] & 0xFFFFFF) | (*a as u32) << 24;
         }
     }
-    let raw = larp::deflate::zlib_decompress(&idat).map_err(|_| "PNG verisi açılamadı")?;
     let bits_pp = depth as usize * channels;
+    // Açılmış veri bundan büyük olamaz (Adam7 satır başına en çok birkaç bayt
+    // ekler); sıkıştırma bombaları belleği doldurmadan reddedilir.
+    let limit = (w as usize * bits_pp).div_ceil(8).saturating_add(8).saturating_mul(h as usize).saturating_mul(2).saturating_add(4096);
+    let raw = larp::deflate::zlib_decompress_limit(&idat, limit).map_err(|_| "PNG verisi açılamadı")?;
     let bpp = bits_pp.div_ceil(8).max(1);
     let mut img = Image::new(w as i32, h as i32, 0);
     // Saydam renk (tür 0 ve 2)
@@ -623,467 +637,4 @@ fn chunk(out: &mut Vec<u8>, ty: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(body);
     let crc = larp::disk::crc32_update(larp::disk::crc32(ty), body);
     out.extend_from_slice(&crc.to_be_bytes());
-}
-
-// ─────────────────────────────── JPEG ───────────────────────────────
-
-const ZIGZAG: [usize; 64] = [
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
-    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47,
-    55, 62, 63,
-];
-
-#[derive(Clone)]
-struct Huff {
-    /// (uzunluk, kod) → sembol aramak için: her uzunluk için en büyük kod
-    maxcode: [i32; 18],
-    valptr: [i32; 17],
-    mincode: [i32; 17],
-    vals: Vec<u8>,
-    /// 9 bitlik hızlı tablo: (uzunluk << 8) | sembol, 0 = yok
-    fast: Vec<u16>,
-}
-
-impl Huff {
-    fn new(counts: &[u8; 16], vals: &[u8]) -> Huff {
-        let mut h = Huff { maxcode: [-1; 18], valptr: [0; 17], mincode: [0; 17], vals: vals.to_vec(), fast: vec![0; 512] };
-        let mut code = 0i32;
-        let mut k = 0i32;
-        for l in 1..=16usize {
-            let n = counts[l - 1] as i32;
-            if n > 0 {
-                h.valptr[l] = k;
-                h.mincode[l] = code;
-                code += n;
-                k += n;
-                h.maxcode[l] = code - 1;
-                // hızlı tablo
-                if l <= 9 {
-                    for c in h.mincode[l]..=h.maxcode[l] {
-                        let sym = h.vals.get((h.valptr[l] + c - h.mincode[l]) as usize).copied().unwrap_or(0);
-                        let base = (c as usize) << (9 - l);
-                        for j in 0..(1usize << (9 - l)) {
-                            if base + j < 512 {
-                                h.fast[base + j] = ((l as u16) << 8) | sym as u16;
-                            }
-                        }
-                    }
-                }
-            }
-            code <<= 1;
-        }
-        h.maxcode[17] = i32::MAX;
-        h
-    }
-}
-
-struct Bits<'a> {
-    d: &'a [u8],
-    p: usize,
-    acc: u32,
-    n: u32,
-    /// Bir işaretçiye (marker) ulaşıldı
-    marker: bool,
-}
-
-impl<'a> Bits<'a> {
-    fn fill(&mut self) {
-        while self.n <= 24 {
-            let mut b = 0u32;
-            if !self.marker && self.p < self.d.len() {
-                let v = self.d[self.p];
-                if v == 0xFF {
-                    let nx = self.d.get(self.p + 1).copied().unwrap_or(0);
-                    if nx == 0 {
-                        self.p += 2;
-                        b = 0xFF;
-                    } else {
-                        self.marker = true;
-                    }
-                } else {
-                    self.p += 1;
-                    b = v as u32;
-                }
-            }
-            self.acc |= b << (24 - self.n);
-            self.n += 8;
-        }
-    }
-
-    fn get(&mut self, k: u32) -> u32 {
-        if k == 0 {
-            return 0;
-        }
-        self.fill();
-        let v = self.acc >> (32 - k);
-        self.acc <<= k;
-        self.n -= k;
-        v
-    }
-
-    fn decode(&mut self, h: &Huff) -> Result<u8> {
-        self.fill();
-        let f = h.fast[(self.acc >> 23) as usize];
-        if f != 0 {
-            let l = (f >> 8) as u32;
-            self.acc <<= l;
-            self.n -= l;
-            return Ok(f as u8);
-        }
-        let mut code = 0i32;
-        for l in 1..=16usize {
-            code = (code << 1) | self.get(1) as i32;
-            if code <= h.maxcode[l] {
-                let i = (h.valptr[l] + code - h.mincode[l]) as usize;
-                return h.vals.get(i).copied().ok_or("JPEG Huffman tablosu bozuk");
-            }
-        }
-        Err("JPEG Huffman kodu bozuk")
-    }
-
-    fn receive_extend(&mut self, s: u32) -> i32 {
-        if s == 0 {
-            return 0;
-        }
-        let v = self.get(s) as i32;
-        if v < (1 << (s - 1)) { v - (1 << s) + 1 } else { v }
-    }
-
-    /// Yeniden başlatma işaretçisinden sonra hizala
-    fn restart(&mut self) {
-        self.acc = 0;
-        self.n = 0;
-        self.marker = false;
-        // RSTn işaretçisini atla
-        while self.p + 1 < self.d.len() {
-            if self.d[self.p] == 0xFF && (0xD0..=0xD7).contains(&self.d[self.p + 1]) {
-                self.p += 2;
-                return;
-            }
-            self.p += 1;
-        }
-    }
-}
-
-struct Comp {
-    id: u8,
-    h: usize,
-    v: usize,
-    tq: usize,
-    td: usize,
-    ta: usize,
-    /// Bileşen düzlemi (MCU'ya göre doldurulmuş)
-    plane: Vec<u8>,
-    pw: usize,
-    pred: i32,
-}
-
-pub fn jpeg(d: &[u8]) -> Result<Image> {
-    let mut qt = [[0u16; 64]; 4];
-    let mut dc: [Option<Huff>; 4] = [None, None, None, None];
-    let mut ac: [Option<Huff>; 4] = [None, None, None, None];
-    let mut comps: Vec<Comp> = Vec::new();
-    let (mut w, mut h) = (0usize, 0usize);
-    let mut restart = 0usize;
-    let mut adobe_rgb = false;
-    let mut p = 2;
-    let idct = IdctTable::new();
-    loop {
-        // Bir sonraki işaretçi
-        while p < d.len() && d[p] != 0xFF {
-            p += 1;
-        }
-        while p < d.len() && d[p] == 0xFF {
-            p += 1;
-        }
-        if p >= d.len() {
-            return Err("JPEG beklenmedik biçimde bitti");
-        }
-        let m = d[p];
-        p += 1;
-        if m == 0xD8 || (0xD0..=0xD7).contains(&m) || m == 0x01 {
-            continue;
-        }
-        if m == 0xD9 {
-            return Err("JPEG'de görüntü verisi yok");
-        }
-        let len = ((*d.get(p).ok_or("JPEG kısa")? as usize) << 8) | *d.get(p + 1).ok_or("JPEG kısa")? as usize;
-        let seg = d.get(p + 2..p + len).ok_or("JPEG kesimi eksik")?;
-        match m {
-            0xDB => {
-                let mut i = 0;
-                while i < seg.len() {
-                    let pq = seg[i] >> 4;
-                    let tq = (seg[i] & 3) as usize;
-                    i += 1;
-                    for k in 0..64 {
-                        let v = if pq == 0 {
-                            *seg.get(i + k).ok_or("JPEG niceleme tablosu bozuk")? as u16
-                        } else {
-                            u16::from_be_bytes([*seg.get(i + 2 * k).ok_or("bozuk")?, *seg.get(i + 2 * k + 1).ok_or("bozuk")?])
-                        };
-                        qt[tq][ZIGZAG[k]] = v;
-                    }
-                    i += if pq == 0 { 64 } else { 128 };
-                }
-            }
-            0xC4 => {
-                let mut i = 0;
-                while i + 17 <= seg.len() {
-                    let tc = seg[i] >> 4;
-                    let th = (seg[i] & 3) as usize;
-                    let mut counts = [0u8; 16];
-                    counts.copy_from_slice(&seg[i + 1..i + 17]);
-                    let n: usize = counts.iter().map(|&c| c as usize).sum();
-                    let vals = seg.get(i + 17..i + 17 + n).ok_or("JPEG Huffman tablosu eksik")?;
-                    let t = Huff::new(&counts, vals);
-                    if tc == 0 {
-                        dc[th] = Some(t);
-                    } else {
-                        ac[th] = Some(t);
-                    }
-                    i += 17 + n;
-                }
-            }
-            0xDD => restart = ((seg[0] as usize) << 8) | seg[1] as usize,
-            0xEE => {
-                if seg.starts_with(b"Adobe") && seg.len() >= 12 {
-                    adobe_rgb = seg[11] == 0;
-                }
-            }
-            0xC0 | 0xC1 => {
-                if seg[0] != 8 {
-                    return Err("12 bitlik JPEG desteklenmiyor");
-                }
-                h = ((seg[1] as usize) << 8) | seg[2] as usize;
-                w = ((seg[3] as usize) << 8) | seg[4] as usize;
-                check_size(w as u64, h as u64)?;
-                let n = seg[5] as usize;
-                if n != 1 && n != 3 {
-                    return Err("CMYK JPEG desteklenmiyor");
-                }
-                for k in 0..n {
-                    let o = 6 + k * 3;
-                    let c = seg.get(o..o + 3).ok_or("JPEG çerçeve başlığı eksik")?;
-                    let (hh, vv) = ((c[1] >> 4) as usize, (c[1] & 15) as usize);
-                    if !(1..=4).contains(&hh) || !(1..=4).contains(&vv) {
-                        return Err("JPEG örnekleme oranı geçersiz");
-                    }
-                    comps.push(Comp { id: c[0], h: hh, v: vv, tq: (c[2] & 3) as usize, td: 0, ta: 0, plane: Vec::new(), pw: 0, pred: 0 });
-                }
-            }
-            0xC2 | 0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
-                return Err("aşamalı (progressive) JPEG desteklenmiyor");
-            }
-            0xDA => {
-                if comps.is_empty() {
-                    return Err("JPEG çerçeve başlığı yok");
-                }
-                let ns = seg[0] as usize;
-                for k in 0..ns {
-                    let id = seg[1 + k * 2];
-                    let t = seg[2 + k * 2];
-                    if let Some(c) = comps.iter_mut().find(|c| c.id == id) {
-                        c.td = (t >> 4) as usize & 3;
-                        c.ta = (t & 15) as usize & 3;
-                    }
-                }
-                if ns != comps.len() {
-                    return Err("JPEG çok taramalı (desteklenmiyor)");
-                }
-                let data = &d[p + len..];
-                return decode_scan(data, w, h, &mut comps, &qt, &dc, &ac, restart, adobe_rgb, &idct);
-            }
-            _ => {}
-        }
-        p += len;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn decode_scan(
-    data: &[u8],
-    w: usize,
-    h: usize,
-    comps: &mut [Comp],
-    qt: &[[u16; 64]; 4],
-    dc: &[Option<Huff>; 4],
-    ac: &[Option<Huff>; 4],
-    restart: usize,
-    adobe_rgb: bool,
-    idct: &IdctTable,
-) -> Result<Image> {
-    let hmax = comps.iter().map(|c| c.h).max().unwrap();
-    let vmax = comps.iter().map(|c| c.v).max().unwrap();
-    let mcux = w.div_ceil(8 * hmax);
-    let mcuy = h.div_ceil(8 * vmax);
-    let single = comps.len() == 1;
-    for c in comps.iter_mut() {
-        c.pw = mcux * c.h * 8;
-        c.plane = vec![0; c.pw * mcuy * c.v * 8];
-    }
-    let mut bits = Bits { d: data, p: 0, acc: 0, n: 0, marker: false };
-    let mut blk = [0i32; 64];
-    let mut out8 = [0u8; 64];
-    // Tek bileşenli taramada MCU tek bloktur (bileşenin kendi ızgarası)
-    let (bx_n, by_n) = if single { (w.div_ceil(8), h.div_ceil(8)) } else { (mcux, mcuy) };
-    let total = bx_n * by_n;
-    for m in 0..total {
-        if restart > 0 && m > 0 && m % restart == 0 {
-            bits.restart();
-            for c in comps.iter_mut() {
-                c.pred = 0;
-            }
-        }
-        let (mx, my) = (m % bx_n, m / bx_n);
-        for c in comps.iter_mut() {
-            let dct = dc[c.td].as_ref().ok_or("JPEG DC tablosu eksik")?;
-            let act = ac[c.ta].as_ref().ok_or("JPEG AC tablosu eksik")?;
-            let q = &qt[c.tq];
-            let (nh, nv) = if single { (1, 1) } else { (c.h, c.v) };
-            for by in 0..nv {
-                for bx in 0..nh {
-                    blk.fill(0);
-                    let s = bits.decode(dct)? as u32;
-                    c.pred += bits.receive_extend(s);
-                    blk[0] = c.pred * q[0] as i32;
-                    let mut k = 1;
-                    while k < 64 {
-                        let rs = bits.decode(act)?;
-                        let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
-                        if s == 0 {
-                            if r == 15 {
-                                k += 16;
-                                continue;
-                            }
-                            break;
-                        }
-                        k += r;
-                        if k > 63 {
-                            break;
-                        }
-                        blk[ZIGZAG[k]] = bits.receive_extend(s) * q[ZIGZAG[k]] as i32;
-                        k += 1;
-                    }
-                    idct.run(&blk, &mut out8);
-                    let px0 = (mx * nh + bx) * 8;
-                    let py0 = (my * nv + by) * 8;
-                    for yy in 0..8 {
-                        let row = (py0 + yy) * c.pw + px0;
-                        if row + 8 <= c.plane.len() {
-                            c.plane[row..row + 8].copy_from_slice(&out8[yy * 8..yy * 8 + 8]);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Renk dönüşümü (üst örnekleme: en yakın komşu, yatay 2x için ortalama)
-    let mut img = Image::new(w as i32, h as i32, 0);
-    if comps.len() == 1 {
-        let c = &comps[0];
-        for y in 0..h {
-            for x in 0..w {
-                let g = c.plane[y * c.pw + x] as u32;
-                img.px[y * w + x] = 0xFF00_0000 | g << 16 | g << 8 | g;
-            }
-        }
-        return Ok(img);
-    }
-    // Alt örneklenmiş bileşenler örnek merkezleri arasında çift doğrusal
-    // ara değerle büyütülür (keskin renk kenarlarında basamaklanma olmaz).
-    let sample = |c: &Comp, x: usize, y: usize| -> i32 {
-        if c.h == hmax && c.v == vmax {
-            return c.plane[y * c.pw + x] as i32;
-        }
-        let (fx, fy) = (hmax / c.h, vmax / c.v);
-        // 1/16 hassasiyetle konum: ((x + 0.5) / f - 0.5)
-        let px = ((x * 2 + 1) * 8 / fx) as i32 - 8;
-        let py = ((y * 2 + 1) * 8 / fy) as i32 - 8;
-        let (x0, y0) = (px.max(0) >> 4, py.max(0) >> 4);
-        let (tx, ty) = (if px < 0 { 0 } else { px & 15 }, if py < 0 { 0 } else { py & 15 });
-        let maxx = (w.div_ceil(fx) as i32 - 1).max(0);
-        let maxy = (h.div_ceil(fy) as i32 - 1).max(0);
-        let x1 = (x0 + 1).min(maxx);
-        let y1 = (y0 + 1).min(maxy);
-        let g = |xx: i32, yy: i32| c.plane[yy as usize * c.pw + xx as usize] as i32;
-        let top = g(x0, y0) * (16 - tx) + g(x1, y0) * tx;
-        let bot = g(x0, y1) * (16 - tx) + g(x1, y1) * tx;
-        (top * (16 - ty) + bot * ty + 128) >> 8
-    };
-    for y in 0..h {
-        for x in 0..w {
-            let (a, b, cc) = (sample(&comps[0], x, y), sample(&comps[1], x, y), sample(&comps[2], x, y));
-            let (r, g, bl) = if adobe_rgb {
-                (a, b, cc)
-            } else {
-                let (yy, cb, cr) = (a << 16, b - 128, cc - 128);
-                (
-                    (yy + 91881 * cr + 32768) >> 16,
-                    (yy - 22554 * cb - 46802 * cr + 32768) >> 16,
-                    (yy + 116130 * cb + 32768) >> 16,
-                )
-            };
-            img.px[y * w + x] =
-                0xFF00_0000 | (r.clamp(0, 255) as u32) << 16 | (g.clamp(0, 255) as u32) << 8 | bl.clamp(0, 255) as u32;
-        }
-    }
-    Ok(img)
-}
-
-/// Ayrılabilir kayan noktalı ters DCT
-struct IdctTable {
-    c: [[f32; 8]; 8],
-}
-
-impl IdctTable {
-    fn new() -> IdctTable {
-        let mut c = [[0f32; 8]; 8];
-        for (x, row) in c.iter_mut().enumerate() {
-            for (u, v) in row.iter_mut().enumerate() {
-                let cu = if u == 0 { core::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
-                *v = cu * libm::cosf((2 * x + 1) as f32 * u as f32 * core::f32::consts::PI / 16.0) / 2.0;
-            }
-        }
-        IdctTable { c }
-    }
-
-    fn run(&self, inp: &[i32; 64], out: &mut [u8; 64]) {
-        let mut tmp = [0f32; 64];
-        // Satırlar
-        for y in 0..8 {
-            let row = &inp[y * 8..y * 8 + 8];
-            if row[1..].iter().all(|&v| v == 0) {
-                let v = row[0] as f32 * self.c[0][0];
-                for x in 0..8 {
-                    tmp[y * 8 + x] = v;
-                }
-                continue;
-            }
-            for x in 0..8 {
-                let mut s = 0.0;
-                for u in 0..8 {
-                    s += self.c[x][u] * row[u] as f32;
-                }
-                tmp[y * 8 + x] = s;
-            }
-        }
-        // Sütunlar
-        for x in 0..8 {
-            for y in 0..8 {
-                let mut s = 0.0;
-                for v in 0..8 {
-                    s += self.c[y][v] * tmp[v * 8 + x];
-                }
-                let p = s + 128.0;
-                out[y * 8 + x] = if p <= 0.0 {
-                    0
-                } else if p >= 255.0 {
-                    255
-                } else {
-                    (p + 0.5) as u8
-                };
-            }
-        }
-    }
 }

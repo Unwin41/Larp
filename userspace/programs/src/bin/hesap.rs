@@ -228,13 +228,13 @@ impl App for Calc {
         c.fill(c.bounds(), WIN_BG);
         // Ekran
         let d = Rect::new(GAP, GAP, self.w - 2 * GAP, DISPLAY_H - GAP);
-        c.round_rect(d, 8, 0x15161e);
+        c.round_rect(d, 8, INSET);
         let ew = Font::Regular.width(&self.expr);
         c.text_fit((d.right() - 12 - ew).max(d.x + 12), d.y + 10, &self.expr, MUTED, Font::Regular, d.w - 24);
         let main = if self.error { "Hata" } else { self.input.as_str() };
-        let font = if Font::LargeBold.width(main) <= d.w - 24 { Font::LargeBold } else { Font::Bold };
+        let font = if Font::Large.width(main) <= d.w - 24 { Font::Large } else { Font::Regular };
         let mw = font.width(main);
-        c.text((d.right() - 12 - mw).max(d.x + 12), d.bottom() - 12 - font.height(), main, if self.error { RED } else { WHITE }, font);
+        c.text((d.right() - 12 - mw).max(d.x + 12), d.bottom() - 12 - font.height(), main, if self.error { RED } else { TEXT }, font);
         // Tuşlar
         for (r, row) in KEYS.iter().enumerate() {
             for (col, k) in row.iter().enumerate() {
@@ -244,14 +244,14 @@ impl App for Calc {
                 let rect = self.key_rect(r, col);
                 let pressed = self.pressed == Some((r, col));
                 let (bg, fg) = match *k {
-                    "=" => (0x3d59a1, WHITE),
-                    "+" | "−" | "×" | "÷" => (if self.op == Some(k.chars().next().unwrap()) && self.fresh { 0x4a3f6b } else { 0x2f2a45 }, ACCENT_2),
-                    "C" | "±" | "%" => (SURFACE_2, ORANGE),
+                    "=" => (ACCENT_STRONG, WHITE),
+                    "+" | "−" | "×" | "÷" => (if self.op == Some(k.chars().next().unwrap()) && self.fresh { SELECTION } else { SURFACE_2 }, ACCENT),
+                    "C" | "±" | "%" => (SURFACE_2, TEXT_DIM),
                     _ => (SURFACE, TEXT),
                 };
                 let bg = if pressed { gui::gfx::mix(bg, WHITE, 40) } else { bg };
                 c.round_rect(rect, 8, bg);
-                c.text_center(rect, k, fg, Font::LargeBold);
+                c.text_center(rect, k, fg, Font::Large);
             }
         }
         Some(c.bounds())

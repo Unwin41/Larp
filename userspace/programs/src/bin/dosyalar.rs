@@ -864,7 +864,7 @@ impl Files {
             self.path_input.rect = pr;
             self.path_input.paint(c);
         } else {
-            c.round_rect(pr, 6, 0x15161e);
+            c.round_rect(pr, 6, INSET);
             let mut parts: Vec<(String, String)> = vec![(String::from("/"), String::from("/"))];
             let mut acc = String::new();
             for seg in self.path.split('/').filter(|s| !s.is_empty()) {
@@ -914,7 +914,7 @@ impl Files {
 
     fn paint_sidebar(&self, c: &mut Canvas) {
         let h = self.h;
-        c.fill(Rect::new(0, TOOLBAR_H, SIDEBAR_W, h - TOOLBAR_H - STATUS_H), 0x181922);
+        c.fill(Rect::new(0, TOOLBAR_H, SIDEBAR_W, h - TOOLBAR_H - STATUS_H), TITLE_INACTIVE);
         c.vline(SIDEBAR_W - 1, TOOLBAR_H, h - TOOLBAR_H - STATUS_H, BORDER);
         for (i, (p, r)) in self.places.iter().zip(self.place_rects()).enumerate() {
             if r.bottom() > h - STATUS_H {
@@ -944,7 +944,7 @@ impl Files {
         if self.view == View::List {
             // Başlık satırı
             let hr = Rect::new(m.x, m.y, m.w, HEADER_H);
-            c.fill(hr, 0x1b1c26);
+            c.fill(hr, SURFACE);
             c.hline(m.x, hr.bottom() - 1, m.w, BORDER);
             let (size_r, date_x, show_date) = self.header_cols();
             let col = |c: &mut Canvas, label: &str, x: i32, right: bool, by: SortBy| {

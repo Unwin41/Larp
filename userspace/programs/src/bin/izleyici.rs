@@ -103,12 +103,12 @@ fn push(q: &mut VecDeque<u32>, v: u32) {
 /// Alanı doldurulmuş çizgi grafiği.
 fn graph(c: &mut Canvas, r: Rect, data: &VecDeque<u32>, color: u32, title: &str, value: &str) {
     c.round_rect(r, 8, SURFACE);
-    c.text(r.x + 12, r.y + 10, title, TEXT_DIM, Font::Bold);
-    let vw = Font::Bold.width(value);
-    c.text(r.right() - 12 - vw, r.y + 10, value, color, Font::Bold);
+    c.text(r.x + 12, r.y + 12, title, TEXT_DIM, Font::Regular);
+    let vw = Font::Regular.width(value);
+    c.text(r.right() - 12 - vw, r.y + 12, value, TEXT, Font::Regular);
     let g = Rect::new(r.x + 12, r.y + 36, r.w - 24, r.h - 48);
     for i in 1..4 {
-        c.hline(g.x, g.y + g.h * i / 4, g.w, 0x2a2f45);
+        c.hline(g.x, g.y + g.h * i / 4, g.w, HAIRLINE);
     }
     if data.is_empty() {
         return;
@@ -175,14 +175,14 @@ impl App for Monitor {
         let cpu_now = self.cpu.back().copied().unwrap_or(0);
         graph(c, Rect::new(12, 12, gw, GRAPH_H), &self.cpu, ACCENT, "İşlemci", &alloc::format!("%{cpu_now}"));
         let mem_txt = alloc::format!("{} / {}", human(self.used_mem), human(self.total_mem));
-        graph(c, Rect::new(24 + gw, 12, gw, GRAPH_H), &self.mem, GREEN, "Bellek", &mem_txt);
+        graph(c, Rect::new(24 + gw, 12, gw, GRAPH_H), &self.mem, TEXT_DIM, "Bellek", &mem_txt);
 
         // Süreç tablosu
         let top = self.table_top();
         let cols = [(16, "PID"), (72, "Ad"), (w - 300, "Durum"), (w - 200, "Bellek"), (w - 100, "İşlemci")];
         c.fill(Rect::new(8, top - 26, w - 16, 24), SURFACE);
         for (x, name) in cols {
-            c.text(x, top - 22, name, MUTED, Font::Bold);
+            c.text(x, top - 22, name, MUTED, Font::Regular);
         }
         let vis = self.visible_rows();
         let sel = self.selected_index();

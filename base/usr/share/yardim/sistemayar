@@ -1,9 +1,11 @@
 AD
-    sistemayar - saat dilimini ve makine adını değiştirir
+    sistemayar - saat dilimini, makine adını ve ağ ayarını değiştirir
 
 KULLANIM
     sistemayar saatdilimi [DEĞER]
     sistemayar makineadi [AD]
+    sistemayar ag ethN dhcp
+    sistemayar ag ethN ADRES/ÖNEK [gw ADRES] [dns ADRES]
 
 AÇIKLAMA
     Değer verilmezse geçerli ayarı yazar. Değer verilirse doğrular ve
@@ -17,9 +19,12 @@ AÇIKLAMA
 
     Makine adı küçük harf, rakam ve '-' içerebilir (en çok 63 karakter).
 
+    `ag` arayüzü hemen yapılandırır ve ayarı açılışta da geçerli olsun diye
+    /etc/ag dosyasına yazar; dhcp bu kaydı siler.
+
 ÖRNEKLER
     sistemayar saatdilimi UTC+3
     sistemayar makineadi calisma-masasi
 
 BAKINIZ
-    ayarlar, date, ntp
+    ayarlar, date, ifconfig, ntp

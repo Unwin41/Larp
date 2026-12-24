@@ -50,6 +50,83 @@ pub fn resolve_error(e: crate::Error) -> &'static str {
     }
 }
 
+/// `n`. arayüze sabit IPv4 ayarı verir (yalnızca kök).
+pub fn configure(n: usize, ip: Ip, netmask: Ip, gateway: Ip, dns: Ip) -> Result<()> {
+    let c = larp_abi::net::NetConf { ip, netmask, gateway, dns };
+    sys::call(sys::nr::NETCONF, &[n, 0, &c as *const _ as usize]).map(|_| ())
+}
+
+/// `n`. arayüzde DHCP'yi yeniden başlatır (yalnızca kök).
+pub fn dhcp(n: usize) -> Result<()> {
+    sys::call(sys::nr::NETCONF, &[n, 1, 0]).map(|_| ())
+}
+
+/// Önek uzunluğundan maske (24 → 255.255.255.0)
+pub fn prefix_mask(bits: u32) -> Ip {
+    let m = if bits == 0 { 0 } else { u32::MAX << (32 - bits.min(32)) };
+    m.to_be_bytes()
+}
+
+/// Elle ağ ayarı: "eth0 dhcp" ya da "eth0 ADRES/ÖNEK [gw ADRES] [dns ADRES]"
+/// (`ifconfig`, `/etc/ag` ve Ayarlar aynı biçimi kullanır).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IfaceConf {
+    pub index: usize,
+    /// `None`: DHCP; yoksa (adres, önek, ağ geçidi, DNS)
+    pub fixed: Option<(Ip, u32, Ip, Ip)>,
+}
+
+impl IfaceConf {
+    pub fn parse(words: &[&str]) -> core::result::Result<IfaceConf, alloc::string::String> {
+        use alloc::format;
+        let (Some(name), Some(what)) = (words.first(), words.get(1)) else {
+            return Err("arayüz ve ayar gerekli".into());
+        };
+        let index = name.strip_prefix("eth").and_then(|x| x.parse().ok()).ok_or_else(|| format!("{name}: bilinmeyen arayüz"))?;
+        if *what == "dhcp" {
+            if words.len() > 2 {
+                return Err(format!("bilinmeyen seçenek: {}", words[2]));
+            }
+            return Ok(IfaceConf { index, fixed: None });
+        }
+        let (addr, prefix) = what.split_once('/').unwrap_or((what, "24"));
+        let ip = parse_ip(addr).ok_or_else(|| format!("{addr}: geçersiz adres"))?;
+        let bits: u32 = prefix.parse().ok().filter(|b| (1..=32).contains(b)).ok_or_else(|| format!("/{prefix}: geçersiz önek"))?;
+        let (mut gw, mut dns) = ([0u8; 4], [0u8; 4]);
+        for pair in words[2..].chunks(2) {
+            let v = pair.get(1).and_then(|v| parse_ip(v)).ok_or_else(|| format!("{}: adres bekleniyordu", pair[0]))?;
+            match pair[0] {
+                "gw" | "ag-gecidi" => gw = v,
+                "dns" => dns = v,
+                o => return Err(format!("bilinmeyen seçenek: {o}")),
+            }
+        }
+        Ok(IfaceConf { index, fixed: Some((ip, bits, gw, dns)) })
+    }
+
+    /// Ayarı çekirdeğe uygular (yalnızca kök).
+    pub fn apply(&self) -> Result<()> {
+        match self.fixed {
+            None => dhcp(self.index),
+            Some((ip, bits, gw, dns)) => configure(self.index, ip, prefix_mask(bits), gw, dns),
+        }
+    }
+}
+
+impl core::fmt::Display for IfaceConf {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "eth{}", self.index)?;
+        let Some((ip, bits, gw, dns)) = self.fixed else { return f.write_str(" dhcp") };
+        write!(f, " {}/{bits}", fmt_ip(&ip))?;
+        for (k, v) in [("gw", gw), ("dns", dns)] {
+            if v != [0; 4] {
+                write!(f, " {k} {}", fmt_ip(&v))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `n`. ağ arayüzünün bilgisi.
 pub fn interface(n: usize) -> Result<NetInfo> {
     let mut info = NetInfo::default();
@@ -192,5 +269,14 @@ impl IcmpSocket {
             &[self.file.fd(), buf.as_mut_ptr() as usize, buf.len(), &mut a as *mut _ as usize, timeout_ms.max(1) as usize],
         )?;
         Ok((n, a.ip))
+    }
+}
+
+impl crate::http::Io for TcpStream {
+    fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, ()> {
+        TcpStream::read(self, buf).map_err(|_| ())
+    }
+    fn write_all(&mut self, data: &[u8]) -> core::result::Result<(), ()> {
+        TcpStream::write_all(self, data).map_err(|_| ())
     }
 }

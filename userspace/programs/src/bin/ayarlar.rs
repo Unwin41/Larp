@@ -110,6 +110,13 @@ struct Settings {
     /// Klavye odağı saat dilimi listesinde mi (Tab ile değişir)
     zones_focus: bool,
     seconds: Switch,
+    // Ağ (eth0)
+    net_mode: Tabs,
+    /// Adres/önek, ağ geçidi, DNS
+    net_in: [TextInput; 3],
+    b_net: Button,
+    /// Tab ile dolaşılan alan: 0 kip, 1–3 metin kutuları
+    net_focus: Option<usize>,
     // Ekran ve kilit
     lock_tabs: Tabs,
     // Sistem
@@ -194,6 +201,10 @@ impl Settings {
             zones,
             zones_focus: false,
             seconds: Switch::new(false),
+            net_mode: Tabs::new(&["DHCP (otomatik)", "Elle"]),
+            net_in: [TextInput::new("192.168.1.20/24"), TextInput::new("isteğe bağlı"), TextInput::new("isteğe bağlı")],
+            b_net: Button::new("Uygula").accent(),
+            net_focus: None,
             lock_tabs: Tabs::new(&["Kapalı", "1 dk", "5 dk", "10 dk", "15 dk", "30 dk"]),
             host,
             b_host: Button::new("Kaydet").accent(),
@@ -320,7 +331,11 @@ impl Settings {
             self.zones_focus = false;
             self.zones.focused = false;
             self.side.focused = true;
+            self.focus_net(None);
             self.dirty = true;
+            if p == Page::Network {
+                self.load_net();
+            }
             if p == Page::Time {
                 self.select_current_zone();
             }
@@ -358,6 +373,57 @@ impl Settings {
         let name = self.host.text.trim().to_string();
         match run("/bin/sistemayar", &["makineadi", &name]) {
             Ok(_) => self.message(format!("Makine adı “{name}” olarak kaydedildi. Yeni terminallerde görünür."), false),
+            Err(e) => self.message(e, true),
+        }
+    }
+
+    /// Ağ alanlarının ilk değerleri: /etc/ag'de eth0 için elle ayar varsa o,
+    /// yoksa arayüzün şu anki (DHCP) adresi.
+    fn load_net(&mut self) {
+        use larp::net::{IfaceConf, fmt_ip};
+        let saved = larp::fs::read_to_string("/etc/ag").unwrap_or_default().lines().find_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            IfaceConf::parse(&words).ok().filter(|c| c.index == 0 && c.fixed.is_some())
+        });
+        self.net_mode.current = saved.is_some() as usize;
+        let fixed = saved.and_then(|c| c.fixed).or_else(|| {
+            let i = larp::net::interface(0).ok().filter(|i| i.ip != [0; 4])?;
+            Some((i.ip, prefix_len(&i.netmask), i.gateway, i.dns))
+        });
+        if let Some((ip, bits, gw, dns)) = fixed {
+            let opt = |a: [u8; 4]| if a == [0; 4] { String::new() } else { fmt_ip(&a) };
+            self.net_in[0].set_text(&format!("{}/{bits}", fmt_ip(&ip)));
+            self.net_in[1].set_text(&opt(gw));
+            self.net_in[2].set_text(&opt(dns));
+        }
+    }
+
+    fn focus_net(&mut self, f: Option<usize>) {
+        self.net_focus = f;
+        for (i, t) in self.net_in.iter_mut().enumerate() {
+            t.focused = f == Some(i + 1);
+        }
+        if f.is_some() {
+            self.side.focused = false;
+        }
+        self.dirty = true;
+    }
+
+    fn save_net(&mut self) {
+        let mut args: Vec<&str> = Vec::from(["ag", "eth0"]);
+        if self.net_mode.current == 0 {
+            args.push("dhcp");
+        } else {
+            args.push(self.net_in[0].text.trim());
+            for (k, t) in [("gw", &self.net_in[1]), ("dns", &self.net_in[2])] {
+                if !t.text.trim().is_empty() {
+                    args.extend([k, t.text.trim()]);
+                }
+            }
+        }
+        match run("/bin/sistemayar", &args) {
+            Ok(_) if self.net_mode.current == 0 => self.message(String::from("Adres DHCP ile yeniden isteniyor."), false),
+            Ok(s) => self.message(format!("Uygulandı: {s}"), false),
             Err(e) => self.message(e, true),
         }
     }
@@ -430,8 +496,8 @@ impl Settings {
             }
             if selected {
                 c.circle(tr.right() - 16, tr.y + 16, 11, ACCENT);
-                c.line(tr.right() - 21, tr.y + 16, tr.right() - 17, tr.y + 20, 2, 0x16161e);
-                c.line(tr.right() - 17, tr.y + 20, tr.right() - 11, tr.y + 12, 2, 0x16161e);
+                c.line(tr.right() - 21, tr.y + 16, tr.right() - 17, tr.y + 20, 2, INSET);
+                c.line(tr.right() - 17, tr.y + 20, tr.right() - 11, tr.y + 12, 2, INSET);
             }
             c.text_fit(x + 2, y + THUMB_H + 8, &w.name, if selected { WHITE } else { TEXT_DIM }, Font::Small, THUMB_W - 4);
         }
@@ -523,7 +589,7 @@ impl Settings {
                 if kr.right() > rr.right() - 14 {
                     break;
                 }
-                c.round_rect(kr, 4, if sel { 0x34406a } else { SURFACE_2 });
+                c.round_rect(kr, 4, if sel { SELECTION } else { SURFACE_2 });
                 let kw = Font::SmallBold.width(k);
                 c.text(kr.x + (22 - kw) / 2, ky + 5, k, TEXT, Font::SmallBold);
                 kx += 25;
@@ -563,7 +629,7 @@ impl Settings {
     }
 
     fn paint_network(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Ağ", "Ağ bağdaştırıcıları ve adresleri (DHCP ile kendiliğinden alınır).");
+        let mut y = Self::header(c, r, "Ağ", "Ağ bağdaştırıcıları; adres DHCP ile kendiliğinden ya da elle verilir.");
         let x = r.x + PAD;
         let mut n = 0;
         while let Ok(i) = larp::net::interface(n) {
@@ -585,7 +651,7 @@ impl Settings {
                 ("Alınan", format!("{} ({} paket)", human(i.rx_bytes), i.rx_packets)),
                 ("Gönderilen", format!("{} ({} paket)", human(i.tx_bytes), i.tx_packets)),
             ];
-            let row = 28;
+            let row = 24;
             let card = Rect::new(x, y, r.w - 2 * PAD, 56 + lines.len() as i32 * row);
             c.round_rect(card, 10, SURFACE);
             icons::draw(c, Icon::Network, card.x + 18, card.y + 14, 24);
@@ -599,6 +665,9 @@ impl Settings {
                 ly += row;
             }
             y = card.bottom() + 14;
+            if n == 0 {
+                y = self.paint_net_form(c, Rect::new(x, y, r.w - 2 * PAD, 0));
+            }
             n += 1;
             if y > r.bottom() - 100 {
                 break;
@@ -609,6 +678,33 @@ impl Settings {
             c.round_rect(card, 10, SURFACE);
             Self::row_label(c, card.x + 18, card.y, card.h, "Ağ kartı bulunamadı", "Desteklenen kartlar: virtio-net, Intel e1000/e1000e");
         }
+    }
+
+    /// eth0'ın DHCP/elle seçimi ve adres alanları; alt kenarı döndürür
+    fn paint_net_form(&mut self, c: &mut Canvas, r: Rect) -> i32 {
+        let manual = self.net_mode.current == 1;
+        let bw = self.b_net.pref_w().max(90);
+        if self.net_focus == Some(0) {
+            c.round_rect(Rect::new(r.x - 2, r.y - 2, r.w - bw - 12, 36), 8, SURFACE);
+        }
+        self.net_mode.rect = Rect::new(r.x, r.y, r.w - bw - 12, 32);
+        self.net_mode.paint(c);
+        self.b_net.rect = Rect::new(r.right() - bw, r.y, bw, 32);
+        self.b_net.paint(c);
+        if !manual {
+            for t in &mut self.net_in {
+                t.rect = Rect::default();
+            }
+            return r.y + 46;
+        }
+        let w = (r.w - 24) / 3;
+        for (i, (t, label)) in self.net_in.iter_mut().zip(["Adres/önek", "Ağ geçidi", "DNS sunucusu"]).enumerate() {
+            let x = r.x + i as i32 * (w + 12);
+            c.text(x, r.y + 42, label, TEXT_DIM, Font::Small);
+            t.rect = Rect::new(x, r.y + 60, w, 34);
+            t.paint(c);
+        }
+        r.y + 108
     }
 
     fn paint_display(&mut self, c: &mut Canvas, r: Rect) {
@@ -774,6 +870,8 @@ impl App for Settings {
             self.kb_test.paste(text);
         } else if self.host.focused {
             self.host.paste(text);
+        } else if let Some(t) = self.net_in.iter_mut().find(|t| t.focused) {
+            t.paste(text);
         }
         self.dirty = true;
     }
@@ -806,6 +904,34 @@ impl App for Settings {
                 InputEvent::Submit => self.save_host(),
                 InputEvent::Cancel => self.host.focused = false,
                 _ => {}
+            }
+            self.dirty = true;
+            return;
+        }
+        if self.page == Page::Network && ev.code == key::TAB {
+            let last = if self.net_mode.current == 1 { 3 } else { 0 };
+            let next = match self.net_focus {
+                None => Some(0),
+                Some(i) if i < last => Some(i + 1),
+                Some(_) => None,
+            };
+            self.focus_net(next);
+            self.side.focused = next.is_none();
+            return;
+        }
+        if let Some(f) = self.net_focus {
+            if ev.code == key::ESC {
+                self.focus_net(None);
+                self.side.focused = true;
+            } else if f == 0 {
+                match ev.code {
+                    key::LEFT => self.net_mode.current = 0,
+                    key::RIGHT => self.net_mode.current = 1,
+                    key::ENTER => self.save_net(),
+                    _ => {}
+                }
+            } else if self.net_in[f - 1].key(ev, ctx) == InputEvent::Submit {
+                self.save_net();
             }
             self.dirty = true;
             return;
@@ -943,7 +1069,19 @@ impl App for Settings {
                     ListEvent::None => {}
                 }
             }
-            Page::Network => {}
+            Page::Network => {
+                if self.net_mode.mouse(ev) {
+                    self.focus_net(Some(0));
+                }
+                for i in 0..self.net_in.len() {
+                    if self.net_in[i].rect.w > 0 && self.net_in[i].mouse(ev) != InputEvent::None && ev.kind == MouseKind::Down {
+                        self.focus_net(Some(i + 1));
+                    }
+                }
+                if self.b_net.mouse(ev) {
+                    self.save_net();
+                }
+            }
             Page::Display => {
                 if self.lock_tabs.mouse(ev) {
                     let m = LOCK_MINS[self.lock_tabs.current];

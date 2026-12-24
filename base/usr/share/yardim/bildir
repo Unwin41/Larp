@@ -1,0 +1,18 @@
+AD
+    bildir - masaüstünde bildirim gösterir
+
+KULLANIM
+    bildir [-b BAŞLIK] MESAJ...
+
+AÇIKLAMA
+    Açık masaüstüne bağlanıp iletiyi sağ üst köşede birkaç saniye gösterir.
+    Masaüstü çalışmıyorsa hata verir.
+
+SEÇENEKLER
+    -b BAŞLIK    bildirimin başlığı (öntanımlı "Bildirim")
+
+ÖRNEKLER
+    uzun-is ; bildir -b Derleme 'İş bitti'
+
+BAKINIZ
+    masa, saat

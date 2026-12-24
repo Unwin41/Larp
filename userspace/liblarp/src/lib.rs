@@ -24,6 +24,7 @@ pub mod env;
 pub mod fb;
 pub mod fs;
 pub mod glob;
+pub mod http;
 pub mod io;
 pub mod local;
 pub mod math;
@@ -39,6 +40,7 @@ pub mod system;
 pub mod term;
 pub mod thread;
 pub mod time;
+pub mod tls;
 pub mod tty;
 pub mod users;
 

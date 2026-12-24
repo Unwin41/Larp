@@ -75,7 +75,7 @@ impl Button {
         let bg = if !self.enabled {
             SURFACE
         } else if self.accent {
-            if self.pressed { 0x34508f } else if self.hover { 0x4d6bc0 } else { 0x3d59a1 }
+            if self.pressed { mix(ACCENT_STRONG, BLACK, 50) } else if self.hover { ACCENT_HOVER } else { ACCENT_STRONG }
         } else if self.pressed || self.active {
             SELECTION
         } else if self.hover {
@@ -318,7 +318,7 @@ impl TextInput {
         self.keep_visible();
         let r = self.rect;
         c.round_rect(r, 6, if self.focused { ACCENT } else { BORDER });
-        c.round_rect(r.inset(1), 5, 0x16161e);
+        c.round_rect(r.inset(1), 5, INSET);
         let inner = self.inner();
         let old = c.clip;
         c.set_clip(inner.intersect(&old));
@@ -545,11 +545,11 @@ impl ScrollBar {
         }
         let t = self.thumb();
         let col = if self.drag.is_some() {
-            0x5a6390
+            mix(BORDER_ACTIVE, TEXT, 60)
         } else if self.hover {
-            0x4a5380
+            mix(BORDER_ACTIVE, TEXT, 30)
         } else {
-            0x3b4261
+            BORDER_ACTIVE
         };
         c.round_rect(Rect::new(t.x + 2, t.y + 2, t.w - 4, t.h - 4), (t.w - 4) / 2, col);
     }
@@ -1205,11 +1205,11 @@ impl Checkbox {
         if self.checked {
             c.round_rect(b, 5, ACCENT);
             let (cx, cy) = (b.x + 9, b.y + 9);
-            c.line(cx - 5, cy, cx - 1, cy + 4, 2, 0x16161e);
-            c.line(cx - 1, cy + 4, cx + 5, cy - 4, 2, 0x16161e);
+            c.line(cx - 5, cy, cx - 1, cy + 4, 2, INSET);
+            c.line(cx - 1, cy + 4, cx + 5, cy - 4, 2, INSET);
         } else {
             c.round_rect(b, 5, if self.hover { ACCENT } else { BORDER_ACTIVE });
-            c.round_rect(b.inset(2), 3, 0x16161e);
+            c.round_rect(b.inset(2), 3, INSET);
         }
         let fh = Font::Regular.height();
         c.text(b.right() + 10, r.y + (r.h - fh) / 2, &self.label, TEXT, Font::Regular);
@@ -1245,7 +1245,7 @@ impl Switch {
 
     pub fn paint(&self, c: &mut Canvas) {
         let r = Rect::new(self.rect.x, self.rect.y + (self.rect.h - Self::H) / 2, Self::W, Self::H);
-        c.round_rect(r, Self::H / 2, if self.on { ACCENT } else { 0x3b4261 });
+        c.round_rect(r, Self::H / 2, if self.on { ACCENT } else { BORDER_ACTIVE });
         let kx = if self.on { r.right() - Self::H / 2 } else { r.x + Self::H / 2 };
         c.circle(kx, r.y + Self::H / 2, Self::H / 2 - 3, WHITE);
     }
@@ -1279,11 +1279,11 @@ impl Slider {
 
     pub fn paint(&self, c: &mut Canvas) {
         let t = self.track();
-        c.round_rect(t, 2, 0x3b4261);
+        c.round_rect(t, 2, BORDER_ACTIVE);
         let span = (self.max - self.min).max(1);
         let fx = t.x + ((self.value - self.min) as i64 * t.w as i64 / span as i64) as i32;
         c.round_rect(Rect::new(t.x, t.y, fx - t.x, t.h), 2, ACCENT);
-        c.circle(fx, t.y + 2, 8, if self.drag { WHITE } else { 0xe0e6ff });
+        c.circle(fx, t.y + 2, 8, if self.drag { WHITE } else { TEXT });
     }
 
     fn set_from(&mut self, x: i32) -> bool {
@@ -1690,7 +1690,7 @@ impl TextArea {
         let tr = self.text_rect();
         let fh = self.font.height();
         if self.line_numbers {
-            c.fill(Rect::new(r.x, r.y, g - 8, r.h), 0x16161e);
+            c.fill(Rect::new(r.x, r.y, g - 8, r.h), INSET);
         }
         let sel = self.selection();
         let first = self.bar.pos.max(0) as usize;
@@ -1703,11 +1703,11 @@ impl TextArea {
             if self.line_numbers {
                 let n = format!("{}", li + 1);
                 let nw = Font::Mono.width(&n);
-                c.text(r.x + g - 16 - nw, y + 1, &n, if cur_line { TEXT_DIM } else { 0x414868 }, Font::Mono);
+                c.text(r.x + g - 16 - nw, y + 1, &n, if cur_line { TEXT_DIM } else { BORDER_ACTIVE }, Font::Mono);
             }
             c.set_clip(tr.intersect(&old));
             if cur_line && self.focused && sel.is_none() {
-                c.fill(Rect::new(tr.x, y, tr.w, lh), 0x191a29);
+                c.fill(Rect::new(tr.x, y, tr.w, lh), SURFACE);
             }
             let x0 = tr.x + 4 - self.scroll_x;
             if let Some((a, b)) = sel

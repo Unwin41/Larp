@@ -1,15 +1,20 @@
 AD
-    httpd - basit HTTP dosya sunucusu
+    httpd - HTTP/1.1 dosya sunucusu ve CGI
 
 KULLANIM
-    httpd [-p port] [dizin]
+    httpd [-p PORT] [DİZİN]
 
 AÇIKLAMA
-    Dizini (varsayılan /) HTTP/1.0 ile sunar; dizinler için içerik listesi
-    üretir. Varsayılan port 80'dir. Arka planda çalıştırmak için `httpd &`.
+    Dizini (öntanımlı /) HTTP/1.1 ile sunar; index.html yoksa içerik listesi
+    üretir. Her bağlantı ayrı iş parçacığındadır ve istekler arasında açık
+    kalır. Öntanımlı port 80'dir. Arka planda çalıştırmak için `httpd &`.
+
+    DİZİN/cgi-bin/ altındaki programlar ve .sh / .lsh betikleri CGI olarak
+    çalıştırılır: istek REQUEST_METHOD, QUERY_STRING, PATH_INFO gibi ortam
+    değişkenlerinden, gövde standart girişten okunur.
 
 SEÇENEKLER
-    -p port    dinlenecek port
+    -p PORT    dinlenecek port
 
 ÖRNEKLER
     httpd -p 8080 /home/larp &

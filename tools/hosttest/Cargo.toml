@@ -12,10 +12,5 @@ description = "Larp çekirdeği ve liblarp'ın donanımdan bağımsız parçalar
 path = "src/lib.rs"
 
 [dependencies]
-kripto = { path = "../../userspace/kripto" }
-
-# TLS 1.3 istemcisini gerçek sunuculara (openssl s_server) karşı dener:
-# tools/kripto-tls.sh
-[[bin]]
-name = "tls-dene"
-path = "src/bin/tls_dene.rs"
+# gui kütüphanesinin (yazı tipi çizici) kullandığı matematik işlevleri
+libm = "0.2"

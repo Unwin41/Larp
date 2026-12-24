@@ -463,5 +463,51 @@ mod regex_tests {
     #[test]
     fn invalid_patterns() {
         assert!(Regex::new("[abc", false).is_err());
+        assert!(Regex::new("(ab", false).is_err());
+        assert!(Regex::new("a{3,1}", false).is_err());
+        assert!(Regex::new("(a)\\2", false).is_err());
+    }
+
+    fn caps(re: &Regex, t: &str) -> Vec<Option<String>> {
+        let chars: Vec<char> = t.chars().collect();
+        re.captures_chars(&chars, 0).unwrap().iter().map(|c| c.map(|(s, e)| chars[s..e].iter().collect())).collect()
+    }
+
+    #[test]
+    fn groups_alternation_repeats() {
+        let re = Regex::new("(\\w+)@(\\w+)\\.(com|org)", false).unwrap();
+        assert_eq!(caps(&re, "yaz: ali@larp.org!"), vec![Some("ali@larp.org".into()), Some("ali".into()), Some("larp".into()), Some("org".into())]);
+        assert_eq!(find("a{2,3}", "caaaab"), Some((1, 4)));
+        assert_eq!(find("a{2}", "a aa"), Some((2, 4)));
+        assert_eq!(find("x(ab|cd)+y", "--xabcdaby--"), Some((2, 10)));
+        assert_eq!(find("[[:digit:]]+", "v=2026"), Some((2, 6)));
+        assert_eq!(find("\\bkedi\\b", "kediler kedi"), Some((8, 12)));
+        assert_eq!(find("(.)\\1", "abccd"), Some((2, 4)));
+        assert!(Regex::new("İSTANBUL", true).unwrap().is_match("istanbul"));
+        assert!(Regex::new("LINUX", true).unwrap().is_match("linux"));
+        // Tembel olmayan, en soldaki eşleşme; konumlar karakter sayısıyla
+        assert_eq!(find("ş+", "aşşb"), Some((1, 3)));
+    }
+
+    #[test]
+    fn basic_syntax() {
+        let re = Regex::new_basic("\\(a\\+\\)-\\1", false).unwrap();
+        assert!(re.is_match("xaa-aay"));
+        assert!(!re.is_match("aa-b"));
+        let re = Regex::new_basic("a+b?(c)", false).unwrap();
+        assert!(re.is_match("a+b?(c)"));
+        assert!(Regex::new_basic("ab\\{2\\}", false).unwrap().is_match("abb"));
+        assert!(Regex::new_basic("x\\|y", false).unwrap().is_match("y"));
+        assert!(Regex::new_basic("*a", false).unwrap().is_match("*a"));
+    }
+
+    #[test]
+    fn no_blowup() {
+        let long = "a".repeat(5000);
+        let t = std::time::Instant::now();
+        assert!(!Regex::new("(a+)+b", false).unwrap().is_match(&long));
+        assert!(Regex::new("(a*)*", false).unwrap().is_match(&long));
+        assert!(!Regex::new("(a|aa)*c", false).unwrap().is_match(&long));
+        assert!(t.elapsed().as_secs() < 5, "çok yavaş: {:?}", t.elapsed());
     }
 }

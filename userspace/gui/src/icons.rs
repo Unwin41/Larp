@@ -153,18 +153,18 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
             c.line_q(qx + q(10), qy + q(10), qx + q(26), qy + q(10), lw, TEXT_DIM);
             c.line_q(qx + q(10), qy + q(10), qx + q(10), qy + q(38), lw, TEXT_DIM);
             c.line_q(qx + q(10), qy + q(38), qx + q(26), qy + q(38), lw, TEXT_DIM);
-            c.line_q(qx + q(20), qy + q(24), qx + q(40), qy + q(24), lw, ACCENT);
-            c.line_q(qx + q(32), qy + q(16), qx + q(40), qy + q(24), lw, ACCENT);
-            c.line_q(qx + q(32), qy + q(32), qx + q(40), qy + q(24), lw, ACCENT);
+            c.line_q(qx + q(20), qy + q(24), qx + q(40), qy + q(24), lw, TEXT_DIM);
+            c.line_q(qx + q(32), qy + q(16), qx + q(40), qy + q(24), lw, TEXT_DIM);
+            c.line_q(qx + q(32), qy + q(32), qx + q(40), qy + q(24), lw, TEXT_DIM);
         }
         Icon::Reboot => {
-            ring(c, x + s / 2, y + s / 2, s * 15 / 48, lw, YELLOW, true);
-            c.line_q(qx + q(34), qy + q(8), qx + q(34), qy + q(17), lw, YELLOW);
-            c.line_q(qx + q(34), qy + q(17), qx + q(25), qy + q(17), lw, YELLOW);
+            ring(c, x + s / 2, y + s / 2, s * 15 / 48, lw, TEXT_DIM, true);
+            c.line_q(qx + q(34), qy + q(8), qx + q(34), qy + q(17), lw, TEXT_DIM);
+            c.line_q(qx + q(34), qy + q(17), qx + q(25), qy + q(17), lw, TEXT_DIM);
         }
         Icon::Power => {
-            ring(c, x + s / 2, y + s / 2 + px(2), s * 15 / 48, lw, RED, false);
-            c.line_q(qx + q(24), qy + q(6), qx + q(24), qy + q(24), lw, RED);
+            ring(c, x + s / 2, y + s / 2 + px(2), s * 15 / 48, lw, TEXT_DIM, false);
+            c.line_q(qx + q(24), qy + q(6), qx + q(24), qy + q(24), lw, TEXT_DIM);
         }
         Icon::Settings => {
             // Dişli: 8 diş, gövde, ortada delik
@@ -381,9 +381,8 @@ fn ring(c: &mut Canvas, cx: i32, cy: i32, r: i32, w4: i32, color: u32, gap_right
 /// Larp logosu: yuvarlak bloklardan "L" harfi.
 pub fn logo(c: &mut Canvas, x: i32, y: i32, cell: i32) {
     let blocks = [(0, 0), (0, 1), (0, 2), (0, 3), (1, 3), (2, 3)];
-    for (i, (bx, by)) in blocks.iter().enumerate() {
-        let col = mix(ACCENT, ACCENT_2, (i as u32) * 255 / 5);
-        c.round_rect(Rect::new(x + bx * cell, y + by * cell, cell - cell / 8, cell - cell / 8), cell / 4, col);
+    for (bx, by) in blocks.iter() {
+        c.round_rect(Rect::new(x + bx * cell, y + by * cell, cell - cell / 8, cell - cell / 8), cell / 4, ACCENT);
     }
 }
 

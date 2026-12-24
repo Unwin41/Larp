@@ -19,6 +19,8 @@ pub enum Error {
     BadHeader,
     /// CRC32/Adler32 ya da boyut tutmuyor
     Checksum,
+    /// Açılan veri verilen sınırı aştı
+    TooLarge,
 }
 
 impl core::fmt::Display for Error {
@@ -27,6 +29,7 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("veri yarıda kesilmiş"),
             Error::Corrupt(w) => write!(f, "bozuk sıkıştırılmış veri ({w})"),
             Error::BadHeader => f.write_str("tanınmayan başlık (gzip değil)"),
+            Error::TooLarge => f.write_str("açılan veri çok büyük"),
             Error::Checksum => f.write_str("sağlama toplamı tutmuyor"),
         }
     }
@@ -214,8 +217,11 @@ fn fixed_tables() -> (Table, Table) {
     (Table::new(&l).unwrap(), Table::new(&[5u8; 30]).unwrap())
 }
 
-fn inflate_block(b: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table) -> Result<()> {
+fn inflate_block(b: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table, limit: usize) -> Result<()> {
     loop {
+        if out.len() > limit {
+            return Err(Error::TooLarge);
+        }
         let sym = lit.decode(b)?;
         if sym < 256 {
             out.push(sym as u8);
@@ -250,7 +256,12 @@ fn inflate_block(b: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table) -> 
 
 /// Ham DEFLATE akışını açar; açılan veriyi ve tüketilen bayt sayısını döndürür.
 pub fn inflate(data: &[u8]) -> Result<(Vec<u8>, usize)> {
-    let mut out = Vec::with_capacity(data.len() * 3);
+    inflate_limit(data, usize::MAX)
+}
+
+/// [`inflate`] gibi, ama açılan veri `limit` baytı aşarsa hata döndürür.
+pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
+    let mut out = Vec::with_capacity(data.len().saturating_mul(3).min(limit));
     let mut b = Bits { data, pos: 0, buf: 0, cnt: 0, over: 0 };
     let mut fixed: Option<(Table, Table)> = None;
     loop {
@@ -275,7 +286,7 @@ pub fn inflate(data: &[u8]) -> Result<(Vec<u8>, usize)> {
             }
             1 => {
                 let (l, d) = fixed.get_or_insert_with(fixed_tables);
-                inflate_block(&mut b, &mut out, l, d)?;
+                inflate_block(&mut b, &mut out, l, d, limit)?;
             }
             2 => {
                 let hlit = b.bits(5)? as usize + 257;
@@ -315,13 +326,16 @@ pub fn inflate(data: &[u8]) -> Result<(Vec<u8>, usize)> {
                 }
                 let lt = Table::new(&lens[..hlit])?;
                 let dt = Table::new(&lens[hlit..])?;
-                inflate_block(&mut b, &mut out, &lt, &dt)?;
+                inflate_block(&mut b, &mut out, &lt, &dt, limit)?;
             }
             _ => return Err(Error::Corrupt("geçersiz blok türü")),
         }
         if last == 1 {
             break;
         }
+    }
+    if out.len() > limit {
+        return Err(Error::TooLarge);
     }
     b.align();
     Ok((out, b.byte_pos().min(data.len())))
@@ -844,10 +858,15 @@ pub fn zlib_compress(data: &[u8], level: u32) -> Vec<u8> {
 }
 
 pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>> {
+    zlib_decompress_limit(data, usize::MAX)
+}
+
+/// [`zlib_decompress`] gibi, ama açılan veri `limit` baytı aşarsa hata döndürür.
+pub fn zlib_decompress_limit(data: &[u8], limit: usize) -> Result<Vec<u8>> {
     if data.len() < 6 || data[0] & 0x0f != 8 || (((data[0] as u16) << 8) | data[1] as u16) % 31 != 0 || data[1] & 0x20 != 0 {
         return Err(Error::BadHeader);
     }
-    let (body, used) = inflate(&data[2..])?;
+    let (body, used) = inflate_limit(&data[2..], limit)?;
     let t = 2 + used;
     if t + 4 > data.len() {
         return Err(Error::Truncated);

@@ -617,25 +617,25 @@ impl Flac {
                 return Err(e);
             }
         };
-        // Kanal ilişkisini çöz
+        // Kanal ilişkisini çöz (bozuk veride taşma olabilir: sar, panikleme)
         let n = h.block;
         match h.chan_assign {
             8 => {
                 for i in 0..n {
-                    chans[1][i] = chans[0][i] - chans[1][i];
+                    chans[1][i] = chans[0][i].wrapping_sub(chans[1][i]);
                 }
             }
             9 => {
                 for i in 0..n {
-                    chans[0][i] += chans[1][i];
+                    chans[0][i] = chans[0][i].wrapping_add(chans[1][i]);
                 }
             }
             10 => {
                 for i in 0..n {
                     let side = chans[1][i];
                     let mid = (chans[0][i] << 1) | (side & 1);
-                    chans[0][i] = (mid + side) >> 1;
-                    chans[1][i] = (mid - side) >> 1;
+                    chans[0][i] = mid.wrapping_add(side) >> 1;
+                    chans[1][i] = mid.wrapping_sub(side) >> 1;
                 }
             }
             _ => {}

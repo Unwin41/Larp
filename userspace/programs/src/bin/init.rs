@@ -20,6 +20,10 @@ fn main() -> i32 {
         return 1;
     }
     banner();
+    // /etc/ag'deki elle ağ ayarları (DHCP yanıtı sonradan gelirse yok sayılır)
+    if fs::exists("/etc/ag") && fs::exists("/bin/ifconfig") {
+        let _ = Command::new("/bin/ifconfig").arg("--acilis").status();
+    }
     // Saati ağdan eşitle (arka planda; ağ yoksa sessizce vazgeçer).
     if fs::exists("/bin/ntp") {
         let _ = Command::new("/bin/ntp").arg("-a").spawn();

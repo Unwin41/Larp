@@ -148,7 +148,7 @@ impl App for Shot {
         if self.path.is_some() {
             // Önizleme
             let pr = self.preview_rect();
-            c.round_rect(pr, 12, 0x12131c);
+            c.round_rect(pr, 12, INSET);
             if let Some(img) = &self.preview {
                 let x = pr.x + (pr.w - img.w) / 2;
                 let y = pr.y + (pr.h - img.h) / 2;
@@ -192,7 +192,7 @@ impl App for Shot {
                 // Seçim düğmesi
                 let (cx, cy) = (r.right() - 26, r.y + 31);
                 c.circle(cx, cy, 9, if sel { ACCENT } else { BORDER_ACTIVE });
-                c.circle(cx, cy, if sel { 4 } else { 7 }, if sel { 0x16161e } else { SURFACE });
+                c.circle(cx, cy, if sel { 4 } else { 7 }, if sel { INSET } else { SURFACE });
                 y += 72;
             }
             y += 6;

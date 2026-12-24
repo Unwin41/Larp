@@ -235,7 +235,7 @@ impl Viewer {
             for yy in (dst.y..dst.bottom()).step_by(8) {
                 for xx in (dst.x..dst.right()).step_by(8) {
                     let dark = ((xx - x0) / 8 + (yy - y0) / 8) % 2 == 0;
-                    c.fill(Rect::new(xx, yy, 8, 8).intersect(&dst), if dark { 0x2a2c3a } else { 0x3a3d4f });
+                    c.fill(Rect::new(xx, yy, 8, 8).intersect(&dst), if dark { HOVER } else { BORDER_ACTIVE });
                 }
             }
         }
@@ -306,7 +306,7 @@ impl App for Viewer {
             return None;
         }
         self.dirty = false;
-        c.fill(c.bounds(), 0x12131c);
+        c.fill(c.bounds(), INSET);
         // Araç çubuğu
         c.fill(Rect::new(0, 0, self.w, BAR_H), SURFACE);
         c.hline(0, BAR_H - 1, self.w, BORDER);
@@ -335,7 +335,7 @@ impl App for Viewer {
         }
         // Durum çubuğu
         let sy = self.h - STATUS_H;
-        c.fill(Rect::new(0, sy, self.w, STATUS_H), 0x16161e);
+        c.fill(Rect::new(0, sy, self.w, STATUS_H), INSET);
         c.hline(0, sy, self.w, BORDER);
         let fh = Font::Small.height();
         let left = if !self.status.is_empty() {
@@ -534,7 +534,52 @@ fn icons_center(c: &mut Canvas, v: Rect, msg: &str, err: bool) {
 
 larp::main!(main);
 
+/// Masaüstü olmadan: `-i` biçim ve boyut yazar, `-o` PNG'ye dönüştürür.
+fn convert(a: &larp::cli::Args) -> i32 {
+    use larp::cli;
+    let mut status = 0;
+    for f in &a.free {
+        let data = larp::fs::read(f).unwrap_or_else(|e| cli::fail(larp::format!("{f}: {}", e.describe())));
+        let mut img = match image::decode(&data) {
+            Ok(i) => i,
+            Err(e) => {
+                larp::eprintln!("resim: {f}: {e}");
+                status = 1;
+                continue;
+            }
+        };
+        let Some(out) = a.value('o') else {
+            larp::println!("{f}: {} {}x{}", image::kind(&data), img.w, img.h);
+            continue;
+        };
+        if let Some(b) = a.value('b') {
+            let (w, h) = b
+                .split_once('x')
+                .and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)))
+                .filter(|&(w, h)| w > 0 && h > 0)
+                .unwrap_or_else(|| cli::fail("-b GENxYÜK bekleniyordu (ör. 640x480)"));
+            if img.w > w || img.h > h {
+                let (fw, fh) = img.fit(w, h);
+                img = img.scaled(fw, fh);
+            }
+        }
+        if let Err(e) = larp::fs::write(out, &image::encode_png(&img)) {
+            cli::fail(larp::format!("{out}: {}", e.describe()));
+        }
+    }
+    status
+}
+
 fn main() -> i32 {
-    let path = larp::env::args().get(1).copied();
+    let a = larp::cli::parse("ob");
+    let cli_mode = a.has('i') || a.value('o').is_some();
+    if a.help_requested() || (cli_mode && a.free.is_empty()) || (a.value('o').is_some() && a.free.len() != 1) {
+        larp::cli::usage("resim [DOSYA] | resim -i DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ\n  Resmi masaüstünde açar; -i bilgi yazar, -o PNG'ye dönüştürür, -b oranı koruyarak küçültür.");
+        return if a.help_requested() { 0 } else { 2 };
+    }
+    if cli_mode {
+        return convert(&a);
+    }
+    let path = a.free.first().copied();
     gui::client::run(Viewer::new(path))
 }

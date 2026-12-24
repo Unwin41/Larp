@@ -373,9 +373,9 @@ impl ClockApp {
     // ───────────────────────── Çizim ─────────────────────────
 
     fn paint_face(c: &mut Canvas, cx: i32, cy: i32, r: i32, t: &DateTime, sub_ms: u32) {
-        c.circle(cx, cy, r + 6, 0x141520);
+        c.circle(cx, cy, r + 6, INSET);
         c.circle(cx, cy, r, SURFACE);
-        c.circle(cx, cy, r - 3, 0x1c1f2e);
+        c.circle(cx, cy, r - 3, SURFACE);
         // Çentikler
         for i in 0..60 {
             let a = i as f32 * core::f32::consts::PI / 30.0;
@@ -425,7 +425,7 @@ impl ClockApp {
         hand(c, min / 60.0, r as f32 * 0.74, 12.0, 18, TEXT);
         hand(c, sec / 60.0, r as f32 * 0.82, 20.0, 7, ORANGE);
         c.circle(cx, cy, 6, ORANGE);
-        c.circle(cx, cy, 2, 0x1c1f2e);
+        c.circle(cx, cy, 2, SURFACE);
     }
 
     fn paint_clock(&mut self, c: &mut Canvas, r: Rect) {
@@ -521,7 +521,7 @@ impl ClockApp {
             let s = d.to_string();
             let f = if is_today { Font::Bold } else { Font::Regular };
             let col_txt = if is_today {
-                0x16161e
+                INSET
             } else if holiday {
                 RED
             } else if col >= 5 {
@@ -531,11 +531,11 @@ impl ClockApp {
             };
             c.text(cell.x + 8, cell.y + 6, &s, col_txt, f);
             if holiday {
-                c.circle(cell.right() - 9, cell.bottom() - 9, 3, if is_today { 0x16161e } else { RED });
+                c.circle(cell.right() - 9, cell.bottom() - 9, 3, if is_today { INSET } else { RED });
             }
             if self.alarms.iter().any(|a| a.on) && is_today {
                 // Bugün etkin alarm var
-                c.circle(cell.x + 10, cell.bottom() - 9, 3, 0x16161e);
+                c.circle(cell.x + 10, cell.bottom() - 9, 3, INSET);
             }
         }
         // Sağda seçili gün bilgisi

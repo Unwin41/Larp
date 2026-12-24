@@ -80,6 +80,9 @@ pub struct Interface {
     pub tx_packets: AtomicU64,
     pub rx_bytes: AtomicU64,
     pub tx_bytes: AtomicU64,
+    /// Her yapılandırma değişikliğinde artar; DHCP görevi yanıtı ancak
+    /// başladığı kuşak hâlâ geçerliyse uygular (elle ayar DHCP'ye ezilmez).
+    pub generation: AtomicU64,
 }
 
 impl Interface {
@@ -150,6 +153,7 @@ pub fn register(dev: Arc<dyn NetDevice>) -> Arc<Interface> {
         tx_packets: AtomicU64::new(0),
         rx_bytes: AtomicU64::new(0),
         tx_bytes: AtomicU64::new(0),
+        generation: AtomicU64::new(0),
     });
     list.push(iface.clone());
     iface
@@ -220,6 +224,47 @@ pub fn init() {
     for iface in list {
         crate::task::spawn("dhcp", move || dhcp::run(iface));
     }
+}
+
+/// Arayüzü elle yapılandırır (`Some`) ya da DHCP'yi yeniden başlatır (`None`).
+pub fn configure(index: usize, cfg: Option<IpConfig>) -> KResult<()> {
+    let iface = interfaces().get(index).cloned().ok_or(larp_abi::errno::ENODEV)?;
+    match cfg {
+        Some(c) => {
+            // Maske bitişik olmalı (255.255.255.0 gibi)
+            let m = u32::from_be_bytes(c.mask);
+            if m.leading_ones() + m.trailing_zeros() != 32 || c.ip == [0; 4] {
+                return Err(larp_abi::errno::EINVAL);
+            }
+            {
+                // Kuşak artışı ve atama aynı kilit altında: DHCP arada yazamaz
+                let mut g = iface.config.lock();
+                iface.generation.fetch_add(1, Ordering::SeqCst);
+                *g = c;
+            }
+            info!(
+                "{}: elle yapılandırıldı: {} / {}, ağ geçidi {}, DNS {}",
+                iface.name,
+                fmt_ip(&c.ip),
+                fmt_ip(&c.mask),
+                fmt_ip(&c.gateway),
+                fmt_ip(&c.dns)
+            );
+            if c.gateway != [0; 4] {
+                arp::request(&iface, c.gateway);
+            }
+        }
+        None => {
+            {
+                let mut g = iface.config.lock();
+                iface.generation.fetch_add(1, Ordering::SeqCst);
+                *g = IpConfig::default();
+            }
+            info!("{}: DHCP yeniden başlatılıyor", iface.name);
+            crate::task::spawn("dhcp", move || dhcp::run(iface));
+        }
+    }
+    Ok(())
 }
 
 /// /proc/net: arayüzler, TCP bağlantıları, UDP portları.

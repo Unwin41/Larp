@@ -367,7 +367,7 @@ impl App for Notepad {
         }
         // Durum çubuğu
         let sy = self.h - STATUS_H;
-        c.fill(Rect::new(0, sy, self.w, STATUS_H), 0x16161e);
+        c.fill(Rect::new(0, sy, self.w, STATUS_H), INSET);
         c.hline(0, sy, self.w, BORDER);
         let cur = self.area.cursor;
         let col = self.area.lines[cur.line][..cur.col].chars().count() + 1;

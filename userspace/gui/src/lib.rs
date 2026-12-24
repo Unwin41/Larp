@@ -3,7 +3,7 @@
 //! - [`gfx`]: piksel tamponu ([`gfx::Canvas`]), şekiller, yazı çizimi
 //! - [`ttf`], [`text`]: TrueType okuyucu/çizici ve orantılı yazı yerleşimi
 //! - [`theme`], [`icons`]: masaüstünün renkleri, ölçüleri ve simgeleri
-//! - [`image`]: BMP/PNG/JPEG/PPM çözücüler, PNG kodlayıcı, ölçekleme
+//! - [`image`], [`jpeg`]: BMP/PNG/JPEG (temel, aşamalı, CMYK)/PPM çözücüler, PNG kodlayıcı, ölçekleme
 //! - [`widgets`]: düğme, metin kutusu, düzenleyici, liste, menü, iletişim kutuları
 //! - [`app`]: pencere uygulaması arayüzü ([`app::App`]) ve olaylar
 //! - [`proto`]: masaüstü sunucusu (`masa`) ile uygulamalar arasındaki
@@ -23,6 +23,7 @@ pub mod client;
 pub mod gfx;
 pub mod icons;
 pub mod image;
+pub mod jpeg;
 pub mod proto;
 pub mod text;
 pub mod theme;

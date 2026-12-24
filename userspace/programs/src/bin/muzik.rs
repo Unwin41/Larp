@@ -519,7 +519,7 @@ impl Player {
         match ctl {
             Ctl::Play => {
                 c.circle(cx, cy, r.w / 2, if hover { mix(ACCENT, WHITE, 40) } else { ACCENT });
-                let d = 0x16161e;
+                let d = INSET;
                 if playing {
                     c.round_rect(Rect::new(cx - 9, cy - 11, 6, 22), 2, d);
                     c.round_rect(Rect::new(cx + 3, cy - 11, 6, 22), 2, d);
@@ -568,7 +568,7 @@ impl Player {
                         c.line(cx + 2, cy - 3, cx + 5, cy - 6, 2, col);
                         if repeat == Repeat::One {
                             c.circle(cx + 9, cy + 7, 6, ACCENT);
-                            c.text(cx + 6, cy + 1, "1", 0x16161e, Font::SmallBold);
+                            c.text(cx + 6, cy + 1, "1", INSET, Font::SmallBold);
                         }
                     }
                     Ctl::Add => {
@@ -596,7 +596,7 @@ impl Player {
                 c.round_rect(cr, 14, SURFACE_2);
                 for i in 0..COVER {
                     let t = i as u32 * 255 / COVER as u32;
-                    c.blend(Rect::new(cx, cy + i, COVER, 1), mix(0x3d59a1, ACCENT_2, t), 60);
+                    c.blend(Rect::new(cx, cy + i, COVER, 1), mix(ACCENT_STRONG, ACCENT_2, t), 60);
                 }
                 icons::draw(c, Icon::Music, cx + COVER / 2 - 48, cy + COVER / 2 - 48, 96);
             }
@@ -669,7 +669,7 @@ impl Player {
         let bx = r.x + 74;
         self.bar = Rect::new(bx, r.y + 16, r.w - 148, 14);
         let track_r = Rect::new(self.bar.x, self.bar.y + 5, self.bar.w, 4);
-        c.round_rect(track_r, 2, 0x3b4261);
+        c.round_rect(track_r, 2, BORDER_ACTIVE);
         if dur > 0 {
             let fw = (pos.min(dur) as i64 * track_r.w as i64 / dur as i64) as i32;
             c.round_rect(Rect::new(track_r.x, track_r.y, fw.max(4), 4), 2, ACCENT);
