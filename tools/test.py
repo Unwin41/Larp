@@ -65,14 +65,18 @@ def make_ext2(work):
     os.symlink("belgeler/alt/derin.txt", os.path.join(src, "kisa-bag"))
     os.symlink("belgeler/" + "u" * 70 + "/../alt/derin.txt", os.path.join(src, "uzun-bag"))
     os.makedirs(os.path.join(src, "belgeler", "u" * 70), exist_ok=True)
-    # Larp'taki "larp" kullanıcısının (1000) diski gibi
-    if os.geteuid() == 0:
-        for d, dirs, files in os.walk(src):
-            for n in dirs + files:
-                os.lchown(os.path.join(d, n), 1000, 1000)
     img = os.path.join(work, "ext2.img")
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "LARPEXT", "-E", "root_owner=1000:1000",
                     "-d", src, img, "160M"], check=True, stdout=subprocess.DEVNULL)
+    # Dosyalar Larp'taki "larp" kullanıcısının (1000) olsun. mke2fs ana makinedeki
+    # sahibi kopyalar; görüntüde düzeltmek chown'dan farklı olarak kök yetkisi istemez.
+    cmds = os.path.join(work, "ext2-sahip.txt")
+    with open(cmds, "w") as f:
+        for d, dirs, files in os.walk(src):
+            for n in dirs + files:
+                path = "/" + os.path.relpath(os.path.join(d, n), src)
+                f.write(f"sif {path} uid 1000\nsif {path} gid 1000\n")
+    subprocess.run(["debugfs", "-w", "-f", cmds, img], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return img
 
 
@@ -1328,7 +1332,8 @@ def t_desktop(vm):
     pr, pg, pb = pixel(img, w // 2, 10)
     expect(pr < 60 and pg < 60 and pb < 80, f"panel rengi beklenmedik: {(pr, pg, pb)}")
     colors = {pixel(img, x, y) for x in range(0, w, 37) for y in range(0, h, 41)}
-    expect(len(colors) > 50, "ekran tek düze (masaüstü çizilmemiş)")
+    # Duvar kâğıdı bilerek sakin (tek nötrün iki tonu); çizilmemiş ekran 1-2 renk verir.
+    expect(len(colors) > 20, "ekran tek düze (masaüstü çizilmemiş)")
     vm.keys("ctrl-alt-t")
     time.sleep(2)
     img2 = vm.screenshot(os.path.join(vm.work, "masa2.ppm"))
