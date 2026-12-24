@@ -1475,7 +1475,8 @@ def t_gez(vm):
         time.sleep(1)
         step("\x1b", "durduruldu", "Esc ile durdurma", 5)
         step("glarp-olmayan-ad.invalid\r", "Sayfa açılamadı", "hata sayfası", 60)
-        vm.type("q")
+        # Kabuk istemi gelmeden yazılan tuşları kapanan gez yutabilir
+        step("q", r"larp@larp:\S*\$ ", "çıkış")
         ok_run(vm, "wc -c /home/larp/indirilen.bin ; cat ~/.gez/yerimleri", 20, ["4096", base])
         if shutil.which("openssl"):
             gez_tls(vm, d)
