@@ -53,6 +53,14 @@ fn main() -> i32 {
         home: home.clone(),
         shell: String::from(a.value('s').unwrap_or("/bin/lsh")),
     };
+    let shadow = match a.value('p').map(users::hash_password) {
+        Some(Ok(h)) => h,
+        Some(Err(e)) => {
+            cli::error(larp::format_args!("parola özeti: {e}"));
+            return 1;
+        }
+        None => String::from("!"),
+    };
     // Önce grup, sonra kullanıcı, en son parola kaydı
     let g = Group { name: String::from(name), gid: uid, members: alloc::vec![] };
     if let Err(e) = users::append_line(users::GROUP, &g.line()) {
@@ -63,10 +71,6 @@ fn main() -> i32 {
         cli::error(larp::format_args!("{}: {e}", users::PASSWD));
         return 1;
     }
-    let shadow = match a.value('p') {
-        Some(p) => users::hash_password(p),
-        None => String::from("!"),
-    };
     if let Err(e) = users::set_shadow_field(name, &shadow) {
         cli::error(larp::format_args!("{}: {e}", users::SHADOW));
         return 1;

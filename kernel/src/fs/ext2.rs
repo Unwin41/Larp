@@ -1363,6 +1363,62 @@ impl Ext2Inode {
         Ok(node)
     }
 
+    /// Dizinde `perm` izinleriyle yeni bir dosya ya da dizin oluşturur.
+    fn create_with(&self, name: &str, kind: FileType, perm: u16) -> KResult<Arc<dyn Inode>> {
+        valid_name(name)?;
+        self.check_writable()?;
+        if !matches!(kind, FileType::File | FileType::Directory) {
+            return Err(EINVAL);
+        }
+        let _op = self.fs.op.lock();
+        let mut st = self.st.lock();
+        if st.kind() != FileType::Directory {
+            return Err(ENOTDIR);
+        }
+        if st.links() == 0 {
+            return Err(ENOENT);
+        }
+        if self.find(&mut st, name)?.is_some() {
+            return Err(EEXIST);
+        }
+        let dir = kind == FileType::Directory;
+        if dir && st.links() >= LINK_MAX {
+            return Err(EMLINK);
+        }
+        let node = self.new_inode(&st, kind, perm)?;
+        if dir {
+            // "." ve ".." girdileriyle ilk blok
+            let mut cst = node.st.lock();
+            let res = (|| {
+                let phys = node.bmap(&mut cst, 0, true)?;
+                let bs = self.fs.bs as usize;
+                let mut buf = vec![0u8; bs];
+                node.write_dirent(&mut buf, 0, node.ino, 12, ".", FileType::Directory);
+                node.write_dirent(&mut buf, 12, self.ino, bs - 12, "..", FileType::Directory);
+                self.fs.write_block(phys, &buf)?;
+                cst.set_size(bs as u64);
+                node.save(&cst)
+            })();
+            if let Err(e) = res {
+                cst.set_links(0);
+                let _ = node.release(&mut cst);
+                return Err(e);
+            }
+        }
+        if let Err(e) = self.add_entry(&mut st, name, node.ino, kind) {
+            let mut cst = node.st.lock();
+            cst.set_links(0);
+            let _ = node.release(&mut cst);
+            return Err(e);
+        }
+        if dir {
+            let l = st.links();
+            st.set_links(l + 1);
+            self.save(&st)?;
+        }
+        Ok(node)
+    }
+
     fn as_ext2(node: &Arc<dyn Inode>) -> Option<&Ext2Inode> {
         node.as_any().downcast_ref::<Ext2Inode>()
     }
@@ -1475,58 +1531,20 @@ impl Inode for Ext2Inode {
     }
 
     fn create(&self, name: &str, kind: FileType) -> KResult<Arc<dyn Inode>> {
-        valid_name(name)?;
+        self.create_with(name, kind, if kind == FileType::Directory { 0o755 } else { 0o644 })
+    }
+
+    fn create_private(&self, name: &str) -> KResult<Arc<dyn Inode>> {
+        self.create_with(name, FileType::File, 0o600)
+    }
+
+    fn sync(&self) -> KResult<()> {
         self.check_writable()?;
-        if !matches!(kind, FileType::File | FileType::Directory) {
-            return Err(EINVAL);
-        }
-        let _op = self.fs.op.lock();
         let mut st = self.st.lock();
-        if st.kind() != FileType::Directory {
-            return Err(ENOTDIR);
-        }
-        if st.links() == 0 {
-            return Err(ENOENT);
-        }
-        if self.find(&mut st, name)?.is_some() {
-            return Err(EEXIST);
-        }
-        let dir = kind == FileType::Directory;
-        if dir && st.links() >= LINK_MAX {
-            return Err(EMLINK);
-        }
-        let node = self.new_inode(&st, kind, if dir { 0o755 } else { 0o644 })?;
-        if dir {
-            // "." ve ".." girdileriyle ilk blok
-            let mut cst = node.st.lock();
-            let res = (|| {
-                let phys = node.bmap(&mut cst, 0, true)?;
-                let bs = self.fs.bs as usize;
-                let mut buf = vec![0u8; bs];
-                node.write_dirent(&mut buf, 0, node.ino, 12, ".", FileType::Directory);
-                node.write_dirent(&mut buf, 12, self.ino, bs - 12, "..", FileType::Directory);
-                self.fs.write_block(phys, &buf)?;
-                cst.set_size(bs as u64);
-                node.save(&cst)
-            })();
-            if let Err(e) = res {
-                cst.set_links(0);
-                let _ = node.release(&mut cst);
-                return Err(e);
-            }
-        }
-        if let Err(e) = self.add_entry(&mut st, name, node.ino, kind) {
-            let mut cst = node.st.lock();
-            cst.set_links(0);
-            let _ = node.release(&mut cst);
-            return Err(e);
-        }
-        if dir {
-            let l = st.links();
-            st.set_links(l + 1);
-            self.save(&st)?;
-        }
-        Ok(node)
+        self.writeback_locked(&mut st)?;
+        self.save(&st)?;
+        drop(st);
+        self.fs.disk.sync()
     }
 
     fn unlink(&self, name: &str) -> KResult<()> {

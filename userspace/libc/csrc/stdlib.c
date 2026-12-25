@@ -471,11 +471,9 @@ void arc4random_buf(void *buf, size_t n)
     unsigned char *p = buf;
     while (n) {
         size_t k = n > 256 ? 256 : n;
-        if (getentropy(p, k) != 0) {
-            /* Olmamalı: zayıf yedek */
-            for (size_t i = 0; i < k; i++)
-                p[i] = (unsigned char)(rand() >> 7);
-        }
+        /* Hata bildirme yolu yok; kestirilebilir bayt vermektense dur. */
+        if (getentropy(p, k) != 0)
+            abort();
         p += k;
         n -= k;
     }

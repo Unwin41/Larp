@@ -24,6 +24,7 @@ mod net;
 mod panic;
 mod power;
 mod proc;
+mod rng;
 mod shm;
 mod signal;
 mod smp;
@@ -102,6 +103,7 @@ extern "C" fn kmain_stage2() -> ! {
     time::init();
     time::start_local_timer();
     arch::interrupts::enable();
+    rng::init();
     syscall::init_cpu();
     smp::start_aps();
     // Modül listesi bootloader belleğinde: geri kazanmadan önce initrd'yi aç.

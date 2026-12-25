@@ -13,13 +13,12 @@
 pub mod switch;
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BinaryHeap, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
-use core::cmp::Reverse;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::arch::{self, interrupts};
 use crate::smp::{self, percpu};
@@ -89,13 +88,15 @@ pub struct Thread {
     pub pid: AtomicU64,
     /// Bekleme kuşağı: zaman aşımı ve kuyruk uyandırmalarının karışmaması için.
     wait_seq: AtomicU64,
+    /// Bir `WaitQueue`'da kaydı var (en çok bir tane olur; zamanlayıcı kilidiyle).
+    queued: AtomicBool,
     slice: AtomicU32,
     pub cpu_ticks: AtomicU64,
     pub last_cpu: AtomicU32,
     /// Kullanıcı modu FS tabanı (TLS).
     pub fs_base: AtomicU64,
     /// Sonlandırma isteği: bloklayan beklemeler kesilir.
-    pub killed: core::sync::atomic::AtomicBool,
+    pub killed: AtomicBool,
     /// Kullanıcı iş parçacıklarının FPU/SSE durumu (çekirdek görevlerinde yok)
     fpu: Option<arch::fpu::FpuState>,
     /// Öncelik: -20 (en yüksek) .. 19 (en düşük)
@@ -105,7 +106,7 @@ pub struct Thread {
     /// Bu iş parçacığına yönelik bekleyen sinyaller
     pub sig_pending: AtomicU64,
     /// Teslim edilecek sinyal var: kesilebilir beklemeler sona ersin
-    pub sig_hint: core::sync::atomic::AtomicBool,
+    pub sig_hint: AtomicBool,
 }
 
 unsafe impl Send for Thread {}
@@ -144,29 +145,6 @@ impl Drop for Thread {
         if self.owns_stack {
             crate::mm::free_kernel_stack(self.kstack_top, self.kstack_size);
         }
-    }
-}
-
-struct Sleeper {
-    wake_at: u64,
-    seq: u64,
-    thread: Arc<Thread>,
-}
-
-impl PartialEq for Sleeper {
-    fn eq(&self, o: &Self) -> bool {
-        self.wake_at == o.wake_at
-    }
-}
-impl Eq for Sleeper {}
-impl PartialOrd for Sleeper {
-    fn partial_cmp(&self, o: &Self) -> Option<core::cmp::Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for Sleeper {
-    fn cmp(&self, o: &Self) -> core::cmp::Ordering {
-        self.wake_at.cmp(&o.wake_at)
     }
 }
 
@@ -243,7 +221,9 @@ impl RunQueue {
 
 struct Sched {
     cpus: [RunQueue; smp::MAX_CPUS],
-    sleepers: BinaryHeap<Reverse<Sleeper>>,
+    /// Zaman aşımı olan bekleyenler: (uyanma anı, görev) sırasıyla; değer,
+    /// görevin o beklemedeki `wait_seq`'i. Görev başına en çok bir kayıt.
+    sleepers: BTreeMap<(u64, Tid), (u64, Arc<Thread>)>,
     threads: BTreeMap<Tid, Arc<Thread>>,
 }
 
@@ -253,7 +233,7 @@ unsafe impl Sync for SchedCell {}
 static SCHED_LOCK: RawSpinLock = RawSpinLock::new();
 static SCHED: SchedCell = SchedCell(UnsafeCell::new(Sched {
     cpus: [const { RunQueue::new() }; smp::MAX_CPUS],
-    sleepers: BinaryHeap::new(),
+    sleepers: BTreeMap::new(),
     threads: BTreeMap::new(),
 }));
 /// Tüm kuyruklardaki toplam görev sayısı (kilitsiz okunur)
@@ -265,6 +245,8 @@ static CPU_BEST: [AtomicUsize; smp::MAX_CPUS] = [const { AtomicUsize::new(PRIO_B
 /// Yük dengeleme sayaçları
 static STEALS: AtomicU64 = AtomicU64::new(0);
 static MIGRATIONS: AtomicU64 = AtomicU64::new(0);
+/// Bütün bekleme kuyruklarındaki kayıt sayısı (bilgi ve test için)
+static WAIT_ENTRIES: AtomicUsize = AtomicUsize::new(0);
 static NEXT_TID: AtomicU64 = AtomicU64::new(1);
 static NEXT_SLEEP_DEADLINE: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -320,15 +302,16 @@ fn new_thread(name: &str, kstack_top: u64, owns_stack: bool, is_idle: bool, cr3:
         cr3: AtomicU64::new(cr3),
         pid: AtomicU64::new(0),
         wait_seq: AtomicU64::new(0),
+        queued: AtomicBool::new(false),
         slice: AtomicU32::new(TIME_SLICE),
         cpu_ticks: AtomicU64::new(0),
         last_cpu: AtomicU32::new(0),
         fs_base: AtomicU64::new(0),
-        killed: core::sync::atomic::AtomicBool::new(false),
+        killed: AtomicBool::new(false),
         nice: core::sync::atomic::AtomicI8::new(0),
         sig_mask: AtomicU64::new(0),
         sig_pending: AtomicU64::new(0),
-        sig_hint: core::sync::atomic::AtomicBool::new(false),
+        sig_hint: AtomicBool::new(false),
         fpu: None,
     }
 }
@@ -804,22 +787,16 @@ fn on_interrupt_return(frame: &mut interrupts::TrapFrame) {
 fn wake_expired_sleepers() {
     let now = crate::time::uptime_ns();
     with_sched(|s| {
-        while let Some(Reverse(top)) = s.sleepers.peek() {
-            if top.wake_at > now {
+        while let Some(e) = s.sleepers.first_entry() {
+            if e.key().0 > now {
                 break;
             }
-            let Reverse(sl) = s.sleepers.pop().unwrap();
-            if sl.thread.state() == State::Blocked
-                && sl.thread.wait_seq.load(Ordering::Relaxed) == sl.seq
-            {
-                make_ready(s, sl.thread);
+            let (seq, t) = e.remove();
+            if t.state() == State::Blocked && t.wait_seq.load(Ordering::Relaxed) == seq {
+                make_ready(s, t);
             }
         }
-        let next = s
-            .sleepers
-            .peek()
-            .map(|Reverse(sl)| sl.wake_at)
-            .unwrap_or(u64::MAX);
+        let next = s.sleepers.keys().next().map_or(u64::MAX, |k| k.0);
         NEXT_SLEEP_DEADLINE.store(next, Ordering::Relaxed);
     });
 }
@@ -827,6 +804,11 @@ fn wake_expired_sleepers() {
 // ───────────────────────────── Bekleme ─────────────────────────────
 
 /// Bir olayı bekleyen görevlerin kuyruğu. Zamanlayıcı kilidiyle korunur.
+///
+/// Uyandıran taraf kaydı kuyruktan çıkarır; zaman aşımı, sinyal ya da
+/// sonlandırma yüzünden uyanan görev ise beklemeden dönmeden önce kendi kaydını
+/// siler (`leave`). Böylece kayıt sayısı bekleyen görev sayısını aşmaz ve kayıt,
+/// biten görevin yığınını canlı tutamaz.
 pub struct WaitQueue {
     waiters: UnsafeCell<VecDeque<(u64, Arc<Thread>)>>,
 }
@@ -885,6 +867,8 @@ impl WaitQueue {
             let irq = interrupts::are_enabled();
             interrupts::disable();
             SCHED_LOCK.lock();
+            // Önceki turdan (varsa) kalan kayıtlar: bütün dönüş yollarından önce.
+            self.leave(unsafe { sched() }, deadline);
             if cond() {
                 SCHED_LOCK.unlock();
                 if irq {
@@ -913,6 +897,8 @@ impl WaitQueue {
             let seq = cur.wait_seq.fetch_add(1, Ordering::Relaxed) + 1;
             cur.set_state(State::Blocked);
             unsafe { (*self.waiters.get()).push_back((seq, cur.clone())) };
+            cur.queued.store(true, Ordering::Relaxed);
+            WAIT_ENTRIES.fetch_add(1, Ordering::Relaxed);
             if let Some(d) = deadline {
                 add_sleeper(unsafe { sched() }, d, seq, cur.clone());
             }
@@ -924,11 +910,33 @@ impl WaitQueue {
         }
     }
 
+    /// Geçerli görevin bu kuyruktaki ve uyuyanlar listesindeki kaydını siler.
+    /// Normal uyandırmada kayıt zaten çıkarılmıştır: kuyruk ancak zaman aşımı,
+    /// sinyal ve sonlandırmada taranır. Kilit altında görevin son başvurusu
+    /// bırakılmış olmaz (görev çalışıyor).
+    fn leave(&self, s: &mut Sched, deadline: Option<u64>) {
+        let cur = current_locked();
+        if let Some(d) = deadline {
+            s.sleepers.remove(&(d, cur.id));
+        }
+        if cur.queued.swap(false, Ordering::Relaxed) {
+            let q = unsafe { &mut *self.waiters.get() };
+            if let Some(i) = q.iter().position(|(_, t)| Arc::ptr_eq(t, &cur)) {
+                q.remove(i);
+                WAIT_ENTRIES.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn wake(&self, all: bool) -> usize {
         with_sched(|s| {
             let q = unsafe { &mut *self.waiters.get() };
             let mut woken = 0;
             while let Some((seq, t)) = q.pop_front() {
+                WAIT_ENTRIES.fetch_sub(1, Ordering::Relaxed);
+                t.queued.store(false, Ordering::Relaxed);
+                // Süresi dolmuş ya da sinyal almış ama henüz çalışmamış görev
+                // sayılmaz: uyandırma sıradakine geçer, kaybolmaz.
                 if t.state() == State::Blocked && t.wait_seq.load(Ordering::Relaxed) == seq {
                     make_ready(s, t);
                     woken += 1;
@@ -956,11 +964,7 @@ impl WaitQueue {
 }
 
 fn add_sleeper(s: &mut Sched, wake_at: u64, seq: u64, t: Arc<Thread>) {
-    s.sleepers.push(Reverse(Sleeper {
-        wake_at,
-        seq,
-        thread: t,
-    }));
+    s.sleepers.insert((wake_at, t.id), (seq, t));
     let cur = NEXT_SLEEP_DEADLINE.load(Ordering::Relaxed);
     if wake_at < cur {
         NEXT_SLEEP_DEADLINE.store(wake_at, Ordering::Relaxed);
@@ -987,11 +991,14 @@ fn sleep_inner(ns: u64, stop: fn(&Thread) -> bool) -> bool {
     loop {
         interrupts::disable();
         SCHED_LOCK.lock();
+        let cur = current_locked();
+        // Süre dolmadan uyandırıldıysa kayıt hâlâ listededir.
+        unsafe { sched() }.sleepers.remove(&(deadline, cur.id));
         if crate::time::uptime_ns() >= deadline {
+            drop(cur);
             SCHED_LOCK.unlock();
             break;
         }
-        let cur = current_locked();
         if stop(&cur) {
             drop(cur);
             SCHED_LOCK.unlock();
@@ -1102,6 +1109,9 @@ pub fn sched_report() -> String {
     }
     let _ = writeln!(out, "çalınan görev: {}", STEALS.load(Ordering::Relaxed));
     let _ = writeln!(out, "göç: {}", MIGRATIONS.load(Ordering::Relaxed));
+    let (tasks, waits, sleeps) =
+        with_sched(|s| (s.threads.len(), WAIT_ENTRIES.load(Ordering::Relaxed), s.sleepers.len()));
+    let _ = writeln!(out, "görev: {tasks}, bekleme kaydı: {waits}, uyuyan kaydı: {sleeps}");
     out
 }
 

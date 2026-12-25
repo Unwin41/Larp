@@ -398,6 +398,8 @@ pub mod open {
     pub const EXCLUSIVE: usize = 1 << 5;
     pub const DIRECTORY: usize = 1 << 6;
     pub const NONBLOCK: usize = 1 << 7;
+    /// `CREATE` ile: yeni dosya yalnızca sahibine açık (0600) doğar
+    pub const PRIVATE: usize = 1 << 8;
 }
 
 pub mod seek {

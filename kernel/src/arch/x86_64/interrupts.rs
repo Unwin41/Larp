@@ -323,6 +323,8 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
     if v < 32 {
         handle_exception(frame);
     } else {
+        // Kesmenin geliş anı rastgele üretecin kaynaklarından biridir.
+        crate::rng::on_interrupt(v, frame.rip);
         let h = HANDLERS[v as usize].load(Ordering::Acquire);
         if h != 0 {
             let handler: Handler = unsafe { core::mem::transmute(h) };

@@ -81,6 +81,17 @@ pub trait Inode: Send + Sync + Any {
         Err(ENOTDIR)
     }
 
+    /// Yalnızca sahibine açık (0600) dosya oluşturur. İzin tutan dosya sistemleri
+    /// dosyayı bu kiple doğurur; sonradan daraltmak, o arada açana yetişmez.
+    fn create_private(&self, name: &str) -> KResult<Arc<dyn Inode>> {
+        self.create(name, FileType::File)
+    }
+
+    /// Dosyanın verisini ve üstverisini aygıta kadar yazar; hata bildirir.
+    fn sync(&self) -> KResult<()> {
+        Err(EINVAL)
+    }
+
     fn unlink(&self, _name: &str) -> KResult<()> {
         Err(ENOTDIR)
     }
@@ -278,8 +289,16 @@ pub fn unmount(path: &str) -> KResult<()> {
     Ok(())
 }
 
+/// Kök diskteki bir ext2 bölümüyse kök dizini; bellekteki kökte `None`.
+fn persistent_root() -> Option<Arc<dyn Inode>> {
+    MOUNTS.read().iter().find(|m| m.path == "/" && m.fs_name == "ext2").map(|m| m.root.clone())
+}
+
 /// Kapanışta: önbellekleri yazar ve bütün dosya sistemlerini temiz işaretler.
 pub fn shutdown() {
+    if let Some(root) = persistent_root() {
+        crate::rng::save_seed(&root);
+    }
     crate::mm::swap::shutdown();
     sync_all();
     let roots: Vec<Arc<dyn Inode>> = MOUNTS.read().iter().map(|m| m.root.clone()).collect();
@@ -565,7 +584,7 @@ pub fn open_path(path: &str, flags: usize) -> KResult<Arc<File>> {
         Err(ENOENT) if flags & open::CREATE != 0 => {
             let (parent, name) = resolve_parent(path)?;
             check_access(&parent, larp_abi::mode::W | larp_abi::mode::X)?;
-            parent.create(&name, FileType::File)?
+            if flags & open::PRIVATE != 0 { parent.create_private(&name)? } else { parent.create(&name, FileType::File)? }
         }
         Err(e) => return Err(e),
     };
@@ -749,8 +768,10 @@ pub fn mount_root_from_cmdline() {
         }
     }
     // Eski (initrd) kök bırakılır; /dev, /proc, /tmp bağlamaları yerinde kalır.
-    mount_from("/", root, "ext2", &disk.name);
+    mount_from("/", root.clone(), "ext2", &disk.name);
     log::info!("Kök         : /dev/{} (ext2)", disk.name);
+    // Ağ ve kullanıcı süreçleri başlamadan önce
+    crate::rng::load_seed(&root);
 }
 
 /// Bütün dosya sistemlerinin önbelleklerini diske yazar.
