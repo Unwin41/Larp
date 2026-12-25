@@ -1,12 +1,16 @@
 //! Rastgele sayı üretecinin donanımdan bağımsız çekirdeği.
 //!
 //! - Çıktı: ChaCha20, "hızlı anahtar silme" ile. Her istek anahtar akışının
-//!   ilk 32 baytını yeni anahtar yapar; eski anahtar kalmadığından, durum
-//!   sonradan ele geçse bile önceki çıktılar geri hesaplanamaz.
+//!   ilk 32 baytını yeni anahtar yapar; eski anahtar durumdan silindiği için
+//!   durum sonradan ele geçse bile önceki çıktılar ondan geri hesaplanamaz.
 //! - Havuz: SHA-256 zinciri. Her katkı `havuz = H(havuz ‖ kaynak ‖ veri)` ile
 //!   girer; saldırganın seçtiği veri de önceki içeriği götüremez.
 //! - Tazeleme: yeni anahtar eski anahtarın *ve* havuzun özetidir: ikisinden
 //!   biri bilinmiyorsa sonuç da bilinmez.
+//! - Hazır olmadan önce: havuz 256 bite ulaşana dek çıktıya hiç yansımaz.
+//!   O zamana kadarki istekler ayrı bir "erken" anahtardan karşılanır. Havuz
+//!   parça parça yansısaydı, çıktıyı gören biri her adımda birkaç biti
+//!   deneyerek durumu izler, toplam 256 bit de işe yaramazdı.
 //!
 //! Kilit, kesme ve aygıtlarla ilgili her şey `rng/mod.rs`'dedir; bu dosya
 //! `tools/hosttest` içinde olduğu gibi derlenip sınanır.
@@ -41,7 +45,9 @@ impl Source {
     const COUNT: usize = 6;
 
     /// Kaynağa hazır olma hesabında en çok bu kadar bit yazılır. İçi görülemeyen
-    /// kaynaklar (işlemci, disk) tek başına yetmez; saat ve kullanıcı hiç sayılmaz.
+    /// kaynaklar (işlemci, disk) tek başına yetmez; saat ve kullanıcı hiç
+    /// sayılmaz. Titreşim başka kaynak yoksa tek başına yetmelidir; işlemci ya da
+    /// tohum varken kalan 128 biti tamamlar.
     const fn cap(self) -> u32 {
         match self {
             Source::Hardware | Source::SeedFile => READY_BITS / 2,
@@ -51,7 +57,9 @@ impl Source {
     }
 }
 
-/// Gizli baytları siler (derleyici eleyemesin diye volatile).
+/// Verilen tamponu siler (derleyici eleyemesin diye volatile). Yalnızca bu
+/// kopyayı siler: ChaCha20/SHA-256 işlevlerinin yığında bıraktığı ara değerler
+/// ve değer olarak geçirilen kopyalar kalabilir.
 pub fn wipe(b: &mut [u8]) {
     for x in b {
         unsafe { core::ptr::write_volatile(x, 0) };
@@ -59,8 +67,11 @@ pub fn wipe(b: &mut [u8]) {
 }
 
 pub struct Generator {
+    /// Çıktı anahtarı (hazır olunca)
     key: [u8; 32],
     pool: [u8; 32],
+    /// Hazır olmadan önceki istekler için; havuzdan bağımsız tohumlanır
+    early: [u8; 32],
     credit: [u32; Source::COUNT],
     seeded: bool,
     ready: bool,
@@ -68,17 +79,36 @@ pub struct Generator {
 
 impl Generator {
     pub const fn new() -> Self {
-        Generator { key: [0; 32], pool: [0; 32], credit: [0; Source::COUNT], seeded: false, ready: false }
+        Generator {
+            key: [0; 32],
+            pool: [0; 32],
+            early: [0; 32],
+            credit: [0; Source::COUNT],
+            seeded: false,
+            ready: false,
+        }
     }
 
+    /// Verilen durumdaki hazır üreteç
     #[cfg(test)]
     pub fn with_state(key: [u8; 32], pool: [u8; 32]) -> Self {
-        Generator { key, pool, seeded: true, ..Self::new() }
+        Generator { key, pool, seeded: true, ready: true, ..Self::new() }
     }
 
     #[cfg(test)]
     pub fn key(&self) -> [u8; 32] {
         self.key
+    }
+
+    /// Hazır olmadan önce kullanılacak anahtarı tohumlar. Aynı veri havuza da
+    /// verilmemeli: erken çıktılardan bulunabilir, entropisi harcanmış sayılır.
+    pub fn seed_early(&mut self, data: &[u8]) {
+        let mut h = Sha256::new();
+        h.update(b"larp-rng erken");
+        h.update(&self.early);
+        h.update(data);
+        self.early = h.finalize();
+        self.seeded = true;
     }
 
     /// Veriyi havuza katar; çıktıya bir sonraki `reseed` ile yansır. `bits`:
@@ -100,20 +130,35 @@ impl Generator {
         *c = c.saturating_add(bits).min(src.cap());
     }
 
-    /// Anahtarı havuzla tazeler. Havuz da ilerler: aynı içerik iki kez kullanılmaz.
-    pub fn reseed(&mut self) {
-        let derive = |label: &[u8]| {
-            let mut h = Sha256::new();
-            h.update(label);
-            h.update(&self.key);
-            h.update(&self.pool);
-            h.finalize()
-        };
-        let (key, pool) = (derive(b"larp-rng yeni anahtar"), derive(b"larp-rng yeni havuz"));
-        self.key = key;
-        self.pool = pool;
-        self.seeded = true;
+    fn derive(&self, label: &[u8]) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(label);
+        h.update(&self.key);
+        h.update(&self.pool);
+        h.finalize()
+    }
+
+    /// Anahtarı havuzla tazeler. Havuz da ilerler: aynı içerik iki kez
+    /// kullanılmaz. Hazır olmaya yetecek entropi birikmediyse hiçbir şey yapmaz
+    /// (havuz birikmeyi sürdürür). Üretecin hazır olup olmadığını döner.
+    pub fn reseed(&mut self) -> bool {
         self.ready |= self.credit_bits() >= READY_BITS;
+        if self.ready {
+            let (key, pool) = (self.derive(b"larp-rng yeni anahtar"), self.derive(b"larp-rng yeni havuz"));
+            self.key = key;
+            self.pool = pool;
+            self.seeded = true;
+            wipe(&mut self.early);
+        }
+        self.ready
+    }
+
+    /// Diskte saklanacak tohum. Hazır olunmasa da havuzdaki her şeyi (varsa
+    /// önceki tohumu) taşır; erken anahtardan üretilseydi bu kaybolurdu.
+    pub fn saved_seed(&mut self) -> [u8; 32] {
+        let (seed, pool) = (self.derive(b"larp-rng saklanan tohum"), self.derive(b"larp-rng tohum sonrasi havuz"));
+        self.pool = pool;
+        seed
     }
 
     pub fn credit_bits(&self) -> u32 {
@@ -130,9 +175,10 @@ impl Generator {
     pub fn next(&mut self) -> [u8; 32] {
         // Tohumlanmamış üretecin çıktısı sabittir: sessizce vermektense dur.
         assert!(self.seeded, "rastgele üreteç tohumlanmadan kullanıldı");
-        let mut b = chacha20_block(&self.key, 0, &[0; 12]);
+        let key = if self.ready { &mut self.key } else { &mut self.early };
+        let mut b = chacha20_block(key, 0, &[0; 12]);
         let mut out = [0u8; 32];
-        self.key.copy_from_slice(&b[..32]);
+        key.copy_from_slice(&b[..32]);
         out.copy_from_slice(&b[32..]);
         wipe(&mut b);
         out
@@ -168,32 +214,81 @@ pub fn words_ok(w: &[u64]) -> bool {
     !w.is_empty() && w.iter().enumerate().all(|(i, &x)| x != 0 && x != u64::MAX && !w[..i].contains(&x))
 }
 
-/// Zaman ölçümlerinden hangilerinin titreşim taşıdığını sayar. Sabit, düzgün
-/// artan ya da kısa döngüyle (≤ 4) yinelenen aralıklar sayılmaz.
-#[derive(Default)]
+/// Hep aynı komut sayısıyla yapılan bir işin ölçülen sürelerinde ne kadar
+/// titreşim olduğunu kabaca sayar. Komut sayısı veriye bağlı kod ölçülmemelidir:
+/// süresi, saat hiç titreşmese de gürültü gibi görünür.
+///
+/// Bu bir ölçüm değil, sezgisel bir alt tahmindir. Yakaladıkları: duran ya da
+/// sabit hızlı saat, üçüncü dereceye kadar düzgün değişim, `LAGS` ölçüme kadar
+/// yinelenen döngüler (üzerine sabit eğim binmiş olsa da) ve bloğun çoğunda aynı
+/// değerin görülmesi. Yakalayamadıkları: daha uzun döngüler ve gürültüye
+/// benzeyen ama kestirilebilir (ör. öykünücünün ürettiği) diziler. Bu yüzden
+/// sekiz iyi ölçüme bir bit yazılır ve varsa başka kaynaklar da istenir.
 pub struct JitterMeter {
-    last: u64,
-    recent: [u64; 4],
-    last_step: u64,
-    n: u32,
+    /// Son süre ve onun 1., 2., 3. farkları
+    diffs: [u64; 4],
+    /// Son `LAGS` süre ve birinci farkları
+    history: [[u64; 2]; JitterMeter::LAGS],
+    /// Blok içinde, `k + 1` ölçüm öncesine bakarak doğru kestirilen ölçümler
+    hits: [u32; JitterMeter::LAGS],
+    n: usize,
+    block_good: u32,
     good: u32,
+}
+
+impl Default for JitterMeter {
+    fn default() -> Self {
+        JitterMeter {
+            diffs: [0; 4],
+            history: [[0; 2]; Self::LAGS],
+            hits: [0; Self::LAGS],
+            n: 0,
+            block_good: 0,
+            good: 0,
+        }
+    }
 }
 
 impl JitterMeter {
     /// Bir bit için gereken iyi ölçüm (tahmin bilerek düşük tutulur).
     pub const SAMPLES_PER_BIT: u32 = 8;
+    /// Aranan en uzun döngü
+    pub const LAGS: usize = 64;
+    /// Karar bir blok ölçüm için topluca verilir.
+    const BLOCK: usize = 256;
 
-    pub fn sample(&mut self, t: u64) {
-        let d = t.wrapping_sub(self.last);
-        let step = d.wrapping_sub(self.recent[self.n as usize % 4]);
-        // İlk ölçümler karşılaştırılacak geçmişi doldurur.
-        if self.n > 5 && d != 0 && !self.recent.contains(&d) && step != self.last_step {
-            self.good += 1;
+    /// `d`: işin bu kez sürdüğü zaman
+    pub fn sample(&mut self, d: u64) {
+        let prev = self.diffs;
+        let mut x = d;
+        for (d, p) in self.diffs.iter_mut().zip(prev) {
+            *d = x;
+            x = x.wrapping_sub(p);
         }
-        self.last = t;
-        self.last_step = step;
-        self.n = self.n.wrapping_add(1);
-        self.recent[self.n as usize % 4] = d;
+        let cur = [self.diffs[0], self.diffs[1]];
+        let mut predicted = cur[0] == 0 || self.diffs.iter().zip(prev).any(|(d, p)| *d == p);
+        for lag in 1..=Self::LAGS {
+            let old = self.history[(self.n + Self::LAGS - lag) % Self::LAGS];
+            if old[0] == cur[0] || old[1] == cur[1] {
+                self.hits[lag - 1] += 1;
+                // Az önce görülen değer yeni bilgi sayılmaz.
+                predicted |= lag <= 4;
+            }
+        }
+        // İlk ölçümler yalnızca geçmişi doldurur.
+        if self.n >= Self::LAGS && !predicted {
+            self.block_good += 1;
+        }
+        self.history[self.n % Self::LAGS] = cur;
+        self.n += 1;
+        if self.n % Self::BLOCK == 0 {
+            // Tek bir uzaklık bloğun yarısını kestirebiliyorsa blok sayılmaz.
+            if self.hits.iter().all(|&h| h as usize <= Self::BLOCK / 2) {
+                self.good += self.block_good;
+            }
+            self.block_good = 0;
+            self.hits = [0; Self::LAGS];
+        }
     }
 
     pub fn bits(&self) -> u32 {

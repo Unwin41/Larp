@@ -109,6 +109,7 @@ fn main() -> i32 {
             .unwrap_or(false),
     );
     random_tests();
+    wait_tests();
 
     // Süreçler ve borular
     let (r, w) = fs::pipe().unwrap();
@@ -179,7 +180,7 @@ fn main() -> i32 {
             larp::crypto::hex(&h.finalize()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         },
     );
-    let hp = larp::users::hash_password("deneme");
+    let hp = larp::users::hash_password("deneme").unwrap_or_default();
     check(
         "parola özeti doğrulama",
         larp::users::verify_password(&hp, "deneme") && !larp::users::verify_password(&hp, "Deneme"),
@@ -252,8 +253,102 @@ fn random_tests() {
     check("/dev/random: eşzamanlı okuyanlar farklı", n == 4 * 2000 && words.len() == n);
 }
 
+/// /proc/zamanlayici'daki (görev, bekleme kaydı, uyuyan kaydı) sayıları
+fn sched_counts() -> (usize, usize, usize) {
+    let s = fs::read_to_string("/proc/zamanlayici").unwrap_or_default();
+    let line = s.lines().find(|l| l.starts_with("görev: ")).unwrap_or("");
+    let mut n = line.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok());
+    (n.next().unwrap_or(0), n.next().unwrap_or(usize::MAX), n.next().unwrap_or(usize::MAX))
+}
+
+/// Olay istemeden (hiç hazır olmaz) süresi dolana dek yoklar.
+fn poll_nothing(fd: usize, ms: u64) -> usize {
+    let mut p = [larp::abi::PollFd { fd: fd as i32, events: 0, revents: 0 }];
+    io::poll(&mut p, Some(ms))
+}
+
+/// Zaman aşımı, sinyal ya da sonlandırma ile biten beklemeler kuyrukta kayıt
+/// bırakmamalı: kayıt, biten görevin 64 KiB yığınını da canlı tutar.
+fn wait_tests() {
+    // Kayıtlar bekleyen görev sayısını aşamaz (görev başına en çok bir tane).
+    let bounded = || {
+        let (tasks, waits, sleeps) = sched_counts();
+        tasks > 0 && waits <= tasks && sleeps <= tasks
+    };
+    let Ok(f) = File::open("/dev/random") else { return check("bekleme: /dev/random", false) };
+    let idle = (0..300).all(|_| poll_nothing(f.fd(), 1) == 0);
+    check("bekleme: süresi dolan 300 poll kayıt bırakmaz", idle && bounded());
+
+    let free = || system::info().map_or(0, |i| i.free_memory);
+    let run = |mode: &str, n: usize, kill: bool| {
+        for _ in 0..n / 10 {
+            let kids: Vec<_> = (0..10).filter_map(|_| child(mode).spawn().ok()).collect();
+            if kill {
+                time::sleep_ms(20);
+            }
+            for c in kids {
+                if kill {
+                    let _ = c.kill();
+                }
+                let _ = c.wait();
+            }
+        }
+    };
+    // İlk tur önbellekleri doldurur; sızıntı olsaydı sonraki 200 süreç en az
+    // 12,8 MiB yığını geri vermezdi.
+    for (name, mode, kill) in [
+        ("bekleme: poll edip biten süreçler belleği geri verir", "poll-kisa", false),
+        ("bekleme: poll sırasında öldürülenler belleği geri verir", "poll-uzun", true),
+        ("bekleme: uykuda öldürülenler belleği geri verir", "sleep", true),
+    ] {
+        run(mode, 20, kill);
+        let before = free();
+        run(mode, 200, kill);
+        time::sleep_ms(50);
+        let lost = before.saturating_sub(free());
+        check(name, lost < 4 * 1024 * 1024 && bounded());
+    }
+}
+
+/// Üreteç hazır değilken /dev/random (test.py bunu entropisiz bir makinede
+/// çalıştırır; olağan açılışta üreteç zaten hazırdır).
+fn not_ready_tests() -> i32 {
+    use larp::abi::{POLL_IN, POLL_OUT, PollFd, errno};
+    let mut b = [0u8; 16];
+    let nb = File::open_with("/dev/random", fs::flags::READ | fs::flags::NONBLOCK).unwrap();
+    check("hazır değil: beklemesiz okuma EAGAIN", nb.read(&mut b).err().map(|e| e.0) == Some(errno::EAGAIN));
+    let mut p = [PollFd { fd: nb.fd() as i32, events: POLL_IN, revents: 0 }];
+    let t0 = time::monotonic_ns();
+    let n = io::poll(&mut p, Some(100));
+    check("hazır değil: poll süresi dolar", n == 0 && time::monotonic_ns() - t0 >= 100_000_000);
+    p[0].events = POLL_IN | POLL_OUT;
+    check("hazır değil: yazılabilir", io::poll(&mut p, Some(0)) == 1 && p[0].revents == POLL_OUT);
+
+    let f = File::open("/dev/random").unwrap();
+    let _ = signal::set_action(signal::SIGALRM, Handler::Func(on_alrm), 0, 0);
+    signal::alarm(50);
+    check("hazır değil: sinyal okumayı keser (EINTR)", f.read(&mut b).err().map(|e| e.0) == Some(errno::EINTR));
+    let c = child("rastgele-oku").spawn().unwrap();
+    time::sleep_ms(50);
+    let _ = c.kill();
+    check("hazır değil: bekleyen okuyucu öldürülebilir", c.wait().ok() == Some(137));
+    check("hazır değil: okumalar veri vermedi", b == [0; 16]);
+    let (tasks, waits, _) = sched_counts();
+    check("hazır değil: bekleme kaydı kalmadı", waits <= tasks);
+    unsafe { FAILED as i32 }
+}
+
 fn child_mode(what: &str) -> i32 {
     match what {
+        "hazir-degil" => not_ready_tests(),
+        "poll-kisa" => File::open("/dev/random").map_or(1, |f| poll_nothing(f.fd(), 1) as i32),
+        "poll-uzun" => File::open("/dev/random").map_or(1, |f| poll_nothing(f.fd(), 60_000) as i32),
+        "rastgele-oku" => {
+            let mut b = [0u8; 16];
+            let ok = larp::crypto::random_bytes(&mut b);
+            println!("okundu: {}", larp::crypto::hex(&b));
+            !ok as i32
+        }
         // Çok sayıda kısa okuma: üretecin kilidine olabildiğince sık girilsin.
         "rastgele" => {
             let mut out = Vec::new();

@@ -155,14 +155,21 @@ fn readiness_needs_more_than_one_opaque_source() {
             g.mix(s, b"veri", u32::MAX);
         }
         assert!(!g.ready(), "tazelemeden hazır olunmaz");
-        g.reseed();
-        g.ready()
+        g.reseed()
     };
     assert!(!ready_with(&[Source::Hardware]));
     assert!(!ready_with(&[Source::SeedFile]));
     assert!(!ready_with(&[Source::User, Source::Clock, Source::Hardware]));
     assert!(ready_with(&[Source::Jitter]), "RDRAND'sız işlemci hazır olabilmeli");
     assert!(ready_with(&[Source::Hardware, Source::SeedFile]));
+
+    // İşlemci varken titreşimin payı 128 bittir: azı yetmez, fazlası gerekmez.
+    let mut g = Generator::new();
+    g.mix(Source::Hardware, b"veri", READY_BITS);
+    g.mix(Source::Jitter, b"veri", 127);
+    assert!(!g.reseed());
+    g.mix(Source::Jitter, b"veri", 1);
+    assert!(g.reseed());
 
     // Sonradan gelen sıfır entropili veri hazırlığı geri almaz
     let mut g = Generator::new();
@@ -179,6 +186,63 @@ fn unseeded_generator_refuses_to_answer() {
     Generator::new().next();
 }
 
+/// "Erken tazeleme" saldırısı: entropi damla damla gelirken her tazelemeden
+/// sonra bir çıktı (DHCP xid, DNS kimliği...) görünür. Saldırgan başlangıç
+/// durumunu bilir ve her adımda gelen 8 bitin 256 olasılığını dener. Havuz
+/// parça parça çıktıya yansısaydı her baytı tek tek bulur, sonunda da
+/// "256 bitlik" anahtarı bilirdi.
+#[test]
+fn observer_cannot_track_entropy_trickle() {
+    let start = || {
+        let mut g = Generator::new();
+        g.seed_early(b"saldirgan bunu biliyor");
+        g
+    };
+    let secret: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(151) ^ 0x5a).collect();
+    let step = |g: &mut Generator, byte: u8| {
+        g.mix(Source::Jitter, &[byte], 8);
+        g.reseed();
+        read(g, 16)
+    };
+    let mut victim = start();
+    let mut learned: Vec<u8> = Vec::new();
+    for (i, &byte) in secret.iter().enumerate() {
+        let seen = step(&mut victim, byte);
+        assert_eq!(victim.ready(), i == secret.len() - 1);
+        // Şimdiye dek bulduklarıyla aynı yolu yürüyüp yeni baytı dener.
+        let fits: Vec<u8> = (0..=255u8)
+            .filter(|&guess| {
+                let mut g = start();
+                for &b in &learned {
+                    step(&mut g, b);
+                }
+                step(&mut g, guess) == seen
+            })
+            .collect();
+        if victim.ready() {
+            assert!(fits.is_empty(), "saldırgan hazır üretecin çıktısını bildi");
+        } else {
+            assert_eq!(fits.len(), 256, "{i}. çıktı havuz hakkında bilgi verdi");
+        }
+        learned.push(fits.first().copied().unwrap_or(0));
+    }
+}
+
+/// Hazır olmayan üreteçten saklanan tohum da önceki tohumun entropisini taşır.
+#[test]
+fn saved_seed_carries_the_pool() {
+    let save = |old: &[u8]| {
+        let mut g = Generator::new();
+        g.seed_early(b"ayni");
+        g.mix(Source::SeedFile, old, 0);
+        let first = g.saved_seed();
+        assert_ne!(first, g.saved_seed(), "aynı tohum iki kez saklanmamalı");
+        assert!(!g.ready());
+        first
+    };
+    assert_ne!(save(&[1; 32]), save(&[2; 32]));
+}
+
 #[test]
 fn broken_hardware_is_recognised() {
     assert!(words_ok(&[0x9e37_79b9_7f4a_7c15, 0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb, 1]));
@@ -189,14 +253,10 @@ fn broken_hardware_is_recognised() {
     assert!(!words_ok(&[3, 4, 3, 4]), "dönüşümlü çıktı");
 }
 
-/// Verilen aralıklarla ilerleyen saatte sayılan entropi
-fn measured(steps: impl Iterator<Item = u64>) -> u32 {
+/// Verilen süreler için sayılan entropi
+fn measured(times: impl Iterator<Item = u64>) -> u32 {
     let mut m = JitterMeter::default();
-    let mut t = 123_456_789u64;
-    for d in steps.take(10_000) {
-        t += d;
-        m.sample(t);
-    }
+    times.take(10_000).for_each(|d| m.sample(d));
     m.bits()
 }
 
@@ -206,7 +266,24 @@ fn predictable_clocks_earn_no_entropy() {
     assert_eq!(measured(std::iter::repeat(1000)), 0, "sabit hız");
     assert_eq!(measured((0..).map(|i| 1000 + 3 * i)), 0, "düzgün yavaşlama");
     assert_eq!(measured([900, 1100].into_iter().cycle()), 0, "iki değer arasında gidip gelme");
-    assert_eq!(measured([900, 1000, 950, 1200].into_iter().cycle()), 0, "dörtlü döngü");
+    assert_eq!(measured((0..).map(|i| 1000 + i * i)), 0, "ikinci derece");
+    assert_eq!(measured((0..).map(|i| 1000 + i * i * i)), 0, "üçüncü derece");
+    // Her uzunlukta döngü: çıplak, eğim binmiş ve arada bir (kesme) bozulmuş
+    let mut x = 7u64;
+    let noise: Vec<u64> = std::iter::repeat_with(|| {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        2000 + (x >> 54)
+    })
+    .take(JitterMeter::LAGS)
+    .collect();
+    for len in 1..=JitterMeter::LAGS {
+        let cycle = |i: usize| noise[i % len];
+        assert_eq!(measured((0..).map(cycle)), 0, "{len} adımlı döngü");
+        assert_eq!(measured((0..).map(|i| cycle(i) + 5 * i as u64)), 0, "{len} adımlı döngü + eğim");
+        assert_eq!(measured((0..).map(|i| cycle(i) + if i % 97 == 0 { i as u64 } else { 0 })), 0, "{len} adım, kesmeli");
+    }
+    // Değerlerin çoğu aynıysa aradaki sapmalar da sayılmaz.
+    assert_eq!(measured((0..).map(|i| if i % 5 == 0 { noise[i % 61] } else { 1000 })), 0, "baskın değer");
 }
 
 #[test]
@@ -218,7 +295,7 @@ fn noisy_clock_earns_bounded_entropy() {
         Some(2000 + (x >> 58))
     });
     let bits = measured(noise);
-    assert!((500..=10_000 / JitterMeter::SAMPLES_PER_BIT).contains(&bits), "{bits}");
+    assert!((800..=10_000 / JitterMeter::SAMPLES_PER_BIT).contains(&bits), "{bits}");
 }
 
 /// Kesme biriktiricisi tersinir: farklı geçmişler aynı olaylarla birleşmez.

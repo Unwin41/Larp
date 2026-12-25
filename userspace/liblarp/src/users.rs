@@ -199,16 +199,14 @@ pub fn hash_password_with(password: &str, salt: &[u8], rounds: u32) -> String {
     alloc::format!("$larp${rounds}${}${}", crypto::hex(salt), crypto::hex(&d))
 }
 
-/// Yeni rastgele tuzla özet
-pub fn hash_password(password: &str) -> String {
+/// Yeni rastgele tuzla özet; rastgele tuz üretilemezse hata (kestirilebilir
+/// tuzla özet yazılmaz).
+pub fn hash_password(password: &str) -> Result<String> {
     let mut salt = [0u8; 16];
     if !crypto::random_bytes(&mut salt) {
-        // Rastgele kaynak yoksa zamandan türet (yine de her seferinde farklı)
-        let t = crate::time::monotonic_ns().to_le_bytes();
-        salt[..8].copy_from_slice(&t);
-        salt[8..].copy_from_slice(&crypto::sha256(&t)[..8]);
+        return Err(crate::Error(larp_abi::errno::EIO));
     }
-    hash_password_with(password, &salt, ROUNDS)
+    Ok(hash_password_with(password, &salt, ROUNDS))
 }
 
 /// Saklanan özet parolayla eşleşiyor mu? Boş alan: parolasız hesap.
@@ -253,7 +251,7 @@ pub fn check_password(name: &str, password: &str) -> bool {
 
 /// /etc/shadow'daki parolayı değiştirir (yoksa ekler); dosya kipi 0600 kalır.
 pub fn set_password(name: &str, password: &str) -> Result<()> {
-    let hash = hash_password(password);
+    let hash = hash_password(password)?;
     set_shadow_field(name, &hash)
 }
 
@@ -280,8 +278,7 @@ pub fn set_shadow_field(name: &str, field: &str) -> Result<()> {
 /// Dosyayı önce geçici adla yazıp yerine taşır (yarım yazılmış dosya kalmasın).
 pub fn write_private(path: &str, data: &[u8]) -> Result<()> {
     let tmp = alloc::format!("{path}.yeni");
-    fs::write(&tmp, data)?;
-    let _ = chmod(&tmp, 0o600);
+    fs::File::create_private(&tmp)?.write_all(data)?;
     fs::rename(&tmp, path)
 }
 

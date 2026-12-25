@@ -124,15 +124,15 @@ fn write_file(path: &str, data: &[u8]) {
     }
 }
 
-/// İlk açılışın da saklanmış bir tohumu olsun. İzinler içerikten önce verilir.
+/// İlk açılışın da saklanmış bir tohumu olsun: 32 bayt ve "hazır üreteçten"
+/// işareti (biçim kernel/src/rng ile aynı; /dev/random hazır olmadan yanıt vermez).
 fn write_seed(path: &str) -> larp::Result<()> {
-    let mut seed = [0u8; 32];
-    if !larp::crypto::random_bytes(&mut seed) {
+    let mut b = [0u8; 33];
+    if !larp::crypto::random_bytes(&mut b[..32]) {
         return Ok(());
     }
-    let f = fs::File::create(path)?;
-    users::chmod(path, 0o600)?;
-    f.write_all(&seed)
+    b[32] = 1;
+    fs::File::create_private(path)?.write_all(&b)
 }
 
 fn limine_conf(partuuid: &str) -> String {
@@ -247,6 +247,11 @@ fn main() -> i32 {
     if let Err(e) = fs::mount(&root, ROOT_MNT) {
         die(larp::format_args!("{root} bağlanamadı: {e}"));
     }
+    // Kopyalanan dosyalar (ör. /etc/shadow) kendi izinlerini içerikten sonra
+    // alır: o arada kimse okuyamasın diye kök dizin iş bitene dek kapalı.
+    if let Err(e) = users::chmod(ROOT_MNT, 0o700) {
+        die(larp::format_args!("{ROOT_MNT}: {e}"));
+    }
 
     // 3) Önyükleyici ve çekirdek
     step("Önyükleyici ve çekirdek kopyalanıyor");
@@ -290,6 +295,9 @@ fn main() -> i32 {
 
     // 5) Bitir
     step("Diske yazılıyor");
+    if let Err(e) = users::chmod(ROOT_MNT, 0o755) {
+        die(larp::format_args!("{ROOT_MNT}: {e}"));
+    }
     fs::sync();
     if let Err(e) = fs::unmount(EFI_MNT) {
         die(larp::format_args!("{EFI_MNT}: {e}"));

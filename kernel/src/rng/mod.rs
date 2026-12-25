@@ -7,8 +7,10 @@
 //!   havuza özetle katılır. Hiçbirine tek başına güvenilmez: biri bozuk ya da
 //!   saldırganın elinde olsa da sonuç geri kalanlar kadar iyidir.
 //! - Çekirdek içi üretim (`fill_bytes`, `random_u64`) hiç beklemez ve kesme
-//!   bağlamından çağrılabilir; kilit tek bir ChaCha20 bloğu boyunca tutulur.
-//!   /dev/random ise üreteç hazır olana dek bekler (`wait_ready`).
+//!   bağlamından çağrılabilir; kilit üretimde tek bir ChaCha20 bloğu, katkı ve
+//!   tazelemede birkaç SHA-256 bloğu boyunca tutulur. Üreteç hazır değilken
+//!   havuzdan ayrı, zayıf olabilen erken anahtar kullanılır. /dev/random ise
+//!   hazır olana dek bekler (`wait_ready`).
 //! - "rastgele" görevi havuzu ve anahtarı düzenli olarak tazeler.
 
 #[path = "../../../userspace/liblarp/src/crypto/chacha20poly1305.rs"]
@@ -37,7 +39,8 @@ static READY_WAIT: WaitQueue = WaitQueue::new();
 
 // ───────────────────────────── Üretim ─────────────────────────────
 
-/// `out`'u rastgele baytlarla doldurur.
+/// `out`'u rastgele baytlarla doldurur. Gizli anahtar üretecek kod önce
+/// `ready` olduğunu denetlemeli ya da `wait_ready` ile beklemelidir.
 pub fn fill_bytes(out: &mut [u8]) {
     csprng::fill(|| GENERATOR.lock().next(), out);
 }
@@ -53,7 +56,8 @@ pub fn ready() -> bool {
 }
 
 /// Üretecin yeterli entropi toplamasını bekler. Pratikte açılıştaki toplama
-/// yeter; yalnızca RDRAND'ı olmayan ve saati titreşmeyen makinede bekletir.
+/// yeter; işlemci üreteci, saklanan tohumu ve titreşen saati olmayan makinede
+/// kesmelerden birikmesi beklenir.
 pub fn wait_ready(nonblock: bool) -> KResult<()> {
     if ready() {
         Ok(())
@@ -104,31 +108,37 @@ fn rdseed() -> Option<u64> {
     None
 }
 
+/// Dört sözcük okur: (baytlar, okunan sözcük sayısı, sağlam görünüyor mu)
+fn read_words(get: fn() -> Option<u64>) -> ([u8; 32], usize, bool) {
+    let mut raw = [0u64; 4];
+    let mut n = 0;
+    for _ in 0..raw.len() {
+        if let Some(w) = get() {
+            raw[n] = w;
+            n += 1;
+        }
+    }
+    let mut b = [0u8; 32];
+    for (d, w) in b.chunks_exact_mut(8).zip(raw) {
+        d.copy_from_slice(&w.to_le_bytes());
+    }
+    (b, n, n == raw.len() && csprng::words_ok(&raw))
+}
+
 /// İşlemcinin üreteçlerini havuza katar. Şüpheli çıktı da katılır (zararı
 /// olmaz) ama entropi sayılmaz. Çalışan kaynakların adını döner.
 fn add_hardware() -> &'static str {
     static WARNED: AtomicBool = AtomicBool::new(false);
     let f = cpu::features();
-    let mut read = |name: &str, present: bool, get: fn() -> Option<u64>| {
+    let read = |name: &str, present: bool, get: fn() -> Option<u64>| {
         if !present {
             return false;
         }
-        let words: [Option<u64>; 4] = core::array::from_fn(|_| get());
-        let mut raw = [0u64; 4];
-        let mut n = 0;
-        for w in words.into_iter().flatten() {
-            raw[n] = w;
-            n += 1;
-        }
-        let ok = n == raw.len() && csprng::words_ok(&raw);
-        let mut b = [0u8; 32];
-        for (d, w) in b.chunks_exact_mut(8).zip(raw) {
-            d.copy_from_slice(&w.to_le_bytes());
-        }
+        let (mut b, n, ok) = read_words(get);
         GENERATOR.lock().mix(Source::Hardware, &b, if ok { 128 } else { 0 });
         csprng::wipe(&mut b);
         // Eksik sözcük geçici olabilir; dolu ama kusurlu çıktı donanım hatasıdır.
-        if !ok && n == raw.len() && !WARNED.swap(true, Ordering::Relaxed) {
+        if !ok && n == 4 && !WARNED.swap(true, Ordering::Relaxed) {
             warn!("İşlemcinin {name} çıktısı bozuk; güvenilmeyecek");
         }
         ok
@@ -143,24 +153,23 @@ fn add_hardware() -> &'static str {
 
 /// Belleğe ve hesaba bağlı bir işin süresini tekrar tekrar ölçer; önbellek,
 /// kesme ve saat alanları arasındaki oynamalar TSC'ye yansır. `bits` iyi
-/// ölçümle dolunca ya da deneme sınırında durur; sayılan biti döner.
-fn add_jitter(bits: u32) -> u32 {
+/// ölçümle dolunca ya da deneme sınırında durur; ölçümlerin özetini ve sayılan
+/// biti döner (sayımın sınırları: `JitterMeter`).
+fn measure_jitter(bits: u32) -> ([u8; 32], u32) {
     const WORDS: usize = 4096;
     let mut mem: Vec<u64> = Vec::new();
     // Düzenli tazeleme bellek tükenmişken paniğe yol açmasın.
     if mem.try_reserve_exact(WORDS).is_err() {
-        return 0;
+        return ([0; 32], 0);
     }
     mem.resize(WORDS, 0);
     let mut meter = JitterMeter::default();
     let mut h = Sha256::new();
     let mut at = 0usize;
     for _ in 0..bits * JitterMeter::SAMPLES_PER_BIT * 8 {
+        // Ölçülen bölümde komut sayısı sabittir (adresler değişir, dallanma yok);
+        // `meter`'in kendisi veriye bağlı dallandığından dışarıda kalır.
         let t = rdtsc();
-        meter.sample(t);
-        if meter.bits() >= bits {
-            break;
-        }
         for i in 0..32 {
             at = (at + 509 + (t as usize >> (i % 8) & 63)) % WORDS;
             mem[at] = mem[at].rotate_left(7) ^ t;
@@ -170,10 +179,35 @@ fn add_jitter(bits: u32) -> u32 {
         b[..8].copy_from_slice(&t.to_le_bytes());
         b[8..16].copy_from_slice(&mem[at].to_le_bytes());
         h.update(&b);
+        meter.sample(rdtsc().wrapping_sub(t));
+        if meter.bits() >= bits {
+            break;
+        }
     }
-    let got = meter.bits().min(bits);
-    GENERATOR.lock().mix(Source::Jitter, &h.finalize(), got);
+    (h.finalize(), meter.bits().min(bits))
+}
+
+fn add_jitter(bits: u32) -> u32 {
+    let (d, got) = measure_jitter(bits);
+    GENERATOR.lock().mix(Source::Jitter, &d, got);
     got
+}
+
+/// Hazır olmadan önceki isteklerin anahtarını tohumlar. Ölçümler havuza
+/// girenlerden ayrıdır: erken çıktılar havuz hakkında bir şey söylemesin.
+fn seed_early() {
+    let f = cpu::features();
+    let mut h = Sha256::new();
+    if f.rdseed {
+        h.update(&read_words(rdseed).0);
+    }
+    if f.rdrand {
+        h.update(&read_words(rdrand).0);
+    }
+    h.update(&measure_jitter(64).0);
+    h.update(&crate::time::now_unix_ns().to_le_bytes());
+    h.update(&rdtsc().to_le_bytes());
+    GENERATOR.lock().seed_early(&h.finalize());
 }
 
 fn add_clock() {
@@ -227,13 +261,10 @@ fn add_interrupts() {
     GENERATOR.lock().mix(Source::Interrupt, &h.finalize(), fresh.min(256) as u32);
 }
 
-/// Anahtarı havuzdan tazeler; üreteç bununla hazır olduysa bekleyenleri uyandırır.
+/// Anahtarı havuzdan tazeler (yeterli entropi varsa); üreteç bununla hazır
+/// olduysa bekleyenleri uyandırır.
 fn reseed() {
-    let ok = {
-        let mut g = GENERATOR.lock();
-        g.reseed();
-        g.ready()
-    };
+    let ok = GENERATOR.lock().reseed();
     if ok && !READY.swap(true, Ordering::AcqRel) {
         READY_WAIT.wake_all();
     }
@@ -253,6 +284,7 @@ fn refresh(jitter_bits: u32) -> (&'static str, u32) {
 /// kurulmuş, kesmeler açık olmalı).
 pub fn init() {
     let t0 = crate::time::uptime_ms();
+    seed_early();
     let (hw, jitter) = refresh(csprng::READY_BITS);
     info!("Rastgele     : ChaCha20; {hw}; saat titreşimi {jitter} bit, {} ms", crate::time::uptime_ms() - t0);
     if !ready() {
@@ -263,8 +295,9 @@ pub fn init() {
         let mut wait = 1000;
         loop {
             let was_ready = ready();
-            crate::task::sleep_ms(if was_ready { wait } else { 100 });
-            refresh(csprng::READY_BITS / 2);
+            crate::task::sleep_ms(if was_ready { wait } else { 1000 });
+            // Saati titreşmeyen makinede ölçüm hep deneme sınırına dayanır: kısa tut.
+            refresh(if was_ready { csprng::READY_BITS / 2 } else { 32 });
             if was_ready {
                 wait = (wait * 2).min(60_000);
             } else if ready() {
@@ -276,72 +309,90 @@ pub fn init() {
 
 // ───────────────────────────── Saklanan tohum ─────────────────────────────
 
-/// Kalıcı kökte `/etc` altındaki tohum dosyası (`kur` da yazar)
+/// Kalıcı kökte `/etc` altındaki tohum dosyası (`kur` da yazar): 32 bayt tohum
+/// ve bir bayt işaret.
 const SEED_NAME: &str = "rastgele-tohum";
 const SEED_LEN: usize = 32;
+/// İşaret: tohum hazır (yeterli entropili) bir üreteçten çıktı. Başka her değer
+/// tohumun katılacağı ama entropi sayılmayacağı anlamına gelir.
+const SEED_TRUSTED: u8 = 1;
 
-/// Tohumu okur; ikinci değer içeriğine güvenilip güvenilemeyeceğidir.
+/// Yalnızca kökün okuyabildiği düz dosya mı?
+fn is_private(node: &Arc<dyn Inode>) -> bool {
+    let st = node.stat();
+    node.kind() == FileType::File && st.uid == 0 && st.mode & 0o077 == 0
+}
+
+/// Tohumu okur; ikinci değer entropi sayılıp sayılamayacağıdır.
 fn read_seed(root: &Arc<dyn Inode>) -> Option<([u8; SEED_LEN], bool)> {
     let node = root.lookup("etc").ok()?.lookup(SEED_NAME).ok()?;
-    let st = node.stat();
     if node.kind() != FileType::File {
         return None;
     }
-    let mut b = [0u8; SEED_LEN];
+    let mut b = [0u8; SEED_LEN + 1];
     let n = node.read_at(0, &mut b, false).ok()?;
+    let mut seed = [0u8; SEED_LEN];
+    seed.copy_from_slice(&b[..SEED_LEN]);
+    csprng::wipe(&mut b[..SEED_LEN]);
     // Başkasının okuyabildiği ya da yarım yazılmış tohum gizli sayılmaz.
-    let private = st.uid == 0 && st.mode & 0o077 == 0;
-    Some((b, private && n == SEED_LEN && b != [0; SEED_LEN]))
+    let trusted = is_private(&node) && n == b.len() && b[SEED_LEN] == SEED_TRUSTED && seed != [0; SEED_LEN];
+    Some((seed, trusted))
 }
 
-/// Yeni bir tohum üretip eskisinin üzerine yazar ve diske indirir.
+/// Yeni bir tohum üretip eskisinin üzerine yazar. Yalnızca aygıt yazmayı ve
+/// boşaltmayı onayladıysa başarılıdır.
 fn write_seed(root: &Arc<dyn Inode>) -> KResult<()> {
     let etc = root.lookup("etc")?;
     let node = match etc.lookup(SEED_NAME) {
-        Ok(n) if n.kind() == FileType::File => n,
-        Ok(_) => return Err(EINVAL),
-        Err(ENOENT) => etc.create(SEED_NAME, FileType::File)?,
+        Ok(n) if is_private(&n) => n,
+        // İzinleri gevşek dosya daraltılmaz, yenisiyle değiştirilir: önceden
+        // açmış olan eski dosyada kalır.
+        Ok(_) => {
+            etc.unlink(SEED_NAME)?;
+            etc.create_private(SEED_NAME)?
+        }
+        Err(ENOENT) => etc.create_private(SEED_NAME)?,
         Err(e) => return Err(e),
     };
-    // İzinler içerikten önce: tohum hiçbir an başkasına açık olmasın.
-    node.set_attr(Some(0o600), Some(0), Some(0))?;
-    let mut seed = [0u8; SEED_LEN];
-    fill_bytes(&mut seed);
+    if node.stat().uid != 0 {
+        node.set_attr(None, Some(0), Some(0))?;
+    }
+    let mut b = [0u8; SEED_LEN + 1];
+    let mut seed = GENERATOR.lock().saved_seed();
+    b[..SEED_LEN].copy_from_slice(&seed);
+    b[SEED_LEN] = if ready() { SEED_TRUSTED } else { 0 };
     // Yerinde yazılır: eski tohum boş bloklarda kalmaz, kesinti dosyayı boş bırakmaz.
-    let r = node.write_at(0, &seed);
+    let r = node.write_at(0, &b);
     csprng::wipe(&mut seed);
-    if r? != SEED_LEN {
+    csprng::wipe(&mut b);
+    if r? != b.len() {
         return Err(EIO);
     }
-    if node.stat().size != SEED_LEN as u64 {
-        node.truncate(SEED_LEN as u64)?;
+    if node.stat().size != b.len() as u64 {
+        node.truncate(b.len() as u64)?;
     }
-    crate::fs::sync_all();
-    // ext2 sayfaları blok önbelleğinden sonra yazılır: aygıtı bir daha boşalt.
-    crate::block::sync_all();
-    Ok(())
+    node.sync()
 }
 
 /// Kalıcı kök bağlanınca: saklanan tohumu katar ve dosyayı hemen yenisiyle
 /// değiştirir. Değiştirilemeyen tohum bir sonraki açılışta yinelenebilir;
-/// bu yüzden ancak yenisi yazıldıktan sonra entropi sayılır.
+/// bu yüzden ancak yenisi diske indikten sonra entropi sayılır.
 pub fn load_seed(root: &Arc<dyn Inode>) {
-    let old = read_seed(root);
-    if let Some((mut b, _)) = old {
-        GENERATOR.lock().mix(Source::SeedFile, &b, 0);
-        csprng::wipe(&mut b);
-        reseed();
+    let mut trusted = false;
+    if let Some((mut seed, t)) = read_seed(root) {
+        GENERATOR.lock().mix(Source::SeedFile, &seed, 0);
+        csprng::wipe(&mut seed);
+        trusted = t;
     }
     match write_seed(root) {
-        Ok(()) => {
-            if let Some((_, true)) = old {
-                GENERATOR.lock().add_credit(Source::SeedFile, 128);
-                reseed();
-                debug!("Saklanan rastgele tohum yüklendi ve yenilendi");
-            }
+        Ok(()) if trusted => {
+            GENERATOR.lock().add_credit(Source::SeedFile, 128);
+            debug!("Saklanan rastgele tohum yüklendi ve yenilendi");
         }
+        Ok(()) => debug!("Rastgele tohum yazıldı (önceki yok ya da entropi sayılmadı)"),
         Err(e) => warn!("Rastgele tohum yazılamadı: {}", larp_abi::errno::describe(e)),
     }
+    reseed();
 }
 
 /// Temiz kapanışta: oturum boyunca biriken entropiyi sonraki açılışa taşır.
