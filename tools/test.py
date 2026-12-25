@@ -1337,6 +1337,13 @@ class GezSite:
             "/tablo.html": ("text/html; charset=utf-8", "<title>Tablo</title><table border=1><tr><th>Şehir<th>Nüfus<tr><td>İzmir<td align=right>4400000<tr><td>Bursa<td align=right>3200000</table>".encode()),
             "/kopru.png": ("image/png", png),
             "/arsiv.bin": ("application/octet-stream", bytes(range(256)) * 16),
+            "/grafik.html": ("text/html; charset=utf-8", """<!doctype html><html lang=tr><title>Grafik</title><link rel=stylesheet href=/stil/ana.css>
+                <div class=satir><div class=kutu></div><div class=kutu></div></div><img src=daire.svg width=100 height=100>
+                <p><a href=/tablo.html>tablo</a> <a href=tarayici:sil?0>iç sayfa</a>
+                <form action=/kayit method=post><input name=ad><input type=checkbox name=kabul value=evet><button>Kaydet</button></form>""".encode()),
+            "/stil/ana.css": ("text/css", b"@import 'renk.css'; body{margin:0} .satir{display:flex;height:100px} .kutu{flex:1} .kutu:last-child{background:url(../kopru.png) center/cover}"),
+            "/stil/renk.css": ("text/css", b".kutu:first-child{background:#12c456}"),
+            "/daire.svg": ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#c41256'/></svg>"),
         }
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -1517,6 +1524,89 @@ def gez_tls(vm, d):
         ok_run(vm, f"gez -d --guvensiz https://10.0.2.2:{tls.port}/tablo.html", 60, ["İzmir"])
     finally:
         tls.close()
+
+
+def t_browser(vm):
+    """tarayici: stil ve resimleriyle sayfa, klavyeyle gezinme, form, sekme, yer imi, indirme."""
+    d = os.path.join(vm.work, "tarayici")
+    os.makedirs(d, exist_ok=True)
+    site = GezSite(d)
+    base = f"http://10.0.2.2:{site.port}"
+    n = [0]
+
+    def seen(what, path, method="GET", timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            for r in site.requests:
+                if r[0] == method and r[1] == path:
+                    return r
+            time.sleep(0.1)
+        raise Fail(f"{what}: {method} {path} istenmedi: {[r[:2] for r in site.requests]}")
+
+    def count(rgb):
+        """Ekranda bu renkteki piksel sayısı"""
+        n[0] += 1
+        px = vm.screenshot(os.path.join(vm.work, f"tarayici_{n[0]}.ppm"))[2]
+        want = bytes(rgb)
+        return sum(px[i:i + 3] == want for i in range(0, len(px), 3))
+
+    def until(what, cond, timeout=30):
+        end = time.time() + timeout
+        while not cond():
+            expect(time.time() < end, what)
+            time.sleep(0.5)
+
+    GREEN, RED = (0x12, 0xc4, 0x56), (0xc4, 0x12, 0x56)
+    try:
+        ok_run(vm, "rm -rf ~/.gez ~/arsiv.bin; masa & echo MASA=$!", contains=["MASA="])
+        time.sleep(4)
+        ok_run(vm, f"tarayici {base}/grafik.html & echo T=$!", contains=["T="])
+        for path in ("/grafik.html", "/stil/ana.css", "/stil/renk.css", "/kopru.png", "/daire.svg"):
+            seen("sayfa parçaları", path)
+        # İki eşit sütunun soldaki yeşil (100 piksel yüksek), altında 100 piksellik daire
+        until("CSS uygulanmadı", lambda: count(GREEN) > 30000)
+        until("SVG çizilmedi", lambda: 7000 < count(RED) < 8000)
+        # Yakınlaştırma
+        vm.keys("ctrl-equal", "ctrl-equal")
+        until("yakınlaştırma", lambda: count(RED) > 10000)
+        vm.keys("ctrl-0", "ctrl-d")
+        until("%100", lambda: count(RED) < 8000)
+        # Web sayfası iç sayfayı açamaz: yer imi silinmemeli
+        vm.keys("tab", "tab", "ret")
+        time.sleep(1)
+        ok_run(vm, "cat ~/.gez/yerimleri", contains=[f"{base}/grafik.html\tGrafik"])
+        # Form: metin, onay kutusu, düğme
+        vm.keys("tab", "m", "e", "t", "e", "tab", "spc", "tab", "ret")
+        r = seen("form", "/kayit", "POST")
+        expect(r[3] == b"ad=mete&kabul=evet" and r[2] == "oturum=abc123", f"form gövdesi: {r}")
+        # Geri; ilk bağlantı; yeni sekmede adres yazma
+        vm.keys("alt-left")
+        until("geri", lambda: count(GREEN) > 30000)
+        vm.keys("tab", "ret")
+        seen("bağlantı", "/tablo.html")
+        vm.keys("ctrl-t")
+        time.sleep(1.5)
+        for c in f"10.0.2.2:{site.port}/arsiv.bin":
+            vm.keys({".": "dot", ":": "shift-semicolon", "/": "slash"}.get(c, c))
+        vm.keys("ret")
+        seen("adres çubuğu", "/arsiv.bin")
+        time.sleep(2)
+        vm.keys("ret")
+        time.sleep(1.5)
+        ok_run(vm, "wc -c ~/arsiv.bin", contains=["4096"])
+        ok_run(vm, "ps", contains=["tarayici"])
+        # Son sekme kapanınca pencere de kapanır
+        vm.keys("ctrl-w")
+        time.sleep(1)
+        vm.keys("ctrl-w")
+        time.sleep(1.5)
+        out = "\n".join(l for l in ok_run(vm, "ps").splitlines() if "zombi" not in l)
+        expect("tarayici" not in out, "son sekme kapanınca program bitmedi")
+    finally:
+        site.close()
+        vm.keys("ctrl-alt-backspace")
+        time.sleep(3)
+    ok_run(vm, "rm -rf ~/.gez ~/arsiv.bin")
 
 
 def t_sound(vm):
@@ -2015,6 +2105,7 @@ TESTS = [
     ("saat", t_clock),
     ("oyunlar", t_games),
     ("dosyalar", t_files),
+    ("tarayıcı", t_browser),
     ("terminal-pano", t_term_clip),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),

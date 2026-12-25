@@ -1,0 +1,285 @@
+//! Grafik sayfa motoru: seçiciler, stil hesabı, yerleşim, çizim listesi,
+//! GIF ve SVG.
+
+use crate::gfx::{Canvas, Rect};
+use crate::image;
+use crate::svg;
+use crate::web::boxes::{self, Img, Target};
+use crate::web::html::{self, Document, NodeId};
+use crate::web::paint::{self, Item, Page};
+use crate::web::selector::{self, Order, Tree};
+use crate::web::style::{self, Media, Source, Styles};
+use crate::web::{flow, form, url::Url};
+use crate::webview::{Fonts, Pictures, View};
+
+const VIEW: (f32, f32) = (800.0, 600.0);
+
+struct Sheeted {
+    doc: Document,
+    styles: Styles,
+    fields: Vec<form::Field>,
+    page: Page,
+}
+
+fn styled(doc: &Document, view: (f32, f32)) -> Styles {
+    let media = Media { width: view.0, height: view.1 };
+    let mut sheet = style::Sheet::default();
+    for s in style::sources(doc, &media) {
+        if let Source::Inline(css) = s {
+            sheet.add(&css, &media);
+        }
+    }
+    style::compute(doc, &style::user_agent(&media), &sheet, media)
+}
+
+fn open_at(src: &str, view: (f32, f32)) -> Sheeted {
+    let doc = html::parse(src);
+    let styles = styled(&doc, view);
+    let fields = form::collect(&doc);
+    let base = Url::parse("http://ornek.com/").unwrap();
+    let tree = boxes::build(&boxes::Input { doc: &doc, styles: &styles, base: &base, fields: &fields, image: &|_| Img::Size(40.0, 20.0) });
+    let fonts = Fonts { zoom: 1.0 };
+    let page = {
+        let root = flow::Flow::new(&fonts, &fields, view, tree.blocks).run(&tree.root);
+        paint::paint(&doc, &root, view)
+    };
+    Sheeted { doc, styles, fields, page }
+}
+
+fn open(src: &str) -> Sheeted {
+    open_at(&format!("<!doctype html><style>body{{margin:0}}</style>{src}"), VIEW)
+}
+
+impl Sheeted {
+    fn id(&self, id: &str) -> NodeId {
+        (0..self.doc.nodes.len()).find(|&n| self.doc.attr(n, "id") == Some(id)).unwrap_or_else(|| panic!("#{id} yok"))
+    }
+
+    /// Zemini `color` olan kutunun yeri: (x, y, genişlik, yükseklik)
+    fn boxed(&self, color: u32) -> (i32, i32, i32, i32) {
+        let d = self.page.draws.iter().find(|d| matches!(&d.item, Item::Box { style, .. } if style.bg == 0xff00_0000 | color)).unwrap_or_else(|| panic!("{color:06x} kutusu yok"));
+        let r = |v: f32| (v + 0.5) as i32;
+        (r(d.r.x), r(d.r.y), r(d.r.w), r(d.r.h))
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.page.draws.iter().filter_map(|d| if let Item::Text { text, .. } = &d.item { Some(text.trim().to_string()) } else { None }).collect()
+    }
+}
+
+#[test]
+fn selectors() {
+    let doc = html::parse("<div id=a class='x y'><p>1</p><p class=z>2</p><p lang=tr-TR data-k=Deger>3</p><ul><li><a href=q>b</a></ul></div><div id=b><span>s</span></div>");
+    let order = Order::new(&doc);
+    let hits = |s: &str| {
+        let list = selector::parse_list(s);
+        (0..doc.nodes.len()).filter(|&n| !doc.tag(n).is_empty() && list.iter().any(|q| q.matches(Tree { doc: &doc, order: &order }, n))).map(|n| format!("{}{}", doc.tag(n), if doc.tag(n) == "p" { doc.text(n) } else { String::new() })).collect::<Vec<_>>().join(" ")
+    };
+    for (s, want) in [
+        ("#a > p", "p1 p2 p3"),
+        (".x.y p.z", "p2"),
+        ("p:first-child", "p1"),
+        ("p:nth-child(2n+1)", "p1 p3"),
+        ("p:nth-last-of-type(1)", "p3"),
+        ("p:not(.z, [data-k])", "p1"),
+        ("p + p", "p2 p3"),
+        ("p.z ~ p", "p3"),
+        ("[data-k=deger i]", "p3"),
+        ("[lang|=tr]", "p3"),
+        ("div:has(> span)", "div"),
+        ("ul:has(a)", "ul"),
+        (":is(ul, span) a, div:empty", "a"),
+        ("p:where(.z)", "p2"),
+        ("p:bilinmeyen", ""),
+    ] {
+        assert_eq!(hits(s), want, "{s}");
+    }
+    let sp = |s: &str| selector::parse(s).unwrap().specificity();
+    assert!(sp("#a") > sp(".x.y.z p") && sp(".x") > sp("div p a") && sp(":where(#a)") == 0 && sp(":is(#a, p)") == sp("#a"));
+}
+
+#[test]
+fn known_properties() {
+    assert!(style::property_list_is_sorted());
+}
+
+#[test]
+fn cascade() {
+    let s = open(
+        "<style>:root{--c:#102030;--k:calc(2px * 4)} p{color:red} .a{color:var(--c);padding:var(--k)} #i{color:blue!important} .b{color:var(--yok, #00ff00)}
+         @media (min-width:900px){.a{color:#fff}} @media (max-width:900px) and (min-height:100px){.m{color:#010203}}
+         @supports (display:grid){.s{color:#040506}} @layer x{.l{color:#111111}} .l{color:#222222}
+         .n{color:#333333; &.o{color:#444444}} .q{font-size:2em} .q span{font-size:50%} .w{width:min(50%, 300px)}</style>
+         <p id=p1 class=a>x<p id=i style='color:#fff'>x<p id=p3 class=b>x<p id=p4 class=m>x<p id=p5 class=s>x<p id=p6 class=l>x<p id=p7 class='n o'>x<p class=q>a<span id=sp>b</span>",
+    );
+    let c = |id: &str| s.styles.nodes[s.id(id)].as_ref().unwrap().color & 0xffffff;
+    assert_eq!([c("p1"), c("i"), c("p3"), c("p4"), c("p5"), c("p6"), c("p7")], [0x102030, 0x0000ff, 0x00ff00, 0x010203, 0x040506, 0x222222, 0x444444]);
+    let st = |id: &str| s.styles.nodes[s.id(id)].clone().unwrap();
+    assert_eq!(st("p1").padding[0].px, 8.0);
+    assert_eq!(st("sp").font_size, 16.0);
+}
+
+#[test]
+fn counters_and_details() {
+    let s = open(
+        "<style>h2{counter-increment:b}h2::before{content:counter(b)'. '}ol{counter-reset:i;list-style:none}li{counter-increment:i}li::before{content:counters(i,'.')' '}
+         .akordeon{display:flex}</style><h2>x</h2><h2>y</h2><ol><li>a<ol><li>b<li>c</ol></ol>
+         <details>gizli<summary>özet</summary><div class=akordeon>içerik</div></details><details open><summary>s2</summary>görünür</details>",
+    );
+    let t = s.texts().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    for w in ["1. x", "2. y", "1 a", "1.1 b", "1.2 c", "özet", "s2 görünür"] {
+        assert!(t.contains(w), "{w}: {t}");
+    }
+    assert!(!t.contains("gizli") && !t.contains("içerik"), "{t}");
+}
+
+#[test]
+fn blocks_and_floats() {
+    // Kenar boşluğu birleşmesi, yüzde genişlik, border-box
+    let s = open("<div style='background:#010101;height:10px;margin-bottom:30px'></div><div style='background:#020202;height:10px;margin-top:20px;width:50%;padding:5px;box-sizing:border-box'></div>");
+    assert_eq!(s.boxed(0x010101), (0, 0, 800, 10));
+    assert_eq!(s.boxed(0x020202), (0, 40, 400, 10));
+    // Yüzen kutular yan yana, sığmayan aşağıya; clear altına iner
+    let f = "float:left;width:300px;height:50px;background:";
+    let s = open(&format!("<div style='{f}#010101'></div><div style='{f}#020202'></div><div style='{f}#030303'></div><div style='clear:both;background:#040404;height:5px'></div>"));
+    assert_eq!([s.boxed(0x010101), s.boxed(0x020202), s.boxed(0x030303)], [(0, 0, 300, 50), (300, 0, 300, 50), (0, 50, 300, 50)]);
+    assert_eq!(s.boxed(0x040404), (0, 100, 800, 5));
+    // Ortalama ve konumlandırma
+    let s = open("<div style='position:relative;width:200px;height:100px;margin:0 auto;background:#010101'><i style='position:absolute;right:10px;bottom:20px;width:30px;height:15px;background:#020202'></i></div>");
+    assert_eq!(s.boxed(0x010101), (300, 0, 200, 100));
+    assert_eq!(s.boxed(0x020202), (460, 65, 30, 15));
+}
+
+#[test]
+fn flex_and_grid() {
+    let s = open("<div style='display:flex;gap:10px;height:40px'><b style='flex:1;background:#010101'></b><b style='flex:2;background:#020202'></b><b style='width:90px;align-self:center;height:20px;background:#030303'></b></div>");
+    assert_eq!([s.boxed(0x010101), s.boxed(0x020202), s.boxed(0x030303)], [(0, 0, 230, 40), (240, 0, 460, 40), (710, 10, 90, 20)]);
+    let s = open("<div style='display:flex;flex-wrap:wrap;justify-content:space-between'><b style='width:500px;height:10px;background:#010101'></b><b style='width:400px;height:10px;background:#020202'></b></div>");
+    assert_eq!(s.boxed(0x020202), (0, 10, 400, 10));
+    let s = open(
+        "<div style='display:grid;grid-template-columns:100px repeat(2,1fr);gap:20px;grid-auto-rows:30px'><b style='background:#010101'></b><b style='grid-column:span 2;background:#020202'></b><b style='grid-area:2/3;background:#030303'></b></div>",
+    );
+    assert_eq!([s.boxed(0x010101), s.boxed(0x020202), s.boxed(0x030303)], [(0, 0, 100, 30), (120, 0, 680, 30), (470, 50, 330, 30)]);
+}
+
+#[test]
+fn tables_and_text() {
+    let s = open("<table style='border-collapse:collapse'><tr><td style='width:100px;height:20px;padding:0;background:#010101'><td style='width:50px;padding:0;background:#020202'><tr><td colspan=2 style='height:10px;padding:0;background:#030303'></table>");
+    assert_eq!([s.boxed(0x010101), s.boxed(0x020202), s.boxed(0x030303)], [(0, 0, 100, 20), (100, 0, 50, 20), (0, 20, 150, 10)]);
+    // Satır bölme genişliği aşmaz; nowrap ve üç nokta
+    let long = "sözcük ".repeat(60);
+    let s = open(&format!("<p style='width:200px'>{long}"));
+    assert!(s.page.draws.iter().filter(|d| matches!(d.item, Item::Text { .. })).all(|d| d.r.right() <= 201.0));
+    assert!(s.page.height > 200.0);
+    let s = open(&format!("<p style='width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>{long}"));
+    assert!(s.texts().concat().ends_with('…'), "{:?}", s.texts());
+    // Türkçe büyük harf
+    assert_eq!(open("<html lang=tr><p style='text-transform:uppercase'>iı").texts(), ["İI"]);
+}
+
+#[test]
+fn links_layers_and_sticky() {
+    let s = open("<a href=/x>bağ</a><div style='height:3000px'><div style='position:sticky;top:0;height:20px;background:#010101'></div></div><p style='position:fixed;bottom:0;height:10px;width:10px;background:#020202'></p>");
+    let hit = s.page.hit(5.0, 10.0, &|_| (0.0, 0.0)).and_then(|d| d.target);
+    assert_eq!(hit, Some(Target::Link(0)));
+    let k = s.page.layers.iter().find_map(|l| l.sticky).unwrap();
+    assert_eq!(k.shift(0.0, 600.0), 0.0);
+    assert!((k.shift(500.0, 600.0) - (500.0 - k.y.0)).abs() < 0.01);
+    // Kapsayanın sonunda durur
+    assert!(k.y.1 + k.shift(9000.0, 600.0) <= k.within.1 + 0.01);
+    assert!(s.page.layers.iter().any(|l| l.fixed));
+    // Kaydırılabilir kutu
+    let s = open("<div style='height:100px;overflow:auto'><div style='height:250px'></div></div>");
+    assert!(s.page.layers.iter().any(|l| l.scroll.1 == 150.0) || s.page.draws.is_empty());
+    let s = open("<form><input name=a><select><option>b</select></form>");
+    assert_eq!(s.page.draws.iter().filter(|d| matches!(d.item, Item::Field { .. })).count(), s.fields.len());
+}
+
+struct NoPictures;
+impl Pictures for NoPictures {
+    fn size(&self, _: &str) -> Option<(f32, f32)> {
+        Some((40.0, 20.0))
+    }
+    fn get(&mut self, _: &str, w: i32, h: i32, _: &style::Style) -> Option<std::rc::Rc<image::Image>> {
+        Some(std::rc::Rc::new(image::Image::new(w, h, 0xff33_6699)))
+    }
+}
+
+fn drawn(s: &Sheeted, w: i32, h: i32) -> Canvas {
+    let mut c = Canvas::new(w, h, 0);
+    View { page: &s.page, zoom: 1.0, area: Rect::new(0, 0, w, h), scroll: (0.0, 0.0), layers: &|_| (0.0, 0.0), fields: &s.fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0 }.paint(&mut c, &mut NoPictures);
+    c
+}
+
+#[test]
+fn painting() {
+    let s = open("<div style='width:100px;height:100px;background:#ff0000;border-radius:50%'></div><img src=a.png style='display:block'><div style='width:100px;height:20px;background:linear-gradient(90deg,#000,#fff)'></div>");
+    let c = drawn(&s, 200, 200);
+    let at = |x: i32, y: i32| c.px[(y * c.w + x) as usize] & 0xffffff;
+    assert_eq!([at(50, 50), at(2, 2), at(150, 50), at(20, 110)], [0xff0000, 0xffffff, 0xffffff, 0x336699]);
+    let (l, r) = (at(5, 130) & 0xff, at(95, 130) & 0xff);
+    assert!(l < 30 && r > 225, "{l} {r}");
+}
+
+#[test]
+fn svg_shapes() {
+    let doc = html::parse("<svg viewBox='0 0 10 10' width=20 height=20><rect width=5 height=10 fill=red /><path d='M5 0h5v5h-5z' fill='currentColor'/><circle cx=7.5 cy=7.5 r=2.5 fill='#0000ff'/></svg>");
+    let n = svg::root(&doc).unwrap();
+    assert_eq!(svg::size(&doc, n), (20.0, 20.0));
+    let i = svg::render(&doc, n, 40, 40, 0xff00_ff00, None);
+    let at = |x: usize, y: usize| i.px[y * 40 + x];
+    assert_eq!([at(5, 20), at(30, 5), at(30, 30)], [0xffff_0000, 0xff00_ff00, 0xff00_00ff]);
+    assert_eq!(at(21, 39) >> 24, 0);
+}
+
+#[test]
+fn gif_first_frame() {
+    // 2×2, dört renk; LZW en az 2 bit
+    let g = b"GIF89a\x02\x00\x02\x00\x91\x00\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff\x2c\x00\x00\x00\x00\x02\x00\x02\x00\x00\x02\x03\x44\x34\x05\x00\x3b";
+    let i = image::decode(g).unwrap();
+    assert_eq!((i.w, i.h), (2, 2));
+    assert_eq!(i.px.iter().map(|p| p & 0xffffff).collect::<Vec<_>>(), [0xff0000, 0x00ff00, 0x0000ff, 0xffffff]);
+    // Kesik dosyalar çökertmez
+    for n in 0..g.len() {
+        let _ = image::decode(&g[..n]);
+    }
+}
+
+#[test]
+fn page_fuzz() {
+    // Larp'ta ana iş parçacığının yığını da 8 MB'dir
+    std::thread::Builder::new().stack_size(8 << 20).spawn(random_pages).unwrap().join().unwrap();
+}
+
+fn random_pages() {
+    let parts = [
+        "<table>", "<tr>", "<td colspan=3>", "<td rowspan=2>", "</table>", "<div class=a>", "<div class=b>", "<div class=c>", "<div class=d>", "<div class=e>", "</div>", "<p>", "<b>", "</b>", "<a href=x>", "</a>", "sözcük ", "uzunuzunuzunuzunsözcük",
+        "<br>", "<img src=q>", "<input>", "<textarea>x</textarea>", "<select><option>a</select>", "<ul>", "<li>", "</ul>", "<details>", "<summary>", "</details>", "<svg><path d='M0 0L9 9z'/></svg>", "<span class=a>", "<span class=c>", "</span>", "<pre>", "\n", "</pre>", "日本", "<hr>",
+    ];
+    let vals = ["flex", "grid", "table", "block", "inline-block", "contents", "table-cell", "inline-flex", "none", "auto", "0", "-5px", "50%", "100vh", "calc(100% - 9px)", "1e9px", "left", "right", "both", "absolute", "relative", "fixed", "sticky", "hidden", "scroll", "nowrap", "1", "repeat(auto-fill,minmax(10px,1fr))", "span 2", "min-content", "wrap", "column", "baseline", "center", "var(--x)", "1 2 0", "#abc", "url(z)", "linear-gradient(red,blue)"];
+    let props = ["display", "width", "height", "min-width", "max-height", "float", "clear", "position", "top", "left", "overflow", "white-space", "flex", "flex-wrap", "flex-direction", "grid-template-columns", "grid-column", "margin", "padding", "border", "align-items", "justify-content", "vertical-align", "background", "font-size", "line-height", "z-index", "--x", "gap", "aspect-ratio", "text-indent"];
+    let mut s: u64 = 7;
+    let mut rnd = |n: usize| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s % n as u64) as usize
+    };
+    for i in 0..1500 {
+        let mut css = String::new();
+        for c in ["a", "b", "c", "d", "e"] {
+            css += &format!(".{c}{{");
+            for _ in 0..rnd(6) {
+                css += &format!("{}:{};", props[rnd(props.len())], vals[rnd(vals.len())]);
+            }
+            css += "}";
+        }
+        let body: String = (0..1 + rnd(50)).map(|_| parts[rnd(parts.len())]).collect();
+        let s = open_at(&format!("<style>{css}</style>{body}"), (1.0 + rnd(900) as f32, 300.0));
+        assert!(s.page.width.is_finite() && s.page.height.is_finite(), "{i}: {css}{body}");
+        drawn(&s, 120, 90);
+        s.page.hit(10.0, 10.0, &|_| (0.0, 0.0));
+    }
+    // Çok derin iç içelik
+    open(&"<div style='display:flex'>".repeat(3000));
+}

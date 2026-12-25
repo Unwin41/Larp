@@ -89,4 +89,6 @@ mod http_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]
+mod page_tests;
+#[cfg(test)]
 mod aml_tests;
