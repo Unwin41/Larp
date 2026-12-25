@@ -1,0 +1,66 @@
+# Network stack
+
+`kernel/src/net/` contains the network protocols. The drivers (e1000/e1000e,
+RTL8168, virtio-net) pass received Ethernet frames to the stack and send the
+frames it builds. The stack is IPv4 only.
+
+## Layers
+
+| Layer | File | Notes |
+|---|---|---|
+| Ethernet | `mod.rs` | Framing, interface table, routing, receive dispatch |
+| ARP | `arp.rs` | Cache plus a queue of packets waiting for a reply |
+| IPv4 | `ip.rs`, `frag.rs` | Checksums, fragmentation on send, reassembly on receive (16 packets, 15 s timeout) |
+| ICMP | `icmp.rs` | Echo, destination unreachable (sent with a rate limit, reported to sockets) |
+| UDP | `udp.rs` | Datagram sockets |
+| TCP | `tcp.rs` | Client and server, retransmission, congestion control |
+| DHCP | `dhcp.rs` | Client started at boot for each interface |
+| DNS | `dns.rs`, `dnswire.rs` | Cached resolver; follows CNAME chains and returns IPv4 addresses (the message parser also decodes AAAA) |
+| Sockets | `socket.rs` | Socket system calls and `poll` integration |
+
+`checksum.rs` holds the shared checksum code.
+
+## TCP
+
+Out-of-order segments are queued. Congestion control is NewReno: slow start,
+congestion avoidance, fast retransmit and recovery. The retransmission timer
+follows RFC 6298. ACKs are delayed up to 40 ms (every second full segment), and
+Nagle's algorithm is used. The only TCP option is MSS, so there is no window
+scaling or SACK; send and receive buffers are 64 KiB.
+
+The stack supports loopback (`127.0.0.1`) without a network card.
+
+## Sockets and configuration
+
+System calls: `SOCKET`, `BIND`, `CONNECT`, `LISTEN`, `ACCEPT`, `SENDTO`,
+`RECVFROM`, `SHUTDOWN`, plus `NETINFO` (interface settings), `RESOLVE` (name to
+IPv4) and `NETCONF` (manual address or back to DHCP, root only). Manual settings
+are kept in `/etc/ag` and applied by `init` at boot. `/proc/net` lists
+interfaces, TCP connections and UDP ports.
+
+Local stream sockets (`kernel/src/local.rs`, similar to Unix sockets, able to
+pass file descriptors) are separate from the network stack; the desktop uses
+them to talk to its applications.
+
+## TLS and HTTP
+
+TLS is in userspace, in `userspace/liblarp/src/tls/`: a TLS 1.3 client, and a
+TLS 1.2 client limited to ECDHE with AEAD cipher suites. Certificate chains are
+checked against the Mozilla roots in `/etc/ssl/certs.pem`. `fetch` and the
+`gez` browser use it; the HTTP code is in `liblarp/src/http.rs`.
+
+The random bytes used for TLS come from `/dev/random`, which is currently an
+xorshift generator seeded once from the TSC and RDRAND. It is not
+cryptographically secure.
+
+## Time synchronization
+
+`ntp` is an SNTP client. It sends several queries over UDP, picks the reply with
+the smallest delay, computes the clock offset and sets the system time with the
+root-only `SETTIME` system call. It writes the hardware clock only with `-w` or
+if `/etc/ntp.conf` asks for it. `init` starts `ntp -a` in the background at
+boot.
+
+## Missing
+
+IPv6, SSH and Wi-Fi are not implemented (see stage 20 in `PLAN.md`).

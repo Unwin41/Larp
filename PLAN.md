@@ -116,7 +116,7 @@ Her aşamanın sonunda: QEMU'da çalışır, log temiz, gerekiyorsa test eklendi
 - [x] Blok cihaz katmanı + 4 KiB geri-yazmalı LRU önbellek (bdflush görevi), MBR/GPT bölümleri
 - [x] FAT32 (okuma + yazma, uzun dosya adları, dizinler, taşıma, küçültme), otomatik bağlama (`/mnt/<disk>`)
 - [x] Test için sürücüler: PCI/PCIe tarama, AHCI, virtio-blk (MSI/MSI-X)
-- [ ] (İleride) ext2 veya kendi dosya sistemimiz
+- [x] (İleride) ext2 veya kendi dosya sistemimiz — ext2 Aşama 17'de yapıldı
 
 ### Aşama 9 — Sürücüler ✅
 - [x] PCI/PCIe tarama (ECAM, köprüleri izleyerek), MSI/MSI-X
@@ -262,7 +262,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
 
 ### Sürekli işler
-- İngilizce README ve `docs/` altında mimari belgeleri (bellek, zamanlayıcı, VFS, ağ yığını)
+- [x] İngilizce README ve `docs/` altında mimari belgeleri (bellek, zamanlayıcı, VFS, ağ yığını) ✅ (`README.en.md`, `docs/memory.md`, `docs/scheduler.md`, `docs/vfs.md`, `docs/network.md`)
 - GitHub sürümleri: etiketlenen her sürümde hazır ISO
 - Ekran görüntülerinin güncel tutulması
 
