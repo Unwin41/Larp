@@ -1,6 +1,7 @@
 //! CSS renkleri: adlar, `#rgb`, `rgb()`, `hsl()`, `hwb()`, `oklch()`, `oklab()`,
 //! `lab()`, `lch()`, `color-mix()`. Sonuç 0xAARRGGBB'dir.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::num;
@@ -86,6 +87,75 @@ fn angle(s: &str) -> Option<f32> {
     if s == "none" { Some(0.0) } else { num::parse(s) }
 }
 
+/// Renk bileşenlerindeki `calc(…)` ifadelerini sayıya indirger; yüzde yüzde kalır.
+fn fold(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("calc(") {
+        out.push_str(&rest[..i]);
+        let body = &rest[i + 4..];
+        let mut depth = 0;
+        let end = body.bytes().position(|b| {
+            depth += (b == b'(') as i32 - (b == b')') as i32;
+            depth == 0
+        })?;
+        let (v, pct) = sum(&mut body[..=end].replace("calc", "").as_str(), 0)?;
+        out.push_str(&alloc::format!("{v}{}", if pct { "%" } else { "" }));
+        rest = &body[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// `a + b - c`; ikinci değer: yüzde mi
+fn sum(s: &mut &str, depth: usize) -> Option<(f32, bool)> {
+    let (mut v, mut pct) = product(s, depth)?;
+    loop {
+        *s = s.trim_start();
+        let k = match s.bytes().next() {
+            Some(b'+') => 1.0,
+            Some(b'-') => -1.0,
+            _ => return Some((v, pct)),
+        };
+        *s = &s[1..];
+        let (w, p) = product(s, depth)?;
+        v += k * w;
+        pct |= p;
+    }
+}
+
+fn product(s: &mut &str, depth: usize) -> Option<(f32, bool)> {
+    let (mut v, mut pct) = value(s, depth)?;
+    loop {
+        *s = s.trim_start();
+        let op = s.bytes().next();
+        if !matches!(op, Some(b'*' | b'/')) {
+            return Some((v, pct));
+        }
+        *s = &s[1..];
+        let (w, p) = value(s, depth)?;
+        v = if op == Some(b'*') { v * w } else if w != 0.0 { v / w } else { return None };
+        pct |= p;
+    }
+}
+
+fn value(s: &mut &str, depth: usize) -> Option<(f32, bool)> {
+    *s = s.trim_start();
+    if let Some(r) = s.strip_prefix('(').filter(|_| depth < 16) {
+        *s = r;
+        let v = sum(s, depth + 1)?;
+        *s = s.trim_start().strip_prefix(')')?;
+        return Some(v);
+    }
+    let sign = s.starts_with(['-', '+']) as usize;
+    let end = s[sign..].find(|c: char| !c.is_ascii_digit() && c != '.').map_or(s.len(), |e| e + sign);
+    let v = num::parse(&s[..end])?;
+    *s = s[end..].strip_prefix("deg").unwrap_or(&s[end..]);
+    let pct = s.starts_with('%');
+    *s = &s[pct as usize..];
+    Some((v, pct))
+}
+
 /// Küçük harfli renk değeri; `currentcolor` ve tanınmayanlar None
 pub fn parse(v: &str) -> Option<u32> {
     parse_at(v.trim(), 0)
@@ -136,6 +206,13 @@ fn parse_at(v: &str, depth: usize) -> Option<u32> {
     if name == "light-dark" {
         return parse_at(split_top(args, b',').first()?.trim(), depth + 1);
     }
+    let folded;
+    let args = if args.contains("calc(") {
+        folded = fold(args)?;
+        folded.as_str()
+    } else {
+        args
+    };
     let a: Vec<&str> = args.split([',', ' ', '/']).filter(|s| !s.is_empty()).collect();
     if a.len() < 3 || a[0] == "from" {
         return None;

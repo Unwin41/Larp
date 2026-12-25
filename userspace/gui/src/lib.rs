@@ -4,6 +4,7 @@
 //! - [`ttf`], [`text`]: TrueType okuyucu/çizici ve orantılı yazı yerleşimi
 //! - [`theme`], [`icons`]: masaüstünün renkleri, ölçüleri ve simgeleri
 //! - [`image`], [`jpeg`]: BMP/PNG/JPEG (temel, aşamalı, CMYK)/PPM çözücüler, PNG kodlayıcı, ölçekleme
+//! - [`webview`]: web sayfası çizici
 //! - [`widgets`]: düğme, metin kutusu, düzenleyici, liste, menü, iletişim kutuları
 //! - [`app`]: pencere uygulaması arayüzü ([`app::App`]) ve olaylar
 //! - [`proto`]: masaüstü sunucusu (`masa`) ile uygulamalar arasındaki
@@ -28,6 +29,7 @@ pub mod proto;
 pub mod text;
 pub mod theme;
 pub mod ttf;
+pub mod webview;
 pub mod widgets;
 
 #[path = "../../../kernel/src/drivers/glyphs.rs"]

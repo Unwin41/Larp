@@ -536,6 +536,12 @@ impl Canvas {
 
     /// 0-255 kaplama maskesini `c` rengiyle karıştırır.
     pub fn mask(&mut self, x: i32, y: i32, w: i32, h: i32, m: &[u8], c: u32) {
+        self.mask_alpha(x, y, w, h, m, c, 255);
+    }
+
+    /// [`Canvas::mask`], ayrıca `alpha` saydamlığıyla.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mask_alpha(&mut self, x: i32, y: i32, w: i32, h: i32, m: &[u8], c: u32, alpha: u32) {
         let r = Rect::new(x, y, w, h).intersect(&self.clip);
         if r.is_empty() {
             return;
@@ -544,7 +550,10 @@ impl Canvas {
             let row = ((py - y) * w) as usize;
             let di = (py * self.w) as usize;
             for px in r.x..r.right() {
-                let a = m[row + (px - x) as usize] as u32;
+                let mut a = m[row + (px - x) as usize] as u32;
+                if alpha < 255 {
+                    a = a * alpha / 255;
+                }
                 if a == 0 {
                     continue;
                 }

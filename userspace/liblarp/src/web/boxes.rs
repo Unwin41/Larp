@@ -501,6 +501,13 @@ impl Builder<'_> {
                 let t = self.table(n, &s, ctx);
                 self.block(n, s, ctx.target, Content::Table(Box::new(t)))
             }
+            // Tablosu olmayan satır ve hücreler (table { display: block }) adsız bir tablo olur
+            _ if doc.children(n).iter().any(|&c| self.i.styles.nodes[c].as_ref().is_some_and(|s| matches!(s.display, Display::Row | Display::RowGroup | Display::HeadGroup | Display::FootGroup | Display::Cell))) => {
+                let ts = Rc::new(Style { display: Display::Table, ..s.child() });
+                let t = self.table(n, &ts, ctx);
+                let t = self.block(NONE, ts, None, Content::Table(Box::new(t)));
+                self.block(n, s, ctx.target, Content::Blocks(alloc::vec![t]))
+            }
             _ => {
                 let mut sink = Sink::default();
                 let mut marker = None;

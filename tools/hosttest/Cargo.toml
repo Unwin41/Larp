@@ -14,3 +14,22 @@ path = "src/lib.rs"
 [dependencies]
 # gui kütüphanesinin (yazı tipi çizici) kullandığı matematik işlevleri
 libm = "0.2"
+
+# gui'nin eşaralıklı bitmap yazı tipi (gui/Cargo.toml ile aynı özellikler)
+[dependencies.noto-sans-mono-bitmap]
+version = "0.4"
+default-features = false
+features = [
+    "regular",
+    "bold",
+    "size_16",
+    "size_24",
+    "unicode-basic-latin",
+    "unicode-latin-1-supplement",
+    "unicode-latin-extended-a",
+    "unicode-specials",
+]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

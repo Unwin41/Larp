@@ -609,6 +609,13 @@ impl Builder {
         if !closes_p(&tag) && !matches!(tag.as_str(), "td" | "th" | "tr" | "tbody" | "thead" | "tfoot" | "caption" | "colgroup" | "col" | "option" | "optgroup") {
             self.reconstruct();
         }
+        // Yazılmamış tablo gövdesi ve satırı oluşturulur (seçiciler bunlara bakar)
+        if matches!(tag.as_str(), "tr" | "td" | "th") && self.tag_at(self.stack.len() - 1) == "table" {
+            self.open("tbody".to_string(), Vec::new());
+        }
+        if matches!(tag.as_str(), "td" | "th") && matches!(self.tag_at(self.stack.len() - 1), "tbody" | "thead" | "tfoot") {
+            self.open("tr".to_string(), Vec::new());
+        }
         if is_void(&tag) {
             let tag = if tag == "image" { "img".to_string() } else { tag };
             self.append(Kind::Element { tag, attrs });

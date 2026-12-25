@@ -2,7 +2,7 @@
 //!
 //! Etiket, `*`, `.sınıf`, `#kimlik`, `[öznitelik]`; torun, `>`, `+`, `~`
 //! birleştiricileri; yapısal sözde sınıflar (`:first-child`, `:nth-child()`…),
-//! `:not()`, `:is()`, `:where()` ve `::before`/`::after`. `:hover` gibi
+//! `:not()`, `:is()`, `:where()`, `:has()` ve `::before`/`::after`. `:hover` gibi
 //! etkileşim durumları hiç eşleşmez; tanınmayan seçiciler kuralıyla atılır.
 //!
 //! Belge ağacında `<html>` ve `<body>` tek düğümdür (0); burada 0 numaralı düğüm
@@ -93,12 +93,17 @@ enum Pseudo {
     Never,
     Not(Vec<Selector>),
     Is(Vec<Selector>, bool),
+    /// (öğeyle ilişki, aranan)
+    Has(Vec<(Join, Selector)>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Generated {
     Before,
     After,
+    Placeholder,
+    /// İlerleme çubuğunun dolu bölümü
+    Bar,
 }
 
 #[derive(Debug, Default)]
@@ -148,6 +153,43 @@ impl Tree<'_> {
         }
     }
 
+    /// `:has()`: öğeyle verilen ilişkideki bir öğe seçiciye uyuyor mu
+    fn has(self, n: NodeId, j: Join, s: &Selector) -> bool {
+        let n = if n == HTML { 0 } else { n };
+        // Tek parçalı seçicide ilişki kesin denetlenir; uzun seçicide alt ağaca bakılır
+        let single = s.parts.len() == 1;
+        let is = |c: NodeId| !self.doc.tag(c).is_empty() && s.matches(self, c);
+        let siblings = || {
+            let kids = if n == 0 { &[] } else { self.doc.children(self.doc.nodes[n].parent) };
+            let at = kids.iter().position(|&c| c == n).map_or(kids.len(), |p| p + 1);
+            kids[at..].iter().copied().filter(|&c| !self.doc.tag(c).is_empty())
+        };
+        let deep = |root: NodeId| {
+            let mut stack: Vec<NodeId> = self.doc.children(root).to_vec();
+            let mut budget = 5000;
+            while let Some(c) = stack.pop() {
+                if is(c) {
+                    return true;
+                }
+                budget -= 1;
+                if budget == 0 {
+                    return false;
+                }
+                stack.extend_from_slice(self.doc.children(c));
+            }
+            false
+        };
+        match j {
+            Join::Descendant => deep(n),
+            Join::Child if single => self.doc.children(n).iter().any(|&c| is(c)),
+            Join::Child => deep(n),
+            Join::Next if single => siblings().next().is_some_and(is),
+            Join::Next => siblings().next().is_some_and(deep),
+            Join::Later if single => siblings().any(is),
+            Join::Later => siblings().any(deep),
+        }
+    }
+
     /// Önceki öğe kardeş
     fn previous(&self, n: NodeId) -> Option<NodeId> {
         if n == HTML || n == 0 || self.order.first[n] <= 1 {
@@ -176,6 +218,7 @@ impl Pseudo {
             Pseudo::Never => false,
             Pseudo::Not(l) => !l.iter().any(|s| s.matches(t, n)),
             Pseudo::Is(l, _) => l.iter().any(|s| s.matches(t, n)),
+            Pseudo::Has(l) => l.iter().any(|(j, s)| t.has(n, *j, s)),
         }
     }
 
@@ -184,6 +227,7 @@ impl Pseudo {
         match self {
             Pseudo::Not(l) | Pseudo::Is(l, true) => most(l),
             Pseudo::Is(_, false) => 0,
+            Pseudo::Has(l) => l.iter().map(|s| s.1.specificity()).max().unwrap_or(0),
             _ => 100,
         }
     }
@@ -422,6 +466,8 @@ impl Parser<'_> {
         match name.as_str() {
             "before" => return Some(Err(Generated::Before)),
             "after" => return Some(Err(Generated::After)),
+            "placeholder" | "-webkit-input-placeholder" | "-moz-placeholder" => return Some(Err(Generated::Placeholder)),
+            "-webkit-progress-value" | "-moz-progress-bar" => return Some(Err(Generated::Bar)),
             _ if element => return None,
             _ => {}
         }
@@ -460,6 +506,23 @@ impl Parser<'_> {
                 } else {
                     Pseudo::Is(l, name != "where")
                 }
+            }
+            "has" => {
+                let a = self.args()?;
+                if self.depth > 2 {
+                    return None;
+                }
+                let one = |s: &str| {
+                    let s = s.trim();
+                    let (j, s) = match s.bytes().next()? {
+                        b'>' => (Join::Child, &s[1..]),
+                        b'+' => (Join::Next, &s[1..]),
+                        b'~' => (Join::Later, &s[1..]),
+                        _ => (Join::Descendant, s),
+                    };
+                    parse_at(s, self.depth + 1).filter(|s| s.generated.is_none()).map(|s| (j, s))
+                };
+                Pseudo::Has(split_top(&a, b',').into_iter().filter_map(one).collect())
             }
             _ => return None,
         }))

@@ -364,13 +364,13 @@ impl<'a> Flow<'a> {
         let ch = self.text_width(s, "0");
         match f.kind {
             FieldKind::Checkbox | FieldKind::Radio => (13.0, 13.0),
-            FieldKind::TextArea => (f.size as f32 * ch + 4.0, f.rows as f32 * line),
+            FieldKind::TextArea => (f.size as f32 * ch + 15.0, f.rows as f32 * line),
             FieldKind::Select { multiple } => {
                 let w = f.choices.iter().map(|c| self.text_width(s, &c.label)).fold(10.0, f32::max);
-                (w + 22.0, if multiple { line * 4.0 } else { line + 2.0 })
+                (w + 18.0, if multiple { line * 4.0 } else { line + 2.0 })
             }
             FieldKind::File => (240.0, line + 6.0),
-            _ => (f.cols.map_or(20.0, |c| c as f32) * ch, line),
+            _ => (f.cols.map_or(20.0, |c| c as f32) * ch * 1.19, line),
         }
     }
 
@@ -487,7 +487,7 @@ impl<'a> Flow<'a> {
             }
             Content::Table(t) => {
                 let c = self.table_columns(b, t);
-                let gap = self.table_gap(b).0 * (t.cols as f32 + 1.0);
+                let gap = self.table_gap(b).0 * (t.cols as f32 + if s.collapse { -1.0 } else { 1.0 }).max(0.0);
                 let cap = t.captions.iter().map(|c| self.outer_sizes(c).0).fold(0.0, f32::max);
                 let (min, max) = c.iter().fold((gap, gap), |a, c| (a.0 + c.min, a.1 + c.max.max(c.min)));
                 (min.max(cap), max.max(cap))
@@ -1988,8 +1988,9 @@ impl<'a> Flow<'a> {
         // Dikey ölçüler: taban çizgisinin üstü ve altı
         let extents = |s: &Style| -> (f32, f32) {
             let (a, d, _) = self.fonts.vertical(s);
-            let lead = (self.line_height(s) - a - d) / 2.0;
-            (a + lead, d + lead)
+            let h = self.line_height(s);
+            let above = a + num::floor((h - a - d) / 2.0);
+            (above, h - above)
         };
         let (mut above, mut below) = extents(st);
         let mut tallest = 0f32; // üst/alt hizalı kutular
@@ -2233,7 +2234,7 @@ impl<'a> Flow<'a> {
 
 /// Zemini, kenarlığı ya da gölgesi var mı
 pub fn draws(s: &Style) -> bool {
-    s.bg >> 24 != 0 || !s.layers.is_empty() || s.edges() != [0.0; 4] || s.shadow.is_some() || s.outline.used() > 0.0
+    s.bg >> 24 != 0 || !s.layers.is_empty() || s.edges() != [0.0; 4] || !s.shadows.is_empty() || s.outline.used() > 0.0
 }
 
 /// Kenar boşlukları birbirine geçen boş blok

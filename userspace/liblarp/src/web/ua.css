@@ -26,14 +26,13 @@ small { font-size: smaller }
 big { font-size: larger }
 sub { vertical-align: sub; font-size: smaller }
 sup { vertical-align: super; font-size: smaller }
-code, kbd, samp, tt, pre, listing, xmp, plaintext { font-family: monospace; font-size: 0.8125em }
-pre code, pre kbd, pre samp, pre tt, code code, tt code { font-size: 1em }
+code, kbd, samp, tt, pre, listing, xmp, plaintext { font-family: monospace }
 pre, listing, xmp, plaintext { white-space: pre }
 nobr { white-space: nowrap }
 mark { background-color: #ff0; color: #000 }
 center { text-align: -webkit-center }
 a:any-link { color: #0000ee; text-decoration: underline }
-hr { border: 1px inset #808080; margin: 0.5em auto; color: #808080 }
+hr { border: 1px solid #999; margin: 0.5em auto; color: #808080 }
 fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em }
 legend { padding: 0 2px }
 table { display: table; border-spacing: 2px; text-indent: 0 }

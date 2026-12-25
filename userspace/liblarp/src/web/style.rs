@@ -478,6 +478,8 @@ pub struct Shadow {
     pub blur: f32,
     pub spread: f32,
     pub color: Option<u32>,
+    /// Kutunun içine düşen gölge
+    pub inset: bool,
 }
 
 /// Izgara izi: en az, en çok
@@ -549,6 +551,8 @@ pub struct Style {
     pub color: u32,
     pub family: Family,
     pub font_size: f32,
+    /// Yazı tipi yalnızca `monospace`: göreli boyutlar 13/16 oranında küçüktür
+    pub small_mono: bool,
     pub weight: u16,
     pub italic: bool,
     pub line_height: LineHeight,
@@ -573,6 +577,8 @@ pub struct Style {
     pub empty_hide: bool,
     /// Pencere olayları: none ise tıklama alttakine geçer
     pub inert: bool,
+    /// Form denetimlerinin vurgu rengi
+    pub accent: Option<u32>,
     pub vars: Rc<BTreeMap<String, String>>,
 
     // Kalıtılmayanlar
@@ -599,7 +605,11 @@ pub struct Style {
     pub outline: Edge,
     pub bg: u32,
     pub layers: Rc<Vec<Layer>>,
-    pub shadow: Option<Shadow>,
+    pub shadows: Rc<Vec<Shadow>>,
+    /// `::placeholder` yazısının ya da ilerleme çubuğunun dolu bölümünün rengi
+    pub tint: Option<u32>,
+    /// `appearance: none`: onay kutusu ve listenin hazır görünümü çizilmez
+    pub plain: bool,
     pub opacity: f32,
     pub clip_x: bool,
     pub clip_y: bool,
@@ -654,6 +664,7 @@ impl Style {
             color: 0xff00_0000,
             family: Family::Serif,
             font_size: 16.0,
+            small_mono: false,
             weight: 400,
             italic: false,
             line_height: LineHeight::Normal,
@@ -697,7 +708,10 @@ impl Style {
             outline: Edge::NONE,
             bg: 0,
             layers: Rc::default(),
-            shadow: None,
+            shadows: Rc::new(Vec::new()),
+            tint: None,
+            plain: false,
+            accent: None,
             opacity: 1.0,
             clip_x: false,
             clip_y: false,
@@ -744,6 +758,7 @@ impl Style {
             color: self.color,
             family: self.family,
             font_size: self.font_size,
+            small_mono: self.small_mono,
             weight: self.weight,
             italic: self.italic,
             line_height: self.line_height,
@@ -765,6 +780,7 @@ impl Style {
             caption_bottom: self.caption_bottom,
             empty_hide: self.empty_hide,
             inert: self.inert,
+            accent: self.accent,
             vars: self.vars.clone(),
             ..Style::initial()
         }
@@ -792,7 +808,7 @@ impl Style {
 
 /// Tanınan özellikler (sıralı)
 static PROPS: &[&str] = &[
-    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "align-content", "align-items", "align-self", "all", "aspect-ratio", "background", "background-color", "background-image", "background-position",
+    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "accent-color", "align-content", "align-items", "align-self", "all", "appearance", "aspect-ratio", "background", "background-color", "background-image", "background-position",
     "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
     "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
     "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
@@ -840,6 +856,7 @@ fn physical(name: &str) -> &str {
         "min-block-size" => "min-height",
         "max-block-size" => "max-height",
         "-webkit-box-shadow" => "box-shadow",
+        "-webkit-appearance" | "-moz-appearance" => "appearance",
         "-webkit-box-sizing" | "-moz-box-sizing" => "box-sizing",
         "-webkit-transform" => "transform",
         "-webkit-border-radius" => "border-radius",
@@ -1584,20 +1601,26 @@ fn background(raw: &str, low: &str, u: &Units) -> Option<(Vec<Layer>, u32)> {
     Some((out, bg))
 }
 
-fn shadow(s: &str, u: &Units) -> Option<Shadow> {
-    // Çizilen: içe olmayan ilk gölge
-    split_top(s, b',').into_iter().map(str::trim).filter(|s| !words(s).contains(&"inset")).find_map(|s| {
-        let mut n = Vec::new();
-        let mut color = None;
+fn shadows(s: &str, u: &Units) -> Option<Vec<Shadow>> {
+    let mut out = Vec::new();
+    for s in split_top(s, b',') {
+        let (mut n, mut color, mut inset) = (Vec::new(), None, false);
         for w in words(s) {
             match length(w, u) {
                 Some(l) => n.push(l.px),
+                None if w == "inset" => inset = true,
                 None => color = color_of(w)?,
             }
         }
+        if n.len() < 2 {
+            return None;
+        }
         let g = |i: usize| n.get(i).copied().unwrap_or(0.0);
-        (n.len() >= 2 && color != Some(0)).then(|| Shadow { x: g(0), y: g(1), blur: g(2).max(0.0), spread: g(3), color })
-    })
+        if color.is_none_or(|c| c >> 24 != 0) {
+            out.push(Shadow { x: g(0), y: g(1), blur: g(2).max(0.0), spread: g(3), color, inset });
+        }
+    }
+    Some(out)
 }
 
 fn place(s: &str) -> Option<Place> {
@@ -1767,8 +1790,8 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
     macro_rules! c { ($($f:ident),*) => {{ $( s.$f = from.$f.clone(); )*}} }
     match name {
         "color" => c!(color),
-        "font" => c!(family, font_size, weight, italic, line_height),
-        "font-family" => c!(family),
+        "font" => c!(family, small_mono, font_size, weight, italic, line_height),
+        "font-family" => c!(family, small_mono),
         "font-size" => c!(font_size),
         "font-weight" => c!(weight),
         "font-style" => c!(italic),
@@ -1815,7 +1838,8 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "vertical-align" => c!(valign),
         "opacity" => c!(opacity),
         "z-index" => c!(z),
-        "box-shadow" => c!(shadow),
+        "box-shadow" => c!(shadows),
+        "accent-color" => c!(accent),
         "transform" | "translate" => c!(shift, vanish),
         "overflow" => c!(clip_x, clip_y, scroll_x, scroll_y),
         "flex" => c!(grow, shrink, basis),
@@ -1845,7 +1869,7 @@ const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 fn inherited(name: &str) -> bool {
     matches!(
         name,
-        "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
+        "accent-color" | "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
             | "visibility" | "list-style" | "list-style-type" | "list-style-position" | "border-collapse" | "border-spacing" | "caption-side" | "empty-cells" | "pointer-events"
     )
 }
@@ -1977,8 +2001,14 @@ impl Env<'_> {
                 Some(c) => c,
                 None => self.parent.color,
             },
-            "font" => font(s, v, self.parent, u)?,
-            "font-family" => s.family = family(v).unwrap_or(s.family),
+            "font" => {
+                font(s, v, self.parent, u)?;
+                s.small_mono = v.ends_with(" monospace") && !v.contains(',');
+            }
+            "font-family" => {
+                s.family = family(v).unwrap_or(s.family);
+                s.small_mono = v.trim() == "monospace";
+            }
             "font-size" => s.font_size = font_size(v, self.parent.font_size, u)?.min(2000.0),
             "font-weight" => s.weight = weight(v, self.parent.weight)?,
             "font-style" => s.italic = v.starts_with("italic") || v.starts_with("oblique"),
@@ -2170,7 +2200,9 @@ impl Env<'_> {
                 }
             }
             "mask" | "mask-image" | "-webkit-mask" | "-webkit-mask-image" => s.masked = !v.starts_with("none") && v.contains("url("),
-            "box-shadow" => s.shadow = if v == "none" { None } else { shadow(v, u) },
+            "box-shadow" => s.shadows = Rc::new(if v == "none" { Vec::new() } else { shadows(v, u)? }),
+            "accent-color" => s.accent = if v == "auto" { None } else { color_of(v)? },
+            "appearance" => s.plain = v == "none",
             "opacity" => s.opacity = num::clamp(match value(v, u)? {
                 Val::Num(n) => n,
                 Val::Len(l) => l.pct,
@@ -2522,6 +2554,11 @@ fn hints(doc: &Document, n: NodeId, out: &mut Vec<Decl>) {
     }
 }
 
+/// Değer bu değişkene `var()` ile başvuruyor mu
+fn mentions(v: &str, name: &str) -> bool {
+    v.match_indices("var(").any(|(i, _)| v[i + 4..].trim_start().strip_prefix(name).is_some_and(|r| r.trim_start().starts_with([')', ','])))
+}
+
 /// Bütün öğelerin hesaplanmış stilleri
 pub struct Styles {
     pub html: Rc<Style>,
@@ -2585,7 +2622,7 @@ impl Cascade<'_> {
             match d.value.as_str() {
                 "inherit" | "unset" => {}
                 // Kendine başvuran değer (--x: var(--x)) ebeveyndekiyle çözülür
-                v if v.contains("var(") && v.contains(&*d.name) => {
+                v if mentions(v, &d.name) => {
                     if let Some(v) = substitute(v, &parent.vars, 0) {
                         Rc::make_mut(&mut s.vars).insert(d.name.to_string(), v);
                     }
@@ -2599,11 +2636,20 @@ impl Cascade<'_> {
         let units = Units { em: parent.font_size, rem: self.rem, vw: self.media.width, vh: self.media.height };
         let mut env = Env { parent, units, doc, node: n };
         // Yazı boyutu em'in tabanıdır, renk currentcolor'ın
-        for d in list.iter().filter(|d| matches!(&*d.name, "font-size" | "font" | "color")) {
+        let early = |d: &Decl| matches!(&*d.name, "font-size" | "font" | "font-family" | "color");
+        let mut fixed = false;
+        for d in list.iter().filter(|d| early(d)) {
             env.apply(&mut s, &d.name, &d.value, d.low());
+            if matches!(&*d.name, "font-size" | "font") {
+                let v = if d.low().contains("var(") { substitute(d.low(), &s.vars, 0).unwrap_or_default() } else { d.low().to_owned() };
+                fixed = v.bytes().any(|b| b.is_ascii_digit()) && ["px", "rem", "pt", "vw", "vh", "cm", "in", "pc"].iter().any(|u| v.contains(u));
+            }
+        }
+        if s.small_mono != parent.small_mono && !fixed {
+            s.font_size *= if s.small_mono { 0.8125 } else { 1.0 / 0.8125 };
         }
         env.units.em = s.font_size;
-        for d in list.iter().filter(|d| !matches!(&*d.name, "font-size" | "font" | "color") && !d.name.starts_with("--")) {
+        for d in list.iter().filter(|d| !early(d) && !d.name.starts_with("--")) {
             env.apply(&mut s, &d.name, &d.value, d.low());
         }
         self.fix(&mut s, n, generated);
@@ -2643,11 +2689,25 @@ impl Cascade<'_> {
         if doc.tag(n).is_empty() || depth > 260 {
             return;
         }
-        let Some(s) = self.compute(n, parent, None) else { return };
+        let Some(mut s) = self.compute(n, parent, None) else { return };
         if s.display != Display::None {
             for (g, map) in [(Generated::Before, &mut out.before), (Generated::After, &mut out.after)] {
                 if let Some(p) = self.compute(n, &s, Some(g)).filter(|p| p.content.is_some() && p.display != Display::None) {
                     map.insert(n, p);
+                }
+            }
+            // Boş alan yazısı ve ilerleme çubuğu öğenin kendi stilinde taşınır
+            let part = match doc.tag(n) {
+                "input" | "textarea" => Some(Generated::Placeholder),
+                "progress" | "meter" => Some(Generated::Bar),
+                _ => None,
+            };
+            if let Some(g) = part
+                && let Some(p) = self.compute(n, &s, Some(g))
+            {
+                let c = if g == Generated::Bar { p.bg } else { p.color };
+                if c >> 24 != 0 {
+                    Rc::make_mut(&mut s).tint = Some(c);
                 }
             }
             if doc.tag(n) != "svg" {
