@@ -12,29 +12,52 @@ use larp_hosttest::gfx::{Canvas, Rect};
 use larp_hosttest::image::{self, Image};
 use larp_hosttest::web::boxes::{self, Img};
 use larp_hosttest::web::style::{self, Media, Source};
+use larp_hosttest::svg;
 use larp_hosttest::web::{charset, flow, form, html, paint, url::Url};
 use larp_hosttest::webview::{Fonts, Pictures, View};
 
 struct Files {
     base: Url,
-    found: HashMap<String, Option<Rc<Image>>>,
+    found: HashMap<String, Option<Picture>>,
+    doc: Rc<html::Document>,
+}
+
+enum Picture {
+    Bitmap(Rc<Image>),
+    Vector(Rc<html::Document>, html::NodeId),
 }
 
 impl Files {
     fn load(&mut self, url: &str) {
-        let img = local(&self.base, url).and_then(|p| std::fs::read(p).ok()).and_then(|d| image::decode(&d).ok());
-        self.found.insert(url.into(), img.map(Rc::new));
+        let vector = |doc: Rc<html::Document>| svg::root(&doc).map(|n| Picture::Vector(doc, n));
+        let p = if let Some(n) = url.strip_prefix("svg:") {
+            Some(Picture::Vector(self.doc.clone(), n.parse().unwrap()))
+        } else {
+            let data = match url.strip_prefix("data:") {
+                Some(d) => larp_hosttest::web::url::parse_data(d).map(|d| d.1),
+                None => local(&self.base, url).and_then(|p| std::fs::read(p).ok()),
+            };
+            data.and_then(|d| match image::decode(&d) {
+                Ok(i) => Some(Picture::Bitmap(Rc::new(i))),
+                Err(_) => vector(Rc::new(html::parse(&charset::decode(&d, None, true)))),
+            })
+        };
+        self.found.insert(url.into(), p);
     }
 }
 
 impl Pictures for Files {
     fn size(&self, url: &str) -> Option<(f32, f32)> {
-        let i = self.found.get(url)?.as_ref()?;
-        Some((i.w as f32, i.h as f32))
+        Some(match self.found.get(url)?.as_ref()? {
+            Picture::Bitmap(i) => (i.w as f32, i.h as f32),
+            Picture::Vector(d, n) => svg::size(d, *n),
+        })
     }
-    fn get(&mut self, url: &str, w: i32, h: i32) -> Option<Rc<Image>> {
-        let i = self.found.get(url)?.as_ref()?;
-        Some(Rc::new(i.scaled(w, h)))
+    fn get(&mut self, url: &str, w: i32, h: i32, s: &style::Style) -> Option<Rc<Image>> {
+        Some(Rc::new(match self.found.get(url)?.as_ref()? {
+            Picture::Bitmap(i) => i.scaled(w, h),
+            Picture::Vector(d, n) => svg::render(d, *n, w, h, s.color, s.fill),
+        }))
     }
 }
 
@@ -53,7 +76,7 @@ fn main() {
     let text = charset::decode(&data, None, true);
 
     let t0 = Instant::now();
-    let doc = html::parse(&text);
+    let doc = Rc::new(html::parse(&text));
     let view = (w / zoom, if h > 0.0 { h / zoom } else { 700.0 });
     let media = Media { width: view.0, height: view.1 };
     let mut sheet = style::Sheet::default();
@@ -71,9 +94,10 @@ fn main() {
     let styles = style::compute(&doc, &style::user_agent(&media), &sheet, media);
     let t2 = Instant::now();
     let fields = form::collect(&doc);
-    let mut files = Files { base: base.clone(), found: HashMap::new() };
+    let mut files = Files { base: base.clone(), found: HashMap::new(), doc: doc.clone() };
     let input = |f: &dyn Fn(&str) -> Img| boxes::build(&boxes::Input { doc: &doc, styles: &styles, base: &base, fields: &fields, image: f });
-    for p in input(&|_| Img::Loading).pictures {
+    let backgrounds = styles.nodes.iter().flatten().chain(styles.before.values()).chain(styles.after.values()).flat_map(|s| s.layers.iter()).filter_map(|l| if let style::Picture::Url(u) = &l.picture { Some(u.clone()) } else { None });
+    for p in input(&|_| Img::Loading).pictures.into_iter().chain(backgrounds) {
         files.load(&p);
     }
     let tree = input(&|u| files.size(u).map_or(Img::Failed, |s| Img::Size(s.0, s.1)));

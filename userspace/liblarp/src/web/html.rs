@@ -443,8 +443,10 @@ impl Builder {
     }
 
     fn open(&mut self, tag: String, attrs: Attrs) {
+        // Tablo parçalarında kalınmaz: metin hücrenin dışında kaybolurdu
+        let table = matches!(self.tag_at(self.stack.len() - 1), "table" | "tbody" | "thead" | "tfoot" | "tr");
         let id = self.append(Kind::Element { tag, attrs });
-        if self.stack.len() < MAX_DEPTH {
+        if self.stack.len() < MAX_DEPTH || table && self.stack.len() < MAX_DEPTH + 4 {
             self.stack.push(id);
         }
     }

@@ -1,10 +1,10 @@
 //! `gez:` iç sayfaları ve yer imleri.
 
-use larp::users::write_private;
 use larp::web::url::Url;
-use larp::{String, ToString, Vec, env, format, fs};
+use larp::webnet::{Raw, bookmarks, escape};
+use larp::{String, ToString, Vec, format};
 
-use crate::doc::{Doc, Raw, escape};
+use crate::doc::Doc;
 
 pub const HELP: &str = "<title>gez yardımı</title><h1>gez</h1>
 <p>Larp'ın metin tabanlı web tarayıcısı. HTML sayfaları biçimli metin olarak gösterir; http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.
@@ -42,27 +42,6 @@ pub const HELP: &str = "<title>gez yardımı</title><h1>gez</h1>
 </table>
 <p>Sayfa yüklenirken Esc durdurur. JavaScript çalıştırılmaz. Çerezler yalnızca bellekte tutulur, gez kapanınca silinir.
 <p><a href=gez:baslangic>Başlangıç sayfası</a>";
-
-fn dir() -> Option<String> {
-    env::var("HOME").map(|h| fs::join(&h, ".gez"))
-}
-
-/// (adres, başlık)
-pub fn bookmarks() -> Vec<(String, String)> {
-    let text = dir().and_then(|d| fs::read_to_string(&fs::join(&d, "yerimleri")).ok()).unwrap_or_default();
-    text.lines().filter_map(|l| l.split_once('\t')).map(|(u, t)| (u.to_string(), t.to_string())).collect()
-}
-
-pub fn save_bookmarks(v: &[(String, String)]) -> Result<(), String> {
-    let d = dir().ok_or("HOME tanımlı değil")?;
-    if !fs::is_dir(&d) {
-        fs::create_dir(&d).map_err(|e| format!("{d}: {e}"))?;
-    }
-    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-    let text: String = v.iter().map(|(u, t)| format!("{}\t{}\n", clean(u), clean(t))).collect();
-    let p = fs::join(&d, "yerimleri");
-    write_private(&p, text.as_bytes()).map_err(|e| format!("{p}: {e}"))
-}
 
 fn raw(name: &str, html: String) -> Raw {
     Raw { url: Url::parse(&format!("gez:{name}")).unwrap(), content_type: "text/html; charset=utf-8".to_string(), body: html.into_bytes(), info: Vec::new() }

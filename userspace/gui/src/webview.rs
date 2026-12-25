@@ -57,8 +57,8 @@ impl Metrics for Fonts {
 pub trait Pictures {
     /// Doğal boyut (CSS pikseli)
     fn size(&self, url: &str) -> Option<(f32, f32)>;
-    /// İstenen piksel boyutuna ölçeklenmiş resim
-    fn get(&mut self, url: &str, w: i32, h: i32) -> Option<Rc<Image>>;
+    /// İstenen piksel boyutuna ölçeklenmiş resim; stil satır içi SVG'nin rengi için
+    fn get(&mut self, url: &str, w: i32, h: i32, style: &style::Style) -> Option<Rc<Image>>;
 }
 
 /// Düzenlenen form alanındaki imleç ve seçim (bayt konumları)
@@ -289,7 +289,7 @@ impl View<'_> {
         let pos = |l: Len, room: f32| l.px * self.zoom + l.pct * room;
         let x = r.x + round(pos(s.fit_pos.0, bw - w));
         let y = r.y + round(pos(s.fit_pos.1, bh - h));
-        let Some(img) = pics.get(url, round(w).max(1), round(h).max(1)) else { return };
+        let Some(img) = pics.get(url, round(w).max(1), round(h).max(1), s) else { return };
         let old = c.clip;
         c.clip = old.intersect(&r);
         // Köşe yarıçapı kenarlık kutusuna göredir; içerik için kenar payı düşülür
@@ -378,7 +378,7 @@ impl View<'_> {
                 let shown = shown_text(f);
                 if shown.is_empty() && !f.placeholder.is_empty() {
                     let base = if area { r.y + asc as i32 } else { r.y + (r.h - (asc + desc) as i32) / 2 + asc as i32 };
-                    t.draw(c, r.x as f32, base, &f.placeholder, s.tint.unwrap_or(0x757575), alpha, 0.0, 0.0);
+                    t.draw(c, r.x as f32, base, &f.placeholder, s.tint.unwrap_or(0x757575), s.tint.map_or(alpha, |t| alpha * (t >> 24) / 255), 0.0, 0.0);
                 }
                 let lay = EditLayout::new(f, s, r.w, r.h, z);
                 let (dx, dy) = lay.scroll(focus.map(|f| f.at), r.w, r.h, (self.field_scroll)(i));
@@ -911,7 +911,7 @@ fn background(c: &mut Canvas, r: Rect, inner: Rect, rad: &[f32; 4], s: &style::S
         let y = inner.y + round(l.pos.1.px * zoom + l.pos.1.pct * (ah - h as f32));
         match &l.picture {
             Picture::Url(u) => {
-                if let Some(img) = pics.get(u, w, h) {
+                if let Some(img) = pics.get(u, w, h, s) {
                     texture(c, r, *rad, &img, x, y, l.repeat, alpha);
                 }
             }

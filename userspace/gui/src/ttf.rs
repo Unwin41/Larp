@@ -231,6 +231,13 @@ impl Face {
         if g == 0 { 0 } else { g.wrapping_add(delta) }
     }
 
+    /// Glifin çizgi parçalarına açılmış dış hatları (yazı tipi birimi, y yukarı)
+    pub fn contours(&self, gid: u16) -> Vec<Vec<(f32, f32)>> {
+        let mut c = Vec::new();
+        self.outline(gid, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut c);
+        c.into_iter().map(|c| c.into_iter().map(|p| (p.x, p.y)).collect()).collect()
+    }
+
     /// Glifin ilerleme genişliği (yazı tipi birimi)
     pub fn advance(&self, gid: u16) -> f32 {
         let n = self.num_hmetrics.max(1);

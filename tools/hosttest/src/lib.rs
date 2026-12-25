@@ -46,6 +46,10 @@ pub mod text;
 pub mod webview;
 #[path = "../../../kernel/src/drivers/glyphs.rs"]
 mod glyphs;
+#[path = "../../../userspace/gui/src/svg.rs"]
+pub mod svg;
+#[path = "../../../userspace/gui/src/gif.rs"]
+pub mod gif;
 #[path = "../../../userspace/gui/src/ttf.rs"]
 pub mod ttf;
 #[path = "../../../userspace/gui/src/image.rs"]

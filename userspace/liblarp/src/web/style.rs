@@ -577,6 +577,8 @@ pub struct Style {
     pub empty_hide: bool,
     /// Pencere olayları: none ise tıklama alttakine geçer
     pub inert: bool,
+    /// SVG dolgu rengi (sayfa kurallarından)
+    pub fill: Option<u32>,
     /// Form denetimlerinin vurgu rengi
     pub accent: Option<u32>,
     pub vars: Rc<BTreeMap<String, String>>,
@@ -712,6 +714,7 @@ impl Style {
             tint: None,
             plain: false,
             accent: None,
+            fill: None,
             opacity: 1.0,
             clip_x: false,
             clip_y: false,
@@ -781,6 +784,7 @@ impl Style {
             empty_hide: self.empty_hide,
             inert: self.inert,
             accent: self.accent,
+            fill: self.fill,
             vars: self.vars.clone(),
             ..Style::initial()
         }
@@ -812,7 +816,7 @@ static PROPS: &[&str] = &[
     "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
     "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
     "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
-    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "display", "empty-cells", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
+    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "display", "empty-cells", "fill", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
     "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
     "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
     "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask",
@@ -1830,6 +1834,10 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
             }
         }
         "border-radius" => c!(radius),
+        "border-top-left-radius" => s.radius[0] = from.radius[0],
+        "border-top-right-radius" => s.radius[1] = from.radius[1],
+        "border-bottom-right-radius" => s.radius[2] = from.radius[2],
+        "border-bottom-left-radius" => s.radius[3] = from.radius[3],
         "outline" => c!(outline),
         "background" => c!(bg, layers),
         "background-color" => c!(bg),
@@ -1840,6 +1848,7 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "z-index" => c!(z),
         "box-shadow" => c!(shadows),
         "accent-color" => c!(accent),
+        "fill" => c!(fill),
         "transform" | "translate" => c!(shift, vanish),
         "overflow" => c!(clip_x, clip_y, scroll_x, scroll_y),
         "flex" => c!(grow, shrink, basis),
@@ -1869,7 +1878,7 @@ const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 fn inherited(name: &str) -> bool {
     matches!(
         name,
-        "accent-color" | "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
+        "accent-color" | "fill" | "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
             | "visibility" | "list-style" | "list-style-type" | "list-style-position" | "border-collapse" | "border-spacing" | "caption-side" | "empty-cells" | "pointer-events"
     )
 }
@@ -2201,6 +2210,7 @@ impl Env<'_> {
             }
             "mask" | "mask-image" | "-webkit-mask" | "-webkit-mask-image" => s.masked = !v.starts_with("none") && v.contains("url("),
             "box-shadow" => s.shadows = Rc::new(if v == "none" { Vec::new() } else { shadows(v, u)? }),
+            "fill" => s.fill = if v == "currentcolor" { Some(s.color) } else if v == "none" { Some(0) } else { Some(color_of(v)??) },
             "accent-color" => s.accent = if v == "auto" { None } else { color_of(v)? },
             "appearance" => s.plain = v == "none",
             "opacity" => s.opacity = num::clamp(match value(v, u)? {
@@ -2557,6 +2567,39 @@ fn hints(doc: &Document, n: NodeId, out: &mut Vec<Decl>) {
 /// Değer bu değişkene `var()` ile başvuruyor mu
 fn mentions(v: &str, name: &str) -> bool {
     v.match_indices("var(").any(|(i, _)| v[i + 4..].trim_start().strip_prefix(name).is_some_and(|r| r.trim_start().starts_with([')', ','])))
+}
+
+/// Stil metnindeki göreli `url(…)` ve `@import` adreslerini stil dosyasının
+/// adresine göre tam adrese çevirir.
+pub fn absolute_urls(css: &str, base: &super::url::Url) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(i) = rest.find("url(") {
+        out.push_str(&rest[..i + 4]);
+        rest = &rest[i + 4..];
+        let t = rest.trim_start();
+        let (body, len) = match t.bytes().next() {
+            Some(q @ (b'"' | b'\'')) => match t[1..].find(q as char) {
+                Some(e) => (&t[1..1 + e], rest.len() - t.len() + e + 2),
+                None => break,
+            },
+            _ => match t.find(')') {
+                Some(e) => (t[..e].trim_end(), rest.len() - t.len() + e),
+                None => break,
+            },
+        };
+        match base.join(body).filter(|_| !body.starts_with("data:") && !body.starts_with('#') && !body.contains('\\')) {
+            Some(u) => {
+                out.push('"');
+                out.push_str(&u.to_string().replace('"', "%22"));
+                out.push('"');
+            }
+            None => out.push_str(&rest[..len]),
+        }
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Bütün öğelerin hesaplanmış stilleri

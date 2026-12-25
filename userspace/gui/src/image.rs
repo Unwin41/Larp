@@ -1,4 +1,4 @@
-//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG ([`crate::jpeg`]), PPM/PGM okuma;
+//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG ([`crate::jpeg`]), GIF ([`crate::gif`]), PPM/PGM okuma;
 //! PNG yazma; ölçekleme ve tuvale çizme.
 //!
 //! Pikseller 0xAARRGGBB biçimindedir (AA = 255 tam opak).
@@ -169,6 +169,7 @@ pub fn kind(data: &[u8]) -> &'static str {
         [0xFF, 0xD8, ..] => "JPEG",
         [b'B', b'M', ..] => "BMP",
         [b'P', b'5' | b'6', ..] => "PPM",
+        [b'G', b'I', b'F', b'8', ..] => "GIF",
         _ => "?",
     }
 }
@@ -181,6 +182,8 @@ pub fn decode(data: &[u8]) -> Result<Image> {
         crate::jpeg::decode(data)
     } else if data.starts_with(b"BM") {
         bmp(data)
+    } else if data.starts_with(b"GIF8") {
+        crate::gif::decode(data)
     } else if data.starts_with(b"P6") || data.starts_with(b"P5") {
         ppm(data)
     } else {

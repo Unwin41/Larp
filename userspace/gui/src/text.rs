@@ -347,6 +347,20 @@ impl Type {
         })
     }
 
+    /// Yazının dış çizgileri; (0, 0) taban çizgisinin başı, y aşağı
+    pub fn outline(&self, s: &str) -> Vec<Vec<(f32, f32)>> {
+        let mut out = Vec::new();
+        self.walk(state(), s, 0.0, 0.0, |st, pick, _, pen| {
+            let Some((fi, slant, g)) = pick else { return };
+            let f = st.faces[fi].as_ref().unwrap();
+            let k = f.scale(self.px);
+            for c in f.contours(g) {
+                out.push(c.into_iter().map(|(x, y)| (pen + x * k + y * k * slant, -y * k)).collect());
+            }
+        });
+        out
+    }
+
     /// `x` konumuna en yakın karakter sınırının bayt konumu
     pub fn index_at(&self, s: &str, x: f32, letter: f32, space: f32) -> usize {
         let mut at = Vec::new();

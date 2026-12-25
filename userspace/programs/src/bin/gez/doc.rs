@@ -8,16 +8,8 @@ use larp::web::form::{self, Field};
 use larp::web::html::{self, Document};
 use larp::web::layout::{self, Options, Page};
 use larp::web::{charset, url::Url};
-use larp::{String, ToString, Vec, format, fs};
-
-/// Gövdesi olan her kaynak (ağ, dosya, iç sayfa) buna çevrilir.
-pub struct Raw {
-    pub url: Url,
-    pub content_type: String,
-    pub body: Vec<u8>,
-    /// Bilgi sayfasında gösterilecek ayrıntılar
-    pub info: Vec<(String, String)>,
-}
+use larp::webnet::{Raw, escape, sniff};
+use larp::{String, ToString, Vec, format};
 
 pub struct Doc {
     pub url: Url,
@@ -36,58 +28,6 @@ pub struct Doc {
 }
 
 pub type Images = BTreeMap<String, Option<Image>>;
-
-pub fn escape(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '<' => o.push_str("&lt;"),
-            '>' => o.push_str("&gt;"),
-            '&' => o.push_str("&amp;"),
-            '"' => o.push_str("&quot;"),
-            c => o.push(c),
-        }
-    }
-    o
-}
-
-/// Dosya adından içerik türü
-pub fn type_by_name(name: &str) -> &'static str {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    match ext.as_str() {
-        "html" | "htm" | "xhtml" => "text/html",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        _ => "",
-    }
-}
-
-/// Bildirilmemiş ya da genel bir türü içeriğe bakarak belirler.
-fn sniff(declared: &str, data: &[u8]) -> String {
-    let bare = declared.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(bare.as_str(), "" | "application/octet-stream" | "unknown/unknown" | "*/*") {
-        return bare;
-    }
-    let ty = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if data.starts_with(b"BM") && data.len() > 54 {
-        "image/bmp"
-    } else {
-        let head = &data[..data.len().min(1024)];
-        let start = String::from_utf8_lossy(head).trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
-        if ["<!doctype html", "<html", "<head", "<body", "<title", "<!--"].iter().any(|p| start.starts_with(p)) {
-            "text/html"
-        } else if head.iter().any(|&b| b == 0 || b < 9) {
-            "application/octet-stream"
-        } else {
-            "text/plain"
-        }
-    };
-    ty.to_string()
-}
 
 /// Terminalde gösterilemeyecek kadar büyük resmi küçültür (bellek için).
 pub fn shrink(i: Image) -> Image {
@@ -175,39 +115,4 @@ pub struct View {
     pub images: bool,
     /// Satırlar ekranın tamamını kullansın
     pub wide: bool,
-}
-
-/// `file:` adresini okur; dizinler için liste üretir.
-pub fn read_file(url: &Url) -> Result<Raw, String> {
-    let path = url.file_path();
-    let err = |e: larp::Error| format!("{path}: {e}");
-    if fs::is_dir(&path) {
-        let mut entries = fs::read_dir(&path).map_err(err)?;
-        entries.retain(|e| e.name != "." && e.name != "..");
-        entries.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.name.cmp(&b.name)));
-        let mut h = format!("<title>{0}</title><h1>{0}</h1><table>", escape(&path));
-        let mut row = |full: &str, name: &str, size: &str| {
-            let href = Url::from_user(full).map(|u| u.to_string()).unwrap_or_default();
-            h.push_str(&format!("<tr><td><a href=\"{}\">{}</a><td align=right>{size}", escape(&href), escape(name)));
-        };
-        if path != "/" {
-            row(&fs::join(&path, ".."), "../", "");
-        }
-        for e in &entries {
-            let full = fs::join(&path, &e.name);
-            if e.is_dir() {
-                row(&full, &format!("{}/", e.name), "dizin");
-            } else {
-                row(&full, &e.name, &fs::metadata(&full).map(|m| format!("{} bayt", m.size)).unwrap_or_default());
-            }
-        }
-        h.push_str("</table>");
-        return Ok(Raw { url: url.clone(), content_type: "text/html; charset=utf-8".to_string(), body: h.into_bytes(), info: Vec::new() });
-    }
-    let size = fs::metadata(&path).map_err(err)?.size;
-    if size > 32 << 20 {
-        return Err(format!("{path}: dosya çok büyük"));
-    }
-    let body = fs::read(&path).map_err(err)?;
-    Ok(Raw { url: url.clone(), content_type: type_by_name(&path).to_string(), body, info: Vec::new() })
 }
