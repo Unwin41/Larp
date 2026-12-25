@@ -38,6 +38,9 @@ const PIE_RANDOM_PAGES: u64 = 1 << 28;
 const MMAP_RANDOM_PAGES: u64 = 1 << 28;
 const STACK_RANDOM_PAGES: u64 = 1 << 16;
 
+/// mmap alanının sonu: en alttaki olası yığının ve koruma boşluğunun altı
+const MMAP_END: u64 = STACK_TOP - STACK_RANDOM_PAGES * PAGE_SIZE as u64 - STACK_SIZE - (1 << 20);
+
 /// Bir süreç görüntüsünün rastgele yerleşimi.
 #[derive(Clone, Copy)]
 struct Layout {
@@ -115,6 +118,14 @@ impl AddressSpace {
         self.regions
             .iter()
             .find(|r| addr >= r.start && addr < r.end)
+    }
+
+    /// mmap alanından `len` baytlık (sayfa katı) adres aralığı ayırır.
+    fn reserve(&mut self, len: u64) -> KResult<u64> {
+        let start = self.mmap_next;
+        let end = start.checked_add(len).filter(|&e| e <= MMAP_END).ok_or(ENOMEM)?;
+        self.mmap_next = end + PAGE_SIZE as u64; // bölgeler arasında koruma sayfası
+        Ok(start)
     }
 
     /// Bir sayfanın eşlenmiş olmasını sağlar (talep üzerine sayfalama).
@@ -1459,8 +1470,7 @@ pub fn mmap(p: &Process, len: usize, prot: usize) -> KResult<u64> {
         flags |= PageFlags::NO_EXECUTE;
     }
     let mut a = p.aspace.lock();
-    let start = a.mmap_next;
-    a.mmap_next += len + PAGE_SIZE as u64; // bölgeler arasında koruma sayfası
+    let start = a.reserve(len)?;
     a.regions.push(Region {
         start,
         end: start + len,
@@ -1494,6 +1504,7 @@ pub fn mmap_file(p: &Process, file: &Arc<File>, offset: u64, len: usize, prot: u
         return Err(EACCES);
     }
     let len = (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    offset.checked_add(len).ok_or(EINVAL)?;
     let pflags = prot_flags(prot);
     match flags & (map::SHARED | map::PRIVATE) {
         map::SHARED => {
@@ -1505,8 +1516,7 @@ pub fn mmap_file(p: &Process, file: &Arc<File>, offset: u64, len: usize, prot: u
             }
             let obj = shm.0.clone();
             let mut a = p.aspace.lock();
-            let start = a.mmap_next;
-            a.mmap_next += len + PAGE_SIZE as u64;
+            let start = a.reserve(len)?;
             a.regions.push(Region {
                 start,
                 end: start + len,
@@ -1550,10 +1560,7 @@ pub fn mmap_file(p: &Process, file: &Arc<File>, offset: u64, len: usize, prot: u
 
 /// Sayfa izinlerini değiştirir (bölgeler gerekirse bölünür).
 pub fn mprotect(p: &Process, addr: u64, len: usize, prot: usize) -> KResult<()> {
-    if addr % PAGE_SIZE as u64 != 0 || len == 0 {
-        return Err(EINVAL);
-    }
-    let end = addr.checked_add((len as u64).next_multiple_of(PAGE_SIZE as u64)).ok_or(EINVAL)?;
+    let end = page_range(addr, len)?;
     if end > USER_END {
         return Err(ENOMEM);
     }
@@ -1611,15 +1618,31 @@ pub fn mprotect(p: &Process, addr: u64, len: usize, prot: usize) -> KResult<()> 
     Ok(())
 }
 
-pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
+/// Sayfaya hizalı kullanıcı aralığının sonu; hizasız, boş ya da taşan aralık
+/// `EINVAL`.
+fn page_range(addr: u64, len: usize) -> KResult<u64> {
     if addr % PAGE_SIZE as u64 != 0 || len == 0 {
         return Err(EINVAL);
     }
-    let end = addr + (len as u64).next_multiple_of(PAGE_SIZE as u64);
+    let len = (len as u64).checked_next_multiple_of(PAGE_SIZE as u64).ok_or(EINVAL)?;
+    addr.checked_add(len).ok_or(EINVAL)
+}
+
+pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
+    let end = page_range(addr, len)?;
+    // Kernel yarısı bütün süreçlerde ortaktır: oradan hiçbir şey bırakılamaz.
+    if end > USER_END {
+        return Err(EINVAL);
+    }
     let mut a = p.aspace.lock();
     let mut frames = Vec::new();
     let mut page = addr;
-    while page < end {
+    loop {
+        // Kilit altında kesmeler kapalı: eşlenmemiş dev aralıklar taranmasın.
+        page = a.pt.next_mapped_table(page, end);
+        if page >= end {
+            break;
+        }
         if let Some((phys, flags)) = a.pt.translate(page) {
             a.pt.unmap(page);
             if !flags.contains(PageFlags::DEVICE) && !flags.contains(PageFlags::SHARED) {
@@ -1665,8 +1688,7 @@ pub fn munmap(p: &Process, addr: u64, len: usize) -> KResult<()> {
 pub fn map_device(p: &Process, phys: u64, len: usize) -> KResult<u64> {
     let len = (len as u64).next_multiple_of(PAGE_SIZE as u64);
     let mut a = p.aspace.lock();
-    let start = a.mmap_next;
-    a.mmap_next += len + PAGE_SIZE as u64;
+    let start = a.reserve(len)?;
     let flags = PageFlags::USER
         | PageFlags::WRITABLE
         | PageFlags::NO_EXECUTE
