@@ -18,7 +18,7 @@ The system's own interface, command help and source comments are in Turkish.
 | ![Shell](docs/screenshots/shell.png) | ![Editor](docs/screenshots/editor.png) |
 | ![Web browser](docs/screenshots/browser.png) | |
 
-About 34,000 lines of Rust in the kernel and 58,000 in userspace (blank lines
+About 35,500 lines of Rust in the kernel and 58,000 in userspace (blank lines
 and comments included; the ported Lua and TinyCC C sources are not counted) ·
 116 Rust programs · 93 system calls
 

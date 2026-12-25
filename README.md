@@ -16,7 +16,7 @@ parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
 | ![Web tarayıcısı](docs/screenshots/browser.png) | |
 
-Çekirdek yaklaşık 34 000, kullanıcı alanı yaklaşık 58 000 satır Rust (boş
+Çekirdek yaklaşık 35 500, kullanıcı alanı yaklaşık 58 000 satır Rust (boş
 satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
 116 Rust programı · 93 sistem çağrısı
 
