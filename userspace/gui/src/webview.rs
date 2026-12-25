@@ -170,6 +170,7 @@ impl View<'_> {
             let r = self.rect(&d.r, d.layer);
             // Gölge ve taşan yazı için pay
             let slack = match &d.item {
+                Item::Box { style, .. } if style.blur > 0.0 => (style.blur * 3.0 * self.zoom) as i32 + 80,
                 Item::Box { style, .. } if !style.shadows.is_empty() || style.outline.used() > 0.0 => (80.0 * self.zoom) as i32,
                 Item::Marker { .. } => 120,
                 _ => (8.0 * self.zoom) as i32 + 4,
@@ -192,7 +193,7 @@ impl View<'_> {
         let (ox, oy) = self.at(d.layer);
         match &d.item {
             Item::Box { style: s, sides } => boxed(c, r, s, *sides, alpha, z, pics),
-            Item::Text { base, text, style: s, deco, extra } => {
+            Item::Text { base, text, style: s, deco, extra, ink } => {
                 let t = type_of(s, z);
                 let y = round(base * z) + round(oy);
                 let x = d.r.x * z + floor(ox + 0.5);
@@ -221,7 +222,33 @@ impl View<'_> {
                 if let Some(col) = deco.over {
                     line(c, top, col);
                 }
-                t.draw(c, x, y, text, s.color, alpha * (s.color >> 24) / 255, letter, space);
+                if let Some(ink) = ink {
+                    let pad = round(s.font_size * z * 0.2) + 1;
+                    let end = round(x + d.r.w * z);
+                    let area = Rect::new(round(x) - pad, top, end - round(x) + 2 * pad, bot - top).intersect(&c.clip);
+                    if !area.is_empty() {
+                        // Zemin boyanır, sonra yazının dışında kalan yer geri konur
+                        let mut cover = Canvas::new(area.w, area.h, 0);
+                        t.draw(&mut cover, x - area.x as f32, y - area.y, text, 0xffffff, 255, letter, space);
+                        let at = |c: &Canvas, y: i32| ((area.y + y) * c.w + area.x) as usize;
+                        let old: Vec<u32> = (0..area.h).flat_map(|y| c.px[at(c, y)..][..area.w as usize].iter().copied()).collect();
+                        let clip = c.clip;
+                        c.clip = area;
+                        let b = self.rect(&ink.r, d.layer);
+                        background(c, b, b, &[0.0; 4], &ink.style, alpha, z, pics);
+                        c.clip = clip;
+                        for y in 0..area.h {
+                            let row = at(c, y);
+                            for x in 0..area.w {
+                                let k = (y * area.w + x) as usize;
+                                let p = &mut c.px[row + x as usize];
+                                *p = mix(old[k], *p, cover.px[k] & 0xff);
+                            }
+                        }
+                    }
+                }
+                let col = s.ink.unwrap_or(s.color);
+                t.draw(c, x, y, text, col, alpha * (col >> 24) / 255, letter, space);
                 if let Some(col) = deco.strike {
                     line(c, y - round(s.font_size * z * 0.27), col);
                 }
@@ -721,7 +748,11 @@ fn boxed(c: &mut Canvas, r: Rect, s: &style::Style, sides: (bool, bool), alpha: 
         w[1] = 0;
     }
     let inner = Rect::new(r.x + w[3], r.y + w[0], r.w - w[1] - w[3], r.h - w[0] - w[2]);
-    if s.bg >> 24 != 0 || !s.layers.is_empty() {
+    if s.blur * zoom >= 0.5 {
+        return blurred(c, r, &rad, s, alpha, zoom);
+    }
+    // Yazıya kırpılan zemini yazının kendisi boyar
+    if (s.bg >> 24 != 0 || !s.layers.is_empty()) && !s.bg_text {
         background(c, r, inner, &rad, s, alpha, zoom, pics);
     }
     for sh in s.shadows.iter().rev().filter(|s| s.inset) {
@@ -735,6 +766,86 @@ fn boxed(c: &mut Canvas, r: Rect, s: &style::Style, sides: (bool, bool), alpha: 
         let out = r.inset(-o);
         let col = s.outline.color.unwrap_or(s.color);
         shape(c, out, [0.0; 4], Some((r, [0.0; 4])), alpha, &|_, _| col);
+    }
+}
+
+/// `filter: blur()`: kutunun zeminini küçük bir resimde üç kez ortalayarak
+/// (Gauss'a yakın) bulanıklaştırır, büyüterek boyar.
+fn blurred(c: &mut Canvas, r: Rect, rad: &[f32; 4], s: &style::Style, alpha: u32, zoom: f32) {
+    let sigma = s.blur * zoom;
+    // Büyük kutuda da en çok birkaç yüz piksellik resim
+    let k = ((sigma / 4.0) as i32).max(r.w.max(r.h) / 1024).max(1);
+    let pad = (sigma * 3.0) as i32 + k;
+    let area = r.inset(-pad);
+    if r.is_empty() || area.intersect(&c.clip).is_empty() {
+        return;
+    }
+    let grad = s.layers.iter().find(|l| !matches!(l.picture, Picture::None | Picture::Url(_))).map(|l| Gradient::new(&l.picture, r.w as f32, r.h as f32, zoom));
+    let (w, h) = ((area.w / k + 2) as usize, (area.h / k + 2) as usize);
+    // Alfa ile çarpılmış kanallar: a, r, g, b
+    let mut px = alloc::vec![[0f32; 4]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = (area.x + x as i32 * k + k / 2, area.y + y as i32 * k + k / 2);
+            let cov = coverage(sx, sy, &r, rad);
+            if cov <= 0.0 {
+                continue;
+            }
+            let split = |p: u32| {
+                let a = (p >> 24) as f32 / 255.0;
+                [a, (p >> 16 & 0xff) as f32 * a, (p >> 8 & 0xff) as f32 * a, (p & 0xff) as f32 * a]
+            };
+            let (under, top) = (split(s.bg), grad.as_ref().map_or([0.0; 4], |g| split(g.at((sx - r.x) as f32, (sy - r.y) as f32))));
+            px[y * w + x] = core::array::from_fn(|i| (top[i] + under[i] * (1.0 - top[0])) * cov);
+        }
+    }
+    // Üç kutu süzgeci: genişlik ≈ σ·1,88
+    let half = ((sigma / k as f32 * 1.88 - 1.0) / 2.0 + 0.5).max(0.0) as usize;
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        for y in 0..h {
+            smooth(&mut px, y * w, 1, w, half, &mut line);
+        }
+        for x in 0..w {
+            smooth(&mut px, x, w, h, half, &mut line);
+        }
+    }
+    let b = area.intersect(&c.clip);
+    for y in b.y..b.bottom() {
+        let fy = ((y - area.y) as f32 + 0.5) / k as f32 - 0.5;
+        let y0 = fy.max(0.0) as usize;
+        let ty = (fy - y0 as f32).max(0.0);
+        for x in b.x..b.right() {
+            let fx = ((x - area.x) as f32 + 0.5) / k as f32 - 0.5;
+            let x0 = fx.max(0.0) as usize;
+            let tx = (fx - x0 as f32).max(0.0);
+            let at = |x: usize, y: usize| &px[y.min(h - 1) * w + x.min(w - 1)];
+            let (p, q, u, v) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
+            let m: [f32; 4] = core::array::from_fn(|i| (p[i] * (1.0 - tx) + q[i] * tx) * (1.0 - ty) + (u[i] * (1.0 - tx) + v[i] * tx) * ty);
+            if m[0] > 0.002 {
+                let ch = |v: f32| (v / m[0] + 0.5).min(255.0) as u32;
+                put(c, x, y, ch(m[1]) << 16 | ch(m[2]) << 8 | ch(m[3]), (m[0] * alpha as f32 + 0.5) as u32);
+            }
+        }
+    }
+}
+
+/// Bir satırın ya da sütunun kayan ortalaması (dışarısı saydam)
+fn smooth(px: &mut [[f32; 4]], from: usize, step: usize, n: usize, half: usize, line: &mut Vec<[f32; 4]>) {
+    line.clear();
+    line.extend((0..n).map(|i| px[from + i * step]));
+    let mut sum = [0f32; 4];
+    let add = |sum: &mut [f32; 4], v: &[f32; 4], k: f32| (0..4).for_each(|i| sum[i] += v[i] * k);
+    line.iter().take(half).for_each(|v| add(&mut sum, v, 1.0));
+    let len = (2 * half + 1) as f32;
+    for i in 0..n {
+        if let Some(v) = line.get(i + half) {
+            add(&mut sum, v, 1.0);
+        }
+        px[from + i * step] = sum.map(|v| (v / len).max(0.0));
+        if i >= half {
+            add(&mut sum, &line[i - half], -1.0);
+        }
     }
 }
 

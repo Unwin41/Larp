@@ -924,7 +924,10 @@ impl Browser {
                 self.dialog(e);
             }
             Modal::Ask(m, _) | Modal::Info(m) => {
-                if let Some(i) = m.key(ev) {
+                // Esc hiçbir soruda onay sayılmaz (MessageBox son düğmeyi seçerdi)
+                if ev.pressed && ev.code == key::ESC {
+                    self.modal = Modal::None;
+                } else if let Some(i) = m.key(ev) {
                     self.answer(i);
                 }
             }

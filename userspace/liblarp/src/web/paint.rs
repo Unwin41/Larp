@@ -42,12 +42,19 @@ impl Rect {
 pub enum Item {
     /// Zemin, kenarlık, gölge; `sides`: sol/sağ kenarı var mı (bölünmüş satır içi öğe)
     Box { style: Rc<Style>, sides: (bool, bool) },
-    Text { base: f32, text: String, style: Rc<Style>, deco: Deco, extra: f32 },
+    Text { base: f32, text: String, style: Rc<Style>, deco: Deco, extra: f32, ink: Option<Rc<Ink>> },
     /// Liste imi; `r.right()` sağ kenarı
     Marker { base: f32, text: String, style: Rc<Style> },
     Image { url: String, loaded: bool, style: Rc<Style> },
     Field { index: u32, style: Rc<Style> },
     Gauge { value: f32, style: Rc<Style> },
+}
+
+/// `background-clip: text`: yazının içini dolduran zemin ve kutusu
+#[derive(Debug)]
+pub struct Ink {
+    pub r: Rect,
+    pub style: Rc<Style>,
 }
 
 pub struct Draw {
@@ -166,6 +173,8 @@ impl Page {
 struct Cx {
     layer: usize,
     alpha: f32,
+    /// `Painter::inks` sırası + 1; 0: yok
+    ink: usize,
 }
 
 /// Bir yığın bağlamının boyama kovaları
@@ -179,6 +188,7 @@ struct Buckets {
 type Later = Vec<(i32, Vec<Draw>)>;
 
 struct Painter {
+    inks: Vec<Rc<Ink>>,
     layers: Vec<Layer>,
     places: BTreeMap<NodeId, (f32, f32)>,
     canvas: Option<(NodeId, Rc<Style>)>,
@@ -187,7 +197,7 @@ struct Painter {
 /// Çizim listesini üretir.
 pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
     let _ = doc;
-    let mut p = Painter { layers: alloc::vec![Layer::default()], places: BTreeMap::new(), canvas: None };
+    let mut p = Painter { inks: Vec::new(), layers: alloc::vec![Layer::default()], places: BTreeMap::new(), canvas: None };
     // Kökün zemini bütün tuvali kaplar; yoksa gövdeninki kullanılır
     let filled = |s: &Style| s.bg >> 24 != 0 || !s.layers.is_empty();
     if filled(&root.block.style) {
@@ -196,9 +206,9 @@ pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
         p.canvas = Some((0, b.frag.block.style.clone()));
     }
     let mut draws = Vec::new();
-    p.stack(root, 0.0, 0.0, Cx { layer: 0, alpha: 1.0 }, &mut draws, None);
+    p.stack(root, 0.0, 0.0, Cx { layer: 0, alpha: 1.0, ink: 0 }, &mut draws, None);
     let (mut w, mut h) = (root.w.max(viewport.0), root.h);
-    let Painter { mut layers, places, canvas } = p;
+    let Painter { mut layers, places, canvas, .. } = p;
     // Kaydırma sınırları: katmandaki öğelerin en uzağı
     let mut far = alloc::vec![(0f32, 0f32); layers.len()];
     for d in &draws {
@@ -317,8 +327,15 @@ impl Painter {
     }
 
     /// Akıştaki kutunun içini kovalara dağıtır.
-    fn inside(&mut self, f: &Frag, x: f32, y: f32, cx: Cx, b: &mut Buckets, later: &mut Later) {
+    fn inside(&mut self, f: &Frag, x: f32, y: f32, mut cx: Cx, b: &mut Buckets, later: &mut Later) {
         let s = &f.block.style;
+        if s.bg_text {
+            self.inks.push(Rc::new(Ink { r: Rect::new(x, y, f.w, f.h), style: s.clone() }));
+            cx.ink = self.inks.len();
+        }
+        let around = cx.ink.checked_sub(1).map(|i| self.inks[i].clone());
+        // Satır içi öğelerin yazı zeminleri
+        let mut spans: Vec<Rc<Ink>> = Vec::new();
         let e = &f.pad;
         let content = Rect::new(x + e[3], y + e[0], (f.w - e[1] - e[3]).max(0.0), (f.h - e[0] - e[2]).max(0.0));
         let target = f.block.target.filter(|_| !s.inert);
@@ -336,11 +353,16 @@ impl Painter {
                 Run::Text { x: rx, base, w, text, style, deco, target, extra } if !style.hidden => {
                     // Tıklama alanı satırın gövdesi kadar
                     let size = style.font_size;
-                    push(Rect::new(x + rx, y + base - size * 0.95, *w, size * 1.25), Item::Text { base: y + base, text: text.clone(), style: style.clone(), deco: *deco, extra: *extra }, target.filter(|_| !style.inert), style.inert);
+                    let (mx, my) = (x + rx + w / 2.0, y + base - size * 0.3);
+                    let ink = spans.iter().rev().find(|i| i.r.contains(mx, my)).or(around.as_ref()).cloned();
+                    push(Rect::new(x + rx, y + base - size * 0.95, *w, size * 1.25), Item::Text { base: y + base, text: text.clone(), style: style.clone(), deco: *deco, extra: *extra, ink }, target.filter(|_| !style.inert), style.inert);
                 }
                 Run::Box { x: rx, y: ry, w, h, style, node, target, left, right } => {
                     if *node != NONE {
                         self.places.entry(*node).or_insert((x + rx, y + ry));
+                    }
+                    if style.bg_text {
+                        spans.push(Rc::new(Ink { r: Rect::new(x + rx, y + ry, *w, *h), style: style.clone() }));
                     }
                     if !style.hidden && (flow::draws(style) || target.is_some()) {
                         push(Rect::new(x + rx, y + ry, *w, *h), Item::Box { style: style.clone(), sides: (*left, *right) }, target.filter(|_| !style.inert), style.inert);

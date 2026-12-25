@@ -1343,6 +1343,7 @@ class GezSite:
                 <form action=/kayit method=post><input name=ad><input type=checkbox name=kabul value=evet><button>Kaydet</button></form>""".encode()),
             "/stil/ana.css": ("text/css", b"@import 'renk.css'; body{margin:0} .satir{display:flex;height:100px} .kutu{flex:1} .kutu:last-child{background:url(../kopru.png) center/cover}"),
             "/stil/renk.css": ("text/css", b".kutu:first-child{background:#12c456}"),
+            "/giris.html": ("text/html; charset=utf-8", b"<title>Giris</title><form action=/gizli method=post><input type=password name=p><button>Gir</button></form>"),
             "/daire.svg": ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#c41256'/></svg>"),
         }
 
@@ -1595,6 +1596,23 @@ def t_browser(vm):
         time.sleep(1.5)
         ok_run(vm, "wc -c ~/arsiv.bin", contains=["4096"])
         ok_run(vm, "ps", contains=["tarayici"])
+        # Parola http ile giderken sorulur; Esc ve Enter (Vazgeç) göndermez
+        vm.keys("ctrl-l")
+        time.sleep(0.5)
+        for c in f"10.0.2.2:{site.port}/giris.html":
+            vm.keys({".": "dot", ":": "shift-semicolon", "/": "slash"}.get(c, c))
+        vm.keys("ret")
+        seen("giriş sayfası", "/giris.html")
+        time.sleep(2)
+        vm.keys("tab", "x", "ret")
+        time.sleep(1)
+        vm.keys("esc")
+        time.sleep(1)
+        vm.keys("ret")
+        time.sleep(1)
+        vm.keys("ret")
+        time.sleep(1.5)
+        expect(not any(r[1] == "/gizli" for r in site.requests), "parola onaysız gönderildi")
         # Son sekme kapanınca pencere de kapanır
         vm.keys("ctrl-w")
         time.sleep(1)

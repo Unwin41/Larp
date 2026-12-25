@@ -534,6 +534,8 @@ struct State {
     miter: f32,
     dash: Vec<f32>,
     even_odd: bool,
+    /// Maskesi zaten uygulanıyor
+    bare: bool,
     opacity: f32,
     fill_opacity: f32,
     stroke_opacity: f32,
@@ -561,6 +563,8 @@ struct Render<'a> {
     img: Image,
     view: Pt,
     ops: usize,
+    /// Maskeler için ayrılabilecek kalan piksel
+    room: usize,
 }
 
 pub fn root(doc: &Document) -> Option<NodeId> {
@@ -590,7 +594,7 @@ pub fn render(doc: &Document, n: NodeId, w: i32, h: i32, color: u32, fill: Optio
     let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
     let (nw, nh) = size(doc, n);
     let vb = viewbox(doc, n).unwrap_or([0.0, 0.0, nw, nh]);
-    let mut r = Render { doc, order: Order::new(doc), rules: Vec::new(), img: Image::new(w, h, 0), view: (vb[2], vb[3]), ops: 0 };
+    let mut r = Render { doc, order: Order::new(doc), rules: Vec::new(), img: Image::new(w, h, 0), view: (vb[2], vb[3]), ops: 0, room: 32 << 20 };
     r.styles(n);
     let (sx, sy) = (w as f32 / vb[2], h as f32 / vb[3]);
     let m = if doc.attr(n, "preserveaspectratio").is_some_and(|v| v.trim() == "none") {
@@ -609,6 +613,7 @@ pub fn render(doc: &Document, n: NodeId, w: i32, h: i32, color: u32, fill: Optio
         miter: 4.0,
         dash: Vec::new(),
         even_odd: false,
+        bare: false,
         opacity: 1.0,
         fill_opacity: 1.0,
         stroke_opacity: 1.0,
@@ -734,6 +739,50 @@ impl Render<'_> {
         (0..self.doc.nodes.len()).find(|&n| self.doc.attr(n, "id") == Some(id))
     }
 
+    /// Öğenin maskesi ya da kırpma yolu: (tanım, kırpma mı)
+    fn cut(&self, n: NodeId) -> Option<(NodeId, bool)> {
+        let doc = self.doc;
+        let get = |k: &str| {
+            let style = doc.attr(n, "style").and_then(|s| s.split(';').filter_map(|d| d.split_once(':')).find(|d| d.0.trim() == k).map(|d| d.1.trim()));
+            let id = style.or_else(|| doc.attr(n, k))?.strip_prefix("url(")?.trim_end_matches(')').trim_matches(['"', '\'']).strip_prefix('#')?;
+            self.by_id(id)
+        };
+        // Kutuya göre ölçülenler desteklenmez: öğe kesilmeden çizilir
+        if let Some(m) = get("mask").filter(|&m| doc.tag(m) == "mask" && doc.attr(m, "maskcontentunits") != Some("objectBoundingBox")) {
+            return Some((m, false));
+        }
+        get("clip-path").filter(|&m| doc.tag(m) == "clippath" && doc.attr(m, "clippathunits") != Some("objectBoundingBox")).map(|m| (m, true))
+    }
+
+    /// Öğeyi ayrı bir resme çizip maskeyle çarparak ekler.
+    fn masked(&mut self, n: NodeId, m: NodeId, clip: bool, st: &State, s: &State, depth: usize) {
+        let (w, h) = (self.img.w, self.img.h);
+        let size = 2 * (w * h) as usize;
+        if self.room < size {
+            return;
+        }
+        self.room -= size;
+        let under = core::mem::replace(&mut self.img, Image::new(w, h, 0));
+        let bare = State { bare: true, ..st.clone() };
+        self.node(n, &bare, depth + 1);
+        let top = core::mem::replace(&mut self.img, Image::new(w, h, 0));
+        // Maskenin içi, kullanıldığı yerin koordinatlarında ama kendi stiliyle çizilir
+        let mut own = State { m: s.m, fill: Paint::Color(0xff00_0000), stroke: Paint::None, opacity: 1.0, fill_opacity: 1.0, stroke_opacity: 1.0, bare: false, ..s.clone() };
+        self.apply(m, &mut own);
+        for &c in self.doc.children(m) {
+            self.node(c, &own, depth + 1);
+        }
+        let mask = core::mem::replace(&mut self.img, under);
+        let alpha = clip || self.doc.attr(m, "style").is_some_and(|s| s.replace(' ', "").contains("mask-type:alpha")) || self.doc.attr(m, "mask-type") == Some("alpha");
+        for ((d, &t), &k) in self.img.px.iter_mut().zip(&top.px).zip(&mask.px) {
+            let a = (k >> 24) as f32 / 255.0;
+            let v = if alpha { a } else { a * (0.2126 * (k >> 16 & 0xff) as f32 + 0.7152 * (k >> 8 & 0xff) as f32 + 0.0722 * (k & 0xff) as f32) / 255.0 };
+            if t >> 24 != 0 && v > 0.0 {
+                *d = over(*d, t, v);
+            }
+        }
+    }
+
     fn node(&mut self, n: NodeId, st: &State, depth: usize) {
         let doc = self.doc;
         let tag = doc.tag(n);
@@ -745,6 +794,11 @@ impl Render<'_> {
         self.apply(n, &mut s);
         if s.opacity <= 0.0 {
             return;
+        }
+        if !core::mem::take(&mut s.bare)
+            && let Some((m, clip)) = self.cut(n)
+        {
+            return self.masked(n, m, clip, st, &s, depth);
         }
         let (vw, vh) = self.view;
         let num = |k: &str, base: f32| doc.attr(n, k).and_then(|v| length(v, base)).unwrap_or(0.0);

@@ -422,6 +422,19 @@ impl<'a> Flow<'a> {
         (min + m, max + m)
     }
 
+    /// Izgara öğesi: kaydırılabilen ya da `min-width: 0` olan kutu sütununu
+    /// içeriği kadar geniş tutmaz
+    fn cell_sizes(&self, b: &'a Block) -> (f32, f32) {
+        let v = self.outer_sizes(b);
+        let s = &b.style;
+        let free = if s.min_w.is_auto() { s.clip_x } else { s.min_w == Len::ZERO };
+        if !free || !s.width.is_auto() {
+            return v;
+        }
+        let p = self.pad(s, 0.0);
+        (v.0.min(p[1] + p[3] + s.margin[1].or0(0.0) + s.margin[3].or0(0.0)), v.1)
+    }
+
     fn content_sizes(&self, b: &'a Block) -> (f32, f32) {
         let s = &b.style;
         match &b.content {
@@ -456,7 +469,7 @@ impl<'a> Flow<'a> {
                         b = b.max(l);
                         a = a.min(b);
                     }
-                    if !col && k.style.shrink == 0.0 {
+                    if !col && k.style.shrink == 0.0 && k.style.basis.get(None).is_none_or(|v| v > 0.0) {
                         a = b;
                     }
                     (min, max) = if col {
@@ -473,7 +486,11 @@ impl<'a> Flow<'a> {
                 let g = self.grid_place(b, kids, None);
                 let gap = s.gap.1.or0(0.0) * g.cols.len().saturating_sub(1) as f32;
                 let col = |t: &Track, i: usize, max: bool| -> f32 {
-                    let own = g.items.iter().filter(|p| p.col == i && p.cols == 1).map(|p| self.outer_sizes(p.block)).fold(0.0, |a: f32, v| a.max(if max { v.1 } else { v.0 }));
+                    // Alt sınırı uzunlukla verilen sütun içeriği kadar dar tutulmaz
+                    if !max && let Track::Fr(l, _) | Track::MinMax(l, _) = t && let Some(v) = l.get(None).filter(|_| l.pct == 0.0) {
+                        return v;
+                    }
+                    let own = g.items.iter().filter(|p| p.col == i && p.cols == 1).map(|p| self.cell_sizes(p.block)).fold(0.0, |a: f32, v| a.max(if max { v.1 } else { v.0 }));
                     match t {
                         Track::Size(l) if l.kind == LenKind::Fixed && l.pct == 0.0 => l.px,
                         Track::MinMax(l, h) => own.min(h.get(None).unwrap_or(f32::MAX)).max(l.get(None).unwrap_or(0.0)),
@@ -828,7 +845,7 @@ impl<'a> Flow<'a> {
             }
         };
         let forced = match (t, bt) {
-            (Some(t), Some(x)) if s.height.is_auto() && !is_replaced(b) => Some({
+            (Some(t), Some(x)) if s.height.is_auto() && s.aspect.is_none() && !is_replaced(b) => Some({
                 let v = (ch - t - x - mt - mb).max(0.0);
                 let own = |l: Len| l.get(Some(ch)).map(|v| if s.border_box { v } else { v + pad[0] + pad[2] });
                 v.min(own(s.max_h).unwrap_or(f32::MAX)).max(own(s.min_h).unwrap_or(0.0))
@@ -1342,7 +1359,7 @@ impl<'a> Flow<'a> {
         let mut o = Body::default();
         let g = self.grid_place(b, kids, Some(w));
         let (gr, gc) = (s.gap.0.get(hdef).unwrap_or(0.0), s.gap.1.or0(w));
-        let spans: Vec<_> = g.items.iter().map(|p| { let (a, z) = self.outer_sizes(p.block); (p.col, p.cols, a, z) }).collect();
+        let spans: Vec<_> = g.items.iter().map(|p| { let (a, z) = self.cell_sizes(p.block); (p.col, p.cols, a, z) }).collect();
         let stretch = matches!(s.justify_content, Place::Normal | Place::Stretch);
         let cw = self.tracks(&g.cols, Some(w), gc, stretch, &spans, &g.hollow);
         let offsets = |sizes: &[f32], gap: f32, hollow: &[usize], lead: f32, step: f32| -> Vec<f32> {

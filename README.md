@@ -11,9 +11,9 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 |---|---|
 | ![Dosya yöneticisi](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
-| ![Web tarayıcısı](docs/screenshots/browser.png) | |
+| ![Grafik tarayıcı](docs/screenshots/browser-graphical.png) | ![Metin tarayıcısı](docs/screenshots/browser.png) |
 
-**Sürüm 1.0** · çekirdek ~20 000 satır, kullanıcı alanı ~14 000 satır Rust ·
+**Sürüm 1.0** · çekirdek ~34 000 satır, kullanıcı alanı ~72 000 satır Rust ·
 68 program · [ayrıntılı geliştirme planı](PLAN.md)
 
 ## Özellikler
@@ -38,6 +38,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
+- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma (JavaScript yok)
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
 
 **Ses**
@@ -60,9 +61,9 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
 - Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
-- Terminal (VT100), Dosyalar, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
+- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
 - Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
-- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, BMP) ve bileşenler
+- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, GIF, SVG, BMP) ve bileşenler
 
 ## Derleme ve çalıştırma
 
@@ -108,7 +109,8 @@ larpfetch                   # sistem özeti
 edit notlar.txt             # metin editörü
 ping 10.0.2.2               # ağ
 fetch http://example.com/   # HTTP ile indir
-gez https://nodejs.org      # web'de gez (h: yardım)
+gez https://nodejs.org      # metin konsolunda web'de gez (h: yardım)
+tarayici https://nodejs.org # masaüstünde grafik tarayıcı
 play /usr/share/sounds/acilis.wav
 keymap us                   # ABD klavye düzeni (varsayılan Türkçe Q)
 shutdown                    # kapat

@@ -581,6 +581,8 @@ pub struct Style {
     pub fill: Option<u32>,
     /// Form denetimlerinin vurgu rengi
     pub accent: Option<u32>,
+    /// `-webkit-text-fill-color`: yazının rengi (`color`'dan ayrıysa)
+    pub ink: Option<u32>,
     pub vars: Rc<BTreeMap<String, String>>,
 
     // Kalıtılmayanlar
@@ -633,6 +635,10 @@ pub struct Style {
     /// Çizilmeyecek hâle getiren dönüşüm (scale(0) gibi) ya da maske
     pub vanish: bool,
     pub masked: bool,
+    /// `filter: blur()`: yalnızca kutunun zeminine uygulanır
+    pub blur: f32,
+    /// `background-clip: text`: zemin yalnızca yazının içinde görünür
+    pub bg_text: bool,
 
     pub flex_col: bool,
     pub reverse: bool,
@@ -720,6 +726,7 @@ impl Style {
             tint: None,
             plain: false,
             accent: None,
+            ink: None,
             fill: None,
             opacity: 1.0,
             clip_x: false,
@@ -738,6 +745,8 @@ impl Style {
             shift: (Z, Z),
             vanish: false,
             masked: false,
+            blur: 0.0,
+            bg_text: false,
             flex_col: false,
             reverse: false,
             wrap: false,
@@ -793,6 +802,7 @@ impl Style {
             empty_hide: self.empty_hide,
             inert: self.inert,
             accent: self.accent,
+            ink: self.ink,
             fill: self.fill,
             vars: self.vars.clone(),
             ..Style::initial()
@@ -821,11 +831,11 @@ impl Style {
 
 /// Tanınan özellikler (sıralı)
 static PROPS: &[&str] = &[
-    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "accent-color", "align-content", "align-items", "align-self", "all", "appearance", "aspect-ratio", "background", "background-color", "background-image", "background-position",
+    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "-webkit-text-fill-color", "accent-color", "align-content", "align-items", "align-self", "all", "appearance", "aspect-ratio", "background", "background-clip", "background-color", "background-image", "background-position",
     "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
     "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
     "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
-    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
+    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
     "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
     "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
     "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask",
@@ -871,6 +881,7 @@ fn physical(name: &str) -> &str {
         "-webkit-box-shadow" => "box-shadow",
         "-webkit-appearance" | "-moz-appearance" => "appearance",
         "-webkit-box-sizing" | "-moz-box-sizing" => "box-sizing",
+        "-webkit-background-clip" => "background-clip",
         "-webkit-transform" => "transform",
         "-webkit-border-radius" => "border-radius",
         "-webkit-flex" => "flex",
@@ -1985,12 +1996,15 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "border-bottom-right-radius" => s.radius[2] = from.radius[2],
         "border-bottom-left-radius" => s.radius[3] = from.radius[3],
         "outline" => c!(outline),
-        "background" => c!(bg, layers),
+        "background" => c!(bg, layers, bg_text),
+        "background-clip" => c!(bg_text),
+        "-webkit-text-fill-color" => c!(ink),
         "background-color" => c!(bg),
         "background-image" => c!(layers),
         "text-decoration" | "text-decoration-line" => c!(underline, strike, overline, deco_color),
         "vertical-align" => c!(valign),
         "opacity" => c!(opacity),
+        "filter" => c!(blur),
         "z-index" => c!(z),
         "box-shadow" => c!(shadows),
         "accent-color" => c!(accent),
@@ -2024,7 +2038,7 @@ const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 fn inherited(name: &str) -> bool {
     matches!(
         name,
-        "accent-color" | "fill" | "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
+        "accent-color" | "fill" | "-webkit-text-fill-color" | "color" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-indent" | "text-transform" | "white-space" | "overflow-wrap" | "word-wrap" | "word-break"
             | "visibility" | "list-style" | "list-style-type" | "list-style-position" | "border-collapse" | "border-spacing" | "caption-side" | "empty-cells" | "pointer-events"
     )
 }
@@ -2322,7 +2336,10 @@ impl Env<'_> {
                 let (l, c) = background(raw, v, u)?;
                 s.bg = c;
                 s.layers = Rc::new(l);
+                s.bg_text = words(v).contains(&"text");
             }
+            "background-clip" => s.bg_text = split_top(v, b',').iter().any(|w| w.trim() == "text"),
+            "-webkit-text-fill-color" => s.ink = color_of(v)?,
             "background-color" => s.bg = color_of(v)?.unwrap_or(s.color),
             "background-image" => {
                 let old = s.layers.first().cloned().unwrap_or(LAYER);
@@ -2359,6 +2376,10 @@ impl Env<'_> {
             "fill" => s.fill = if v == "currentcolor" { Some(s.color) } else if v == "none" { Some(0) } else { Some(color_of(v)??) },
             "accent-color" => s.accent = if v == "auto" { None } else { color_of(v)? },
             "appearance" => s.plain = v == "none",
+            // Yalnızca bulanıklık; ötekiler rengi değiştirir ama okunurluğu bozmaz
+            "filter" => {
+                s.blur = words(v).iter().find_map(|w| w.strip_prefix("blur(")?.strip_suffix(')')).and_then(|w| length(w.trim(), u)).map_or(0.0, |l| l.px.clamp(0.0, 400.0));
+            }
             "opacity" => s.opacity = num::clamp(match value(v, u)? {
                 Val::Num(n) => n,
                 Val::Len(l) => l.pct,

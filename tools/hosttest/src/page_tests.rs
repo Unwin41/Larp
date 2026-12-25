@@ -163,6 +163,23 @@ fn flex_and_grid() {
 }
 
 #[test]
+fn narrow_columns() {
+    // Kaydırılan ya da min-width:0 içerik ızgara sütununu ve esnek kutuyu genişletmez
+    let wide = "<b style='display:block;width:900px;height:9px'></b>";
+    for inner in ["overflow:auto", "min-width:0"] {
+        let s = open(&format!("<div style='width:300px'><div style='display:grid'><div style='{inner};background:#010101'>{wide}</div></div></div>"));
+        assert_eq!(s.boxed(0x010101).2, 300, "{inner}");
+        let s = open(&format!("<div style='width:300px;display:flex'><main style='display:flex;background:#010101'><i style='flex:1 0;max-width:200px'>a</i><section style='flex:1;min-width:0'><div style='display:grid'><div style='{inner}'>{wide}</div></div></section></main></div>"));
+        assert_eq!(s.boxed(0x010101).2, 300, "{inner}");
+    }
+    let s = open(&format!("<div style='width:300px;display:grid;grid-template-columns:minmax(0,1fr)'><div style='background:#010101'>{wide}</div></div>"));
+    assert_eq!(s.boxed(0x010101).2, 300);
+    // Oranı olan konumlu kutu iki kenara gerilmez
+    let s = open("<div style='position:relative;width:400px;height:300px'><i style='position:absolute;inset:0;margin:auto;width:100px;aspect-ratio:1;background:#020202'></i></div>");
+    assert_eq!(s.boxed(0x020202), (150, 100, 100, 100));
+}
+
+#[test]
 fn tables_and_text() {
     let s = open("<table style='border-collapse:collapse'><tr><td style='width:100px;height:20px;padding:0;background:#010101'><td style='width:50px;padding:0;background:#020202'><tr><td colspan=2 style='height:10px;padding:0;background:#030303'></table>");
     assert_eq!([s.boxed(0x010101), s.boxed(0x020202), s.boxed(0x030303)], [(0, 0, 100, 20), (100, 0, 50, 20), (0, 20, 150, 10)]);
@@ -230,6 +247,43 @@ fn svg_shapes() {
     let at = |x: usize, y: usize| i.px[y * 40 + x];
     assert_eq!([at(5, 20), at(30, 5), at(30, 30)], [0xffff_0000, 0xff00_ff00, 0xff00_00ff]);
     assert_eq!(at(21, 39) >> 24, 0);
+}
+
+#[test]
+fn blurred_box() {
+    let s = open("<div style='margin:50px;width:100px;height:100px;background:#000;filter:blur(10px)'></div>");
+    let c = drawn(&s, 200, 200);
+    let at = |x: i32, y: i32| (c.px[(y * c.w + x) as usize] & 0xff) as i32;
+    // Orta dolu, kenar yarı yarıya, uzak boş; simetrik
+    assert!(at(100, 100) < 3 && (at(50, 100) - 128).abs() < 12 && at(10, 100) > 250, "{} {} {}", at(100, 100), at(50, 100), at(10, 100));
+    assert!((at(40, 100) - at(159, 100)).abs() < 8 && (at(100, 40) - at(40, 100)).abs() < 8);
+}
+
+#[test]
+fn svg_masks() {
+    let doc = html::parse(
+        "<svg viewBox='0 0 20 20'><mask id=a style='mask-type:alpha'><rect width=10 height=20 fill-opacity=.5 /></mask><mask id=l><rect width=20 height=20 fill=white /><rect width=20 height=5 fill=black /></mask>
+         <clipPath id=c><rect x=15 width=5 height=20 /></clipPath><g mask='url(#a)'><rect width=20 height=10 fill=red /></g><rect y=10 width=10 height=10 fill=blue mask='url(#l)'/><rect width=20 height=20 fill=lime clip-path='url(#c)'/></svg>",
+    );
+    let i = svg::render(&doc, svg::root(&doc).unwrap(), 20, 20, 0, None);
+    let at = |x: usize, y: usize| i.px[y * 20 + x];
+    assert!((126..=129).contains(&(at(5, 5) >> 24)) && at(5, 5) & 0xffffff == 0xff0000, "{:x}", at(5, 5));
+    assert_eq!([at(12, 5), at(5, 15), at(17, 5)], [0, 0xff00_00ff, 0xff00_ff00]);
+    // Kendini maskeleyen maske sonsuza gitmez
+    let doc = html::parse("<svg viewBox='0 0 9 9'><mask id=a><rect width=9 height=9 mask='url(#a)'/></mask><rect width=9 height=9 mask='url(#a)'/></svg>");
+    svg::render(&doc, svg::root(&doc).unwrap(), 9, 9, 0, None);
+}
+
+#[test]
+fn text_background() {
+    let s = open("<h1 style='margin:0;font-size:60px;background:linear-gradient(#ff0000,#ff0000);-webkit-background-clip:text;-webkit-text-fill-color:transparent'>MMM</h1><p style='margin:0;font-size:40px'>x<span style='color:transparent;background:#00ff00;background-clip:text'>MM</span>");
+    let c = drawn(&s, 300, 130);
+    let count = |col: u32, y: std::ops::Range<i32>| y.flat_map(|y| (0..300).map(move |x| (x, y))).filter(|&(x, y)| c.px[(y * c.w + x) as usize] & 0xffffff == col).count();
+    // Harflerin içi boyalı, arası boş
+    let (red, white) = (count(0xff0000, 0..60), count(0xffffff, 0..60));
+    assert!(red > 800 && white > 9000, "{red} {white}");
+    let green = count(0x00ff00, 68..130);
+    assert!(green > 200 && green < 1500, "{green}");
 }
 
 #[test]
