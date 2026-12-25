@@ -61,6 +61,8 @@ pub fn random_bytes(out: &mut [u8]) -> bool {
             let mut done = 0;
             while done < out.len() {
                 match f.read(&mut out[done..]) {
+                    // Üreteç henüz hazır değilken beklemeyi sinyal kesebilir.
+                    Err(e) if e.0 == larp_abi::errno::EINTR => {}
                     Ok(0) | Err(_) => return false,
                     Ok(n) => done += n,
                 }

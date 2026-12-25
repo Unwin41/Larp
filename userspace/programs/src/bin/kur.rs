@@ -27,6 +27,8 @@ const EFI_MNT: &str = "/mnt/kur-efi";
 const ROOT_MNT: &str = "/mnt/kur-kok";
 /// Köke kopyalanmayan (sanal ya da geçici) üst dizinler
 const SKIP: [&str; 5] = ["dev", "proc", "tmp", "mnt", "sys"];
+/// Çekirdeğin rastgele üreteç tohumu (kernel/src/rng): her kuruluma ayrı üretilir
+const SEED: &str = "etc/rastgele-tohum";
 
 #[derive(Default)]
 struct Stats {
@@ -86,6 +88,10 @@ fn copy_tree(src: &str, dst: &str, top: bool, stats: &mut Stats) -> larp::Result
         }
         let s = fs::join(src, &e.name);
         let d = fs::join(dst, &e.name);
+        // Çalışan sistemin tohumu kopyalanırsa iki makine aynı tohumla açılır.
+        if s.trim_start_matches('/') == SEED {
+            continue;
+        }
         let st = fs::symlink_metadata(&s)?;
         match FileType::from_u8(st.kind) {
             Some(FileType::Symlink) => {
@@ -116,6 +122,17 @@ fn write_file(path: &str, data: &[u8]) {
     if let Err(e) = fs::write(path, data) {
         die(larp::format_args!("{path}: {e}"));
     }
+}
+
+/// İlk açılışın da saklanmış bir tohumu olsun. İzinler içerikten önce verilir.
+fn write_seed(path: &str) -> larp::Result<()> {
+    let mut seed = [0u8; 32];
+    if !larp::crypto::random_bytes(&mut seed) {
+        return Ok(());
+    }
+    let f = fs::File::create(path)?;
+    users::chmod(path, 0o600)?;
+    f.write_all(&seed)
 }
 
 fn limine_conf(partuuid: &str) -> String {
@@ -267,6 +284,9 @@ fn main() -> i32 {
         "Larp {date} tarihinde /dev/{name} diskine kuruldu.\nkök: PARTUUID={root_uuid}\n"
     );
     write_file(&fs::join(ROOT_MNT, "etc/kurulum"), note.as_bytes());
+    if let Err(e) = write_seed(&fs::join(ROOT_MNT, SEED)) {
+        die(larp::format_args!("{SEED}: {e}"));
+    }
 
     // 5) Bitir
     step("Diske yazılıyor");

@@ -54,6 +54,10 @@ pub use shim::{disk, fs, gfx};
 #[path = "crypto_mod.rs"]
 pub mod crypto;
 
+/// Çekirdeğin rastgele üreteci (crate::rng) donanımdan bağımsız kısmı
+#[path = "rng_mod.rs"]
+pub mod rng;
+
 /// liblarp::tls'in Larp'tan bağımsız parçaları
 #[path = "tls_mod.rs"]
 pub mod tls;
@@ -62,6 +66,8 @@ pub mod tls;
 mod tests;
 #[cfg(test)]
 mod crypto_tests;
+#[cfg(test)]
+mod rng_tests;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]

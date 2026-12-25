@@ -103,6 +103,7 @@ pub struct Features {
     pub pdpe1gb: bool,
     pub global_pages: bool,
     pub rdrand: bool,
+    pub rdseed: bool,
     pub hypervisor: bool,
 }
 
@@ -129,6 +130,8 @@ pub fn features() -> Features {
         x2apic: l1.ecx & (1 << 21) != 0,
         tsc_deadline: l1.ecx & (1 << 24) != 0,
         rdrand: l1.ecx & (1 << 30) != 0,
+        // Eski işlemciler desteklemedikleri yaprakta başka bir yaprağı döner.
+        rdseed: __cpuid(0).eax >= 7 && l7.ebx & (1 << 18) != 0,
         hypervisor: l1.ecx & (1 << 31) != 0,
         global_pages: l1.edx & (1 << 13) != 0,
         invariant_tsc: e7 & (1 << 8) != 0,

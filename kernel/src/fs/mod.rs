@@ -278,8 +278,16 @@ pub fn unmount(path: &str) -> KResult<()> {
     Ok(())
 }
 
+/// Kök diskteki bir ext2 bölümüyse kök dizini; bellekteki kökte `None`.
+fn persistent_root() -> Option<Arc<dyn Inode>> {
+    MOUNTS.read().iter().find(|m| m.path == "/" && m.fs_name == "ext2").map(|m| m.root.clone())
+}
+
 /// Kapanışta: önbellekleri yazar ve bütün dosya sistemlerini temiz işaretler.
 pub fn shutdown() {
+    if let Some(root) = persistent_root() {
+        crate::rng::save_seed(&root);
+    }
     crate::mm::swap::shutdown();
     sync_all();
     let roots: Vec<Arc<dyn Inode>> = MOUNTS.read().iter().map(|m| m.root.clone()).collect();
@@ -749,8 +757,10 @@ pub fn mount_root_from_cmdline() {
         }
     }
     // Eski (initrd) kök bırakılır; /dev, /proc, /tmp bağlamaları yerinde kalır.
-    mount_from("/", root, "ext2", &disk.name);
+    mount_from("/", root.clone(), "ext2", &disk.name);
     log::info!("Kök         : /dev/{} (ext2)", disk.name);
+    // Ağ ve kullanıcı süreçleri başlamadan önce
+    crate::rng::load_seed(&root);
 }
 
 /// Bütün dosya sistemlerinin önbelleklerini diske yazar.

@@ -108,14 +108,7 @@ fn main() -> i32 {
             .map(|v| v.contains("Larp"))
             .unwrap_or(false),
     );
-    let mut rnd = [0u8; 16];
-    check(
-        "/dev/random",
-        File::open("/dev/random")
-            .and_then(|f| f.read(&mut rnd))
-            .ok()
-            == Some(16),
-    );
+    random_tests();
 
     // Süreçler ve borular
     let (r, w) = fs::pipe().unwrap();
@@ -209,8 +202,70 @@ fn main() -> i32 {
     failed as i32
 }
 
+/// /dev/random: üretecin kendisi ana makinede sınanır (tools/hosttest); burada
+/// çekirdekteki bağlantısı.
+fn random_tests() {
+    let mut a = [0u8; 16];
+    let f = File::open_with("/dev/random", fs::flags::READ | fs::flags::WRITE);
+    check("/dev/random", f.as_ref().is_ok_and(|f| f.read(&mut a) == Ok(16)) && a != [0; 16]);
+
+    // Eski üreteç (xorshift64*) tek çıktıdan bütün sonrakileri ele veriyordu:
+    // durumu geri hesapla, bir sonraki çıktıyı kestirmeyi dene.
+    let word = |i: usize| u64::from_le_bytes(a[i..i + 8].try_into().unwrap());
+    let mut inv = 1u64;
+    for _ in 0..6 {
+        inv = inv.wrapping_mul(2u64.wrapping_sub(inv.wrapping_mul(0x2545_F491_4F6C_DD1D)));
+    }
+    let mut s = word(0).wrapping_mul(inv);
+    s ^= s >> 12;
+    s ^= s << 25;
+    s ^= s >> 27;
+    check("/dev/random: çıktı sonrakini ele vermiyor", s.wrapping_mul(0x2545_F491_4F6C_DD1D) != word(8));
+
+    // Tek okumanın sınırından uzun istek: her yer dolmalı, bitler dengeli olmalı.
+    let mut big = alloc::vec![0u8; 300_001];
+    let filled = larp::crypto::random_bytes(&mut big);
+    let ones: u32 = big.iter().map(|b| b.count_ones()).sum();
+    let tail_ok = big[300_001 - 32..].iter().any(|&b| b != 0);
+    // Beklenen 1 200 004, standart sapma ~775
+    check("/dev/random: 300 KB okuma", filled && tail_ok && ones.abs_diff(1_200_004) < 8_000);
+
+    check("/dev/random: yazma", f.is_ok_and(|f| f.write(&[0; 5000]) == Ok(5000)));
+
+    // İki işlemcide aynı anda okuyanlar aynı çıktıyı almamalı.
+    let kids: Vec<_> = (0..4)
+        .filter_map(|_| {
+            let (r, w) = fs::pipe().ok()?;
+            let c = Command::new("/bin/systest").arg("child").arg("rastgele").fd(1, w.fd()).spawn().ok()?;
+            Some((r, c))
+        })
+        .collect();
+    let mut words: Vec<[u8; 16]> = Vec::new();
+    for (r, c) in kids {
+        let out = r.read_to_end().unwrap_or_default();
+        let _ = c.wait();
+        words.extend(out.chunks_exact(16).map(|w| <[u8; 16]>::try_from(w).unwrap()));
+    }
+    let n = words.len();
+    words.sort_unstable();
+    words.dedup();
+    check("/dev/random: eşzamanlı okuyanlar farklı", n == 4 * 2000 && words.len() == n);
+}
+
 fn child_mode(what: &str) -> i32 {
     match what {
+        // Çok sayıda kısa okuma: üretecin kilidine olabildiğince sık girilsin.
+        "rastgele" => {
+            let mut out = Vec::new();
+            for _ in 0..2000 {
+                let mut b = [0u8; 16];
+                if !larp::crypto::random_bytes(&mut b) {
+                    return 1;
+                }
+                out.extend_from_slice(&b);
+            }
+            io::write_all(1, &out).is_err() as i32
+        }
         "boru" => {
             println!("alt surec: boru");
             42

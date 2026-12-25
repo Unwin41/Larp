@@ -5,11 +5,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::{AtomicU64, Ordering};
 
 use larp_abi::{Stat, errno::*};
 
 use super::{DirEntry, FileType, Inode, KResult, alloc_inode_number};
+use crate::sync::WaitQueue;
 
 pub struct DevDir {
     ino: u64,
@@ -132,40 +132,28 @@ impl Inode for Zero {
     }
 }
 
-static RNG_STATE: AtomicU64 = AtomicU64::new(0);
-
-/// Basit sözde rastgele sayı üreteci (xorshift64*, TSC/RDRAND ile tohumlanır).
-pub fn random_u64() -> u64 {
-    let mut s = RNG_STATE.load(Ordering::Relaxed);
-    if s == 0 {
-        s = crate::arch::rdtsc() | 1;
-        if crate::arch::cpu::features().rdrand {
-            let mut r: u64 = 0;
-            unsafe { core::arch::asm!("rdrand {}", out(reg) r) };
-            s ^= r;
-        }
-    }
-    s ^= s >> 12;
-    s ^= s << 25;
-    s ^= s >> 27;
-    RNG_STATE.store(s, Ordering::Relaxed);
-    s.wrapping_mul(0x2545_F491_4F6C_DD1D)
-}
+/// Eski adı kullanan kod için; üreteç `crate::rng` içinde.
+pub use crate::rng::random_u64;
 
 struct Random(u64);
 impl Inode for Random {
     fn stat(&self) -> Stat {
         char_stat(self.0)
     }
-    fn read_at(&self, _: u64, b: &mut [u8], _: bool) -> KResult<usize> {
-        for chunk in b.chunks_mut(8) {
-            let r = random_u64().to_le_bytes();
-            chunk.copy_from_slice(&r[..chunk.len()]);
-        }
+    fn read_at(&self, _: u64, b: &mut [u8], nonblock: bool) -> KResult<usize> {
+        crate::rng::wait_ready(nonblock)?;
+        crate::rng::fill_bytes(b);
         Ok(b.len())
     }
     fn write_at(&self, _: u64, b: &[u8]) -> KResult<usize> {
+        crate::rng::add_user_data(b);
         Ok(b.len())
+    }
+    fn poll(&self) -> u16 {
+        larp_abi::POLL_OUT | if crate::rng::ready() { larp_abi::POLL_IN } else { 0 }
+    }
+    fn wait_queue(&self) -> Option<&WaitQueue> {
+        Some(crate::rng::ready_queue())
     }
     fn is_seekable(&self) -> bool {
         false
