@@ -1,9 +1,12 @@
 # Larp
 
+[English](README.en.md) · [Mimari belgeler](docs/) (İngilizce) · [Geliştirme planı](PLAN.md)
+
 x86_64 PC'ler için Rust ile sıfırdan yazılmış bir işletim sistemi. Kendi
-çekirdeği, sürücüleri, dosya sistemleri, TCP/IP yığını, ses sürücüsü, kabuğu,
-metin editörü ve pencereli bir grafik masaüstü vardır. Hiçbir hazır OS
-bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodadır.
+çekirdeği, sürücüleri, dosya sistemleri, TCP/IP yığını, TLS istemcisi, kabuğu,
+metin editörü ve pencereli bir grafik masaüstü vardır. Hazır bir işletim
+sistemi çekirdeği ya da altyapısı kullanılmaz. Depodaki kodun dışından gelen
+parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde listelidir.
 
 ![Larp masaüstü](docs/screenshots/desktop-network.png)
 
@@ -13,48 +16,52 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
 | ![Web tarayıcısı](docs/screenshots/browser.png) | |
 
-**Sürüm 1.0** · çekirdek ~20 000 satır, kullanıcı alanı ~14 000 satır Rust ·
-68 program · [ayrıntılı geliştirme planı](PLAN.md)
+Çekirdek yaklaşık 35 500, kullanıcı alanı yaklaşık 58 000 satır Rust (boş
+satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
+116 Rust programı · 93 sistem çağrısı
 
 ## Özellikler
 
 **Çekirdek**
-- UEFI ve BIOS'tan açılış (Limine), higher-half çekirdek, W^X, NX/SMEP/UMIP
-- Buddy + slab ayırıcılar, kendi sayfa tabloları, talep üzerine sayfalama, PAT (write-combining framebuffer)
-- SMP: tüm çekirdekler, kesilebilir çekirdek, preemptive zamanlayıcı, IPI'ler
-- ACPI (MADT, HPET, MCFG, FADT, `\_S5` ile kapatma), Local/I/O APIC, HPET/TSC saat, RTC
-- Ring 3 süreçler, 49 sistem çağrısı, ELF yükleyici, borular, `poll`, sözde terminaller (PTY)
+- UEFI ve BIOS'tan açılış (Limine), higher-half çekirdek, W^X, NX/SMEP/SMAP/UMIP, ASLR
+- Buddy + slab ayırıcılar, kendi sayfa tabloları, talep üzerine sayfalama, takas (bölüm ya da dosya), PAT (write-combining framebuffer)
+- SMP: tüm çekirdekler, kesilebilir çekirdek, işlemci başına kuyruklu ve öncelikli zamanlayıcı, IPI'ler
+- ACPI: tablolar ve AML yorumlayıcısı (güç düğmesi, kapak, pil), Local/I/O APIC, HPET/TSC saat, RTC
+- Ring 3 süreçler ve iş parçacıkları, sinyaller, iş denetimi, borular, `poll`, sözde terminaller (PTY), yerel soketler, paylaşılan bellek
+- Kullanıcılar ve izinler: uid/gid, dosya kipleri, setuid, `login`, `su`, `passwd`
 - Panik ekranı: yazmaç dökümü, sembollü yığın izi
 
 **Dosya sistemleri ve depolama**
-- VFS; ramfs (kök), initramfs (tar), devfs, procfs (`/proc/net`, `/proc/sound`, `/proc/tasks`...)
-- FAT32 okuma/yazma (uzun adlar, Türkçe karakterler), MBR/GPT bölümleri, otomatik bağlama (`/mnt/<disk>`)
-- 4 KiB geri-yazmalı blok önbelleği
+- VFS; ramfs (kök ve `/tmp`), initramfs (tar), devfs, procfs (`/proc/net`, `/proc/sound`, `/proc/tasks`...)
+- ext2 okuma/yazma (izinler, sembolik ve sabit bağlar), FAT32 okuma/yazma (uzun adlar, Türkçe karakterler)
+- MBR/GPT bölümleri, otomatik bağlama (`/mnt/<disk>`), 4 KiB geri-yazmalı blok önbelleği, ext2 için sayfa önbelleği
 - AHCI (SATA), NVMe, virtio-blk, USB yığın depolama (sıcak takma)
+- `kur` (Larp'ı diske kurar), `bolum` (GPT bölümleme), `mkfs`, `mkswap`, `swapon`, `swapoff`
 
 **Ağ**
-- Sürücüler: Intel e1000/e1000e (8254x, 82574, I217/82579), virtio-net
-- Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, pencere yönetimi), yerel döngü
+- Sürücüler: Intel e1000/e1000e (8254x, 82574, 82579, I217/I218/I219), Realtek RTL8111/8168/8169/8136, virtio-net
+- Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, NewReno, pencere ölçekleme), yerel döngü
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
-- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu), `netstat`, `ntp`
+- Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu, CGI benzeri betikler), `netstat`, `ntp`
 
 **Ses**
-- Intel HD Audio: codec keşfi, çıkış yolu kurma, 48 kHz/16 bit stereo DMA, çok programlı karıştırma
+- Intel HD Audio: codec keşfi, çıkış yolu kurma, jak algılama, HDMI/DP çıkışları, 48 kHz/16 bit stereo DMA, çok programlı karıştırma
 - `play` (WAV; her örnekleme hızı ve bit derinliği), `beep`, `volume`; masaüstünde açılış sesi ve ses simgesi
 
 **Giriş**
-- PS/2 klavye ve fare (tekerlek), USB xHCI + HID klavye/fare
+- PS/2 klavye ve fare (tekerlek), USB (xHCI ve EHCI, hub'lar) üzerinden HID klavye/fare
 - Türkçe Q ve ABD klavye düzenleri (`keymap tr` / `keymap us`)
 
 **Kullanıcı alanı**
-- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, `&` arka plan işleri, değişkenler, joker karakterler
-- Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, `read`, `test`/`[`
+- `lsh` kabuğu: satır düzenleme, geçmiş, Tab tamamlama, `|`, `>`, `>>`, `<`, `2>&1`, `&&`, `||`, iş denetimi (Ctrl+Z, `jobs`, `fg`, `bg`), değişkenler, joker karakterler
+- Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, parametre işlemleri, heredoc, `read`, `printf`, `test`/`[`, `set -e/-x/-u`
 - `edit` (sözdizimi renklendirme, arama/değiştirme, geri alma), `less`, `top`
-- 60'tan fazla araç: `ls`, `cat`, `cp`, `mv`, `rm`, `grep` (düzenli ifade), `find`, `sort`, `ps`, `kill`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
-- `yardim`: her komut için Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
-- `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, terminal, ağ, ses, matematik)
+- Araçlar: `ls`, `cat`, `cp`, `mv`, `rm`, `grep`, `find`, `sort`, `sed`, `diff`, `cut`, `tr`, `xargs`, `tar`, `gzip`/`gunzip`, `watch`, `ps`, `kill`, `nice`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
+- `yardim`: Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
+- `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, iş parçacığı, terminal, ağ, ses, matematik)
+- C kütüphanesi (`liblarp-c`), `tools/larp-cc` çapraz derleyicisi, Lua 5.4 ve TinyCC: C programları Larp üzerinde derlenip çalışır
 
 **Grafik masaüstü (`masa`)**
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
@@ -67,7 +74,7 @@ bileşeni kullanılmaz; önyükleyici (Limine) dışındaki her şey bu depodad�
 ## Derleme ve çalıştırma
 
 Gerekenler: `rustup`, `make`, `git`, `xorriso`, `python3`, bir C derleyicisi,
-`qemu-system-x86_64` ve UEFI için OVMF.
+`clang`, `lld`, `llvm`, `qemu-system-x86_64` ve UEFI için OVMF.
 
 ```sh
 # Ubuntu / Debian
@@ -77,6 +84,8 @@ make run          # QEMU'da UEFI ile çalıştır (pencere, ses, ağ)
 make run-bios     # BIOS ile çalıştır
 make run-headless # pencere yok, seri çıktı terminalde
 make release      # optimize derleme (gerçek donanım için önerilir)
+make unit         # ana makinede birim testleri
+make test         # QEMU'da otomatik testler
 ```
 
 Doğru Rust nightly sürümü `rust-toolchain.toml` ile otomatik kurulur; Limine
@@ -94,28 +103,34 @@ Ayarlanabilir değişkenler:
 | `HTTP_PORT` | `8080` | Konuktaki 80. port ana makinede bu porta yönlenir |
 | `QEMUFLAGS` | | QEMU'ya eklenecek ek seçenekler |
 
-Örneğin Larp'ta `httpd &` çalıştırıp ana makinede tarayıcıyla
+Örneğin Larp'ta `httpd /home/larp &` çalıştırıp ana makinede tarayıcıyla
 `http://localhost:8080/` adresini açabilirsiniz.
 
 ## İlk adımlar
 
-Açılışta metin konsolunda `lsh` kabuğu başlar:
+Açılışta metin konsolunda `larp` kullanıcısıyla `lsh` kabuğu başlar. Varsayılan
+parolalar `larp` (kullanıcı `larp`) ve `larp` (`root`); `passwd` ile
+değiştirin.
 
 ```sh
 help                        # komutlar
+yardim ls                   # bir komutun kılavuzu
 masa                        # grafik masaüstü (Ctrl+Alt+Backspace ile çıkış)
 larpfetch                   # sistem özeti
 edit notlar.txt             # metin editörü
-ping 10.0.2.2               # ağ
-fetch http://example.com/   # HTTP ile indir
+ping 10.0.2.2               # ağ (QEMU ağ geçidi)
+fetch https://example.com/  # HTTPS ile indir
 gez https://nodejs.org      # web'de gez (h: yardım)
 play /usr/share/sounds/acilis.wav
 keymap us                   # ABD klavye düzeni (varsayılan Türkçe Q)
 shutdown                    # kapat
 ```
 
-`/home/larp` bellekte tutulur; kalıcı dosyalar için bağlı bir FAT32 diskine
-(ör. `/mnt/vda1`, `/mnt/sda1`) yazın. Ayrıntılar: `/home/larp/BENIOKU.txt`.
+USB/ISO'dan ya da QEMU'da `make run` ile açılan canlı sistemde kök dosya
+sistemi bellektedir: `/home/larp` altındaki değişiklikler yeniden başlatınca
+kaybolur. Kalıcı dosyalar için bağlı bir diske (ör. `/mnt/vda1`, `/mnt/sda1`)
+yazın ya da Larp'ı diske kurun. Kurulu sistemde kök ext2'dir ve `/home`
+kalıcıdır. Ayrıntılar: `/home/larp/BENIOKU.txt`.
 
 ## Gerçek donanımda çalıştırma
 
@@ -127,26 +142,50 @@ shutdown                    # kapat
 3. Bilgisayarın açılış menüsünden USB'yi seçin (çoğunlukla F12, F11, F8 ya da Esc).
    UEFI'de **Secure Boot kapalı** olmalıdır. Eski BIOS (CSM) ile de açılır.
 
-USB bellekteki ISO yalnızca okunur. Dosya saklamak için FAT32 biçimli ikinci
-bir USB bellek takın: `/mnt/sdb1` gibi bir yere otomatik bağlanır. Larp
-mevcut diskleri biçimlendirmez ve yalnızca FAT32 bölümlerine yazar.
+USB bellekteki ISO yalnızca okunur. Dosya saklamak için FAT32 ya da ext2
+biçimli ikinci bir USB bellek takın: `/mnt/` altına otomatik bağlanır.
+Takılı disklerdeki FAT32 ve ext2 bölümleri de yazılabilir olarak bağlanır.
+
+### Diske kurulum
+
+```sh
+bolum                 # diskleri listele
+su -c 'kur sda'       # sda diskine kur
+```
+
+`kur` **diskteki her şeyi siler** ve onay için `evet` yazmanızı ister. Diskte
+64 MiB EFI bölümü, 1 MiB BIOS önyükleme bölümü ve ext2 kök bölümü oluşturur;
+en az 320 MiB gerekir. Hedef diskin bölümleri bağlıysa önce `umount` ile
+ayırın. `bolum` ve `mkfs` de veri siler; dikkatli kullanın.
 
 ### Donanım desteği
 
 | Bileşen | Desteklenen | Desteklenmeyen |
 |---|---|---|
 | İşlemci | x86_64, çok çekirdekli (SMP) | 32 bit |
-| Ekran | UEFI GOP / VESA framebuffer (her çözünürlük) | Ekran kartı hızlandırması, çözünürlük değiştirme |
-| Klavye/fare | PS/2, USB (xHCI üzerinden HID) | Yalnızca EHCI/OHCI'li çok eski USB denetleyicileri |
+| Ekran | UEFI GOP / VESA framebuffer, Limine menüsünden çözünürlük seçimi, yüksek çözünürlükte 2× ölçek | Ekran kartı hızlandırması, açıkken çözünürlük değiştirme |
+| Klavye/fare | PS/2, USB HID (xHCI, EHCI, hub arkasında) | Yalnızca UHCI/OHCI'li çok eski USB denetleyicileri |
 | Depolama | SATA (AHCI), NVMe, USB bellek, virtio | IDE modundaki SATA, RAID modu (Intel RST: BIOS'ta AHCI seçin) |
-| Ağ | Intel e1000/e1000e kablolu kartlar, virtio-net | Wi-Fi, Realtek ve Broadcom kartlar |
-| Ses | Intel HD Audio (çoğu masaüstü ve dizüstü) | USB ses kartları, HDMI ses |
-| Dosya sistemi | FAT32 (okuma/yazma) | NTFS, ext4, exFAT |
+| Ağ | Intel e1000/e1000e, Realtek RTL8111/8168/8169/8136, virtio-net | Wi-Fi, Broadcom |
+| Ses | Intel HD Audio (HDMI/DP dahil) | USB ses kartları |
+| Dosya sistemi | ext2, FAT32 (okuma/yazma) | NTFS, ext4, exFAT |
+
+Realtek RTL8168, Intel I219, HDA jak algılama ile HDMI, pil/kapak/gömülü
+denetleyici desteği ve MWAIT derin uyku durumları gerçek donanımda denenmedi:
+QEMU bu donanımları taklit etmiyor. Denerseniz `larp-rapor` komutunun çıktısı
+sorun bildirmek için yardımcı olur.
+
+### Bilinen eksikler
+
+- IPv6, SSH, Wi-Fi ve `gez`'in grafik sürümü henüz yok (bkz. [PLAN.md](PLAN.md)).
+- Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
+  denetiminden geçmemiştir; hassas veriler için güvenmeyin.
 
 ### Sorun giderme
 
 - **Açılmıyor / siyah ekran:** Secure Boot'u kapatın; olmuyorsa CSM/eski
-  BIOS kipini deneyin. Limine menüsü görünüyorsa önyükleme çalışıyordur.
+  BIOS kipini ya da Limine menüsünden başka bir çözünürlük deneyin. Limine
+  menüsü görünüyorsa önyükleme çalışıyordur.
 - **Klavye çalışmıyor:** BIOS'ta "USB legacy support"u açın ya da PS/2
   klavye deneyin. Tuşlar yanlışsa `keymap us` / `keymap tr`.
 - **Disk görünmüyor:** BIOS'ta SATA kipini AHCI yapın. `lsblk` ve `lspci`
@@ -164,22 +203,45 @@ mevcut diskleri biçimlendirmez ve yalnızca FAT32 bölümlerine yazar.
 Larp/
 ├── kernel/src/
 │   ├── main.rs           açılış sırası
-│   ├── arch/x86_64/      GDT, IDT, APIC, kesmeler, bağlam değiştirme
-│   ├── mm/               fiziksel/sanal bellek, heap
-│   ├── task/             iş parçacıkları, zamanlayıcı, bekleme kuyrukları
-│   ├── proc.rs           süreçler, ELF yükleme
+│   ├── arch/x86_64/      GDT, IDT, APIC, kesmeler, FPU
+│   ├── mm/               fiziksel/sanal bellek, heap, takas
+│   ├── task/             iş parçacıkları, zamanlayıcı
+│   ├── proc.rs           süreçler, adres alanı
 │   ├── syscall.rs        sistem çağrıları
-│   ├── fs/               VFS, ramfs, FAT32, devfs, procfs, borular
+│   ├── fs/               VFS, ramfs, ext2, FAT32, devfs, procfs, sayfa önbelleği
 │   ├── block/            blok katmanı, önbellek, bölümler
 │   ├── net/              ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, soketler
-│   └── drivers/          konsol, PS/2, PCI, AHCI, NVMe, virtio, e1000,
-│                         USB (xHCI, HID, depolama), HDA ses, PTY, TTY
+│   ├── aml/              ACPI AML yorumlayıcısı
+│   └── drivers/          konsol, PS/2, PCI, AHCI, NVMe, virtio, ağ kartları,
+│                         USB, HDA ses, PTY, TTY
 ├── abi/                  çekirdek ↔ kullanıcı alanı ortak tanımları
 ├── userspace/
 │   ├── liblarp/          kullanıcı programları için kütüphane
+│   ├── gui/              grafik arayüz kütüphanesi
+│   ├── libc/             C kütüphanesi
+│   ├── ports/            Lua, TinyCC
+│   ├── c/                C ile yazılmış programlar
 │   └── programs/src/bin/ programlar (lsh, edit, masa, ...)
 ├── base/                 kök dosya sistemine kopyalanan dosyalar
-├── tools/                disk ve ses dosyası üreticileri
+├── tools/                disk, ses ve resim üreticileri, C derleyici, testler
+├── docs/                 mimari belgeler, ekran görüntüleri
 ├── limine.conf           önyükleme menüsü
 └── Makefile
 ```
+
+Mimari belgeler (İngilizce): [bellek](docs/memory.md),
+[zamanlayıcı](docs/scheduler.md), [dosya sistemi](docs/vfs.md),
+[ağ](docs/network.md).
+
+## Üçüncü taraf parçalar
+
+| Parça | Nerede | Lisans |
+|---|---|---|
+| [Limine](https://github.com/limine-bootloader/limine) önyükleyicisi | derlemede indirilir, ISO'ya ve `kur` için initrd'ye kopyalanır | kendi deposundaki `LICENSE` |
+| Lua 5.4.7 | [`userspace/ports/lua`](userspace/ports/lua/LARP.md) | MIT ([`LICENSE`](userspace/ports/lua/LICENSE)) |
+| TinyCC 0.9.28rc | [`userspace/ports/tcc`](userspace/ports/tcc/LARP.md) | GNU LGPL 2.1 ([`COPYING`](userspace/ports/tcc/COPYING)) |
+| Instrument Sans yazı tipi | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
+| Mozilla kök sertifikaları | [`base/etc/ssl/certs.pem`](base/etc/ssl/certs.pem) | MPL 2.0 |
+
+Ayrıca derleme sırasında birkaç Rust crate'i (`limine`, `spin`, `log`,
+`x86_64`, `noto-sans-mono-bitmap`, `libm`) indirilir.
