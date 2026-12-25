@@ -1,15 +1,15 @@
 //! Metin görünümünü etkileyen küçük bir CSS alt kümesi.
 //!
 //! Yalnızca belgenin içindeki `<style>` blokları ve `style` öznitelikleri
-//! okunur. Seçiciler: etiket, `.sınıf`, `#kimlik`, `[öznitelik]`, `*` ve
-//! bunların bileşimi; torun (boşluk) ve çocuk (`>`) birleştiricileri. Sözde
-//! sınıflı (`:hover`) ve kardeş seçicili kurallar atlanır.
+//! okunur. Seçiciler [`super::selector`] modülündedir. Grafik tarayıcının
+//! kullandığı tam stil motoru [`super::style`] modülüdür.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::html::{Document, NodeId};
+use super::selector::{self, Order, Selector, Tree};
 
 const MAX_RULES: usize = 20_000;
 
@@ -32,6 +32,8 @@ pub enum Case {
     None,
     Upper,
     Lower,
+    /// Sözcük başları büyük (yalnızca grafik görünüm)
+    Title,
 }
 
 /// Bir öğeye uygulanan özellikler; None: belirtilmemiş
@@ -184,143 +186,6 @@ pub fn parse_declarations(s: &str) -> (Props, Props) {
     (normal, important)
 }
 
-#[derive(Debug, Default)]
-struct Compound {
-    tag: Option<String>,
-    id: Option<String>,
-    classes: Vec<String>,
-    /// (ad, işleç, değer); işleç 0: yalnızca varlık
-    attrs: Vec<(String, u8, String)>,
-}
-
-impl Compound {
-    fn matches(&self, doc: &Document, n: NodeId) -> bool {
-        if self.tag.as_ref().is_some_and(|t| t != doc.tag(n)) || self.id.as_ref().is_some_and(|i| doc.attr(n, "id") != Some(i)) {
-            return false;
-        }
-        if !self.classes.is_empty() {
-            let Some(cl) = doc.attr(n, "class") else { return false };
-            if !self.classes.iter().all(|c| cl.split_ascii_whitespace().any(|x| x == c)) {
-                return false;
-            }
-        }
-        self.attrs.iter().all(|(k, op, v)| {
-            doc.attr(n, k).is_some_and(|a| match op {
-                0 => true,
-                b'^' => !v.is_empty() && a.starts_with(v.as_str()),
-                b'$' => !v.is_empty() && a.ends_with(v.as_str()),
-                b'*' => !v.is_empty() && a.contains(v.as_str()),
-                b'~' => a.split_ascii_whitespace().any(|x| x == v),
-                b'|' => a == v || a.strip_prefix(v.as_str()).is_some_and(|r| r.starts_with('-')),
-                _ => a == v,
-            })
-        })
-    }
-}
-
-/// Bileşikler sağdan sola; `child[i]`: i ile i+1 arasında `>` var
-#[derive(Debug, Default)]
-struct Selector {
-    parts: Vec<Compound>,
-    child: Vec<bool>,
-}
-
-impl Selector {
-    fn specificity(&self) -> u32 {
-        self.parts.iter().map(|c| c.id.is_some() as u32 * 10_000 + (c.classes.len() + c.attrs.len()) as u32 * 100 + c.tag.is_some() as u32).sum()
-    }
-
-    fn matches(&self, doc: &Document, n: NodeId) -> bool {
-        self.parts[0].matches(doc, n) && self.ancestors(doc, n, 1)
-    }
-
-    fn ancestors(&self, doc: &Document, mut n: NodeId, i: usize) -> bool {
-        if i == self.parts.len() {
-            return true;
-        }
-        while n != 0 {
-            n = doc.nodes[n].parent;
-            if self.parts[i].matches(doc, n) && self.ancestors(doc, n, i + 1) {
-                return true;
-            }
-            if self.child[i - 1] {
-                return false;
-            }
-        }
-        false
-    }
-}
-
-fn parse_selector(s: &str) -> Option<Selector> {
-    let b = s.trim().as_bytes();
-    let s = s.trim();
-    let mut parts = Vec::new();
-    let mut child = Vec::new();
-    let mut cur = Compound::default();
-    let mut any = false;
-    let mut i = 0;
-    let ident = |from: usize| -> usize { b[from..].iter().position(|&c| !(c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_') || c >= 0x80)).map(|n| from + n).unwrap_or(b.len()) };
-    while i < b.len() {
-        match b[i] {
-            b'*' => {
-                any = true;
-                i += 1;
-            }
-            b'.' | b'#' => {
-                let e = ident(i + 1);
-                if e == i + 1 {
-                    return None;
-                }
-                let name = s[i + 1..e].to_string();
-                if b[i] == b'.' { cur.classes.push(name) } else { cur.id = Some(name) }
-                any = true;
-                i = e;
-            }
-            b'[' => {
-                let e = s[i..].find(']')? + i;
-                let body = &s[i + 1..e];
-                let (k, op, v) = match body.find('=') {
-                    None => (body, 0, ""),
-                    Some(p) => {
-                        let op = body[..p].bytes().last().filter(|c| b"^$*~|".contains(c)).unwrap_or(b'=');
-                        (&body[..p - (op != b'=') as usize], op, body[p + 1..].trim_matches(['"', '\'', ' ']))
-                    }
-                };
-                cur.attrs.push((k.trim().to_ascii_lowercase(), op, v.to_string()));
-                any = true;
-                i = e + 1;
-            }
-            c if c == b'>' || c.is_ascii_whitespace() => {
-                let e = b[i..].iter().position(|c| *c != b'>' && !c.is_ascii_whitespace()).map(|n| i + n)?;
-                if !any {
-                    return None;
-                }
-                parts.push(core::mem::take(&mut cur));
-                child.push(b[i..e].contains(&b'>'));
-                any = false;
-                i = e;
-            }
-            _ => {
-                let e = ident(i);
-                // ':', '+', '~' ve ötekiler desteklenmez: kural hiç uygulanmaz
-                if e == i || any {
-                    return None;
-                }
-                cur.tag = Some(s[i..e].to_ascii_lowercase());
-                any = true;
-                i = e;
-            }
-        }
-    }
-    if !any {
-        return None;
-    }
-    parts.push(cur);
-    parts.reverse();
-    child.reverse();
-    Some(Selector { parts, child })
-}
-
 struct Rule {
     sel: Selector,
     spec: u32,
@@ -334,6 +199,7 @@ pub struct Sheet {
     rules: Vec<Rule>,
     /// "#kimlik", ".sınıf" ya da "etiket" → kural numaraları ("*": genel)
     index: BTreeMap<String, Vec<usize>>,
+    order: Order,
 }
 
 /// `@media` koşulu bu genişlikte (piksel) doğru mu
@@ -389,7 +255,7 @@ fn block_end(s: &str, open: usize) -> usize {
 impl Sheet {
     /// Belgedeki bütün `<style>` blokları
     pub fn from_document(doc: &Document, viewport: u32) -> Sheet {
-        let mut sheet = Sheet::default();
+        let mut sheet = Sheet { order: Order::new(doc), ..Sheet::default() };
         for n in 0..doc.nodes.len() {
             if doc.tag(n) == "style" && doc.attr(n, "media").is_none_or(|m| media_matches(m, viewport)) {
                 for &c in doc.children(n) {
@@ -438,7 +304,7 @@ impl Sheet {
             } else {
                 let (normal, important) = parse_declarations(body);
                 if normal != Props::default() || important != Props::default() {
-                    for sel in prelude.split(',').filter_map(parse_selector) {
+                    for sel in selector::parse_list(prelude).into_iter().filter(|s| s.generated.is_none()) {
                         self.push(Rule { spec: sel.specificity(), sel, normal, important });
                     }
                 }
@@ -448,14 +314,7 @@ impl Sheet {
     }
 
     fn push(&mut self, r: Rule) {
-        let c = &r.sel.parts[0];
-        let key = if let Some(i) = &c.id {
-            alloc::format!("#{i}")
-        } else if let Some(cl) = c.classes.first() {
-            alloc::format!(".{cl}")
-        } else {
-            c.tag.clone().unwrap_or_else(|| "*".to_string())
-        };
+        let key = r.sel.parts[0].key();
         self.index.entry(key).or_default().push(self.rules.len());
         self.rules.push(r);
     }
@@ -464,13 +323,18 @@ impl Sheet {
     pub fn props(&self, doc: &Document, n: NodeId) -> Props {
         let mut hits: Vec<usize> = Vec::new();
         if !self.rules.is_empty() {
+            let tree = Tree { doc, order: &self.order };
             let mut look = |k: &str| {
                 if let Some(v) = self.index.get(k) {
-                    hits.extend(v.iter().copied().filter(|&r| self.rules[r].sel.matches(doc, n)));
+                    // Kök düğüm hem <html> hem <body>'dir
+                    hits.extend(v.iter().copied().filter(|&r| self.rules[r].sel.matches(tree, n) || n == 0 && self.rules[r].sel.matches(tree, selector::HTML)));
                 }
             };
             look("*");
-            look(doc.tag(n));
+            look(selector::tag(doc, n));
+            if n == 0 {
+                look("html");
+            }
             if let Some(id) = doc.attr(n, "id") {
                 look(&alloc::format!("#{id}"));
             }

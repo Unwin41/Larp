@@ -43,6 +43,10 @@ pub struct Field {
     pub choices: Vec<Choice>,
     pub placeholder: String,
     pub size: usize,
+    /// Yazılmışsa `size` (metin kutusunun karakter genişliği)
+    pub cols: Option<usize>,
+    /// textarea satır sayısı
+    pub rows: usize,
     pub max_length: Option<usize>,
     pub disabled: bool,
     pub readonly: bool,
@@ -177,6 +181,8 @@ fn field(doc: &Document, n: NodeId, form: Option<NodeId>, disabled: bool) -> Opt
         choices,
         placeholder,
         size: attr(if doc.tag(n) == "textarea" { "cols" } else { "size" }).and_then(|s| s.parse().ok()).unwrap_or(24usize).clamp(3, 50),
+        cols: attr("size").and_then(|s| s.trim().parse().ok()).filter(|n| (1..=500).contains(n)),
+        rows: attr("rows").and_then(|s| s.trim().parse().ok()).unwrap_or(2usize).clamp(1, 100),
         max_length: attr("maxlength").and_then(|s| s.parse().ok()),
         disabled: disabled || attr("disabled").is_some(),
         readonly: attr("readonly").is_some(),

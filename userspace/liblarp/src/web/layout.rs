@@ -207,7 +207,7 @@ fn compose(base: char, mark: char) -> Option<char> {
 }
 
 /// Sözcük arası boşluk kullanmayan yazılar: her karakterden sonra bölünebilir
-fn is_cjk(c: char) -> bool {
+pub(super) fn is_cjk(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}' | '\u{20000}'..='\u{3ffff}')
 }
 
@@ -590,7 +590,7 @@ fn roman(mut n: i64) -> String {
     s
 }
 
-fn number(n: i64, kind: char) -> String {
+pub(super) fn number(n: i64, kind: char) -> String {
     match kind {
         'a' | 'A' if n > 0 => {
             let (mut n, mut v) = (n, Vec::new());

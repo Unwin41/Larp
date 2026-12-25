@@ -50,7 +50,8 @@ them to talk to its applications.
 TLS is in userspace, in `userspace/liblarp/src/tls/`: a TLS 1.3 client, and a
 TLS 1.2 client limited to ECDHE with AEAD cipher suites. Certificate chains are
 checked against the Mozilla roots in `/etc/ssl/certs.pem`. `fetch` and the
-`gez` browser use it; the HTTP code is in `liblarp/src/http.rs`.
+browsers `gez` and `tarayici` use it; the HTTP code is in
+`liblarp/src/http.rs`, and the browsers share `liblarp/src/webnet.rs`.
 
 The random bytes used for TLS come from `/dev/random`, a ChaCha20 generator with
 fast key erasure (`kernel/src/rng/`). It is seeded from RDSEED/RDRAND, timing

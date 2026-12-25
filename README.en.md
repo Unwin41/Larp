@@ -16,11 +16,11 @@ The system's own interface, command help and source comments are in Turkish.
 |---|---|
 | ![File manager](docs/screenshots/desktop.png) | ![Applications](docs/screenshots/desktop-apps.png) |
 | ![Shell](docs/screenshots/shell.png) | ![Editor](docs/screenshots/editor.png) |
-| ![Web browser](docs/screenshots/browser.png) | |
+| ![Graphical browser](docs/screenshots/browser-graphical.png) | ![Text browser](docs/screenshots/browser.png) |
 
-About 35,500 lines of Rust in the kernel and 58,000 in userspace (blank lines
+About 35,500 lines of Rust in the kernel and 72,000 in userspace (blank lines
 and comments included; the ported Lua and TinyCC C sources are not counted) ·
-116 Rust programs · 93 system calls
+117 Rust programs · 93 system calls
 
 ## Features
 
@@ -46,6 +46,7 @@ and comments included; the ported Lua and TinyCC C sources are not counted) ·
 - Automatic (DHCP) or manual (`/etc/ag`) addresses, cached DNS resolver, NTP time sync at boot
 - TLS 1.3 and 1.2 client (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA certificate chains, OCSP stapling, session resumption, Mozilla roots)
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)
+- `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), real fonts, PNG/JPEG/GIF/SVG images, tabs, forms, bookmarks, history, downloads, find in page and zoom (no JavaScript)
 - Tools: `ifconfig`, `ping`, `host`, `fetch` (HTTP and HTTPS), `nc`, `httpd` (web server, CGI-like scripts), `netstat`, `ntp`
 
 **Sound**
@@ -121,7 +122,8 @@ larpfetch                   # system summary
 edit notes.txt              # text editor
 ping 10.0.2.2               # network (QEMU gateway)
 fetch https://example.com/  # download over HTTPS
-gez https://nodejs.org      # browse the web (h: help)
+gez https://nodejs.org      # browse the web in the text console (h: help)
+tarayici https://nodejs.org # graphical browser, on the desktop
 play /usr/share/sounds/acilis.wav
 keymap us                   # US keyboard layout (default is Turkish Q)
 shutdown                    # power off
@@ -179,7 +181,8 @@ the output of `larp-rapor` helps with bug reports.
 
 ### Known gaps
 
-- No IPv6, SSH, Wi-Fi or graphical version of `gez` yet (see [PLAN.md](PLAN.md)).
+- No IPv6, SSH or Wi-Fi yet (see [PLAN.md](PLAN.md)).
+- `tarayici` does not support JavaScript, WOFF2 fonts, WebP, audio or video.
 - The cryptography and TLS code is specific to this project and has had no
   outside security audit; do not rely on it for sensitive data.
 
@@ -240,6 +243,8 @@ Architecture docs: [memory](docs/memory.md), [scheduler](docs/scheduler.md),
 | Lua 5.4.7 | [`userspace/ports/lua`](userspace/ports/lua/LARP.md) | MIT ([`LICENSE`](userspace/ports/lua/LICENSE)) |
 | TinyCC 0.9.28rc | [`userspace/ports/tcc`](userspace/ports/tcc/LARP.md) | GNU LGPL 2.1 ([`COPYING`](userspace/ports/tcc/COPYING)) |
 | Instrument Sans font | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
+| Liberation fonts | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
+| DejaVu Sans font | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |
 | Mozilla root certificates | [`base/etc/ssl/certs.pem`](base/etc/ssl/certs.pem) | MPL 2.0 |
 
 A few Rust crates (`limine`, `spin`, `log`, `x86_64`, `noto-sans-mono-bitmap`,

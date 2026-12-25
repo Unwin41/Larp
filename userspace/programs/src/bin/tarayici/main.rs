@@ -1,0 +1,1008 @@
+//! Tarayıcı: grafik web tarayıcısı.
+//!
+//! Sayfaları `larp::web`in CSS motoruyla yerleştirir, `gui::webview` ile
+//! çizer. Sekmeler, geçmiş, yer imleri (`gez` ile ortak), sayfada arama,
+//! form doldurma, metin seçme, yakınlaştırma ve indirme. JavaScript
+//! çalıştırmaz.
+//!
+//! Ağ işleri arka plandadır ([`ag`]); yerleşim ve çizim pencere döngüsünde.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod ag;
+mod cizim;
+mod girdi;
+mod icsayfa;
+mod sayfa;
+
+use alloc::collections::BTreeMap;
+use core::sync::atomic::Ordering;
+
+use gui::app::{Action, App, Ctx, KeyEv, MouseEv};
+use gui::gfx::{Canvas, Rect};
+use gui::icons::Icon;
+use gui::widgets::{FileDialog, FileMode, ListItem, ListView, Menu, MessageBox, ScrollBar, TextInput};
+use larp::web::form::{FieldKind, Submission};
+use larp::web::url::{Url, percent_decode};
+use larp::webnet::{Fail, Raw, Request, address, bookmarks, save_bookmarks};
+use larp::{String, ToString, Vec, cli, env, format, fs, time};
+
+use ag::{Cancel, Event, Kind, Loader};
+use sayfa::{Doc, Store};
+
+pub const SCHEME: &str = "tarayici";
+
+const TABS_H: i32 = 36;
+const BAR_H: i32 = 44;
+const FIND_H: i32 = 44;
+/// Geçmişte belgesi bellekte tutulan komşu sayfa sayısı
+const KEEP_DOCS: usize = 4;
+const MAX_PICTURES: usize = 500;
+/// Stil dosyaları bu süreden uzun gecikirse sayfa stilsiz gösterilir
+const SHEET_WAIT_MS: u64 = 4000;
+/// Gelen resimler için yeniden yerleştirmeler arası en kısa süre
+const LAYOUT_MS: u64 = 250;
+const ZOOMS: [u32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+
+/// Yükleme bitince gidilecek yer; kullanıcı kaydırınca unutulur
+#[derive(Clone)]
+enum Goal {
+    Pos(i32, i32),
+    Anchor(String),
+}
+
+struct Entry {
+    url: Url,
+    title: String,
+    body: Option<(String, Vec<u8>)>,
+    doc: Option<Doc>,
+    /// Kaydırma (ekran pikseli)
+    scroll: (i32, i32),
+}
+
+struct Load {
+    id: u64,
+    cancel: Cancel,
+    url: Url,
+    body: Option<(String, Vec<u8>)>,
+    replace: bool,
+    hops: u32,
+    /// Sayfayı göstermek yerine kaydet
+    save: bool,
+}
+
+struct Tab {
+    hist: Vec<Entry>,
+    pos: usize,
+    load: Option<Load>,
+    /// Sayfanın resim ve stil indirmeleri
+    parts: Cancel,
+    status: String,
+    goal: Option<Goal>,
+    /// Belge yerleştirilmeli (yeni resim, stil, boyut)
+    stale: bool,
+    born: u64,
+    /// Zamanlı yönlendirme
+    refresh: Option<(u64, Url)>,
+}
+
+impl Tab {
+    fn new() -> Tab {
+        Tab { hist: Vec::new(), pos: 0, load: None, parts: Cancel::default(), status: String::new(), goal: None, stale: false, born: 0, refresh: None }
+    }
+
+    fn entry(&self) -> Option<&Entry> {
+        self.hist.get(self.pos)
+    }
+
+    fn doc(&self) -> Option<&Doc> {
+        self.entry()?.doc.as_ref()
+    }
+
+    fn doc_mut(&mut self) -> Option<&mut Doc> {
+        self.hist.get_mut(self.pos)?.doc.as_mut()
+    }
+
+    fn title(&self) -> &str {
+        match (self.entry(), &self.load) {
+            (Some(e), _) => &e.title,
+            (None, Some(l)) => &l.url.host,
+            _ => "Yeni sekme",
+        }
+    }
+
+    fn url(&self) -> Option<&Url> {
+        self.load.as_ref().filter(|l| !l.save).map(|l| &l.url).or(self.entry().map(|e| &e.url))
+    }
+
+    fn stop(&mut self) {
+        if let Some(l) = self.load.take() {
+            l.cancel.store(true, Ordering::Relaxed);
+        }
+        self.parts.store(true, Ordering::Relaxed);
+        self.parts = Cancel::default();
+        self.status.clear();
+        self.refresh = None;
+    }
+}
+
+/// Onaydan sonra yapılacak iş
+enum After {
+    Submit(Submission),
+    Reload,
+    Overwrite(String, Vec<u8>),
+}
+
+enum Modal {
+    None,
+    Save(FileDialog, Vec<u8>),
+    Ask(MessageBox, After),
+    Info(MessageBox),
+    /// Seçim listesi: alan numarası
+    Pick(ListView, usize),
+}
+
+/// İndirilen sayfa parçası
+struct Part {
+    url: String,
+    sheet: bool,
+    cancel: Cancel,
+}
+
+/// Fareyle süren iş
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    None,
+    /// Bağlantı, düğme: aynı hedefte bırakılırsa etkinleşir
+    Press(larp::web::boxes::Target),
+    Text,
+    Field,
+}
+
+struct Browser {
+    loader: Loader,
+    store: Store,
+    parts: BTreeMap<u64, Part>,
+    tabs: Vec<Tab>,
+    cur: usize,
+    closed: Vec<Url>,
+    /// Gezilenler: (adres, başlık), eskiden yeniye
+    log: Vec<(String, String)>,
+    downloads: Vec<(String, usize)>,
+    marks: Vec<(String, String)>,
+    next_doc: u64,
+
+    addr: TextInput,
+    suggest: Option<ListView>,
+    suggested: Vec<String>,
+    find: TextInput,
+    finding: bool,
+    bar: ScrollBar,
+    menu: Menu,
+    menu_target: Option<Url>,
+    modal: Modal,
+    zoom: usize,
+    /// Üzerinde durulan bağlantının adresi
+    hint: String,
+    /// Geçici ileti ve bitiş zamanı
+    notice: (String, u64),
+    hover: Option<cizim::Spot>,
+    mouse: (i32, i32),
+    mods: u8,
+    drag: Drag,
+    /// Metin seçiminin başladığı yer
+    anchor: gui::webview::Point,
+    /// İmlecin son yanıp sönmesi
+    blinked: u64,
+    last_layout: u64,
+    w: i32,
+    h: i32,
+    focused: bool,
+    /// Son bakışta stil dosyaları bekleniyordu
+    was_waiting: bool,
+    dirty: bool,
+    /// Yalnızca bu bölge değişti
+    dirty_rect: Option<Rect>,
+    painted: Option<cizim::Painted>,
+    /// Son çizimdeki seçim, imleç ve alanların özeti
+    page_state: String,
+    scrolled_only: bool,
+}
+
+/// `from` sayfasındaki bir bağlantı `to` adresine gidebilir mi
+fn allowed(from: Option<&Url>, to: &Url) -> Result<(), String> {
+    let internal = from.is_none_or(|f| f.scheme == SCHEME);
+    if to.scheme == SCHEME && !internal {
+        return Err("Web sayfaları tarayıcının iç sayfalarını açamaz.".to_string());
+    }
+    if to.scheme == "file" && !internal && from.is_some_and(|f| f.scheme != "file") {
+        return Err("Web sayfaları yerel dosyalara bağlanamaz; adresi adres çubuğuna yazabilirsiniz.".to_string());
+    }
+    if !to.is_http() && !matches!(to.scheme.as_str(), "file" | "data" | SCHEME) {
+        return Err(format!("Desteklenmeyen adres türü: {}:", to.scheme));
+    }
+    Ok(())
+}
+
+impl Browser {
+    fn new(loader: Loader) -> Browser {
+        Browser {
+            loader,
+            store: Store::default(),
+            parts: BTreeMap::new(),
+            tabs: Vec::new(),
+            cur: 0,
+            closed: Vec::new(),
+            log: Vec::new(),
+            downloads: Vec::new(),
+            marks: bookmarks(),
+            next_doc: 1,
+            addr: TextInput::new("Adres ya da aranacak sözcükler"),
+            suggest: None,
+            suggested: Vec::new(),
+            find: TextInput::new("Sayfada bul"),
+            finding: false,
+            bar: ScrollBar::new(),
+            menu: Menu::new(Vec::new()),
+            menu_target: None,
+            modal: Modal::None,
+            zoom: 5,
+            hint: String::new(),
+            notice: (String::new(), 0),
+            hover: None,
+            mouse: (-1, -1),
+            mods: 0,
+            drag: Drag::None,
+            anchor: (0, 0),
+            blinked: 0,
+            last_layout: 0,
+            w: 1,
+            h: 1,
+            focused: false,
+            was_waiting: false,
+            dirty: true,
+            dirty_rect: None,
+            painted: None,
+            page_state: String::new(),
+            scrolled_only: false,
+        }
+    }
+
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.cur]
+    }
+
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.cur]
+    }
+
+    fn doc(&self) -> Option<&Doc> {
+        self.tab().doc()
+    }
+
+    fn zoomed(&self) -> f32 {
+        ZOOMS[self.zoom] as f32 / 100.0
+    }
+
+    /// Sayfanın göründüğü alan
+    fn area(&self) -> Rect {
+        let top = TABS_H + BAR_H;
+        Rect::new(0, top, (self.w - ScrollBar::W).max(1), (self.h - top - if self.finding { FIND_H } else { 0 }).max(1))
+    }
+
+    fn say(&mut self, s: impl Into<String>) {
+        self.notice = (s.into(), time::uptime_ms() + 4000);
+        self.dirty = true;
+    }
+
+    // ───────────────────────────── Sekmeler ─────────────────────────────
+
+    fn new_tab(&mut self, url: Option<Url>, from: Option<Url>, background: bool) {
+        // Reddedilecek adres için boş sekme açılmasın
+        if let Some(u) = &url
+            && let Err(e) = allowed(from.as_ref(), u)
+        {
+            return self.say(e);
+        }
+        let at = if self.tabs.is_empty() { 0 } else { self.cur + 1 };
+        self.tabs.insert(at, Tab::new());
+        if !background || self.tabs.len() == 1 {
+            self.leave_field();
+            self.cur = at;
+        }
+        let blank = url.is_none();
+        let url = url.unwrap_or_else(|| Url::parse(&format!("{SCHEME}:baslangic")).unwrap());
+        self.open(at, Request { url, body: None }, from, false);
+        self.tab_changed();
+        if blank {
+            self.addr.focused = true;
+        }
+    }
+
+    fn close_tab(&mut self, i: usize, ctx: &mut Ctx) {
+        self.tabs[i].stop();
+        if let Some(u) = self.tabs[i].entry().map(|e| e.url.clone()).filter(|u| u.scheme != SCHEME) {
+            self.closed.push(u);
+        }
+        if self.tabs.len() == 1 {
+            ctx.actions.push(Action::Close);
+            return;
+        }
+        self.tabs.remove(i);
+        if self.cur > i || self.cur == self.tabs.len() {
+            self.cur -= 1;
+        }
+        self.tab_changed();
+    }
+
+    fn switch(&mut self, i: usize) {
+        if i < self.tabs.len() && i != self.cur {
+            self.leave_field();
+            self.cur = i;
+            self.tab_changed();
+        }
+    }
+
+    fn tab_changed(&mut self) {
+        self.addr.focused = false;
+        self.suggest = None;
+        self.hint.clear();
+        self.drag = Drag::None;
+        self.show_address();
+        self.refind();
+        self.tab_mut().stale = true;
+        self.last_layout = 0;
+        self.settle();
+        self.dirty = true;
+    }
+
+    fn show_address(&mut self) {
+        if self.addr.focused {
+            return;
+        }
+        let s = self.tab().url().filter(|u| u.scheme != SCHEME).map(|u| if u.scheme == "data" { "data:".to_string() } else { u.to_string() }).unwrap_or_default();
+        self.addr.set_text(&s);
+        self.dirty = true;
+    }
+
+    // ───────────────────────────── Gezinme ─────────────────────────────
+
+    /// Kullanıcının adres çubuğuna yazdığı
+    fn go(&mut self, text: &str) {
+        if let Some(url) = address(text) {
+            self.addr.focused = false;
+            self.suggest = None;
+            self.open(self.cur, Request { url, body: None }, None, false);
+        }
+    }
+
+    /// Adresi `t` sekmesinde açar. `from`: bağlantının bulunduğu sayfa.
+    fn open(&mut self, t: usize, req: Request, from: Option<Url>, replace: bool) {
+        self.open_hop(t, req, from, replace, 0);
+    }
+
+    fn open_hop(&mut self, t: usize, mut req: Request, from: Option<Url>, replace: bool, hops: u32) {
+        if let Err(e) = allowed(from.as_ref(), &req.url) {
+            return self.say(e);
+        }
+        // Başlangıç sayfasındaki adres kutusu
+        if req.url.scheme == SCHEME && req.url.path == "git" {
+            let q = req.url.query.take().unwrap_or_default().replace('+', " ");
+            let q = String::from_utf8_lossy(&percent_decode(q.strip_prefix("q=").unwrap_or(&q))).into_owned();
+            let Some(u) = address(&q) else { return };
+            req = Request { url: u, body: None };
+            if let Err(e) = allowed(None, &req.url) {
+                return self.say(e);
+            }
+        }
+        let url = req.url.clone();
+        // Aynı sayfanın başka yeri: yeniden yüklenmez ama geri dönülebilir
+        let tab = &mut self.tabs[t];
+        if !replace
+            && req.body.is_none()
+            && url.fragment.is_some()
+            && tab.entry().is_some_and(|e| e.body.is_none() && e.doc.is_some() && e.url.same_document(&url))
+        {
+            let e = &mut tab.hist[tab.pos];
+            let doc = e.doc.take();
+            let title = e.title.clone();
+            tab.hist.truncate(tab.pos + 1);
+            tab.hist.push(Entry { title, scroll: tab.hist[tab.pos].scroll, url: url.clone(), body: None, doc });
+            tab.pos += 1;
+            tab.goal = url.fragment.map(Goal::Anchor);
+            self.apply_goal(t);
+            self.show_address();
+            return;
+        }
+        tab.stop();
+        if url.scheme == SCHEME {
+            let raw = self.internal(&url);
+            return self.show(t, raw, None, replace, None, hops);
+        }
+        let cancel = Cancel::default();
+        let id = self.loader.start(Kind::Page, Request { url: url.clone(), body: req.body.clone() }, cancel.clone());
+        self.tabs[t].load = Some(Load { id, cancel, url, body: req.body, replace, hops, save: false });
+        self.show_address();
+        self.dirty = true;
+    }
+
+    fn internal(&mut self, url: &Url) -> Raw {
+        let (name, arg) = match &url.query {
+            Some(q) => (url.path.clone(), q.clone()),
+            None => url.path.split_once('?').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((url.path.clone(), String::new())),
+        };
+        match name.as_str() {
+            "yardim" => icsayfa::help(),
+            "yerimleri" => icsayfa::bookmark_page(),
+            "gecmis" => icsayfa::history(&self.log),
+            "indirilenler" => icsayfa::downloads(&self.downloads),
+            "sil" => {
+                self.marks = bookmarks();
+                if let Some(i) = arg.parse::<usize>().ok().filter(|&i| i < self.marks.len()) {
+                    self.marks.remove(i);
+                    self.write_marks();
+                }
+                icsayfa::bookmark_page()
+            }
+            _ => icsayfa::start(),
+        }
+    }
+
+    fn write_marks(&mut self) {
+        if let Err(e) = save_bookmarks(&self.marks) {
+            self.say(format!("Yer imleri yazılamadı: {e}"));
+        }
+    }
+
+    /// İç sayfayı yeni sekmede açar.
+    fn open_internal(&mut self, name: &str) {
+        self.new_tab(Url::parse(&format!("{SCHEME}:{name}")), None, false);
+        self.addr.focused = false;
+    }
+
+    /// Bu sayfayla ilgili üretilmiş sayfayı (kaynak, bilgi) yeni sekmede gösterir.
+    fn open_raw(&mut self, raw: Raw) {
+        self.leave_field();
+        self.tabs.insert(self.cur + 1, Tab::new());
+        self.cur += 1;
+        self.show(self.cur, raw, None, false, None, 0);
+        self.tab_changed();
+    }
+
+    /// Yüklenen kaynağı geçmişe ekleyip gösterir.
+    fn show(&mut self, t: usize, raw: Raw, body: Option<(String, Vec<u8>)>, replace: bool, fragment: Option<String>, hops: u32) {
+        let id = self.next_doc;
+        self.next_doc += 1;
+        let doc = match Doc::load(id, raw, &mut self.store) {
+            Ok(d) => d,
+            Err(raw) => {
+                // Gösterilemeyen tür: kaydet
+                if self.tabs[t].hist.is_empty() {
+                    let start = icsayfa::start();
+                    self.show(t, start, None, false, None, 0);
+                }
+                self.show_address();
+                return self.save_as(&raw.url, raw.body);
+            }
+        };
+        let mut url = doc.url.clone();
+        url.fragment = url.fragment.or(fragment);
+        if let Some((0, to)) = &doc.refresh
+            && hops < 5
+            && allowed(Some(&doc.url), to).is_ok()
+        {
+            let (to, from) = (to.clone(), doc.url.clone());
+            return self.open_hop(t, Request { url: to, body: None }, Some(from), replace, hops + 1);
+        }
+        if url.scheme != SCHEME {
+            let s = url.to_string();
+            self.log.retain(|(u, _)| *u != s);
+            self.log.push((s, doc.title.clone()));
+        }
+        let now = time::uptime_ms();
+        let tab = &mut self.tabs[t];
+        tab.stop();
+        tab.refresh = doc.refresh.as_ref().filter(|(s, _)| *s > 0).map(|(s, u)| (now + *s as u64 * 1000, u.clone()));
+        tab.goal = url.fragment.clone().filter(|_| !replace).map(Goal::Anchor);
+        let mut e = Entry { title: doc.title.clone(), url, body, doc: Some(doc), scroll: (0, 0) };
+        if replace && !tab.hist.is_empty() {
+            let old = &mut tab.hist[tab.pos];
+            e.scroll = old.scroll;
+            tab.goal = Some(Goal::Pos(old.scroll.0, old.scroll.1));
+            *old = e;
+        } else {
+            tab.hist.truncate(tab.pos + 1);
+            tab.hist.push(e);
+            tab.pos = tab.hist.len() - 1;
+        }
+        tab.stale = true;
+        tab.born = now;
+        // Uzaktaki belgeler bellekten atılır; yeniden üretilemeyenler (POST) tutulur
+        let pos = tab.pos;
+        for (i, e) in tab.hist.iter_mut().enumerate() {
+            if i.abs_diff(pos) > KEEP_DOCS && e.body.is_none() && e.url.scheme != SCHEME {
+                e.doc = None;
+            }
+        }
+        if t == self.cur {
+            self.drag = Drag::None;
+            self.hint.clear();
+            self.last_layout = 0;
+            self.show_address();
+            self.settle();
+        }
+        self.dirty = true;
+    }
+
+    fn travel(&mut self, back: bool) {
+        let t = self.cur;
+        let tab = &mut self.tabs[t];
+        let to = if back { tab.pos.checked_sub(1) } else { Some(tab.pos + 1).filter(|&p| p < tab.hist.len()) };
+        let Some(to) = to else { return };
+        self.leave_field();
+        let tab = &mut self.tabs[t];
+        tab.stop();
+        let from = tab.pos;
+        tab.pos = to;
+        let (sx, sy) = tab.hist[to].scroll;
+        tab.goal = Some(Goal::Pos(sx, sy));
+        let (a, b) = (&tab.hist[from], &tab.hist[to]);
+        if b.doc.is_none() && a.body.is_none() && b.body.is_none() && a.url.same_document(&b.url) {
+            tab.hist[to].doc = tab.hist[from].doc.take();
+        }
+        if tab.hist[to].doc.is_none() {
+            // Daha önce açılmış girdi: yazılmış adres gibi güvenilir
+            let req = Request { url: tab.hist[to].url.clone(), body: tab.hist[to].body.clone() };
+            self.open(t, req, None, true);
+        }
+        self.tab_changed();
+    }
+
+    fn reload(&mut self, sure: bool) {
+        let t = self.cur;
+        let Some(e) = self.tab().entry() else { return };
+        if e.body.is_some() && !sure {
+            self.modal = Modal::Ask(MessageBox::new("Form yeniden gönderilsin mi?", "Bu sayfa bir form gönderilerek açıldı. Yenilemek aynı bilgileri bir kez daha gönderir.", &["Gönder", "Vazgeç"]), After::Reload);
+            self.dirty = true;
+            return;
+        }
+        let req = Request { url: e.url.clone(), body: e.body.clone() };
+        // Üretilmiş iç sayfaların (kaynak, bilgi) yenisi yoktur
+        if req.url.scheme == SCHEME && matches!(req.url.path.as_str(), "kaynak" | "bilgi" | "sil") {
+            return;
+        }
+        if let Some(d) = self.tabs[t].doc() {
+            for u in &d.pictures {
+                self.store.pictures.remove(u);
+            }
+            for u in &d.sheets {
+                self.store.sheets.remove(u);
+            }
+            self.store.forget_scaled();
+        }
+        self.leave_field();
+        self.open(t, req, None, true);
+    }
+
+    fn follow(&mut self, url: Url, new_tab: bool) {
+        let from = self.doc().map(|d| d.url.clone());
+        if new_tab {
+            self.new_tab(Some(url), from, true);
+        } else {
+            self.leave_field();
+            self.open(self.cur, Request { url, body: None }, from, false);
+        }
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(e) = self.tab().entry().filter(|e| e.url.scheme != SCHEME) else { return };
+        let (u, t) = (e.url.to_string(), e.title.clone());
+        self.marks = bookmarks();
+        match self.marks.iter().position(|(m, _)| *m == u) {
+            Some(i) => {
+                self.marks.remove(i);
+                self.say("Yer imi silindi");
+            }
+            None => {
+                self.marks.push((u, t));
+                self.say("Yer imlerine eklendi");
+            }
+        }
+        self.write_marks();
+    }
+
+    // ───────────────────────────── Kaydetme ─────────────────────────────
+
+    fn save_as(&mut self, url: &Url, data: Vec<u8>) {
+        let home = env::var("HOME").unwrap_or_else(|| "/tmp".to_string());
+        let mut d = FileDialog::new(FileMode::Save, &home, &[]);
+        d.set_name(&url.file_name());
+        self.modal = Modal::Save(d, data);
+        self.menu.close();
+        self.dirty = true;
+    }
+
+    fn write_download(&mut self, path: &str, data: &[u8]) {
+        match fs::write(path, data) {
+            Ok(()) => {
+                self.downloads.retain(|(p, _)| p != path);
+                self.downloads.push((path.to_string(), data.len()));
+                self.say(format!("Kaydedildi: {path} ({})", gui::app::human(data.len() as u64)));
+            }
+            Err(e) => self.modal = Modal::Info(MessageBox::new("Kaydedilemedi", &format!("{path}: {e}"), &["Tamam"])),
+        }
+    }
+
+    fn save_page(&mut self) {
+        if let Some((u, b)) = self.doc().map(|d| (d.url.clone(), d.source.clone())) {
+            self.save_as(&u, b);
+        }
+    }
+
+    /// Bağlantının gösterdiği dosyayı indirip kaydetme penceresini açar.
+    fn download(&mut self, url: Url) {
+        let from = self.doc().map(|d| d.url.clone());
+        if url.scheme == SCHEME {
+            return self.say("İç sayfalar kaydedilemez");
+        }
+        if let Err(e) = allowed(from.as_ref(), &url) {
+            return self.say(e);
+        }
+        if let Some(l) = self.tab_mut().load.take() {
+            l.cancel.store(true, Ordering::Relaxed);
+        }
+        let cancel = Cancel::default();
+        let id = self.loader.start(Kind::Page, Request { url: url.clone(), body: None }, cancel.clone());
+        self.tab_mut().load = Some(Load { id, cancel, url, body: None, replace: false, hops: 0, save: true });
+        self.dirty = true;
+    }
+
+    // ───────────────────────────── Yükleme olayları ─────────────────────────────
+
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Status(id, s) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.load.as_ref().is_some_and(|l| l.id == id)) {
+                    t.status = s;
+                    self.dirty = true;
+                }
+            }
+            Event::Page(id, r) => {
+                let Some(t) = self.tabs.iter().position(|t| t.load.as_ref().is_some_and(|l| l.id == id)) else { return };
+                let l = self.tabs[t].load.take().unwrap();
+                self.tabs[t].status.clear();
+                self.dirty = true;
+                match r {
+                    Err(Fail::Cancelled) => {}
+                    Err(Fail::Message(m)) if l.save => self.say(m),
+                    Ok(raw) if l.save => self.save_as(&raw.url, raw.body),
+                    Err(Fail::Message(m)) => self.show(t, icsayfa::error(&l.url, &m), None, l.replace, None, l.hops),
+                    Ok(raw) => self.show(t, raw, l.body, l.replace, l.url.fragment, l.hops),
+                }
+            }
+            Event::Sheet(id, r) => {
+                let Some(p) = self.parts.remove(&id) else { return };
+                if !p.cancel.load(Ordering::Relaxed) {
+                    let css = r.map(|(u, css)| larp::web::style::absolute_urls(&css, &u).into());
+                    self.store.sheets.insert(p.url.clone(), css);
+                }
+                self.arrived(&p);
+            }
+            Event::Picture(id, r) => {
+                let Some(p) = self.parts.remove(&id) else { return };
+                if !p.cancel.load(Ordering::Relaxed) {
+                    self.store.pictures.insert(p.url.clone(), r.and_then(Into::into));
+                }
+                self.arrived(&p);
+            }
+        }
+    }
+
+    /// Bu parçayı kullanan sayfalar yeniden yerleştirilecek.
+    fn arrived(&mut self, p: &Part) {
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            let Some(d) = t.doc_mut() else { continue };
+            if p.sheet && d.sheets.contains(&p.url) {
+                d.restyle();
+                t.stale = true;
+            } else if !p.sheet && d.icon.as_ref() == Some(&p.url) {
+                self.dirty = true;
+            }
+            if !p.sheet && t.doc().is_some_and(|d| d.pictures.contains(&p.url)) {
+                t.stale = true;
+            }
+            if i == self.cur && t.stale {
+                self.dirty = true;
+            }
+        }
+        if self.parts.is_empty() {
+            self.last_layout = 0;
+        }
+    }
+
+    /// Sayfanın eksik stil ve resimlerini istemeye başlar.
+    fn request_parts(&mut self) {
+        let t = &self.tabs[self.cur];
+        let Some(d) = t.doc() else { return };
+        let cancel = t.parts.clone();
+        let mut want: Vec<(String, bool)> = d.sheets.iter().filter(|u| !self.store.sheets.contains_key(*u)).map(|u| (u.clone(), true)).collect();
+        want.extend(d.icon.iter().chain(d.pictures.iter().take(MAX_PICTURES)).filter(|u| !u.starts_with("svg:") && !self.store.pictures.contains_key(*u)).map(|u| (u.clone(), false)));
+        let local = d.url.scheme == "file";
+        for (u, sheet) in want {
+            if self.parts.values().any(|p| p.url == u && p.sheet == sheet) {
+                continue;
+            }
+            // Yerel dosya yalnızca yerel sayfadan
+            let url = Url::parse(&u).filter(|x| x.is_http() || x.scheme == "data" || x.scheme == "file" && local);
+            let Some(url) = url else {
+                if sheet {
+                    self.store.sheets.insert(u, None);
+                } else {
+                    self.store.pictures.insert(u, None);
+                }
+                continue;
+            };
+            let id = self.loader.start(if sheet { Kind::Sheet } else { Kind::Picture }, Request { url, body: None }, cancel.clone());
+            self.parts.insert(id, Part { url: u, sheet, cancel: cancel.clone() });
+        }
+    }
+
+    /// Stil dosyaları beklenirken sayfa gösterilmez.
+    fn waiting(&self) -> bool {
+        let t = self.tab();
+        t.doc().is_some_and(|d| d.waits_for_sheets(&self.store)) && time::uptime_ms() < t.born + SHEET_WAIT_MS
+    }
+
+    /// Sayfa bekleyen değişiklik varsa yeniden yerleştirilir (sık değil).
+    fn settle(&mut self) {
+        let now = time::uptime_ms();
+        let first = self.doc().is_some_and(|d| d.page.draws.is_empty());
+        if self.tab().stale && !(self.waiting() && !first) && now >= self.last_layout + LAYOUT_MS {
+            self.relayout();
+        }
+    }
+
+    fn relayout(&mut self) {
+        let (area, z) = (self.area(), self.zoomed());
+        let t = &mut self.tabs[self.cur];
+        t.stale = false;
+        let keep = t.doc().map(|d| d.pictures.clone()).unwrap_or_default();
+        let Some(d) = t.doc_mut() else { return };
+        d.layout((area.w as f32 / z, area.h as f32 / z), z, &self.store);
+        self.store.trim(&keep);
+        self.request_parts();
+        // İstenen adres geçersiz çıktıysa stil beklemesi bitmiş olabilir
+        self.apply_goal(self.cur);
+        self.last_layout = time::uptime_ms();
+        self.refind();
+        self.painted = None;
+        self.dirty = true;
+    }
+
+    // ───────────────────────────── Kaydırma ─────────────────────────────
+
+    fn max_scroll(&self, t: usize) -> (i32, i32) {
+        let (a, z) = (self.area(), self.zoomed());
+        self.tabs[t].doc().map_or((0, 0), |d| (((d.page.width * z) as i32 - a.w).max(0), ((d.page.height * z) as i32 - a.h).max(0)))
+    }
+
+    fn scroll_to(&mut self, t: usize, x: i32, y: i32) {
+        let m = self.max_scroll(t);
+        let tab = &mut self.tabs[t];
+        if let Some(e) = tab.hist.get_mut(tab.pos) {
+            let to = (x.clamp(0, m.0), y.clamp(0, m.1));
+            if e.scroll != to {
+                e.scroll = to;
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn scroll_by(&mut self, dx: i32, dy: i32) {
+        self.tab_mut().goal = None;
+        if let Some((x, y)) = self.tab().entry().map(|e| e.scroll) {
+            self.scroll_to(self.cur, x + dx, y + dy);
+        }
+    }
+
+    fn apply_goal(&mut self, t: usize) {
+        let z = self.zoomed();
+        let tab = &self.tabs[t];
+        let old = tab.entry().map_or((0, 0), |e| e.scroll);
+        let to = match (&tab.goal, tab.doc()) {
+            (Some(Goal::Pos(x, y)), _) => (*x, *y),
+            (Some(Goal::Anchor(a)), Some(d)) => {
+                let name = String::from_utf8_lossy(&percent_decode(a)).into_owned();
+                match d.anchor(&name).or_else(|| d.anchor(a)) {
+                    Some(y) => (0, (y * z) as i32),
+                    None if a.is_empty() || a == "top" => (0, 0),
+                    None => old,
+                }
+            }
+            _ => old,
+        };
+        self.scroll_to(t, to.0, to.1);
+    }
+
+    fn set_zoom(&mut self, i: usize) {
+        let old = self.zoomed();
+        self.zoom = i.min(ZOOMS.len() - 1);
+        let k = self.zoomed() / old;
+        // Okunan yer korunur
+        let t = self.cur;
+        if let Some((x, y)) = self.tab().entry().map(|e| e.scroll) {
+            self.tabs[t].goal = Some(Goal::Pos((x as f32 * k) as i32, (y as f32 * k) as i32));
+        }
+        self.store.forget_scaled();
+        self.relayout();
+        self.tabs[t].goal = None;
+        self.say(format!("Yakınlaştırma: %{}", ZOOMS[self.zoom]));
+    }
+
+    // ───────────────────────────── Formlar ─────────────────────────────
+
+    fn submit(&mut self, form: Option<usize>, button: Option<usize>) {
+        let Some(id) = form else { return self.say("Bu düğme bir forma bağlı değil") };
+        let Some(page) = self.tab().entry().map(|e| e.url.clone()) else { return };
+        let Some(d) = self.doc() else { return };
+        let Some(s) = larp::web::form::submit(&d.tree, &d.fields, id, button, &d.base, &page) else {
+            return self.say("Formun adresi geçersiz");
+        };
+        let secret = d.fields.iter().any(|f| f.form == form && f.kind == FieldKind::Password && !f.value.is_empty());
+        if secret && s.url.scheme == "http" {
+            let text = format!("Parola {} sunucusuna şifrelenmeden gidecek; aradaki herkes okuyabilir.", s.url.host);
+            self.modal = Modal::Ask(MessageBox::new("Parola şifresiz gönderilsin mi?", &text, &["Vazgeç", "Yine de gönder"]), After::Submit(s));
+            self.dirty = true;
+            return;
+        }
+        self.send_form(s);
+    }
+
+    fn send_form(&mut self, s: Submission) {
+        let from = self.doc().map(|d| d.url.clone());
+        self.leave_field();
+        self.open(self.cur, Request { url: s.url, body: s.body }, from, false);
+    }
+
+    fn pick(&mut self, field: usize) {
+        let Some(f) = self.doc().and_then(|d| d.fields.get(field)) else { return };
+        let multiple = matches!(f.kind, FieldKind::Select { multiple: true });
+        let mut l = ListView::new();
+        l.set_items(
+            f.choices
+                .iter()
+                .map(|c| ListItem::new(&format!("{}{}", if multiple && c.selected { "✓ " } else { "" }, c.label)).detail(if c.disabled { "kapalı" } else { "" }))
+                .collect(),
+        );
+        l.focused = true;
+        l.select(f.choices.iter().position(|c| c.selected));
+        self.modal = Modal::Pick(l, field);
+        self.dirty = true;
+    }
+}
+
+impl App for Browser {
+    fn title(&self) -> String {
+        format!("{} — Tarayıcı", self.tab().title())
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::Globe
+    }
+
+    fn initial_size(&self) -> (i32, i32) {
+        (1000, 680)
+    }
+
+    fn min_size(&self) -> (i32, i32) {
+        (420, 300)
+    }
+
+    fn resize(&mut self, w: i32, h: i32) {
+        (self.w, self.h) = (w, h);
+        self.tab_mut().stale = true;
+        self.last_layout = 0;
+        self.settle();
+        self.dirty = true;
+    }
+
+    fn paint(&mut self, c: &mut Canvas, focused: bool, full: bool) -> Option<Rect> {
+        self.focused = focused;
+        self.draw(c, full)
+    }
+
+    fn focus_changed(&mut self, on: bool) {
+        self.focused = on;
+        self.mods = 0;
+        self.dirty = true;
+    }
+
+    fn key(&mut self, ev: &KeyEv, ctx: &mut Ctx) {
+        self.mods = ev.mods;
+        if ev.pressed {
+            self.on_key(ev, ctx);
+        }
+    }
+
+    fn mouse(&mut self, ev: &MouseEv, ctx: &mut Ctx) {
+        self.mouse = (ev.x, ev.y);
+        self.on_mouse(ev, ctx);
+    }
+
+    fn poll_fd(&self) -> Option<usize> {
+        Some(self.loader.fd())
+    }
+
+    fn readable(&mut self, _ctx: &mut Ctx) {
+        for e in self.loader.take() {
+            self.event(e);
+        }
+        self.settle();
+    }
+
+    fn paste(&mut self, text: &str, _ctx: &mut Ctx) {
+        self.on_paste(text);
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {
+        if kind == "dosya"
+            && let Some(url) = Url::from_user(data)
+        {
+            self.open(self.cur, Request { url, body: None }, None, false);
+        }
+    }
+
+    fn frame_interval(&self) -> Option<u64> {
+        if self.tab().load.is_some() || self.tab().stale || self.was_waiting {
+            Some(100)
+        } else if self.focused && self.doc().is_some_and(|d| d.caret.is_some()) || self.notice.1 != 0 {
+            Some(500)
+        } else {
+            None
+        }
+    }
+
+    fn frame(&mut self, _ctx: &mut Ctx) {
+        self.settle();
+        self.animate();
+    }
+
+    fn tick(&mut self, _ctx: &mut Ctx) {
+        let now = time::uptime_ms();
+        for t in 0..self.tabs.len() {
+            if let Some((at, to)) = self.tabs[t].refresh.clone()
+                && now >= at
+            {
+                self.tabs[t].refresh = None;
+                let from = self.tabs[t].doc().map(|d| d.url.clone());
+                self.open(t, Request { url: to, body: None }, from, false);
+            }
+        }
+    }
+}
+
+larp::main!(main);
+
+fn main() -> i32 {
+    let a = cli::parse("c");
+    if a.help_requested() {
+        cli::usage("[-c KÖKLER.pem] [ADRES | DOSYA | DİZİN]…\n  Grafik web tarayıcısı; her adres bir sekmede açılır.\n  -c  ek güvenilen kök sertifikalar (PEM)\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)");
+        return 0;
+    }
+    let loader = match Loader::new(a.has_long("guvensiz"), a.value('c')) {
+        Ok(l) => l,
+        Err(e) => cli::fail(e),
+    };
+    let mut b = Browser::new(loader);
+    for u in a.free.iter().filter_map(|s| address(s)) {
+        b.new_tab(Some(u), None, false);
+    }
+    if b.tabs.is_empty() {
+        b.new_tab(None, None, false);
+    }
+    b.switch(0);
+    gui::client::run(b)
+}

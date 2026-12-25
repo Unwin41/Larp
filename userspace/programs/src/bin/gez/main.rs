@@ -3,7 +3,7 @@
 //!   gez [ADRES | DOSYA | -]       tam ekran gezinme
 //!   gez -d [-b] [-w N] ADRES      sayfayı düz metin olarak yaz
 //!
-//! HTML ayrıştırma ve yerleşim `larp::web`de, ağ `net.rs`de, belge türleri
+//! HTML ayrıştırma ve yerleşim `larp::web`de, ağ `larp::webnet`te, belge türleri
 //! `doc.rs`de, çizim `view.rs`dedir. Tuşlar için `gez:yardim` (h tuşu).
 
 #![no_std]
@@ -12,24 +12,22 @@
 extern crate alloc;
 
 mod doc;
-mod net;
 mod pages;
 mod view;
 
 use alloc::collections::BTreeSet;
 
-use doc::{Doc, Images, Raw, View, escape};
+use doc::{Doc, Images, View};
 use larp::process::Command;
 use larp::term::{self, Key, Screen, Term};
 use larp::web::form::{self, FieldKind};
-use larp::web::url::{Url, form_encode, parse_data, percent_decode};
+use larp::web::url::{Url, percent_decode};
+use larp::webnet::{Fail, Net, Raw, Request, address, bookmarks, escape, load, save_bookmarks};
 use larp::{String, ToString, Vec, cli, env, eprintln, format, fs, io, print, time, tty, users};
-use net::{Fail, Net, Request};
 use view::{Painter, Scaled};
 
 larp::main!(main);
 
-const SEARCH_URL: &str = "https://lite.duckduckgo.com/lite/?q=";
 /// Bellekte tutulan sayfa; daha eskileri geri dönünce yeniden yüklenir
 const KEEP_DOCS: usize = 12;
 /// Geniş ekranda okunaklı satır boyu (w tuşu tam genişliğe geçer)
@@ -68,50 +66,6 @@ struct Browser {
     search: String,
     message: String,
     size: (usize, usize),
-}
-
-/// Kullanıcının yazdığını adrese çevirir; adres değilse arama yapar.
-fn address(s: &str) -> Option<Url> {
-    let s = s.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let local = s.starts_with("./") || s.starts_with("../") || s == "." || s == ".." || s.starts_with('~') || !s.contains("://") && fs::exists(s);
-    if local && !s.starts_with('/') {
-        let base = if s.starts_with('~') { env::var("HOME").unwrap_or_default() } else { env::current_dir().unwrap_or_default() };
-        return Url::from_user(&fs::join(&base, s.trim_start_matches('~').trim_start_matches('/')));
-    }
-    Url::from_user(s).or_else(|| Url::parse(&format!("{SEARCH_URL}{}", form_encode(s))))
-}
-
-/// Ağ dışı adresleri de kapsayan yükleyici
-fn load(net: &mut Net, req: Request, ui: &dyn Fn(&str)) -> Result<Raw, Fail> {
-    let url = req.url.clone();
-    match url.scheme.as_str() {
-        "http" | "https" => {
-            let r = net.fetch(req, ui)?;
-            let mut info = Vec::new();
-            info.push(("Durum".to_string(), format!("{} {}", r.status, r.reason)));
-            info.push(("Güvenlik".to_string(), if r.url.scheme == "https" { r.security.clone() } else { "yok (düz http)".to_string() }));
-            if r.partial {
-                info.push(("Uyarı".to_string(), "yanıt yarıda kesildi, sayfa eksik".to_string()));
-            }
-            info.extend(r.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("set-cookie")).cloned());
-            let content_type = r.header("content-type").unwrap_or("").to_string();
-            let mut body = r.body;
-            if body.is_empty() {
-                body = format!("<title>{0} {1}</title><h1>{0} {1}</h1><p>Sunucu boş yanıt verdi.", r.status, escape(&r.reason)).into_bytes();
-                return Ok(Raw { url: r.url, content_type: "text/html; charset=utf-8".to_string(), body, info });
-            }
-            Ok(Raw { url: r.url, content_type, body, info })
-        }
-        "file" => Ok(doc::read_file(&url)?),
-        "data" => {
-            let (content_type, body) = parse_data(&url.path).ok_or_else(|| "bozuk data: adresi".to_string())?;
-            Ok(Raw { url, content_type, body, info: Vec::new() })
-        }
-        s => Err(format!("desteklenmeyen adres türü: {s}:").into()),
-    }
 }
 
 /// Alt satır iletisi (Term dışından da çağrılır)
@@ -182,10 +136,10 @@ impl Browser {
                 "yerimleri" => pages::bookmark_page(),
                 "gecmis" => pages::history(self.log.iter().map(|(u, t)| (u.as_str(), t.as_str()))),
                 "sil" => {
-                    let mut v = pages::bookmarks();
+                    let mut v = bookmarks();
                     if let Some(i) = arg.parse::<usize>().ok().filter(|&i| i < v.len()) {
                         v.remove(i);
-                        pages::save_bookmarks(&v)?;
+                        save_bookmarks(&v)?;
                         self.message = "yer imi silindi".to_string();
                     }
                     pages::bookmark_page()
@@ -197,7 +151,7 @@ impl Browser {
             return Err(format!("desteklenmeyen adres türü: {url}").into());
         }
         let size = self.size;
-        load(&mut self.net, req, &|m| status(size, m)).map(Some)
+        load(&mut self.net, req, Default::default(), &|m| status(size, m)).map(Some)
     }
 
     /// Sayfayı yükleyip geçmişe ekler (`replace` ise geçerli girdinin yerine).
@@ -373,7 +327,7 @@ impl Browser {
             if !(url.is_http() || url.scheme == "data" || url.scheme == "file" && page.scheme == "file") {
                 continue;
             }
-            let img = match load(&mut self.net, Request { url, body: None }, &|m| status(size, &format!("resim {}/{n}  {m}", i + 1))) {
+            let img = match load(&mut self.net, Request { url, body: None }, Default::default(), &|m| status(size, &format!("resim {}/{n}  {m}", i + 1))) {
                 Ok(r) => gui::image::decode(&r.body).ok(),
                 Err(Fail::Cancelled) => {
                     self.message = "resimler durduruldu".to_string();
@@ -811,14 +765,14 @@ impl Browser {
             Key::Esc => self.search.clear(),
             Key::Char('a') => {
                 let (u, t) = (self.cur().url.to_string(), self.cur().title.clone());
-                let mut v = pages::bookmarks();
+                let mut v = bookmarks();
                 self.message = if v.iter().any(|b| b.0 == u) {
                     "bu sayfa zaten yer imlerinde".to_string()
                 } else if u.starts_with("gez:") {
                     "iç sayfalar yer imi olamaz".to_string()
                 } else {
                     v.push((u, t));
-                    pages::save_bookmarks(&v).map(|_| "yer imi eklendi (y: yer imleri)".to_string()).unwrap_or_else(|e| e)
+                    save_bookmarks(&v).map(|_| "yer imi eklendi (y: yer imleri)".to_string()).unwrap_or_else(|e| e)
                 };
             }
             Key::Char('y') => self.internal(pages::bookmark_page()),
@@ -910,7 +864,7 @@ fn dump(mut net: Net, target: Option<Url>, view: View, width: usize, list: bool,
     let mut images = Images::new();
     let mut raw = match target {
         None => from_stdin(),
-        Some(u) => match load(&mut net, Request { url: u, body: None }, &|_| {}) {
+        Some(u) => match load(&mut net, Request { url: u, body: None }, Default::default(), &|_| {}) {
             Ok(r) => r,
             Err(Fail::Message(m)) => cli::fail(m),
             Err(Fail::Cancelled) => return 130,
@@ -935,7 +889,7 @@ fn dump(mut net: Net, target: Option<Url>, view: View, width: usize, list: bool,
             Ok(d) => match d.redirect.clone().filter(|u| hops < 5 && (u.is_http() || local && u.scheme == "file")) {
                 Some(u) => {
                     hops += 1;
-                    raw = match load(&mut net, Request { url: u, body: None }, &|_| {}) {
+                    raw = match load(&mut net, Request { url: u, body: None }, Default::default(), &|_| {}) {
                         Ok(r) => r,
                         Err(Fail::Message(m)) => cli::fail(m),
                         Err(Fail::Cancelled) => return 130,

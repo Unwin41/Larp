@@ -38,6 +38,18 @@ pub mod web;
 pub mod deflate;
 #[path = "../../../userspace/liblarp/src/audio.rs"]
 pub mod audio;
+#[path = "../../../userspace/gui/src/gfx.rs"]
+pub mod gfx;
+#[path = "../../../userspace/gui/src/text.rs"]
+pub mod text;
+#[path = "../../../userspace/gui/src/webview.rs"]
+pub mod webview;
+#[path = "../../../kernel/src/drivers/glyphs.rs"]
+mod glyphs;
+#[path = "../../../userspace/gui/src/svg.rs"]
+pub mod svg;
+#[path = "../../../userspace/gui/src/gif.rs"]
+pub mod gif;
 #[path = "../../../userspace/gui/src/ttf.rs"]
 pub mod ttf;
 #[path = "../../../userspace/gui/src/image.rs"]
@@ -48,7 +60,7 @@ pub mod jpeg;
 /// Yukarıdaki modüllerin Larp'a bağlı küçük parçalarının ana makine karşılıkları
 #[path = "shim.rs"]
 mod shim;
-pub use shim::{disk, fs, gfx, mm, sync, time};
+pub use shim::{disk, fs, mm, sync, time};
 
 /// Çekirdeğin TCP'si, benzetimli bir hat üzerinde
 #[path = "net_mod.rs"]
@@ -86,6 +98,8 @@ mod deflate_tests;
 mod http_tests;
 #[cfg(test)]
 mod web_tests;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod aml_tests;
 #[cfg(test)]

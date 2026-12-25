@@ -149,7 +149,7 @@ enum Launch {
     Readme,
 }
 
-const DESK_ICONS: [(Icon, &str, Launch); 7] = [
+const DESK_ICONS: [(Icon, &str, Launch); 8] = [
     (Icon::Terminal, "Terminal", Launch::App(AppKind::Terminal)),
     (Icon::Folder, "Dosyalar", Launch::App(AppKind::Files)),
     (Icon::Notepad, "Not Defteri", Launch::App(AppKind::Notepad)),
@@ -157,6 +157,7 @@ const DESK_ICONS: [(Icon, &str, Launch); 7] = [
     (Icon::Settings, "Ayarlar", Launch::App(AppKind::Settings)),
     (Icon::TextFile, "BENİOKU", Launch::Readme),
     (Icon::About, "Larp Hakkında", Launch::App(AppKind::About)),
+    (Icon::Globe, "Tarayıcı", Launch::App(AppKind::Browser)),
 ];
 
 /// Sanal masaüstü sayısı
@@ -179,9 +180,10 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 18] = [
+const MENU: [MenuItem; 19] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
+    MenuItem::Launch(Icon::Globe, "Tarayıcı", AppKind::Browser),
     MenuItem::Launch(Icon::Notepad, "Not Defteri", AppKind::Notepad),
     MenuItem::Launch(Icon::Image, "Resim Görüntüleyici", AppKind::Images),
     MenuItem::Launch(Icon::Music, "Müzik Çalar", AppKind::Music),

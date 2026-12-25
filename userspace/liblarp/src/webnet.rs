@@ -1,17 +1,24 @@
-//! gez'in ağ katmanı: HTTP/1.1 istekleri, TLS, yönlendirme, çerez, sıkıştırma.
+//! Web tarayıcılarının (`gez`, `tarayici`) ortak ağ katmanı: HTTP/1.1
+//! istekleri, TLS, yönlendirme, çerez, sıkıştırma; yerel dosyalar, adres
+//! çözme ve yer imleri.
 //!
 //! Bütün beklemeler iptal edilebilir: etkileşimli kipte Esc ya da Ctrl+C,
-//! kopan bağlantılarda zaman aşımı.
+//! [`Net::fetch_with`] ile başka iş parçacığından; kopan bağlantılarda zaman
+//! aşımı.
 
 use alloc::rc::Rc;
-use core::cell::Cell;
+use alloc::sync::Arc;
+use core::cell::{Cell, RefCell};
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use larp::http::{self, Body, Head, Io, Reader};
-use larp::net::{Ip, TcpStream};
-use larp::tls::{self, Client, Config, Session, client::Transport};
-use larp::web::cookie::Jar;
-use larp::web::url::Url;
-use larp::{String, ToString, Vec, abi, deflate, format, io, thread, time};
+use crate::http::{self, Body, Head, Io, Reader};
+use crate::net::{Ip, TcpStream};
+use crate::tls::{self, Client, Config, Session, client::Transport};
+use crate::web::cookie::Jar;
+use crate::web::url::Url;
+use crate::sync::Mutex;
+use crate::web::url::{form_encode, parse_data};
+use crate::{String, ToString, Vec, abi, deflate, env, format, fs, io, thread, time};
 
 /// En büyük yanıt (sıkıştırılmış ve açılmış hâli)
 const MAX_BODY: usize = 32 << 20;
@@ -25,19 +32,31 @@ const OCSP_MS: u64 = 5_000;
 struct Control {
     /// Klavye dinlensin mi (tam ekran kip)
     interactive: bool,
-    cancelled: Cell<bool>,
+    cancelled: RefCell<Arc<AtomicBool>>,
     timed_out: Cell<bool>,
 }
 
 impl Control {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.borrow().load(Ordering::Relaxed)
+    }
+
+    fn cancel(&self) {
+        self.cancelled.borrow().store(true, Ordering::Relaxed);
+    }
+
     /// Bekleyen tuşları okur; Esc ya da Ctrl+C varsa iptal eder.
     fn check_keys(&self) {
-        while self.interactive && !self.cancelled.get() && io::wait_readable(io::STDIN, Some(0)) {
+        while self.interactive && !self.is_cancelled() && io::wait_readable(io::STDIN, Some(0)) {
             let mut b = [0u8; 32];
-            match larp::sys::read(io::STDIN, &mut b) {
+            match crate::sys::read(io::STDIN, &mut b) {
                 // Ok tuşları da ESC ile başlar: yalnızca tek başına ESC
-                Ok(n) if n > 0 => self.cancelled.set(b[..n].contains(&3) || b[..n] == [0x1b]),
-                _ => self.cancelled.set(true),
+                Ok(n) if n > 0 => {
+                    if b[..n].contains(&3) || b[..n] == [0x1b] {
+                        self.cancel();
+                    }
+                }
+                _ => self.cancel(),
             }
         }
     }
@@ -59,7 +78,7 @@ impl Sock {
             if fds[1].revents != 0 {
                 self.ctl.check_keys();
             }
-            if self.ctl.cancelled.get() {
+            if self.ctl.is_cancelled() {
                 return Err(());
             }
             if fds[0].revents != 0 {
@@ -145,7 +164,9 @@ impl From<String> for Fail {
 }
 
 pub struct Net {
-    pub jar: Jar,
+    /// Aynı oturumun öteki iş parçacıklarıyla paylaşılır
+    jar: Arc<Mutex<Jar>>,
+    agent: &'static str,
     ctl: Rc<Control>,
     pool: Option<Pool>,
     insecure: bool,
@@ -160,7 +181,7 @@ pub struct Net {
 
 fn env_proxy(https: bool) -> Option<String> {
     let names = if https { ["https_proxy", "HTTPS_PROXY"] } else { ["http_proxy", "HTTP_PROXY"] };
-    names.iter().find_map(|n| larp::env::var(n).filter(|v| !v.is_empty()))
+    names.iter().find_map(|n| crate::env::var(n).filter(|v| !v.is_empty()))
 }
 
 fn proxy_addr(p: &str) -> Result<(String, u16), Fail> {
@@ -174,8 +195,9 @@ fn proxy_addr(p: &str) -> Result<(String, u16), Fail> {
 impl Net {
     pub fn new(interactive: bool, insecure: bool, extra_roots: Option<&'static str>, proxy: Option<String>) -> Net {
         Net {
-            jar: Jar::default(),
-            ctl: Rc::new(Control { interactive, cancelled: Cell::new(false), timed_out: Cell::new(false) }),
+            jar: Arc::default(),
+            agent: "gez/1.0 (Larp; metin)",
+            ctl: Rc::new(Control { interactive, cancelled: RefCell::default(), timed_out: Cell::new(false) }),
             pool: None,
             insecure,
             extra_roots,
@@ -186,13 +208,18 @@ impl Net {
         }
     }
 
+    /// Etkileşimsiz ağ; `jar` aynı tarayıcının bütün iş parçacıklarında ortaktır.
+    pub fn shared(jar: Arc<Mutex<Jar>>, agent: &'static str, insecure: bool, extra_roots: Option<&'static str>) -> Net {
+        Net { jar, agent, ..Net::new(false, insecure, extra_roots, None) }
+    }
+
     fn proxy_for(&self, https: bool) -> Result<Option<(String, u16)>, Fail> {
         self.proxy.clone().or_else(|| env_proxy(https)).map(|p| proxy_addr(&p)).transpose()
     }
 
     /// Kesintiye uğrayan işlemin nedeni
     fn failure(&self, msg: String) -> Fail {
-        if self.ctl.cancelled.get() {
+        if self.ctl.is_cancelled() {
             Fail::Cancelled
         } else if self.ctl.timed_out.get() {
             Fail::Message("sunucu yanıt vermiyor (zaman aşımı)".to_string())
@@ -208,7 +235,7 @@ impl Net {
         let mut nap = 1;
         while !h.is_finished() {
             self.ctl.check_keys();
-            if self.ctl.cancelled.get() {
+            if self.ctl.is_cancelled() {
                 return Err(Fail::Cancelled);
             }
             if time::uptime_ms() - start > limit_ms {
@@ -228,7 +255,7 @@ impl Net {
         ui(&format!("{h} adresine bağlanılıyor…"));
         let name = h.clone();
         let res = self.background(IDLE_MS, move || {
-            let ip: Ip = larp::net::resolve(&name).map_err(|e| larp::net::resolve_error(e).to_string())?;
+            let ip: Ip = crate::net::resolve(&name).map_err(|e| crate::net::resolve_error(e).to_string())?;
             TcpStream::connect_ip(ip, p).map_err(|e| e.describe().to_string())
         })?;
         let s = match res {
@@ -281,12 +308,12 @@ impl Net {
             roots.extend(tls::load_roots(p));
         }
         let mut probe = [0u8; 8];
-        if !larp::crypto::random_bytes(&mut probe) {
+        if !crate::crypto::random_bytes(&mut probe) {
             return Err("rastgele sayı üretilemedi".to_string().into());
         }
         let mut rng = |b: &mut [u8]| {
-            if !larp::crypto::random_bytes(b) {
-                panic!("gez: /dev/random okunamadı");
+            if !crate::crypto::random_bytes(b) {
+                panic!("/dev/random okunamadı");
             }
         };
         let session: Option<Session> = if self.insecure { None } else { tls::load_session(&url.host, url.port_or_default(), &self.trust) };
@@ -346,7 +373,12 @@ impl Net {
 
     /// İsteği yapar ve yönlendirmeleri izler. `ui`: ilerleme iletileri.
     pub fn fetch(&mut self, req: Request, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
-        self.ctl.cancelled.set(false);
+        self.fetch_with(req, Arc::default(), ui)
+    }
+
+    /// [`Net::fetch`]; `cancel` doğru olunca vazgeçilir.
+    pub fn fetch_with(&mut self, req: Request, cancel: Arc<AtomicBool>, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
+        *self.ctl.cancelled.borrow_mut() = cancel;
         self.ctl.timed_out.set(false);
         let Request { mut url, mut body } = req;
         for _ in 0..=MAX_REDIRECTS {
@@ -380,11 +412,12 @@ impl Net {
         let absolute = !https && self.proxy_for(false)?.is_some();
         let target = if absolute { format!("{key}{}", url.target()) } else { url.target() };
         let mut req = format!(
-            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: gez/1.0 (Larp; metin)\r\nAccept: text/html,application/xhtml+xml,text/plain;q=0.9,image/png,image/jpeg,*/*;q=0.5\r\nAccept-Language: tr,en;q=0.5\r\nAccept-Encoding: gzip, deflate\r\n",
+            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: text/html,application/xhtml+xml,text/plain;q=0.9,image/png,image/jpeg,*/*;q=0.5\r\nAccept-Language: tr,en;q=0.5\r\nAccept-Encoding: gzip, deflate\r\n",
             if body.is_some() { "POST" } else { "GET" },
             url.authority(),
+            self.agent,
         );
-        if let Some(c) = self.jar.header(url, time::unix_time()) {
+        if let Some(c) = self.jar.lock().header(url, time::unix_time()) {
             req.push_str(&format!("Cookie: {c}\r\n"));
         }
         if let Some((ty, b)) = body {
@@ -410,7 +443,7 @@ impl Net {
             match head {
                 Ok(Some(h)) => break h,
                 // Sunucu boştaki bağlantıyı kapatmış: bir kez yeni bağlantıyla dene
-                _ if reuse && !self.ctl.cancelled.get() && !self.ctl.timed_out.get() => {
+                _ if reuse && !self.ctl.is_cancelled() && !self.ctl.timed_out.get() => {
                     reuse = false;
                     self.pool = None;
                 }
@@ -427,7 +460,7 @@ impl Net {
         };
         let now = time::unix_time();
         for (_, v) in head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")) {
-            self.jar.set(url, v, now);
+            self.jar.lock().set(url, v, now);
         }
         let kind = http::response_body(&head, false).map_err(|e| Fail::Message(e.to_string()))?;
         let total = if let Body::Length(n) = kind { n } else { 0 };
@@ -473,4 +506,175 @@ impl Net {
         }
         Ok(Response { url: url.clone(), status, reason, headers: head.headers, body: data, security: self.security.clone(), partial })
     }
+}
+
+// ───────────────────────────── Kaynaklar ─────────────────────────────
+
+const SEARCH_URL: &str = "https://lite.duckduckgo.com/lite/?q=";
+
+/// Gövdesi olan her kaynak (ağ, dosya, iç sayfa) buna çevrilir.
+pub struct Raw {
+    pub url: Url,
+    pub content_type: String,
+    pub body: Vec<u8>,
+    /// Bilgi sayfasında gösterilecek ayrıntılar
+    pub info: Vec<(String, String)>,
+}
+
+pub fn escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '&' => o.push_str("&amp;"),
+            '"' => o.push_str("&quot;"),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// Dosya adından içerik türü
+pub fn type_by_name(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" => "text/html",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "",
+    }
+}
+
+/// Bildirilmemiş ya da genel bir türü içeriğe bakarak belirler.
+pub fn sniff(declared: &str, data: &[u8]) -> String {
+    let bare = declared.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(bare.as_str(), "" | "application/octet-stream" | "unknown/unknown" | "*/*") {
+        return bare;
+    }
+    let ty = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if data.starts_with(b"GIF8") {
+        "image/gif"
+    } else if data.starts_with(b"BM") && data.len() > 54 {
+        "image/bmp"
+    } else {
+        let head = &data[..data.len().min(1024)];
+        let start = String::from_utf8_lossy(head).trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+        if ["<!doctype html", "<html", "<head", "<body", "<title", "<!--"].iter().any(|p| start.starts_with(p)) {
+            "text/html"
+        } else if head.iter().any(|&b| b == 0 || b < 9) {
+            "application/octet-stream"
+        } else {
+            "text/plain"
+        }
+    };
+    ty.to_string()
+}
+
+/// Kullanıcının yazdığını adrese çevirir; adres değilse arama yapar.
+pub fn address(s: &str) -> Option<Url> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let local = s.starts_with("./") || s.starts_with("../") || s == "." || s == ".." || s.starts_with('~') || !s.contains("://") && fs::exists(s);
+    if local && !s.starts_with('/') {
+        let base = if s.starts_with('~') { env::var("HOME").unwrap_or_default() } else { env::current_dir().unwrap_or_default() };
+        return Url::from_user(&fs::join(&base, s.trim_start_matches('~').trim_start_matches('/')));
+    }
+    Url::from_user(s).or_else(|| Url::parse(&format!("{SEARCH_URL}{}", form_encode(s))))
+}
+
+/// Ağ dışı adresleri de kapsayan yükleyici
+pub fn load(net: &mut Net, req: Request, cancel: Arc<AtomicBool>, ui: &dyn Fn(&str)) -> Result<Raw, Fail> {
+    let url = req.url.clone();
+    match url.scheme.as_str() {
+        "http" | "https" => {
+            let r = net.fetch_with(req, cancel, ui)?;
+            let mut info = Vec::new();
+            info.push(("Durum".to_string(), format!("{} {}", r.status, r.reason)));
+            info.push(("Güvenlik".to_string(), if r.url.scheme == "https" { r.security.clone() } else { "yok (düz http)".to_string() }));
+            if r.partial {
+                info.push(("Uyarı".to_string(), "yanıt yarıda kesildi, sayfa eksik".to_string()));
+            }
+            info.extend(r.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("set-cookie")).cloned());
+            let content_type = r.header("content-type").unwrap_or("").to_string();
+            let mut body = r.body;
+            if body.is_empty() {
+                body = format!("<title>{0} {1}</title><h1>{0} {1}</h1><p>Sunucu boş yanıt verdi.", r.status, escape(&r.reason)).into_bytes();
+                return Ok(Raw { url: r.url, content_type: "text/html; charset=utf-8".to_string(), body, info });
+            }
+            Ok(Raw { url: r.url, content_type, body, info })
+        }
+        "file" => Ok(read_file(&url)?),
+        "data" => {
+            let (content_type, body) = parse_data(&url.path).ok_or_else(|| "bozuk data: adresi".to_string())?;
+            Ok(Raw { url, content_type, body, info: Vec::new() })
+        }
+        s => Err(format!("desteklenmeyen adres türü: {s}:").into()),
+    }
+}
+
+/// `file:` adresini okur; dizinler için liste üretir.
+pub fn read_file(url: &Url) -> Result<Raw, String> {
+    let path = url.file_path();
+    let err = |e: crate::Error| format!("{path}: {e}");
+    if fs::is_dir(&path) {
+        let mut entries = fs::read_dir(&path).map_err(err)?;
+        entries.retain(|e| e.name != "." && e.name != "..");
+        entries.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| a.name.cmp(&b.name)));
+        let mut h = format!("<title>{0}</title><h1>{0}</h1><table>", escape(&path));
+        let mut row = |full: &str, name: &str, size: &str| {
+            let href = Url::from_user(full).map(|u| u.to_string()).unwrap_or_default();
+            h.push_str(&format!("<tr><td><a href=\"{}\">{}</a><td align=right>{size}", escape(&href), escape(name)));
+        };
+        if path != "/" {
+            row(&fs::join(&path, ".."), "../", "");
+        }
+        for e in &entries {
+            let full = fs::join(&path, &e.name);
+            if e.is_dir() {
+                row(&full, &format!("{}/", e.name), "dizin");
+            } else {
+                row(&full, &e.name, &fs::metadata(&full).map(|m| format!("{} bayt", m.size)).unwrap_or_default());
+            }
+        }
+        h.push_str("</table>");
+        return Ok(Raw { url: url.clone(), content_type: "text/html; charset=utf-8".to_string(), body: h.into_bytes(), info: Vec::new() });
+    }
+    let size = fs::metadata(&path).map_err(err)?.size;
+    if size > 32 << 20 {
+        return Err(format!("{path}: dosya çok büyük"));
+    }
+    let body = fs::read(&path).map_err(err)?;
+    Ok(Raw { url: url.clone(), content_type: type_by_name(&path).to_string(), body, info: Vec::new() })
+}
+
+// ───────────────────────────── Yer imleri ─────────────────────────────
+
+fn dir() -> Option<String> {
+    env::var("HOME").map(|h| fs::join(&h, ".gez"))
+}
+
+/// (adres, başlık)
+pub fn bookmarks() -> Vec<(String, String)> {
+    let text = dir().and_then(|d| fs::read_to_string(&fs::join(&d, "yerimleri")).ok()).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once('\t')).map(|(u, t)| (u.to_string(), t.to_string())).collect()
+}
+
+pub fn save_bookmarks(v: &[(String, String)]) -> Result<(), String> {
+    let d = dir().ok_or("HOME tanımlı değil")?;
+    if !fs::is_dir(&d) {
+        fs::create_dir(&d).map_err(|e| format!("{d}: {e}"))?;
+    }
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let text: String = v.iter().map(|(u, t)| format!("{}\t{}\n", clean(u), clean(t))).collect();
+    let p = fs::join(&d, "yerimleri");
+    crate::users::write_private(&p, text.as_bytes()).map_err(|e| format!("{p}: {e}"))
 }

@@ -14,11 +14,11 @@ parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde
 |---|---|
 | ![Dosya yöneticisi](docs/screenshots/desktop.png) | ![Uygulamalar](docs/screenshots/desktop-apps.png) |
 | ![Kabuk](docs/screenshots/shell.png) | ![Editör](docs/screenshots/editor.png) |
-| ![Web tarayıcısı](docs/screenshots/browser.png) | |
+| ![Grafik tarayıcı](docs/screenshots/browser-graphical.png) | ![Metin tarayıcısı](docs/screenshots/browser.png) |
 
-Çekirdek yaklaşık 35 500, kullanıcı alanı yaklaşık 58 000 satır Rust (boş
+Çekirdek yaklaşık 35 500, kullanıcı alanı yaklaşık 72 000 satır Rust (boş
 satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
-116 Rust programı · 93 sistem çağrısı
+117 Rust programı · 93 sistem çağrısı
 
 ## Özellikler
 
@@ -44,6 +44,7 @@ satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
+- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma (JavaScript yok)
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu, CGI benzeri betikler), `netstat`, `ntp`
 
 **Ses**
@@ -67,9 +68,9 @@ satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
 - Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
-- Terminal (VT100), Dosyalar, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
+- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
 - Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
-- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, BMP) ve bileşenler
+- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, GIF, SVG, BMP) ve bileşenler
 
 ## Derleme ve çalıştırma
 
@@ -120,7 +121,8 @@ larpfetch                   # sistem özeti
 edit notlar.txt             # metin editörü
 ping 10.0.2.2               # ağ (QEMU ağ geçidi)
 fetch https://example.com/  # HTTPS ile indir
-gez https://nodejs.org      # web'de gez (h: yardım)
+gez https://nodejs.org      # metin konsolunda web'de gez (h: yardım)
+tarayici https://nodejs.org # masaüstünde grafik tarayıcı
 play /usr/share/sounds/acilis.wav
 keymap us                   # ABD klavye düzeni (varsayılan Türkçe Q)
 shutdown                    # kapat
@@ -177,7 +179,8 @@ sorun bildirmek için yardımcı olur.
 
 ### Bilinen eksikler
 
-- IPv6, SSH, Wi-Fi ve `gez`'in grafik sürümü henüz yok (bkz. [PLAN.md](PLAN.md)).
+- IPv6, SSH ve Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
+- `tarayici` JavaScript, WOFF2 yazı tipleri, WebP, ses ve video desteklemez.
 - Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
   denetiminden geçmemiştir; hassas veriler için güvenmeyin.
 
@@ -241,6 +244,8 @@ Mimari belgeler (İngilizce): [bellek](docs/memory.md),
 | Lua 5.4.7 | [`userspace/ports/lua`](userspace/ports/lua/LARP.md) | MIT ([`LICENSE`](userspace/ports/lua/LICENSE)) |
 | TinyCC 0.9.28rc | [`userspace/ports/tcc`](userspace/ports/tcc/LARP.md) | GNU LGPL 2.1 ([`COPYING`](userspace/ports/tcc/COPYING)) |
 | Instrument Sans yazı tipi | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
+| Liberation yazı tipleri | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
+| DejaVu Sans yazı tipi | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |
 | Mozilla kök sertifikaları | [`base/etc/ssl/certs.pem`](base/etc/ssl/certs.pem) | MPL 2.0 |
 
 Ayrıca derleme sırasında birkaç Rust crate'i (`limine`, `spin`, `log`,

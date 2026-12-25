@@ -101,10 +101,11 @@ pub enum AppKind {
     Images,
     Screenshot,
     Games,
+    Browser,
 }
 
 impl AppKind {
-    pub const ALL: [AppKind; 12] = [
+    pub const ALL: [AppKind; 13] = [
         AppKind::Terminal,
         AppKind::Files,
         AppKind::Monitor,
@@ -117,6 +118,7 @@ impl AppKind {
         AppKind::Images,
         AppKind::Screenshot,
         AppKind::Games,
+        AppKind::Browser,
     ];
 
     /// Programın adı (`/bin` altında)
@@ -134,6 +136,7 @@ impl AppKind {
             AppKind::Images => "resim",
             AppKind::Screenshot => "ekrangoruntusu",
             AppKind::Games => "oyunlar",
+            AppKind::Browser => "tarayici",
         }
     }
 
@@ -223,7 +226,8 @@ pub fn program_for(path: &str) -> Option<&'static str> {
         "png" | "bmp" | "jpg" | "jpeg" | "ppm" | "pgm" => "resim",
         "wav" | "flac" => "muzik",
         "txt" | "md" | "rs" | "c" | "h" | "lua" | "sh" | "conf" | "cfg" | "ini" | "log" | "json" | "toml" | "csv"
-        | "html" | "css" => "notdefteri",
+        | "css" => "notdefteri",
+        "html" | "htm" | "svg" | "gif" => "tarayici",
         _ => return None,
     })
 }
