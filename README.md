@@ -250,3 +250,8 @@ Mimari belgeler (İngilizce): [bellek](docs/memory.md),
 
 Ayrıca derleme sırasında birkaç Rust crate'i (`limine`, `spin`, `log`,
 `x86_64`, `noto-sans-mono-bitmap`, `libm`) indirilir.
+
+## Lisans
+
+Larp [MIT lisansıyla](LICENSE) dağıtılır. Yukarıdaki üçüncü taraf parçalar kendi
+lisanslarında kalır.

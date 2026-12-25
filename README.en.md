@@ -249,3 +249,8 @@ Architecture docs: [memory](docs/memory.md), [scheduler](docs/scheduler.md),
 
 A few Rust crates (`limine`, `spin`, `log`, `x86_64`, `noto-sans-mono-bitmap`,
 `libm`) are also downloaded during the build.
+
+## License
+
+Larp is released under the [MIT License](LICENSE). The third-party parts listed
+above keep their own licenses.
