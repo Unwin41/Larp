@@ -36,10 +36,15 @@ pub struct Node {
     pub kind: Kind,
 }
 
+pub type Attrs = Vec<(String, String)>;
+
 /// Belge ağacı; 0 numaralı düğüm köktür (etiketi `html`).
 #[derive(Debug, Clone)]
 pub struct Document {
     pub nodes: Vec<Node>,
+    /// `<html>` ve `<body>` etiketlerinin kendi öznitelikleri (0 numaralı düğümde birleşiktir)
+    pub html: Attrs,
+    pub body: Attrs,
 }
 
 impl Document {
@@ -411,8 +416,6 @@ fn is_heading(tag: &str) -> bool {
     matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
 }
 
-type Attrs = Vec<(String, String)>;
-
 struct Builder {
     doc: Document,
     stack: Vec<NodeId>,
@@ -582,11 +585,14 @@ impl Builder {
         match tag.as_str() {
             "html" | "body" => {
                 // Kökte birleştir (id, class, style…)
-                if let Kind::Element { attrs: root, .. } = &mut self.doc.nodes[0].kind {
-                    for (k, v) in attrs {
-                        if !root.iter().any(|(r, _)| *r == k) {
-                            root.push((k, v));
-                        }
+                let own = if tag == "html" { &mut self.doc.html } else { &mut self.doc.body };
+                let Kind::Element { attrs: root, .. } = &mut self.doc.nodes[0].kind else { return };
+                for (k, v) in attrs {
+                    if !own.iter().any(|(r, _)| *r == k) {
+                        own.push((k.clone(), v.clone()));
+                    }
+                    if !root.iter().any(|(r, _)| *r == k) {
+                        root.push((k, v));
                     }
                 }
                 return;
@@ -686,7 +692,7 @@ impl Builder {
 /// HTML metnini ağaca çevirir.
 pub fn parse(src: &str) -> Document {
     let root = Node { parent: 0, children: Vec::new(), kind: Kind::Element { tag: "html".to_string(), attrs: Vec::new() } };
-    let mut b = Builder { doc: Document { nodes: alloc::vec![root] }, stack: alloc::vec![0], reopen: Vec::new(), dead: Vec::new() };
+    let mut b = Builder { doc: Document { nodes: alloc::vec![root], html: Vec::new(), body: Vec::new() }, stack: alloc::vec![0], reopen: Vec::new(), dead: Vec::new() };
     let mut t = Tokenizer { s: src, pos: 0, raw: None };
     while let Some(tok) = t.next() {
         if b.doc.nodes.len() > MAX_NODES {

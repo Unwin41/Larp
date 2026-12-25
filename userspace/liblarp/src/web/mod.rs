@@ -3,7 +3,8 @@
 //! - [`url`]: adres ayrıştırma, göreli adresler, uluslararası alan adları
 //! - [`charset`]: karakter kümesi bulma ve çözme
 //! - [`html`]: HTML ayrıştırıcı ve belge ağacı
-//! - [`css`]: belgenin içindeki basit stil kuralları
+//! - [`selector`]: CSS seçicileri
+//! - [`css`]: metin görünümünün basit stil kuralları
 //! - [`form`]: form alanları ve gönderim
 //! - [`layout`]: belge ağacından biçimli metin satırları
 //! - [`cookie`]: çerez kavanozu
@@ -11,10 +12,16 @@
 //! Hepsi yalnızca `core`/`alloc` kullanır ve birbirine `super::` ile bağlanır;
 //! ana makine testleri bu dizini olduğu gibi derler.
 
+pub mod boxes;
 pub mod charset;
+pub mod color;
 pub mod cookie;
 pub mod css;
+pub mod flow;
 pub mod form;
 pub mod html;
 pub mod layout;
+pub mod num;
+pub mod selector;
+pub mod style;
 pub mod url;
