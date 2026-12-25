@@ -25,8 +25,11 @@ frames it builds. The stack is IPv4 only.
 Out-of-order segments are queued. Congestion control is NewReno: slow start,
 congestion avoidance, fast retransmit and recovery. The retransmission timer
 follows RFC 6298. ACKs are delayed up to 40 ms (every second full segment), and
-Nagle's algorithm is used. The only TCP option is MSS, so there is no window
-scaling or SACK; send and receive buffers are 64 KiB.
+Nagle's algorithm is used. The TCP options are MSS and window scaling (RFC
+7323); there is no SACK. Send and receive limits start at 64 KiB and grow up to
+2 MiB when both sides support scaling and the connection needs it. The buffers
+of all connections share a budget of one eighth of RAM. Option and window
+arithmetic is in `tcpwire.rs`, the buffers are in `tcpbuf.rs`.
 
 The stack supports loopback (`127.0.0.1`) without a network card.
 
@@ -49,9 +52,11 @@ TLS 1.2 client limited to ECDHE with AEAD cipher suites. Certificate chains are
 checked against the Mozilla roots in `/etc/ssl/certs.pem`. `fetch` and the
 `gez` browser use it; the HTTP code is in `liblarp/src/http.rs`.
 
-The random bytes used for TLS come from `/dev/random`, which is currently an
-xorshift generator seeded once from the TSC and RDRAND. It is not
-cryptographically secure.
+The random bytes used for TLS come from `/dev/random`, a ChaCha20 generator with
+fast key erasure (`kernel/src/rng/`). It is seeded from RDSEED/RDRAND, timing
+jitter and interrupt times, reseeds regularly, and blocks readers until enough
+entropy has been collected. An installed system also carries a secret seed from
+one boot to the next in `/etc/rastgele-tohum`.
 
 ## Time synchronization
 

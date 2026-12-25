@@ -40,7 +40,7 @@ satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
 
 **Ağ**
 - Sürücüler: Intel e1000/e1000e (8254x, 82574, 82579, I217/I218/I219), Realtek RTL8111/8168/8169/8136, virtio-net
-- Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, NewReno, pencere yönetimi), yerel döngü
+- Ethernet, ARP, IPv4, ICMP, UDP, TCP (yeniden/hızlı yeniden gönderim, NewReno, pencere ölçekleme), yerel döngü
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
@@ -178,9 +178,8 @@ sorun bildirmek için yardımcı olur.
 ### Bilinen eksikler
 
 - IPv6, SSH, Wi-Fi ve `gez`'in grafik sürümü henüz yok (bkz. [PLAN.md](PLAN.md)).
-- `/dev/random` kriptografik olarak güvenli bir üreteç değildir (TSC/RDRAND ile
-  bir kez tohumlanan xorshift). TLS anahtarları buradan üretildiği için TLS
-  desteğine hassas veriler için güvenmeyin.
+- Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
+  denetiminden geçmemiştir; hassas veriler için güvenmeyin.
 
 ### Sorun giderme
 

@@ -42,7 +42,7 @@ and comments included; the ported Lua and TinyCC C sources are not counted) ·
 
 **Network**
 - Drivers: Intel e1000/e1000e (8254x, 82574, 82579, I217/I218/I219), Realtek RTL8111/8168/8169/8136, virtio-net
-- Ethernet, ARP, IPv4, ICMP, UDP, TCP (retransmit and fast retransmit, NewReno, window management), loopback
+- Ethernet, ARP, IPv4, ICMP, UDP, TCP (retransmit and fast retransmit, NewReno, window scaling), loopback
 - Automatic (DHCP) or manual (`/etc/ag`) addresses, cached DNS resolver, NTP time sync at boot
 - TLS 1.3 and 1.2 client (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA certificate chains, OCSP stapling, session resumption, Mozilla roots)
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)
@@ -180,9 +180,8 @@ the output of `larp-rapor` helps with bug reports.
 ### Known gaps
 
 - No IPv6, SSH, Wi-Fi or graphical version of `gez` yet (see [PLAN.md](PLAN.md)).
-- `/dev/random` is not a cryptographically secure generator (an xorshift seeded
-  once from TSC/RDRAND). TLS keys come from it, so do not rely on the TLS
-  support for sensitive data.
+- The cryptography and TLS code is specific to this project and has had no
+  outside security audit; do not rely on it for sensitive data.
 
 ### Troubleshooting
 
