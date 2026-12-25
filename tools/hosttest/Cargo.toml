@@ -14,6 +14,8 @@ path = "src/lib.rs"
 [dependencies]
 # gui kütüphanesinin (yazı tipi çizici) kullandığı matematik işlevleri
 libm = "0.2"
+# Çekirdek modüllerinin hata kodları
+larp-abi = { path = "../../abi" }
 
 # gui'nin eşaralıklı bitmap yazı tipi (gui/Cargo.toml ile aynı özellikler)
 [dependencies.noto-sans-mono-bitmap]
@@ -33,3 +35,7 @@ features = [
 [profile.release]
 debug-assertions = true
 overflow-checks = true
+
+# TCP benzetimi megabaytlarca veri aktarır; taşma denetimleri açık kalır.
+[profile.dev]
+opt-level = 1

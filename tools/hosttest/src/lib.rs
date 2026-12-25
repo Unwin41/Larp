@@ -60,7 +60,11 @@ pub mod jpeg;
 /// Yukarıdaki modüllerin Larp'a bağlı küçük parçalarının ana makine karşılıkları
 #[path = "shim.rs"]
 mod shim;
-pub use shim::{disk, fs};
+pub use shim::{disk, fs, mm, sync, time};
+
+/// Çekirdeğin TCP'si, benzetimli bir hat üzerinde
+#[path = "net_mod.rs"]
+pub mod net;
 
 /// liblarp::crypto alt modülleri (mod.rs liblarp'a bağlı olduğundan tek tek)
 #[path = "crypto_mod.rs"]
@@ -92,3 +96,5 @@ mod web_tests;
 mod page_tests;
 #[cfg(test)]
 mod aml_tests;
+#[cfg(test)]
+mod tcp_tests;

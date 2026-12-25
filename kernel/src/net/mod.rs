@@ -16,6 +16,8 @@ pub mod icmp;
 pub mod ip;
 pub mod socket;
 pub mod tcp;
+pub mod tcpbuf;
+pub mod tcpwire;
 pub mod udp;
 
 use alloc::string::String;
