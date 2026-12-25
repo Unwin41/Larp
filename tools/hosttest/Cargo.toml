@@ -14,3 +14,9 @@ path = "src/lib.rs"
 [dependencies]
 # gui kütüphanesinin (yazı tipi çizici) kullandığı matematik işlevleri
 libm = "0.2"
+# Çekirdek modüllerinin hata kodları
+larp-abi = { path = "../../abi" }
+
+# TCP benzetimi megabaytlarca veri aktarır; taşma denetimleri açık kalır.
+[profile.dev]
+opt-level = 1

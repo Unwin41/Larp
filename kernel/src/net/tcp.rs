@@ -7,7 +7,14 @@
 //! - Tıkanıklık denetimi: NewReno (yavaş başlangıç, tıkanıklıktan kaçınma,
 //!   üç yinelenen ACK'te hızlı yeniden gönderim ve hızlı kurtarma).
 //! - Yeniden gönderim süresi RFC 6298'e göre ölçülen RTT'den hesaplanır.
-//! Seçenek olarak yalnızca MSS kullanılır.
+//! - Pencere ölçekleme (RFC 7323): iki taraf da SYN'inde bildirdiyse açılır.
+//!   Alma ve gönderme sınırı 64 KiB'tan başlar, bağlantı gerçekten pencereyle
+//!   sınırlanıyorsa 2 MiB'a dek büyür (`tcpwire::Tuner`, `grow_send`).
+//! - Bütün bağlantıların tamponları ortak bir bellek bütçesinden sayılır
+//!   (`MEM_USED`): yarısı dolunca sınırlar büyümez, tamamı dolunca yeni veri
+//!   alınmaz (karşı taraf yeniden gönderir).
+//! Seçenek olarak MSS ve pencere ölçekleme kullanılır; seçenek ve pencere
+//! hesapları `tcpwire`, tamponlar `tcpbuf` modülündedir.
 //!
 //! Kilit kuralı: bir bağlantının kilidi tutulurken paket gönderilmez ve
 //! bekleyenler uyandırılmaz; bunlar kilit bırakıldıktan sonra yapılır
@@ -16,10 +23,12 @@
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
 use larp_abi::errno::*;
 
+use super::tcpbuf::{ByteQueue, Reorder};
+use super::tcpwire::{self, BUF_BASE, BUF_MAX, MSS, Options, RecvWindow, Tuner, WSCALE, le, lt};
 use super::{Ip, ip, transport_checksum};
 use crate::fs::KResult;
 use crate::sync::{IrqMutex, WaitQueue};
@@ -30,9 +39,6 @@ const RST: u8 = 4;
 const PSH: u8 = 8;
 const ACK: u8 = 16;
 
-const MSS: usize = 1460;
-const RECV_CAP: usize = 64 * 1024;
-const SEND_CAP: usize = 64 * 1024;
 const RTO_INIT: u64 = 1000;
 const RTO_MIN: u64 = 200;
 const RTO_MAX: u64 = 16_000;
@@ -41,6 +47,11 @@ const DELAYED_ACK_MS: u64 = 40;
 const INIT_CWND: usize = 10 * MSS;
 const MAX_RETRIES: u32 = 8;
 const TIME_WAIT_MS: u64 = 2000;
+/// Ölçeklemeli bağlantıda bir kerede gönderilen en çok bölüm: ağ kartlarının
+/// gönderme halkası 64 yuvalıdır, dolunca paket sessizce düşer.
+const MAX_BURST: usize = 32;
+/// Bellek bütçesi dolduğunda da her bağlantıya tanınan alma/gönderme miktarı
+const BUF_MIN: usize = 16 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -75,12 +86,34 @@ impl State {
     }
 }
 
-fn lt(a: u32, b: u32) -> bool {
-    (a.wrapping_sub(b) as i32) < 0
+/// Bütün bağlantıların tamponlarında duran bellek (bayt)
+static MEM_USED: AtomicUsize = AtomicUsize::new(0);
+
+/// Tampon bütçesi: belleğin 1/8'i (160 MB'lık makinede ~20 MB)
+fn mem_budget() -> usize {
+    static BUDGET: AtomicUsize = AtomicUsize::new(0);
+    match BUDGET.load(Ordering::Relaxed) {
+        0 => {
+            let b = (crate::mm::frame::stats().total_bytes as usize / 8).max(4 * BUF_MAX);
+            BUDGET.store(b, Ordering::Relaxed);
+            b
+        }
+        b => b,
+    }
 }
 
-fn le(a: u32, b: u32) -> bool {
-    a == b || lt(a, b)
+/// Tamponlarda duran toplam bellek
+pub fn mem_used() -> usize {
+    MEM_USED.load(Ordering::Relaxed)
+}
+
+fn mem_full() -> bool {
+    mem_used() >= mem_budget()
+}
+
+/// Bir sınır `by` bayt büyüyebilir mi?
+fn may_grow(by: usize) -> bool {
+    mem_used() + by <= mem_budget() / 2
 }
 
 pub struct Tcb {
@@ -90,12 +123,21 @@ pub struct Tcb {
     iss: u32,
     snd_una: u32,
     snd_nxt: u32,
+    /// Şimdiye dek gönderilen en ileri sıra; zaman aşımında snd_nxt geri
+    /// alınır ama karşı taraf buraya kadarını onaylayabilir.
+    snd_max: u32,
     snd_wnd: u32,
+    /// Karşı tarafın pencere alanının kaydırması ve duyurduğu en büyük pencere
+    snd_shift: u8,
+    max_wnd: u32,
     rcv_nxt: u32,
-    send_buf: VecDeque<u8>,
+    rcv_win: RecvWindow,
+    tuner: Tuner,
+    send_buf: ByteQueue,
+    send_limit: usize,
     fin_queued: bool,
     fin_sent: bool,
-    recv_buf: VecDeque<u8>,
+    recv_buf: ByteQueue,
     peer_fin: bool,
     error: Option<isize>,
     rto: u64,
@@ -104,8 +146,10 @@ pub struct Tcb {
     tw_until: u64,
     peer_mss: usize,
     dup_acks: u32,
-    /// Sırası bozuk gelen bölümler: (sıra numarası, veri)
-    ooo: Vec<(u32, Vec<u8>)>,
+    /// Sırası bozuk gelen bölümler
+    ooo: Reorder,
+    /// Bu bağlantının MEM_USED'a yazılmış payı
+    charged: usize,
     /// Onaylanmamış tam boy bölüm sayısı ve gecikmeli ACK'in son anı
     ack_pending: u32,
     ack_due: Option<u64>,
@@ -114,6 +158,14 @@ pub struct Tcb {
     ssthresh: usize,
     /// Hızlı kurtarmadaysa, kurtarmanın bittiği sıra numarası
     recover: Option<u32>,
+    /// Kurtarmada ilk kısmi ACK görüldü mü
+    partial_ack: bool,
+    /// Zaman aşımı olduysa o anki snd_max: buraya dek gelen yinelenen ACK'ler
+    /// geri dönüp yeniden gönderdiklerimizdendir, yeni kayıp değildir.
+    timeout_high: Option<u32>,
+    /// Son veri gönderimi ve SYN'in gönderim anı (ms)
+    last_tx: u64,
+    syn_at: u64,
     /// RTT ölçümü (ms): düzleştirilmiş RTT, sapma, ölçülen bölüm (bitiş sırası, gönderim anı)
     srtt: Option<u64>,
     rttvar: u64,
@@ -139,26 +191,37 @@ impl Tcb {
             iss,
             snd_una: iss,
             snd_nxt: iss,
+            snd_max: iss,
             snd_wnd: MSS as u32,
+            snd_shift: 0,
+            max_wnd: 0,
             rcv_nxt: 0,
-            send_buf: VecDeque::new(),
+            rcv_win: RecvWindow::new(),
+            tuner: Tuner::new(),
+            send_buf: ByteQueue::new(),
+            send_limit: BUF_BASE,
             fin_queued: false,
             fin_sent: false,
-            recv_buf: VecDeque::new(),
+            recv_buf: ByteQueue::new(),
             peer_fin: false,
             error: None,
             rto: RTO_INIT,
             rtx_at: None,
             retries: 0,
             tw_until: 0,
-            peer_mss: 536,
+            peer_mss: tcpwire::DEFAULT_MSS,
             dup_acks: 0,
-            ooo: Vec::new(),
+            ooo: Reorder::new(),
+            charged: 0,
             ack_pending: 0,
             ack_due: None,
             cwnd: INIT_CWND,
             ssthresh: usize::MAX,
             recover: None,
+            partial_ack: false,
+            timeout_high: None,
+            last_tx: 0,
+            syn_at: 0,
             srtt: None,
             rttvar: 0,
             rtt_probe: None,
@@ -173,8 +236,75 @@ impl Tcb {
         }
     }
 
-    fn window(&self) -> u16 {
-        (RECV_CAP - self.recv_buf.len()).min(65535) as u16
+    /// SYN'i hazırlar: SYN bir sıra numarası tüketir.
+    fn start_syn(&mut self, now: u64) {
+        self.snd_nxt = self.iss.wrapping_add(1);
+        self.snd_max = self.snd_nxt;
+        self.syn_at = now;
+        self.rtx_at = Some(now + self.rto);
+    }
+
+    /// Karşı tarafın SYN'indeki bilgileri alır. SYN'i biz gönderdiysek (etkin
+    /// açılış) `active`; pencere alanı SYN'de hiçbir zaman ölçekli değildir.
+    fn peer_syn(&mut self, seq: u32, wnd: u32, opts: Options, active: bool) {
+        self.rcv_nxt = seq.wrapping_add(1);
+        self.snd_wnd = wnd;
+        self.max_wnd = wnd;
+        self.peer_mss = opts.mss;
+        // Bizim SYN'imiz ölçeklemeyi hep bildirir; SYN-ACK'imiz yalnızca karşı
+        // taraf bildirdiyse. İkisinde de karar karşı tarafın seçeneğidir.
+        self.snd_shift = opts.wscale.unwrap_or(0);
+        self.rcv_win.start(self.rcv_nxt, active, opts.wscale.map(|_| WSCALE));
+    }
+
+    /// Pencere ölçekleme iki tarafça da kabul edildi mi? Büyük pencerenin
+    /// gerektirdiği gönderme kuralları da yalnızca o zaman uygulanır.
+    fn scaled(&self) -> bool {
+        self.rcv_win.scaled()
+    }
+
+    /// Yerel döngüde sınırlar büyütülmez: gecikme yoktur, kuyruğu da kısadır.
+    fn is_loopback(&self) -> bool {
+        self.local.0 == self.remote.0
+    }
+
+    /// Şu an kabul edilebilecek bayt (bütçe dolduysa uygulama okuyana dek az)
+    fn recv_room(&self) -> usize {
+        let room = self.rcv_win.room(self.rcv_nxt, self.recv_buf.len());
+        if mem_full() { room.min(BUF_MIN.saturating_sub(self.recv_buf.len())) } else { room }
+    }
+
+    fn send_cap(&self) -> usize {
+        if mem_full() { BUF_MIN } else { self.send_limit }
+    }
+
+    /// Gönderme sınırını tıkanıklık ve karşı taraf penceresinin iki katına dek
+    /// büyütür: bir pencere yoldayken uygulama sıradakini yazabilsin.
+    fn grow_send(&mut self) {
+        let want = (2 * self.cwnd.min(self.snd_wnd as usize)).min(BUF_MAX);
+        if self.scaled()
+            && want > self.send_limit
+            && self.send_buf.len() >= self.send_limit / 2
+            && !self.is_loopback()
+            && may_grow(want - self.send_limit)
+        {
+            self.send_limit = want;
+        }
+    }
+
+    /// Tamponların belleğini ortak sayaca işler.
+    fn charge(&mut self) {
+        if self.state == State::Closed {
+            self.send_buf.clear();
+            self.ooo.clear();
+        }
+        let now = self.send_buf.mem() + self.recv_buf.mem() + self.ooo.mem();
+        if now >= self.charged {
+            MEM_USED.fetch_add(now - self.charged, Ordering::Relaxed);
+        } else {
+            MEM_USED.fetch_sub(self.charged - now, Ordering::Relaxed);
+        }
+        self.charged = now;
     }
 
     fn segment(&mut self, flags: u8, seq: u32, data: &[u8]) {
@@ -183,9 +313,16 @@ impl Tcb {
             self.ack_pending = 0;
             self.ack_due = None;
         }
-        let opts: &[u8] = if flags & SYN != 0 { &[2, 4, (MSS >> 8) as u8, MSS as u8] } else { &[] };
+        let syn = flags & SYN != 0;
+        let opts = if syn {
+            let offer = flags & ACK == 0 || self.scaled();
+            tcpwire::syn_options(MSS as u16, offer.then_some(WSCALE))
+        } else {
+            Vec::new()
+        };
         let ack = if flags & ACK != 0 { self.rcv_nxt } else { 0 };
-        let s = build(self.local, self.remote, seq, ack, flags, self.window(), opts, data);
+        let wnd = self.rcv_win.advertise(self.rcv_nxt, self.recv_buf.len(), syn);
+        let s = build(self.local, self.remote, seq, ack, flags, wnd, &opts, data);
         self.outq.push((self.remote.0, s));
     }
 
@@ -224,7 +361,7 @@ impl Tcb {
         let n = self.send_buf.len().min(self.peer_mss.min(MSS));
         let seq = self.snd_una;
         if n > 0 {
-            let data: Vec<u8> = self.send_buf.range(..n).copied().collect();
+            let data = self.send_buf.copy(0, n);
             self.segment(ACK | PSH, seq, &data);
         } else if self.fin_sent {
             self.segment(FIN | ACK, seq, &[]);
@@ -235,40 +372,29 @@ impl Tcb {
     /// Gelen sıralı veriyi alır, ardından bekleyen sırası bozuk bölümlerden
     /// boşluğu dolanları ekler.
     fn take_data(&mut self, seq: u32, data: &[u8]) -> bool {
-        let mut accepted = false;
-        // Önceden alınmış kısmı atla.
-        let skip = self.rcv_nxt.wrapping_sub(seq) as usize;
-        if le(seq, self.rcv_nxt) && skip < data.len() {
-            let d = &data[skip..];
-            let room = RECV_CAP - self.recv_buf.len();
-            let n = d.len().min(room);
-            self.recv_buf.extend(&d[..n]);
-            self.rcv_nxt = self.rcv_nxt.wrapping_add(n as u32);
-            accepted = n > 0;
-        } else if lt(self.rcv_nxt, seq) && !data.is_empty() {
+        if lt(self.rcv_nxt, seq) {
             // Sırası bozuk: pencere içindeyse sakla.
-            let off = seq.wrapping_sub(self.rcv_nxt) as usize;
-            let stored: usize = self.ooo.iter().map(|(_, d)| d.len()).sum();
-            let room = RECV_CAP - self.recv_buf.len();
-            if off + data.len() <= room && stored + data.len() <= room && !self.ooo.iter().any(|(s, _)| *s == seq) {
-                let at = self.ooo.iter().position(|(s, _)| lt(seq, *s)).unwrap_or(self.ooo.len());
-                self.ooo.insert(at, (seq, data.to_vec()));
+            if !data.is_empty() && !mem_full() {
+                let room = self.recv_room();
+                self.ooo.insert(self.rcv_nxt, room, seq, data);
             }
             return false;
         }
+        // Önceden alınmış kısmı atla.
+        let mut accepted = self.append(self.rcv_nxt.wrapping_sub(seq) as usize, data);
         // Boşluk dolduysa bekleyenleri ekle.
-        while let Some(i) = self.ooo.iter().position(|(s, d)| le(*s, self.rcv_nxt) && lt(self.rcv_nxt, s.wrapping_add(d.len() as u32)) || le(s.wrapping_add(d.len() as u32), self.rcv_nxt)) {
-            let (s, d) = self.ooo.remove(i);
-            let skip = self.rcv_nxt.wrapping_sub(s) as usize;
-            if skip < d.len() {
-                let room = RECV_CAP - self.recv_buf.len();
-                let n = (d.len() - skip).min(room);
-                self.recv_buf.extend(&d[skip..skip + n]);
-                self.rcv_nxt = self.rcv_nxt.wrapping_add(n as u32);
-                accepted = true;
-            }
+        while let Some((skip, d)) = self.ooo.pop_ready(self.rcv_nxt) {
+            accepted |= self.append(skip, &d);
         }
         accepted
+    }
+
+    /// `data`'nın `skip`'ten sonrasını okuma kuyruğuna ekler (yer oldukça).
+    fn append(&mut self, skip: usize, data: &[u8]) -> bool {
+        let d = data.get(skip..).unwrap_or(&[]);
+        let n = self.recv_buf.push(&d[..d.len().min(self.recv_room())]);
+        self.rcv_nxt = self.rcv_nxt.wrapping_add(n as u32);
+        n > 0
     }
 
     fn arm(&mut self, now: u64) {
@@ -282,6 +408,12 @@ impl Tcb {
         if !matches!(self.state, State::Established | State::CloseWait | State::FinWait1 | State::Closing | State::LastAck) {
             return;
         }
+        if self.scaled() && self.snd_nxt == self.snd_una && now.saturating_sub(self.last_tx) > self.rto {
+            // Uzun süre boş kalan bağlantı eski penceresini bir anda ağa dökmesin
+            // (RFC 5681 4.1).
+            self.cwnd = self.cwnd.min(INIT_CWND);
+        }
+        let mut burst = 0;
         loop {
             let in_flight = self.snd_nxt.wrapping_sub(self.snd_una) as usize;
             let sent_data = in_flight - self.fin_sent as usize;
@@ -302,12 +434,22 @@ impl Tcb {
                 if n < seg && in_flight > 0 && !self.fin_queued && n == unsent {
                     break;
                 }
-                let data: Vec<u8> = self.send_buf.range(sent_data..sent_data + n).copied().collect();
+                // Ölçeklemede gönderimi çoğunlukla cwnd sınırlar ve her ACK'te
+                // birkaç bayt açılır: kırıntı gönderme (SWS, RFC 1122 4.2.3.4).
+                // Yolda veri olduğundan ACK'i ya da zaman aşımı sürdürür.
+                if self.scaled() && in_flight > 0 && (n < seg && n < unsent && 2 * n < self.max_wnd as usize || burst == MAX_BURST) {
+                    break;
+                }
+                burst += 1;
+                let data = self.send_buf.copy(sent_data, n);
                 let seq = self.snd_nxt;
                 let flags = if n == unsent { ACK | PSH } else { ACK };
                 self.segment(flags, seq, &data);
                 self.snd_nxt = self.snd_nxt.wrapping_add(n as u32);
-                if self.rtt_probe.is_none() {
+                self.last_tx = now;
+                // Karn: yalnızca ilk kez gönderilen bölüm ölçülür; kurtarma
+                // sırasında ACK deliğin dolmasını bekleyeceğinden o da ölçülmez.
+                if self.rtt_probe.is_none() && self.recover.is_none() && seq == self.snd_max {
                     self.rtt_probe = Some((self.snd_nxt, now));
                 }
             } else if self.fin_queued && !self.fin_sent && unsent == 0 {
@@ -317,6 +459,9 @@ impl Tcb {
                 self.fin_sent = true;
             } else {
                 break;
+            }
+            if lt(self.snd_max, self.snd_nxt) {
+                self.snd_max = self.snd_nxt;
             }
         }
         self.arm(now);
@@ -351,6 +496,12 @@ impl Tcb {
             _ => {}
         }
         self.wake = true;
+    }
+}
+
+impl Drop for Tcb {
+    fn drop(&mut self) {
+        MEM_USED.fetch_sub(self.charged, Ordering::Relaxed);
     }
 }
 
@@ -398,6 +549,7 @@ impl TcpSocket {
     fn with<R>(&self, f: impl FnOnce(&mut Tcb) -> R) -> R {
         let mut t = self.tcb.lock();
         let r = f(&mut t);
+        t.charge();
         let out = core::mem::take(&mut t.outq);
         let wake = core::mem::take(&mut t.wake);
         let wl = t.wake_listener.take();
@@ -468,18 +620,20 @@ impl TcpSocket {
         let ok = self.wq.wait_until(|| {
             let mut t = self.tcb.lock();
             if !t.recv_buf.is_empty() {
-                let before_free = RECV_CAP - t.recv_buf.len();
-                while n < buf.len() {
-                    match t.recv_buf.pop_front() {
-                        Some(b) => {
-                            buf[n] = b;
-                            n += 1;
-                        }
-                        None => break,
-                    }
+                let before = t.recv_buf.len();
+                n = t.recv_buf.pop(buf);
+                if t.scaled()
+                    && !t.is_loopback()
+                    && let limit = t.rcv_win.limit
+                    && let Some(new) = t.tuner.on_read(n, crate::time::uptime_ms(), limit)
+                    && may_grow(new - limit)
+                {
+                    t.rcv_win.limit = new;
                 }
-                // Pencere çok daraldıysa açıldığını bildir.
-                if before_free < 2 * MSS && matches!(t.state, State::Established | State::FinWait1 | State::FinWait2) {
+                // Pencere çok daraldıysa (ya da sınır büyüdüyse) açıldığını bildir.
+                if t.rcv_win.update_due(t.rcv_nxt, before, before - n)
+                    && matches!(t.state, State::Established | State::FinWait1 | State::FinWait2)
+                {
                     t.send_ack();
                 }
                 res = Some(Ok(n));
@@ -525,7 +679,7 @@ impl TcpSocket {
                     err = Some(EPIPE);
                     return true;
                 }
-                t.send_buf.len() < SEND_CAP || nonblock
+                t.send_buf.len() < t.send_cap() || nonblock
             });
             if let Some(e) = err {
                 return if written > 0 { Ok(written) } else { Err(e) };
@@ -535,11 +689,17 @@ impl TcpSocket {
             }
             let now = crate::time::uptime_ms();
             let n = self.with(|t| {
-                let n = (SEND_CAP - t.send_buf.len()).min(data.len() - written);
-                t.send_buf.extend(&data[written..written + n]);
+                // Kilit altında (kesmeler kapalı) bir kerede en çok 64 KiB kopyala.
+                let n = t.send_cap().saturating_sub(t.send_buf.len()).min(data.len() - written).min(BUF_BASE);
+                let k = t.send_buf.push(&data[written..written + n]);
                 t.output(now);
-                n
+                if k == 0 && n > 0 { Err(ENOMEM) } else { Ok(k) }
             });
+            let n = match n {
+                Ok(n) => n,
+                Err(_) if written > 0 => return Ok(written),
+                Err(e) => return Err(e),
+            };
             if n == 0 && nonblock {
                 return if written > 0 { Ok(written) } else { Err(EAGAIN) };
             }
@@ -555,7 +715,7 @@ impl TcpSocket {
         if !t.recv_buf.is_empty() || t.peer_fin || t.error.is_some() || !t.accept_q.is_empty() || t.state == State::Closed {
             r |= larp_abi::POLL_IN;
         }
-        if matches!(t.state, State::Established | State::CloseWait) && t.send_buf.len() < SEND_CAP {
+        if matches!(t.state, State::Established | State::CloseWait) && t.send_buf.len() < t.send_cap() {
             r |= larp_abi::POLL_OUT;
         }
         if t.state == State::Closed || t.error.is_some() {
@@ -588,15 +748,14 @@ fn ephemeral() -> u16 {
 /// Uzak bir uca bağlanır (bağlantı kurulana ya da başarısız olana dek bekler).
 pub fn connect(dst: Ip, dport: u16, wq: Arc<WaitQueue>) -> KResult<Arc<TcpSocket>> {
     let src = ip::source_for(dst).ok_or(ENETUNREACH)?;
-    let mut t = Tcb::new(State::SynSent, (src, ephemeral()), (dst, dport));
-    t.snd_nxt = t.iss.wrapping_add(1);
+    let t = Tcb::new(State::SynSent, (src, ephemeral()), (dst, dport));
     let sock = TcpSocket::new(t, wq);
     CONNS.lock().push(sock.clone());
     let now = crate::time::uptime_ms();
     sock.with(|t| {
         let iss = t.iss;
+        t.start_syn(now);
         t.segment(SYN, iss, &[]);
-        t.rtx_at = Some(now + t.rto);
     });
     let ok = sock.wq.wait_until(|| sock.tcb.lock().state != State::SynSent);
     let t = sock.tcb.lock();
@@ -665,24 +824,8 @@ pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
     if off < 20 || off > p.len() {
         return;
     }
-    let mut mss = 536;
-    let mut i = 20;
-    while i < off {
-        match p[i] {
-            0 => break,
-            1 => i += 1,
-            kind => {
-                let len = *p.get(i + 1).unwrap_or(&0) as usize;
-                if len < 2 || i + len > off {
-                    break;
-                }
-                if kind == 2 && len == 4 {
-                    mss = u16::from_be_bytes([p[i + 2], p[i + 3]]) as usize;
-                }
-                i += len;
-            }
-        }
-    }
+    // Kullandığımız seçeneklerin hepsi yalnızca SYN'de anlamlıdır.
+    let opts = tcpwire::parse_options(if flags & SYN != 0 { &p[20..off] } else { &[] });
     let data = &p[off..];
 
     let sock = {
@@ -708,7 +851,7 @@ pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
     };
     let now = crate::time::uptime_ms();
     let me = sock.clone();
-    sock.with(|t| segment_arrives(t, &me, now, src, dst, sport, dport, seq, ack, flags, wnd, mss, data));
+    sock.with(|t| segment_arrives(t, &me, now, src, dst, sport, dport, seq, ack, flags, wnd, opts, data));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -724,7 +867,7 @@ fn segment_arrives(
     ack: u32,
     flags: u8,
     wnd: u32,
-    mss: usize,
+    opts: Options,
     data: &[u8],
 ) {
     match t.state {
@@ -742,14 +885,11 @@ fn segment_arrives(
                 return;
             }
             let mut c = Tcb::new(State::SynReceived, (dst, dport), (src, sport));
-            c.rcv_nxt = seq.wrapping_add(1);
-            c.snd_nxt = c.iss.wrapping_add(1);
-            c.snd_wnd = wnd;
-            c.peer_mss = mss;
+            c.peer_syn(seq, wnd, opts, false);
+            c.start_syn(now);
             c.listener = Some(Arc::downgrade(me));
             let iss = c.iss;
             c.segment(SYN | ACK, iss, &[]);
-            c.rtx_at = Some(now + c.rto);
             // SYN-ACK'i dinleyicinin kuyruğundan gönder (aynı uzak uç).
             t.outq.extend(c.outq.drain(..));
             let child = TcpSocket::new(c, Arc::new(WaitQueue::new()));
@@ -770,12 +910,13 @@ fn segment_arrives(
                 return;
             }
             if flags & SYN != 0 && flags & ACK != 0 {
-                t.rcv_nxt = seq.wrapping_add(1);
+                t.peer_syn(seq, wnd, opts, true);
                 t.snd_una = ack;
-                t.snd_wnd = wnd;
-                t.peer_mss = mss;
                 t.state = State::Established;
                 t.rtx_at = None;
+                if t.retries == 0 {
+                    t.tuner.rtt_sample(now.saturating_sub(t.syn_at));
+                }
                 t.retries = 0;
                 t.rto = RTO_INIT;
                 t.send_ack();
@@ -783,9 +924,10 @@ fn segment_arrives(
             }
         }
         _ => {
+            let wnd = if flags & SYN != 0 { wnd } else { wnd << t.snd_shift };
             // Sıra numarası kabul edilebilir mi (kabaca: beklenen ya da pencere içinde)
             let acceptable = seq == t.rcv_nxt
-                || (le(t.rcv_nxt, seq) && lt(seq, t.rcv_nxt.wrapping_add(RECV_CAP as u32)))
+                || (le(t.rcv_nxt, seq) && lt(seq, t.rcv_nxt.wrapping_add(t.rcv_win.room(t.rcv_nxt, t.recv_buf.len()) as u32)))
                 || (!data.is_empty() && lt(seq, t.rcv_nxt) && lt(t.rcv_nxt, seq.wrapping_add(data.len() as u32)));
             if flags & RST != 0 {
                 if acceptable {
@@ -814,6 +956,9 @@ fn segment_arrives(
                 t.snd_una = ack;
                 t.snd_wnd = wnd;
                 t.rtx_at = None;
+                if t.retries == 0 {
+                    t.tuner.rtt_sample(now.saturating_sub(t.syn_at));
+                }
                 t.retries = 0;
                 if let Some(l) = t.listener.take().and_then(|w| w.upgrade()) {
                     l.tcb.lock().accept_q.push_back(me.clone());
@@ -821,11 +966,23 @@ fn segment_arrives(
                 }
             }
             // ACK işleme
-            if lt(t.snd_una, ack) && le(ack, t.snd_nxt) {
+            if lt(t.snd_una, ack) && le(ack, t.snd_max) {
+                let flight = t.flight();
                 let acked = ack.wrapping_sub(t.snd_una) as usize;
-                let data_acked = acked.min(t.send_buf.len());
-                t.send_buf.drain(..data_acked);
+                if t.fin_queued && acked > t.send_buf.len() {
+                    // Zaman aşımında geri alınan FIN aslında ulaşmış.
+                    t.fin_sent = true;
+                }
+                t.grow_send();
+                t.send_buf.drop_front(acked);
                 t.snd_una = ack;
+                if lt(t.snd_nxt, ack) {
+                    // Geri dönülen bölümlerin bir kısmı karşı tarafta bekliyormuş.
+                    // Boşuna yeniden gönderilenler az sonra yinelenen ACK üretecek:
+                    // ilk yeni bölüm onaylanana dek onları kayıp sayma.
+                    t.snd_nxt = ack;
+                    t.timeout_high = Some(ack.wrapping_add(1));
+                }
                 t.retries = 0;
                 if let Some((end, at)) = t.rtt_probe
                     && le(end, ack)
@@ -834,11 +991,25 @@ fn segment_arrives(
                     t.rtt_probe = None;
                 }
                 t.rto = t.base_rto();
-                t.rtx_at = if t.snd_una != t.snd_nxt { Some(now + t.rto) } else { None };
+                // Birden çok kısmi ACK, pencerede çok kayıp demektir. Her turda bir
+                // bölüm onarmak büyük pencerede çok uzun sürer: zamanlayıcı ilk
+                // kısmi ACK'ten sonra kurulmaz, zaman aşımı yavaş başlangıçla toplar
+                // (RFC 6582 4, "Impatient").
+                let partial = t.recover.is_some_and(|r| lt(ack, r));
+                if t.snd_una == t.snd_nxt {
+                    t.rtx_at = None;
+                } else if !(t.scaled() && partial && t.partial_ack && t.rtx_at.is_some()) {
+                    t.rtx_at = Some(now + t.rto);
+                }
+                t.partial_ack = partial;
                 t.dup_acks = 0;
+                let after_timeout = t.timeout_high.is_some();
+                if t.timeout_high.is_some_and(|h| le(h, ack)) {
+                    t.timeout_high = None;
+                }
                 // Tıkanıklık denetimi (NewReno)
                 match t.recover {
-                    Some(r) if lt(ack, r) => {
+                    Some(_) if partial => {
                         // Kısmi ACK: sıradaki kayıp bölümü hemen gönder, pencereyi daralt.
                         t.retransmit_first();
                         t.cwnd = t.cwnd.saturating_sub(acked).max(MSS) + MSS;
@@ -847,18 +1018,27 @@ fn segment_arrives(
                         t.recover = None;
                         t.cwnd = t.ssthresh;
                     }
+                    // Uygulama ya da karşı pencere sınırlıyorsa cwnd sınanmıyor
+                    // demektir; büyütülürse sonradan birden boşalır (RFC 7661).
+                    None if t.scaled() && 2 * flight < t.cwnd => {}
+                    None if t.scaled() => {
+                        // Bayt sayarak (RFC 3465): gecikmeli ACK büyümeyi yavaşlatmasın
+                        let n = acked.min(if after_timeout { MSS } else { 2 * MSS });
+                        t.cwnd += if t.cwnd < t.ssthresh { n } else { (MSS * n / t.cwnd).max(1) };
+                    }
                     None if t.cwnd < t.ssthresh => t.cwnd += acked.min(MSS),
                     None => t.cwnd += (MSS * MSS / t.cwnd).max(1),
                 }
-                t.cwnd = t.cwnd.min(4 * SEND_CAP);
+                t.cwnd = t.cwnd.min(if t.scaled() { BUF_MAX } else { 4 * BUF_BASE });
                 t.wake = true;
-            } else if ack == t.snd_una && data.is_empty() && flags & FIN == 0 && wnd == t.snd_wnd && t.snd_nxt != t.snd_una {
+            } else if ack == t.snd_una && data.is_empty() && flags & FIN == 0 && wnd == t.snd_wnd && wnd > 0 && t.snd_nxt != t.snd_una {
                 // Yinelenen ACK: karşı taraf bir bölümü kaçırdı.
                 t.dup_acks += 1;
-                if t.dup_acks == 3 && t.recover.is_none() {
+                if t.dup_acks == 3 && t.recover.is_none() && t.timeout_high.is_none() {
                     // Hızlı yeniden gönderim + hızlı kurtarma
                     t.ssthresh = (t.flight() / 2).max(2 * MSS);
-                    t.recover = Some(t.snd_nxt);
+                    t.recover = Some(t.snd_max);
+                    t.partial_ack = false;
                     t.retransmit_first();
                     t.cwnd = t.ssthresh + 3 * MSS;
                     t.rtx_at = Some(now + t.rto);
@@ -866,8 +1046,21 @@ fn segment_arrives(
                     t.cwnd += MSS; // her yinelenen ACK bir bölümün ağdan çıktığını gösterir
                 }
             }
-            if le(t.snd_una, ack) {
+            if le(t.snd_una, ack) && le(ack, t.snd_max) {
+                if t.snd_wnd == 0 && wnd > 0 && ack == t.snd_una && t.flight() == 1 && !t.fin_sent {
+                    // Pencere açıldı ama yoklama baytı alınmamıştı: seyrekleşmiş
+                    // zamanlayıcıyı beklemeden baştan gönder.
+                    t.snd_nxt = t.snd_una;
+                    t.rto = t.base_rto();
+                    t.rtx_at = None;
+                }
                 t.snd_wnd = wnd;
+                t.max_wnd = t.max_wnd.max(wnd);
+                if wnd == 0 {
+                    // Karşı taraf yaşıyor, yalnızca yer yok: yoklamalar bağlantıyı
+                    // düşürmez (RFC 1122 4.2.2.17).
+                    t.retries = 0;
+                }
             }
             let fin_acked = t.fin_sent && t.snd_una == t.snd_nxt;
             match t.state {
@@ -891,6 +1084,8 @@ fn segment_arrives(
                     in_order = le(seq, t.rcv_nxt);
                     if t.take_data(seq, data) {
                         t.wake = true;
+                        let (next, edge) = (t.rcv_nxt, t.rcv_win.edge());
+                        t.tuner.on_data(next, edge, now);
                     }
                 }
                 if in_order && t.ooo.is_empty() && data.len() >= MSS && flags & FIN == 0 {
@@ -979,10 +1174,18 @@ pub fn tick(now: u64) {
             }
             t.rto = (t.rto * 2).min(RTO_MAX);
             t.rtx_at = Some(now + t.rto);
-            // Zaman aşımı: tıkanıklık penceresi bir bölüme iner.
-            t.ssthresh = (t.flight() / 2).max(2 * MSS);
-            t.cwnd = MSS;
+            // Zaman aşımı: tıkanıklık penceresi bir bölüme iner. Eşiği yalnızca
+            // verinin ilk zaman aşımı belirler (RFC 5681): kaybolan SYN'in ya da
+            // yinelenen denemenin "yoldaki verisi" ağın sığasını göstermez.
+            // Sıfır pencere yoklaması ise hiç tıkanıklık belirtisi değildir.
+            if t.snd_wnd > 0 {
+                if t.retries == 1 && t.snd_una != t.iss {
+                    t.ssthresh = (t.flight() / 2).max(2 * MSS);
+                }
+                t.cwnd = MSS;
+            }
             t.recover = None;
+            t.timeout_high = Some(t.snd_max);
             t.dup_acks = 0;
             t.rtt_probe = None;
             match t.state {
