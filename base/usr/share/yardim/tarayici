@@ -1,0 +1,47 @@
+AD
+    tarayici - grafik web tarayıcısı
+
+KULLANIM
+    tarayici [-c KÖKLER.pem] [--guvensiz] [ADRES | DOSYA | DİZİN]...
+
+AÇIKLAMA
+    Web sayfalarını kendi yazı tipleri, renkleri ve resimleriyle bir
+    masaüstü penceresinde gösterir. http, https (TLS 1.3 ve 1.2), yerel
+    dosya ve dizinleri açar; adres yerine sözcük yazılırsa web'de arar. Her
+    adres bir sekmede açılır; adres verilmezse yer imlerinin bulunduğu
+    başlangıç sayfası gelir.
+
+    Desteklenenler: CSS (flex, grid, tablo, yüzen ve konumlandırılmış
+    kutular, değişkenler, ortam sorguları), PNG, JPEG, GIF, BMP ve SVG
+    resimler, formlar, metin seçme, sayfada arama, yakınlaştırma, indirme.
+    Desteklenmeyenler: JavaScript, web yazı tipleri, WebP, ses ve video,
+    CSS döndürme ve canlandırmaları, formla dosya gönderme.
+
+    Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Yer
+    imleri gez ile ortaktır (~/.gez/yerimleri).
+
+TUŞLAR
+    Ctrl+L                adres çubuğu
+    Ctrl+T, Ctrl+W        yeni sekme, sekmeyi kapat
+    Ctrl+Tab, Ctrl+1..9   sekmeler arasında geç
+    Ctrl+Shift+T          kapatılan sekmeyi geri aç
+    Alt+Sol, Alt+Sağ      geri, ileri
+    F5, Esc               yenile, durdur
+    Ctrl+F, F3            sayfada bul, sonraki
+    Ctrl+D, Ctrl+B        yer imi ekle/çıkar, yer imleri
+    Ctrl+H, Ctrl+J        geçmiş, indirilenler
+    Ctrl++, Ctrl+-        yakınlaştır, uzaklaştır (Ctrl+0: %100)
+    Ctrl+S, Ctrl+U        sayfayı kaydet, kaynağını göster
+    Tab, Enter            bağlantı ve alanlar arasında gez, aç
+    Ctrl+tıklama          bağlantıyı yeni sekmede aç (orta düğme de olur)
+
+SEÇENEKLER
+    -c DOSYA      ek güvenilen kökler (PEM)
+    --guvensiz    sertifikaları denetleme (yalnızca deneme için)
+
+ÖRNEKLER
+    tarayici lua.org
+    tarayici /usr/share/yardim
+
+BAKINIZ
+    gez, fetch, masa

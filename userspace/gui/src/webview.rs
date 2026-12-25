@@ -381,7 +381,7 @@ impl View<'_> {
                     t.draw(c, r.x as f32, base, &f.placeholder, s.tint.unwrap_or(0x757575), s.tint.map_or(alpha, |t| alpha * (t >> 24) / 255), 0.0, 0.0);
                 }
                 let lay = EditLayout::new(f, s, r.w, r.h, z);
-                let (dx, dy) = lay.scroll(focus.map(|f| f.at), r.w, r.h, (self.field_scroll)(i));
+                let (dx, dy) = lay.scroll(focus.map(|k| lay.map(f, k.at)), r.w, r.h, (self.field_scroll)(i));
                 for l in &lay.lines {
                     let y = r.y + l.y - dy;
                     if y > r.bottom() || y + lay.line_h < r.y {
@@ -475,7 +475,7 @@ impl EditLayout {
     }
 
     /// Değerdeki bayt konumu → görünen metindeki konum
-    fn map(&self, f: &Field, at: usize) -> usize {
+    pub fn map(&self, f: &Field, at: usize) -> usize {
         if self.password { f.value[..at].chars().count() * '•'.len_utf8() } else { at }
     }
 
@@ -509,13 +509,13 @@ impl EditLayout {
         self.lines.last().map_or(0, |l| l.y + self.line_h)
     }
 
-    /// İmleci görünür tutan yatay kayma ve dikey kayma
+    /// İmleci görünür tutan yatay kayma ve dikey kayma; `caret` görünen metindeki
+    /// konumdur ([`EditLayout::map`])
     pub fn scroll(&self, caret: Option<usize>, w: i32, h: i32, dy: i32) -> (i32, i32) {
         if self.lines.len() > 1 || self.lines[0].y == 0 && self.line_h < h / 2 {
             return (0, dy.clamp(0, (self.height() - h).max(0)));
         }
         let Some(at) = caret else { return (0, 0) };
-        let at = if self.password { at.min(self.shown.len()) } else { at };
         let x = round(self.kind.width(self.shown.get(..at).unwrap_or(&self.shown)));
         ((x - w + 2).max(0), 0)
     }
@@ -1042,4 +1042,12 @@ fn blend_argb(a: u32, b: u32, k: f32) -> u32 {
     }
     let mix = |s: u32| (((ch(a, s) * aa * (1.0 - k) + ch(b, s) * ba * k) / alpha + 0.5) as u32).min(255) << s;
     ((alpha + 0.5) as u32) << 24 | mix(16) | mix(8) | mix(0)
+}
+
+/// Yazı öğesinde, sol kenarından `x` piksel uzaktaki noktaya en yakın bayt konumu
+pub fn text_index(d: &Draw, x: f32, zoom: f32) -> usize {
+    match &d.item {
+        Item::Text { text, style: s, extra, .. } => type_of(s, zoom).index_at(text, x, s.letter * zoom, (s.word + extra) * zoom),
+        _ => 0,
+    }
 }

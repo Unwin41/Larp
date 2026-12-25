@@ -322,6 +322,9 @@ impl Builder<'_> {
     fn node(&mut self, n: NodeId, style: &Rc<Style>, ctx: Ctx, parent: &Rc<Style>, sink: &mut Sink) {
         let doc = self.i.doc;
         if let Kind::Text(t) = &doc.nodes[n].kind {
+            if self.style(doc.nodes[n].parent).is_some_and(|p| p.shut) {
+                return;
+            }
             return self.text(t, style, ctx, sink);
         }
         let Some(s) = self.style(n).filter(|s| s.display != Display::None) else { return };
@@ -587,7 +590,10 @@ impl Builder<'_> {
         gen_item(self, false, out);
         for &c in doc.children(n) {
             if let Kind::Text(t) = &doc.nodes[c].kind {
-                self.text(t, s, ctx, &mut run);
+                // Öğeler arası boşluk, korunan (pre) boşlukta bile öğe oluşturmaz
+                if !(run.run.is_empty() && blank(t)) {
+                    self.text(t, s, ctx, &mut run);
+                }
                 continue;
             }
             let Some(cs) = self.style(c).filter(|s| s.display != Display::None) else { continue };

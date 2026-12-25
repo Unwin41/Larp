@@ -110,7 +110,7 @@ fn main() {
     let t5 = Instant::now();
     let height = if h > 0.0 { h } else { (page.height * zoom).max(700.0) };
     let mut c = Canvas::new(w as i32, height as i32, 0);
-    let v = View { page: &page, zoom, area: Rect::new(0, 0, w as i32, height as i32), scroll: (0.0, 0.0), layers: &|_| (0.0, 0.0), fields: &fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0 };
+    let v = View { page: &page, zoom, area: Rect::new(0, 0, w as i32, height as i32), scroll: (0.0, 0.0), layers: &|l| (0.0, page.layers[l].sticky.map_or(0.0, |s| -s.shift(0.0, view.1))), fields: &fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0 };
     v.paint(&mut c, &mut files);
     let t6 = Instant::now();
     eprintln!("ayrıştırma {:?}, stil {:?}, kutular {:?}, yerleşim {:?}, liste {:?}, çizim {:?}; {} kutu, {} çizim, {}×{}", t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5, tree.blocks, page.draws.len(), page.width, page.height);

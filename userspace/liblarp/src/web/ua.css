@@ -56,7 +56,6 @@ input:disabled, textarea:disabled, select:disabled, button:disabled { color: #80
 button:disabled { color: #a0a0a0 }
 summary { display: list-item; list-style: disclosure-open inside }
 details:not([open]) > summary { list-style: disclosure-closed inside }
-details:not([open]) > :not(summary) { display: none }
 q::before { content: "\201c" }
 q::after { content: "\201d" }
 ruby { display: inline }

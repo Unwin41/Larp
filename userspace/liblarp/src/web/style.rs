@@ -656,6 +656,12 @@ pub struct Style {
     pub fixed_table: bool,
     /// ::before/::after içeriği
     pub content: Option<String>,
+    /// `counter-reset`, `counter-increment`, `counter-set` (ad, değer)
+    pub counters: Option<Rc<[Vec<(String, i32)>; 3]>>,
+    /// `content-visibility: visible` (yalnızca `::details-content` için)
+    pub reveal: bool,
+    /// Kapalı `<details>`: doğrudan içindeki metin gizlidir
+    pub shut: bool,
 }
 
 impl Style {
@@ -752,6 +758,9 @@ impl Style {
             columns: None,
             fixed_table: false,
             content: None,
+            counters: None,
+            reveal: false,
+            shut: false,
         }
     }
 
@@ -816,7 +825,7 @@ static PROPS: &[&str] = &[
     "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
     "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
     "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
-    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "display", "empty-cells", "fill", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
+    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
     "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
     "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
     "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask",
@@ -1730,27 +1739,164 @@ fn marker(w: &str) -> Option<Marker> {
     })
 }
 
-/// `content` değeri: metinler ve `attr()`; tanınmayan parçalar boş sayılır
+/// `content` içindeki sayacın yeri: AÇ ad ARA biçim ARA ayraç KAPA; bütün
+/// stiller hesaplanınca [`count`] değerini yazar
+const COUNTER_OPEN: char = '\u{e000}';
+const COUNTER_SEP: char = '\u{e001}';
+const COUNTER_CLOSE: char = '\u{e002}';
+
+/// `content` parçaları; tırnaklı metinler boşluksuz da ayrılır
+fn pieces(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for w in words(s) {
+        let (mut from, mut quote, mut depth, mut skip) = (0, 0u8, 0i32, false);
+        for (i, c) in w.bytes().enumerate() {
+            match c {
+                _ if skip => skip = false,
+                b'\\' => skip = true,
+                _ if quote != 0 => {
+                    if c == quote {
+                        quote = 0;
+                        if depth == 0 {
+                            out.push(&w[from..=i]);
+                            from = i + 1;
+                        }
+                    }
+                }
+                b'"' | b'\'' => {
+                    if depth == 0 && i > from {
+                        out.push(&w[from..i]);
+                        from = i;
+                    }
+                    quote = c;
+                }
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        out.push(&w[from..=i]);
+                        from = i + 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if from < w.len() {
+            out.push(&w[from..]);
+        }
+    }
+    out
+}
+
+/// Sayaçları belge sırasında yürütüp `content` metinlerine yazar.
+struct Counting<'a> {
+    doc: &'a Document,
+    /// (ad, tanımlandığı derinlik, değer)
+    live: Vec<(String, usize, i32)>,
+}
+
+impl Counting<'_> {
+    fn apply(&mut self, s: &Style, depth: usize) {
+        let Some(c) = &s.counters else { return };
+        for (name, v) in &c[0] {
+            self.live.retain(|(n, d, _)| !(n == name && *d == depth));
+            self.live.push((name.clone(), depth, *v));
+        }
+        for (k, list) in [(1, &c[1]), (2, &c[2])] {
+            for (name, v) in list {
+                match self.live.iter_mut().rev().find(|l| l.0 == *name) {
+                    Some(l) => l.2 = if k == 1 { l.2.saturating_add(*v) } else { *v },
+                    None => self.live.push((name.clone(), depth, *v)),
+                }
+            }
+        }
+    }
+
+    fn fill(&self, text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(i) = rest.find(COUNTER_OPEN) {
+            out.push_str(&rest[..i]);
+            let body = &rest[i + COUNTER_OPEN.len_utf8()..];
+            let end = body.find(COUNTER_CLOSE).unwrap_or(body.len());
+            let mut parts = body[..end].split(COUNTER_SEP);
+            let (name, kind, sep) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next());
+            let show = |v: i32| match marker(kind).unwrap_or(Marker::Number('1')) {
+                Marker::Number(k) => super::layout::number(v as i64, k),
+                Marker::Zero => alloc::format!("{v:02}"),
+                Marker::Disc => String::from("•"),
+                Marker::Circle => String::from("◦"),
+                Marker::Square => String::from("▪"),
+                _ => String::new(),
+            };
+            let all: Vec<String> = self.live.iter().filter(|l| l.0 == name).map(|l| show(l.2)).collect();
+            match (sep, all.last()) {
+                (Some(sep), Some(_)) => out.push_str(&all.join(sep)),
+                (None, Some(v)) => out.push_str(v),
+                (_, None) => out.push_str(&show(0)),
+            }
+            rest = body[end..].strip_prefix(COUNTER_CLOSE).unwrap_or("");
+        }
+        out.push_str(rest);
+        out
+    }
+
+    fn pseudo(&mut self, map: &mut BTreeMap<NodeId, Rc<Style>>, n: NodeId, depth: usize) {
+        let Some(s) = map.get_mut(&n) else { return };
+        self.apply(s, depth);
+        if let Some(t) = s.content.as_ref().filter(|t| t.contains(COUNTER_OPEN)) {
+            let t = self.fill(t);
+            Rc::make_mut(s).content = Some(t);
+        }
+    }
+
+    fn walk(&mut self, n: NodeId, out: &mut Styles, depth: usize) {
+        let Some(s) = out.nodes[n].clone().filter(|s| s.display != Display::None) else { return };
+        self.apply(&s, depth);
+        self.pseudo(&mut out.before, n, depth + 1);
+        for &c in self.doc.children(n) {
+            self.walk(c, out, depth + 1);
+        }
+        self.pseudo(&mut out.after, n, depth + 1);
+        // Çocukların tanımladığı sayaçların kapsamı biter
+        self.live.retain(|l| l.1 <= depth);
+    }
+}
+
+/// `content` değeri: metinler, `attr()` ve sayaçlar; tanınmayan parçalar boş sayılır
 fn content(raw: &str, doc: &Document, n: NodeId) -> Option<String> {
     let raw = raw.trim();
     let l = raw.to_ascii_lowercase();
     if matches!(l.as_str(), "none" | "normal") {
         return None;
     }
+    // Simge yazı tiplerinin özel alan karakterleri çizilemez
+    let plain = |s: &str| s.chars().filter(|c| !matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')).collect::<String>();
     let mut out = String::new();
-    for w in words(split_top(raw, b'/')[0]) {
+    for w in pieces(split_top(raw, b'/')[0]) {
         if w.starts_with(['"', '\'']) {
-            out.push_str(&unquote(w));
+            out.push_str(&plain(&unquote(w)));
         } else if let Some(a) = w.strip_prefix("attr(").and_then(|a| a.strip_suffix(')')) {
-            out.push_str(selector::attr(doc, n, &a.trim().to_ascii_lowercase()).unwrap_or(""));
+            out.push_str(&plain(selector::attr(doc, n, &a.trim().to_ascii_lowercase()).unwrap_or("")));
+        } else if let Some((all, a)) = w.strip_prefix("counter(").map(|a| (false, a)).or(w.strip_prefix("counters(").map(|a| (true, a))) {
+            let a: Vec<&str> = split_top(a.strip_suffix(')').unwrap_or(a), b',').into_iter().map(str::trim).collect();
+            let sep = if all { a.get(1).map(|s| plain(&unquote(s))) } else { None };
+            out.push(COUNTER_OPEN);
+            out.push_str(a[0]);
+            out.push(COUNTER_SEP);
+            out.push_str(a.get(1 + all as usize).unwrap_or(&""));
+            if let Some(s) = sep {
+                out.push(COUNTER_SEP);
+                out.push_str(&s);
+            }
+            out.push(COUNTER_CLOSE);
         } else if w == "open-quote" {
             out.push('“');
         } else if w == "close-quote" {
             out.push('”');
         }
     }
-    // Simge yazı tiplerinin özel alan karakterleri çizilemez
-    Some(out.chars().filter(|c| !matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')).collect())
+    Some(out)
 }
 
 /// `var(--x, yedek)` yerine değerini koyar; bulunamazsa None.
@@ -2390,6 +2536,20 @@ impl Env<'_> {
             "column-count" | "columns" => s.columns = words(v).iter().find_map(|w| number(w, u)).filter(|n| *n >= 1.0).map(|n| n.min(50.0) as usize),
             "table-layout" => s.fixed_table = v == "fixed",
             "content" => s.content = content(raw, self.doc, self.node),
+            "content-visibility" => s.reveal = v == "visible",
+            "counter-reset" | "counter-increment" | "counter-set" => {
+                let k = ["counter-reset", "counter-increment", "counter-set"].iter().position(|p| *p == name)?;
+                let mut list: Vec<(String, i32)> = Vec::new();
+                for w in words(raw).into_iter().filter(|w| *w != "none") {
+                    match (num::parse(w), list.last_mut()) {
+                        (Some(n), Some(l)) => l.1 = n as i32,
+                        _ => list.push((w.to_owned(), (k == 1) as i32)),
+                    }
+                }
+                let mut all = s.counters.as_ref().map_or_else(Default::default, |c| (**c).clone());
+                all[k] = list;
+                s.counters = Some(Rc::new(all));
+            }
             _ => return None,
         }
         Some(())
@@ -2754,7 +2914,16 @@ impl Cascade<'_> {
                 }
             }
             if doc.tag(n) != "svg" {
+                // Kapalı <details>: özet dışındakiler sayfanın kuralları ne derse desin gizlidir
+                let shut = doc.tag(n) == "details" && doc.attr(n, "open").is_none() && !self.compute(n, &s, Some(Generated::Details)).is_some_and(|p| p.reveal);
+                if shut {
+                    Rc::make_mut(&mut s).shut = true;
+                }
+                let summary = doc.children(n).iter().copied().find(|&c| doc.tag(c) == "summary");
                 for &c in doc.children(n) {
+                    if shut && Some(c) != summary {
+                        continue;
+                    }
                     self.walk(c, &s, out, depth + 1);
                 }
             }
@@ -2788,6 +2957,9 @@ pub fn compute(doc: &Document, ua: &Sheet, author: &Sheet, media: Media) -> Styl
     c.rem = html.font_size;
     let mut out = Styles { html: html.clone(), nodes: alloc::vec![None; doc.nodes.len()], before: BTreeMap::new(), after: BTreeMap::new() };
     c.walk(0, &html, &mut out, 0);
+    if out.before.values().chain(out.after.values()).any(|s| s.content.as_ref().is_some_and(|t| t.contains(COUNTER_OPEN))) {
+        Counting { doc, live: Vec::new() }.walk(0, &mut out, 0);
+    }
     out
 }
 

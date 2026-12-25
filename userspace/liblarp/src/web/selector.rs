@@ -104,6 +104,8 @@ pub enum Generated {
     Placeholder,
     /// İlerleme çubuğunun dolu bölümü
     Bar,
+    /// `::details-content`
+    Details,
 }
 
 #[derive(Debug, Default)]
@@ -468,6 +470,7 @@ impl Parser<'_> {
             "after" => return Some(Err(Generated::After)),
             "placeholder" | "-webkit-input-placeholder" | "-moz-placeholder" => return Some(Err(Generated::Placeholder)),
             "-webkit-progress-value" | "-moz-progress-bar" => return Some(Err(Generated::Bar)),
+            "details-content" => return Some(Err(Generated::Details)),
             _ if element => return None,
             _ => {}
         }

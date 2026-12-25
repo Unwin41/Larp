@@ -2308,7 +2308,7 @@ pub fn file_icon(name: &str) -> Icon {
     match ext {
         "txt" | "md" | "rs" | "c" | "h" | "lua" | "sh" | "conf" | "cfg" | "ini" | "log" | "json" | "toml" | "html"
         | "css" | "csv" => Icon::TextFile,
-        "png" | "bmp" | "jpg" | "jpeg" | "ppm" => Icon::Image,
+        "png" | "bmp" | "jpg" | "jpeg" | "ppm" | "gif" | "svg" => Icon::Image,
         "wav" | "flac" => Icon::Audio,
         _ => Icon::File,
     }

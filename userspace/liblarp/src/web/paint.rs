@@ -14,7 +14,7 @@ use super::boxes::{Content, Deco, NONE, Target};
 use super::flow::{self, Frag, Layer as Kind, Run};
 use super::html::{Document, NodeId};
 use super::selector::HTML;
-use super::style::{Len, Position, Style};
+use super::style::{Len, LenKind, Position, Style};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rect {
@@ -75,7 +75,36 @@ pub struct Layer {
     pub node: NodeId,
     /// Kaydırılabilir eksenler ve en büyük kaydırma
     pub scroll: (f32, f32),
+    pub sticky: Option<Sticky>,
     can: (bool, bool),
+}
+
+/// `position: sticky`: sayfa kaydıkça kapsayanının içinde görünür kalan kutu
+#[derive(Clone, Copy, Debug)]
+pub struct Sticky {
+    pub top: Option<Len>,
+    pub bottom: Option<Len>,
+    /// Kutunun akıştaki yeri ve kapsayanının dikey sınırları
+    pub y: (f32, f32),
+    pub within: (f32, f32),
+}
+
+impl Sticky {
+    /// Sayfa `scroll` kadar kaydırılmışken aşağı kayma
+    pub fn shift(&self, scroll: f32, view: f32) -> f32 {
+        let at = |l: Len| l.px + l.pct * view;
+        let mut s = 0.0;
+        if let Some(t) = self.top {
+            s = (scroll + at(t) - self.y.0).min(self.within.1 - self.y.1).max(0.0);
+        }
+        if let Some(b) = self.bottom {
+            let over = self.y.1 + s - (scroll + view - at(b));
+            if over > 0.0 {
+                s = (s - over).max((self.within.0 - self.y.0).min(0.0));
+            }
+        }
+        s
+    }
 }
 
 pub struct Page {
@@ -201,12 +230,22 @@ pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
 
 /// Kendi yığın bağlamını kurar mı
 fn is_context(s: &Style) -> bool {
-    s.z.is_some() || s.opacity < 1.0 || s.position == Position::Fixed || s.shift != (Len::ZERO, Len::ZERO)
+    s.z.is_some() || s.opacity < 1.0 || matches!(s.position, Position::Fixed | Position::Sticky) || s.shift != (Len::ZERO, Len::ZERO)
 }
 
 impl Painter {
     fn cx(&self, f: &Frag, cx: Cx) -> Cx {
         Cx { alpha: cx.alpha * f.block.style.opacity, ..cx }
+    }
+
+    fn clipped(&self, mut l: usize) -> bool {
+        while l != 0 {
+            if self.layers[l].clip.is_some() || self.layers[l].fixed {
+                return true;
+            }
+            l = self.layers[l].parent;
+        }
+        false
     }
 
     /// İçeriğin çizileceği katman
@@ -224,7 +263,7 @@ impl Painter {
         if !s.clip_y {
             (r.y, r.h) = (-FAR, 2.0 * FAR);
         }
-        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), can: (s.scroll_x, s.scroll_y) });
+        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), sticky: None, can: (s.scroll_x, s.scroll_y) });
         Cx { layer: self.layers.len() - 1, ..cx }
     }
 
@@ -325,6 +364,13 @@ impl Painter {
                 let mut kcx = cx;
                 if ks.position == Position::Fixed {
                     self.layers.push(Layer { parent: 0, fixed: true, node: k.frag.block.node, ..Layer::default() });
+                    kcx.layer = self.layers.len() - 1;
+                }
+                // Kendi kaydırması olan kutunun içindekiler yerinde kalır
+                if ks.position == Position::Sticky && !self.clipped(cx.layer) {
+                    let side = |l: Len| Some(l).filter(|l| l.kind == LenKind::Fixed);
+                    let sticky = Sticky { top: side(ks.inset[0]), bottom: side(ks.inset[2]), y: (ky, ky + k.frag.h), within: (content.y, content.bottom()) };
+                    self.layers.push(Layer { parent: cx.layer, node: k.frag.block.node, sticky: Some(sticky), ..Layer::default() });
                     kcx.layer = self.layers.len() - 1;
                 }
                 let outer = if is_context(ks) { None } else { Some(&mut *later) };
