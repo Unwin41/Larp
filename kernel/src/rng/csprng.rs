@@ -218,44 +218,53 @@ pub fn words_ok(w: &[u64]) -> bool {
 /// titreşim olduğunu kabaca sayar. Komut sayısı veriye bağlı kod ölçülmemelidir:
 /// süresi, saat hiç titreşmese de gürültü gibi görünür.
 ///
-/// Bu bir ölçüm değil, sezgisel bir alt tahmindir. Yakaladıkları: duran ya da
-/// sabit hızlı saat, üçüncü dereceye kadar düzgün değişim, `LAGS` ölçüme kadar
-/// yinelenen döngüler (üzerine sabit eğim binmiş olsa da) ve bloğun çoğunda aynı
-/// değerin görülmesi. Yakalayamadıkları: daha uzun döngüler ve gürültüye
-/// benzeyen ama kestirilebilir (ör. öykünücünün ürettiği) diziler. Bu yüzden
-/// sekiz iyi ölçüme bir bit yazılır ve varsa başka kaynaklar da istenir.
+/// Her ölçümü bir dizi basit kural önceden kestirmeye çalışır: `k` ölçüm önceki
+/// değer (`k` ≤ `LAGS`), aynı şey sabit eğimle, üçüncü dereceye kadar düzgün
+/// değişim ve bloğun en sık değeri. Bloğun en başarılı kuralının *yanıldığı* her
+/// sekiz ölçüme bir bit yazılır. Böylece birkaç değere toplanan süreler de hakkı
+/// kadar sayılır: TSC'si onlarca birimlik adımlarla ilerleyen (AMD) işlemcide
+/// değerlerin rastlantıyla yinelenmesi kestirilebilirlik değildir.
+///
+/// Bu bir ölçüm değil, sezgisel bir alt tahmindir. Yakalayamadıkları: `LAGS`'tan
+/// uzun döngüler ve gürültüye benzeyen ama kestirilebilir (ör. öykünücünün
+/// ürettiği) diziler. Bu yüzden pay düşük tutulur ve varsa başka kaynaklar da
+/// istenir.
 pub struct JitterMeter {
     /// Son süre ve onun 1., 2., 3. farkları
     diffs: [u64; 4],
-    /// Son `LAGS` süre ve birinci farkları
-    history: [[u64; 2]; JitterMeter::LAGS],
-    /// Blok içinde, `k + 1` ölçüm öncesine bakarak doğru kestirilen ölçümler
-    hits: [u32; JitterMeter::LAGS],
+    /// Bloktaki süreler; önceki bloğun sonu geçmiş olarak durur
+    block: [u64; Self::LAGS + 1 + Self::BLOCK],
+    /// `k + 1` ölçüm öncesine bakan kuralların bu bloktaki isabetleri: aynı
+    /// değer, aynı artış
+    lag_hits: [[u32; 2]; Self::LAGS],
+    /// 1., 2., 3. farkın değişmediğini varsayan kuralların isabetleri
+    diff_hits: [u32; 3],
     n: usize,
-    block_good: u32,
-    good: u32,
+    bits: u32,
 }
 
 impl Default for JitterMeter {
     fn default() -> Self {
         JitterMeter {
             diffs: [0; 4],
-            history: [[0; 2]; Self::LAGS],
-            hits: [0; Self::LAGS],
+            block: [0; Self::LAGS + 1 + Self::BLOCK],
+            lag_hits: [[0; 2]; Self::LAGS],
+            diff_hits: [0; 3],
             n: 0,
-            block_good: 0,
-            good: 0,
+            bits: 0,
         }
     }
 }
 
 impl JitterMeter {
-    /// Bir bit için gereken iyi ölçüm (tahmin bilerek düşük tutulur).
+    /// Bir bit için kestirilememesi gereken ölçüm (tahmin bilerek düşük tutulur).
     pub const SAMPLES_PER_BIT: u32 = 8;
     /// Aranan en uzun döngü
     pub const LAGS: usize = 64;
     /// Karar bir blok ölçüm için topluca verilir.
     const BLOCK: usize = 256;
+    /// Blok başlamadan önceki ölçümler (artış için bir fazlası gerekir)
+    const PAST: usize = Self::LAGS + 1;
 
     /// `d`: işin bu kez sürdüğü zaman
     pub fn sample(&mut self, d: u64) {
@@ -265,34 +274,40 @@ impl JitterMeter {
             *d = x;
             x = x.wrapping_sub(p);
         }
-        let cur = [self.diffs[0], self.diffs[1]];
-        let mut predicted = cur[0] == 0 || self.diffs.iter().zip(prev).any(|(d, p)| *d == p);
-        for lag in 1..=Self::LAGS {
-            let old = self.history[(self.n + Self::LAGS - lag) % Self::LAGS];
-            if old[0] == cur[0] || old[1] == cur[1] {
-                self.hits[lag - 1] += 1;
-                // Az önce görülen değer yeni bilgi sayılmaz.
-                predicted |= lag <= 4;
-            }
+        for (h, (d, p)) in self.diff_hits.iter_mut().zip(self.diffs.iter().zip(prev).skip(1)) {
+            *h += (*d == p) as u32;
         }
-        // İlk ölçümler yalnızca geçmişi doldurur.
-        if self.n >= Self::LAGS && !predicted {
-            self.block_good += 1;
+        let at = Self::PAST + self.n % Self::BLOCK;
+        self.block[at] = d;
+        for (k, h) in self.lag_hits.iter_mut().enumerate() {
+            let (old, older) = (self.block[at - k - 1], self.block[at - k - 2]);
+            h[0] += (old == d) as u32;
+            h[1] += (old.wrapping_sub(older) == self.diffs[1]) as u32;
         }
-        self.history[self.n % Self::LAGS] = cur;
         self.n += 1;
         if self.n % Self::BLOCK == 0 {
-            // Tek bir uzaklık bloğun yarısını kestirebiliyorsa blok sayılmaz.
-            if self.hits.iter().all(|&h| h as usize <= Self::BLOCK / 2) {
-                self.good += self.block_good;
-            }
-            self.block_good = 0;
-            self.hits = [0; Self::LAGS];
+            self.finish_block();
         }
     }
 
+    fn finish_block(&mut self) {
+        let mut sorted = [0u64; Self::BLOCK];
+        sorted.copy_from_slice(&self.block[Self::PAST..]);
+        sorted.sort_unstable();
+        let common = sorted.chunk_by(|a, b| a == b).map(|run| run.len() as u32).max().unwrap_or(0);
+        let best = self.lag_hits.iter().flatten().chain(&self.diff_hits).fold(common, |a, &b| a.max(b));
+        // Dörtte üçünü bir kural biliyorsa kalanı da (kesme gibi) seyrek bozulmadır:
+        // blok hiç sayılmaz. İlk bloğun geçmişi yoktur, yalnızca geçmiş olur.
+        if self.n > Self::BLOCK && best <= Self::BLOCK as u32 * 3 / 4 {
+            self.bits += (Self::BLOCK as u32 - best) / Self::SAMPLES_PER_BIT;
+        }
+        self.block.copy_within(Self::BLOCK.., 0);
+        self.lag_hits = [[0; 2]; Self::LAGS];
+        self.diff_hits = [0; 3];
+    }
+
     pub fn bits(&self) -> u32 {
-        self.good / Self::SAMPLES_PER_BIT
+        self.bits
     }
 }
 

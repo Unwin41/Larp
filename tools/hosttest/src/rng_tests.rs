@@ -298,6 +298,31 @@ fn noisy_clock_earns_bounded_entropy() {
     assert!((800..=10_000 / JitterMeter::SAMPLES_PER_BIT).contains(&bits), "{bits}");
 }
 
+/// TSC'si büyük adımlarla ilerleyen işlemci (AMD): süreler birkaç değere toplanır
+/// ama hangisinin geleceği yine bilinmez. Eskiden hiç sayılmıyor, /dev/random
+/// böyle makinede açılmıyordu. Adım büyüdükçe sayılan bit azalmalı.
+#[test]
+fn coarse_clock_still_earns_entropy() {
+    let earned = |step: u64| {
+        let mut x = 1u64;
+        measured(std::iter::from_fn(move || {
+            // Altı küçük gürültünün toplamı: çan biçimli, 500 ± 60 kadar
+            let sum: u64 = (0..6)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    x >> 58
+                })
+                .sum();
+            Some((300 + sum) / step * step)
+        }))
+    };
+    let bits: Vec<u32> = [1, 20, 40, 80].map(earned).to_vec();
+    assert!(bits.iter().all(|&b| b >= 256), "{bits:?}");
+    assert!(bits.windows(2).all(|w| w[0] > w[1]), "{bits:?}");
+    // Neredeyse hep aynı değer: yetersiz
+    assert_eq!(earned(400), 0);
+}
+
 /// Kesme biriktiricisi tersinir: farklı geçmişler aynı olaylarla birleşmez.
 #[test]
 fn fast_mix_keeps_history_distinct() {
