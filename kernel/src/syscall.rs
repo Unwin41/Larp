@@ -815,7 +815,7 @@ fn sys_poll(p: &Arc<Process>, a: [usize; 6]) -> KResult<usize> {
     let deadline = if a[2] == usize::MAX {
         u64::MAX
     } else {
-        crate::time::uptime_ns() + a[2] as u64 * 1_000_000
+        crate::time::uptime_ns().saturating_add((a[2] as u64).saturating_mul(1_000_000))
     };
 
     loop {

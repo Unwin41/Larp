@@ -436,6 +436,24 @@ fn child_mode(what: &str) -> i32 {
             m2.as_mut_slice()[..5].copy_from_slice(b"selam");
             0
         }
+        "bos-munmap" => {
+            // Kod, yığın ve heap'in arasında kalan boş alan (4 GiB .. 64 GiB) ve
+            // mmap alanının ötesi (32 TiB .. 96 TiB)
+            let ok = larp::sys::munmap(0x1_0000_0000, 0xF_0000_0000).is_ok()
+                && larp::sys::munmap(0x2000_0000_0000, 0x4000_0000_0000).is_ok();
+            !ok as i32
+        }
+        "mmap-sonu" => {
+            // 64 GiB'lık bölgeler: yer ayrılmaz, yalnızca adres tükenir.
+            for _ in 0..2100 {
+                match larp::sys::mmap(1 << 36, mem::PROT_RW) {
+                    Ok(a) if a + (1 << 36) <= 0x7fff_ffff_f000 => {}
+                    Ok(_) => return 1,
+                    Err(e) => return (e.0 != larp::abi::errno::ENOMEM) as i32,
+                }
+            }
+            2
+        }
         "mprotect" => {
             let Ok(mut m) = mem::map_anon(4096, mem::PROT_RW) else { return 10 };
             m.as_mut_slice()[0] = 1;
@@ -718,6 +736,41 @@ fn recurse(n: u64, buf: &mut [u8; 4096]) -> u64 {
     recurse(n + 1, &mut local) + local[0] as u64
 }
 
+/// Sınır değerler: kullanıcının verdiği adres ve süreler çekirdeği bozmamalı
+/// (varsayılan derlemede tamsayı taşması da çekirdek paniğidir).
+fn limit_tests() {
+    use larp::abi::errno::EINVAL;
+    use larp::sys;
+    let einval = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(EINVAL);
+    check(
+        "sınır: munmap çekirdek belleğine dokunamaz",
+        [0xffff_ffff_8000_0000, 0xffff_8000_0000_0000, 0x8000_0000_0000].iter().all(|&a| einval(sys::munmap(a, 4096)))
+            && einval(sys::munmap(0x7fff_ffff_f000, 8192)),
+    );
+    check("sınır: munmap taşan uzunluk → EINVAL", einval(sys::munmap(4096, usize::MAX)) && einval(sys::munmap(4096, usize::MAX - 8191)));
+    let t = time::monotonic_ns();
+    let c = child("bos-munmap").spawn().ok().and_then(|c| c.wait().ok());
+    check("sınır: dev boş aralıkta munmap takılmaz", c == Some(0) && time::monotonic_ns() - t < 2_000_000_000);
+    let c = child("mmap-sonu").spawn().ok().and_then(|c| c.wait().ok());
+    check("sınır: mmap alanı bitince ENOMEM", c == Some(0));
+    let zero = File::open("/dev/zero").unwrap();
+    check("sınır: dosya eşlemede taşan konum → hata", mem::map_file(&zero, !0xfff, 8192, mem::PROT_READ, false).is_err());
+
+    // Bitmeyecek kadar uzun süreler; hepsi hemen dönecek durumda çağrılır.
+    let long = usize::MAX - 1;
+    let mut pf = [larp::abi::PollFd { fd: zero.fd() as i32, events: larp::abi::POLL_IN, revents: 0 }];
+    check("sınır: poll'da çok uzun süre", sys::call(sys::nr::POLL, &[pf.as_mut_ptr() as usize, 1, long]).ok() == Some(1));
+    let _ = sys::call(sys::nr::ALARM, &[long]);
+    check("sınır: alarm'da çok uzun süre", sys::call(sys::nr::ALARM, &[0]).is_ok_and(|left| left > long / 4));
+    let ok = (|| -> Option<bool> {
+        let u = larp::net::UdpSocket::bind(40123).ok()?;
+        u.send_to(b"x", [127, 0, 0, 1], 40123).ok()?;
+        let mut b = [0u8; 4];
+        Some(u.recv_from(&mut b, Some(long as u64)).ok()?.0 == 1)
+    })();
+    check("sınır: recvfrom'da çok uzun süre", ok == Some(true));
+}
+
 fn uaccess_tests() {
     use larp::sys;
     let efault = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(larp::abi::errno::EFAULT);
@@ -728,6 +781,7 @@ fn uaccess_tests() {
         efault(sys::call(sys::nr::READ, &[0, 0xffff_8000_0010_0000, 16])),
     );
     check("işaretçi: taşan uzunluk → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0x7fff_ffff_f000, usize::MAX / 2])));
+    limit_tests();
     // Bir iş parçacığı yazarken diğeri arabelleği bırakır: çekirdek çökmemeli.
     let mut ok = true;
     for _ in 0..20 {

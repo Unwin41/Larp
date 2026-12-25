@@ -91,7 +91,7 @@ impl UdpSock {
             got.is_some() || err.is_some() || nonblock
         };
         let ok = match timeout_ms {
-            Some(t) => self.wq.wait_until_timeout(&mut cond, t * 1_000_000),
+            Some(t) => self.wq.wait_until_timeout(&mut cond, t.saturating_mul(1_000_000)),
             None => self.wq.wait_until(&mut cond),
         };
         if let Some(g) = got {
