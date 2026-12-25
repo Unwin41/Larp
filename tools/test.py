@@ -81,7 +81,7 @@ def make_ext2(work):
 
 
 class Vm:
-    def __init__(self, iso, work, bios=False, smp=2, mem="1G", boot_disk=None):
+    def __init__(self, iso, work, bios=False, smp=2, mem="1G", boot_disk=None, cpu="max", extra=()):
         self.work = work
         self.iso = iso
         self.serial_path = os.path.join(work, "serial.sock")
@@ -111,7 +111,7 @@ class Vm:
                 disks += ["-device", "usb-ehci,id=ehci", "-drive", f"if=none,id=usbst,format=raw,file={self.stick}",
                           "-device", "usb-storage,bus=ehci.0,drive=usbst"]
         args = [
-            "qemu-system-x86_64", "-M", "q35", "-cpu", "max", "-m", mem, "-smp", str(smp),
+            "qemu-system-x86_64", "-M", "q35", "-cpu", cpu, "-m", mem, "-smp", str(smp),
             "-display", "none", "-no-reboot",
             "-chardev", f"socket,id=s0,path={self.serial_path},server=on,wait=off",
             "-serial", "chardev:s0",
@@ -126,7 +126,8 @@ class Vm:
             "-device", "usb-kbd,bus=xhci.0,port=1.1", "-device", "usb-mouse,bus=xhci.0,port=1.2",
         ]
         args += os.environ.get("LARP_QEMU_EXTRA", "").split()
-        if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
+        args += extra
+        if "-icount" not in extra and os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK):
             args += ["-accel", "kvm"]
         if not bios:
             fw = ovmf()
@@ -136,6 +137,7 @@ class Vm:
             shutil.copy(fw[1], vars_copy)
             args += ["-drive", f"if=pflash,unit=0,format=raw,file={fw[0]},readonly=on",
                      "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}"]
+        self.installed = None  # install_larp çıktısı
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(os.path.join(work, "qemu.err"), "w"))
         self.buf = ""
         self.lock = threading.Lock()
@@ -465,9 +467,18 @@ def extract(img, start, size, out):
             left -= len(b)
 
 
-def boot_installed(img, work, bios=False):
+def install_larp(vm):
+    """vdc'ye `kur` ile kurar (senaryolar arasında bir kez); kur'un çıktısını döner."""
+    if vm.installed is None:
+        rc, out = run_with_password(vm, "su -c 'echo evet | kur vdc'", ["larp"], 300)
+        expect(rc == 0 and "Kurulum tamamlandı" in out, "kur başarısız:\n" + out)
+        vm.installed = out
+    return vm.installed
+
+
+def boot_installed(img, work, bios=False, cpu="max"):
     os.makedirs(work, exist_ok=True)
-    vm = Vm(None, work, bios=bios, boot_disk=img)
+    vm = Vm(None, work, bios=bios, boot_disk=img, cpu=cpu)
     if not vm.wait_for(r"larp@larp", 120):
         vm.proc.kill()
         raise Fail("kurulu diskten açılmadı:\n" + vm.text()[-2000:])
@@ -504,8 +515,7 @@ def t_partitions(vm):
 
 def t_install(vm):
     """kur: diske kurulum, kurulu diskten UEFI ve BIOS ile açılış, kalıcılık."""
-    rc, out = run_with_password(vm, "su -c 'echo evet | kur vdc'", ["larp"], 300)
-    expect(rc == 0 and "Kurulum tamamlandı" in out, "kur başarısız:\n" + out)
+    out = install_larp(vm)
     bios = "UEFI ya da BIOS" in out
     expect(bios, "BIOS önyükleme kodu kurulamadı:\n" + out)
     img = os.path.join(vm.work, "kurulu.img")
@@ -542,6 +552,83 @@ def t_install(vm):
     expect(rc == 0, "iki açılıştan sonra e2fsck hata buldu:\n" + out)
     expect("clean" in out or "temiz" in out or rc == 0, out)
     os.remove(root)
+
+
+def disk_seed(img):
+    """Kurulu görüntünün kökündeki rastgele tohum (debugfs ile, ana makineden)."""
+    start = gpt_parts(img)[-1][1]
+    r = subprocess.run(["debugfs", "-R", "cat /etc/rastgele-tohum", f"{img}?offset={start}"], capture_output=True)
+    expect(len(r.stdout) == 33 and any(r.stdout[:32]), f"tohum dosyası okunamadı: {r.stdout!r} {r.stderr[-300:]!r}")
+    expect(r.stdout[32] == 1, "tohum, hazır üreteçten çıktığı hâlde işaretli değil")
+    return r.stdout[:32]
+
+
+def t_random(vm):
+    """Saklanan tohum açılışta ve kapanışta yenilenir ve gizli kalır; RDRAND'sız
+    işlemcide de üreteç hazır olur; aynı diskin iki kopyası farklı çıktı verir.
+    Sonuncusu tohumun işe yaradığını göstermez (saatle tohumlanan eski üreteç de
+    geçerdi); yalnızca aynı tohumla açılmanın yinelemeye yol açmadığını gösterir."""
+    ready = r"Rastgele\s+: ChaCha20; (.*); saat titreşimi (\d+) bit"
+    m = re.search(ready, vm.text())
+    expect(m and "RDRAND" in m.group(1), "açılışta üreteç satırı ya da RDRAND yok")
+    install_larp(vm)
+    initial = disk_seed(vm.install)
+    outputs, seeds = [], [initial]
+    for name, cpu in (("rastgele1", "max"), ("rastgele2", "max,rdrand=off,rdseed=off")):
+        img = os.path.join(vm.work, name + ".img")
+        subprocess.run(["cp", "--sparse=always", vm.install, img], check=True)
+        vm2 = boot_installed(img, os.path.join(vm.work, name), cpu=cpu)
+        try:
+            text = vm2.text()
+            expect("henüz hazır değil" not in text and "tohum yazılamadı" not in text, "üreteç uyarısı:\n" + text[-2000:])
+            expect("tohum yüklendi ve yenilendi" in text, "saklanan tohum yüklenmedi")
+            if "rdrand=off" in cpu:
+                expect("işlemci üreteci yok" in re.search(ready, text).group(1), "RDRAND kapatılamadı")
+            outputs.append(ok_run(vm2, "head -c 48 /dev/random | hexdump"))
+            ok_run(vm2, "ls -l /etc/rastgele-tohum", contains=["-rw------- root"])
+            # kur, kopyalarken kapattığı kök dizini açmış; parolalar kapalı kalmış olmalı
+            ok_run(vm2, "ls -ld / /etc/shadow", contains=["drwxr-xr-x root", "-rw------- root"])
+            rc, out = vm2.run("cat /etc/rastgele-tohum")
+            expect(rc != 0 and "erişim reddedildi" in out, "sıradan kullanıcı tohumu okudu")
+            # Makine şimdi çökse bile diskteki tohum kullanılmamış olmalı.
+            seeds.append(disk_seed(img))
+            vm2.type("shutdown\r")
+            vm2.proc.wait(60)
+        finally:
+            vm2.stop(5)
+        seeds.append(disk_seed(img))
+        os.remove(img)
+    expect(outputs[0] != outputs[1], "iki açılış aynı rastgele baytları verdi:\n" + outputs[0])
+    expect(len(set(seeds)) == len(seeds), f"tohum yinelendi: {[s.hex() for s in seeds]}")
+
+
+def t_random_not_ready(vm):
+    """Entropisiz makine: RDRAND kapalı, `-icount` ile TSC yürütülen komut sayısı
+    (titreşmez). Üreteç hazır olmadan /dev/random veri vermez; aygıt kesmeleri
+    birikince hazır olur ve bekleyen okuyucu uyanır."""
+    work = os.path.join(vm.work, "hazirdegil")
+    os.makedirs(work, exist_ok=True)
+    # -icount KVM'de yoktur; x2APIC yazmaçlarıyla da QEMU'yu durdurur ("Bad icount read").
+    poor = Vm(vm.iso, work, smp=1,
+              cpu="max,rdrand=off,rdseed=off,x2apic=off,tsc-deadline=off", extra=["-accel", "tcg", "-icount", "shift=4"])
+    try:
+        expect(poor.wait_for(r"larp@larp", 240) is not None, "entropisiz makine açılmadı")
+        time.sleep(1)
+        poor.run("keymap us")
+        expect("üreteç henüz hazır değil" in poor.text(), "üreteç entropisiz makinede hazır oldu")
+        out = ok_run(poor, "systest child hazir-degil", 60)
+        expect(out.count("[ OK ]") == 7 and "HATA" not in out, "hazır değilken davranış:\n" + out)
+        # Okuyucu beklerken diskten okuyarak kesme biriktir (64 kesme = 1 bit).
+        poor.type("systest child rastgele-oku &\r")
+        time.sleep(2)
+        expect("okundu:" not in poor.text(), "okuyucu beklemeden veri aldı")
+        rc, out = run_with_password(poor, "su -c 'cat /dev/vda > /dev/null'", ["larp"], 300)
+        expect(rc == 0, "disk okunamadı:\n" + out)
+        expect(poor.wait_for(r"okundu: [0-9a-f]{32}", 60) is not None, "üreteç hazır olunca okuyucu uyanmadı")
+        expect("Rastgele üreteç hazır" in poor.text(), "hazır olma günlüğe yazılmadı")
+    finally:
+        poor.proc.kill()
+        poor.proc.wait()
 
 
 def t_shell(vm):
@@ -2095,6 +2182,8 @@ TESTS = [
     ("ext2", t_ext2),
     ("bölümler", t_partitions),
     ("kurulum", t_install),
+    ("rastgele", t_random),
+    ("rastgele-hazırdeğil", t_random_not_ready),
     ("kabuk", t_shell),
     ("iş-denetimi", t_jobs),
     ("kullanıcılar", t_users),

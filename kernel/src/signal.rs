@@ -564,13 +564,14 @@ pub fn alarm(p: &Process, ms: u64) -> usize {
         let mut a = ALARMS.lock();
         let prev = a.remove(&p.pid).map(|d| d.saturating_sub(now)).unwrap_or(0);
         if ms > 0 {
-            a.insert(p.pid, now + ms);
+            a.insert(p.pid, now.saturating_add(ms));
         }
         prev
     };
     ALARM_SEQ.fetch_add(1, Ordering::AcqRel);
     ALARM_WQ.wake_all();
-    prev as usize
+    // Negatif değerler hata sayılır: çok uzun süre öyle görünmesin.
+    prev.min(isize::MAX as u64) as usize
 }
 
 /// Süreç bitince alarmını kaldırır.
@@ -602,7 +603,7 @@ pub fn init() {
             match next {
                 Some(d) => {
                     let wait = d.saturating_sub(crate::time::uptime_ms()).max(1);
-                    ALARM_WQ.wait_until_timeout_uninterruptible(cond, wait * 1_000_000);
+                    ALARM_WQ.wait_until_timeout_uninterruptible(cond, wait.saturating_mul(1_000_000));
                 }
                 None => ALARM_WQ.wait_until_uninterruptible(cond),
             }

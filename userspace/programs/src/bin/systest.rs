@@ -108,14 +108,8 @@ fn main() -> i32 {
             .map(|v| v.contains("Larp"))
             .unwrap_or(false),
     );
-    let mut rnd = [0u8; 16];
-    check(
-        "/dev/random",
-        File::open("/dev/random")
-            .and_then(|f| f.read(&mut rnd))
-            .ok()
-            == Some(16),
-    );
+    random_tests();
+    wait_tests();
 
     // Süreçler ve borular
     let (r, w) = fs::pipe().unwrap();
@@ -186,7 +180,7 @@ fn main() -> i32 {
             larp::crypto::hex(&h.finalize()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         },
     );
-    let hp = larp::users::hash_password("deneme");
+    let hp = larp::users::hash_password("deneme").unwrap_or_default();
     check(
         "parola özeti doğrulama",
         larp::users::verify_password(&hp, "deneme") && !larp::users::verify_password(&hp, "Deneme"),
@@ -209,8 +203,164 @@ fn main() -> i32 {
     failed as i32
 }
 
+/// /dev/random: üretecin kendisi ana makinede sınanır (tools/hosttest); burada
+/// çekirdekteki bağlantısı.
+fn random_tests() {
+    let mut a = [0u8; 16];
+    let f = File::open_with("/dev/random", fs::flags::READ | fs::flags::WRITE);
+    check("/dev/random", f.as_ref().is_ok_and(|f| f.read(&mut a) == Ok(16)) && a != [0; 16]);
+
+    // Eski üreteç (xorshift64*) tek çıktıdan bütün sonrakileri ele veriyordu:
+    // durumu geri hesapla, bir sonraki çıktıyı kestirmeyi dene.
+    let word = |i: usize| u64::from_le_bytes(a[i..i + 8].try_into().unwrap());
+    let mut inv = 1u64;
+    for _ in 0..6 {
+        inv = inv.wrapping_mul(2u64.wrapping_sub(inv.wrapping_mul(0x2545_F491_4F6C_DD1D)));
+    }
+    let mut s = word(0).wrapping_mul(inv);
+    s ^= s >> 12;
+    s ^= s << 25;
+    s ^= s >> 27;
+    check("/dev/random: çıktı sonrakini ele vermiyor", s.wrapping_mul(0x2545_F491_4F6C_DD1D) != word(8));
+
+    // Tek okumanın sınırından uzun istek: her yer dolmalı, bitler dengeli olmalı.
+    let mut big = alloc::vec![0u8; 300_001];
+    let filled = larp::crypto::random_bytes(&mut big);
+    let ones: u32 = big.iter().map(|b| b.count_ones()).sum();
+    let tail_ok = big[300_001 - 32..].iter().any(|&b| b != 0);
+    // Beklenen 1 200 004, standart sapma ~775
+    check("/dev/random: 300 KB okuma", filled && tail_ok && ones.abs_diff(1_200_004) < 8_000);
+
+    check("/dev/random: yazma", f.is_ok_and(|f| f.write(&[0; 5000]) == Ok(5000)));
+
+    // İki işlemcide aynı anda okuyanlar aynı çıktıyı almamalı.
+    let kids: Vec<_> = (0..4)
+        .filter_map(|_| {
+            let (r, w) = fs::pipe().ok()?;
+            let c = Command::new("/bin/systest").arg("child").arg("rastgele").fd(1, w.fd()).spawn().ok()?;
+            Some((r, c))
+        })
+        .collect();
+    let mut words: Vec<[u8; 16]> = Vec::new();
+    for (r, c) in kids {
+        let out = r.read_to_end().unwrap_or_default();
+        let _ = c.wait();
+        words.extend(out.chunks_exact(16).map(|w| <[u8; 16]>::try_from(w).unwrap()));
+    }
+    let n = words.len();
+    words.sort_unstable();
+    words.dedup();
+    check("/dev/random: eşzamanlı okuyanlar farklı", n == 4 * 2000 && words.len() == n);
+}
+
+/// /proc/zamanlayici'daki (görev, bekleme kaydı, uyuyan kaydı) sayıları
+fn sched_counts() -> (usize, usize, usize) {
+    let s = fs::read_to_string("/proc/zamanlayici").unwrap_or_default();
+    let line = s.lines().find(|l| l.starts_with("görev: ")).unwrap_or("");
+    let mut n = line.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok());
+    (n.next().unwrap_or(0), n.next().unwrap_or(usize::MAX), n.next().unwrap_or(usize::MAX))
+}
+
+/// Olay istemeden (hiç hazır olmaz) süresi dolana dek yoklar.
+fn poll_nothing(fd: usize, ms: u64) -> usize {
+    let mut p = [larp::abi::PollFd { fd: fd as i32, events: 0, revents: 0 }];
+    io::poll(&mut p, Some(ms))
+}
+
+/// Zaman aşımı, sinyal ya da sonlandırma ile biten beklemeler kuyrukta kayıt
+/// bırakmamalı: kayıt, biten görevin 64 KiB yığınını da canlı tutar.
+fn wait_tests() {
+    // Kayıtlar bekleyen görev sayısını aşamaz (görev başına en çok bir tane).
+    let bounded = || {
+        let (tasks, waits, sleeps) = sched_counts();
+        tasks > 0 && waits <= tasks && sleeps <= tasks
+    };
+    let Ok(f) = File::open("/dev/random") else { return check("bekleme: /dev/random", false) };
+    let idle = (0..300).all(|_| poll_nothing(f.fd(), 1) == 0);
+    check("bekleme: süresi dolan 300 poll kayıt bırakmaz", idle && bounded());
+
+    let free = || system::info().map_or(0, |i| i.free_memory);
+    let run = |mode: &str, n: usize, kill: bool| {
+        for _ in 0..n / 10 {
+            let kids: Vec<_> = (0..10).filter_map(|_| child(mode).spawn().ok()).collect();
+            if kill {
+                time::sleep_ms(20);
+            }
+            for c in kids {
+                if kill {
+                    let _ = c.kill();
+                }
+                let _ = c.wait();
+            }
+        }
+    };
+    // İlk tur önbellekleri doldurur; sızıntı olsaydı sonraki 200 süreç en az
+    // 12,8 MiB yığını geri vermezdi.
+    for (name, mode, kill) in [
+        ("bekleme: poll edip biten süreçler belleği geri verir", "poll-kisa", false),
+        ("bekleme: poll sırasında öldürülenler belleği geri verir", "poll-uzun", true),
+        ("bekleme: uykuda öldürülenler belleği geri verir", "sleep", true),
+    ] {
+        run(mode, 20, kill);
+        let before = free();
+        run(mode, 200, kill);
+        time::sleep_ms(50);
+        let lost = before.saturating_sub(free());
+        check(name, lost < 4 * 1024 * 1024 && bounded());
+    }
+}
+
+/// Üreteç hazır değilken /dev/random (test.py bunu entropisiz bir makinede
+/// çalıştırır; olağan açılışta üreteç zaten hazırdır).
+fn not_ready_tests() -> i32 {
+    use larp::abi::{POLL_IN, POLL_OUT, PollFd, errno};
+    let mut b = [0u8; 16];
+    let nb = File::open_with("/dev/random", fs::flags::READ | fs::flags::NONBLOCK).unwrap();
+    check("hazır değil: beklemesiz okuma EAGAIN", nb.read(&mut b).err().map(|e| e.0) == Some(errno::EAGAIN));
+    let mut p = [PollFd { fd: nb.fd() as i32, events: POLL_IN, revents: 0 }];
+    let t0 = time::monotonic_ns();
+    let n = io::poll(&mut p, Some(100));
+    check("hazır değil: poll süresi dolar", n == 0 && time::monotonic_ns() - t0 >= 100_000_000);
+    p[0].events = POLL_IN | POLL_OUT;
+    check("hazır değil: yazılabilir", io::poll(&mut p, Some(0)) == 1 && p[0].revents == POLL_OUT);
+
+    let f = File::open("/dev/random").unwrap();
+    let _ = signal::set_action(signal::SIGALRM, Handler::Func(on_alrm), 0, 0);
+    signal::alarm(50);
+    check("hazır değil: sinyal okumayı keser (EINTR)", f.read(&mut b).err().map(|e| e.0) == Some(errno::EINTR));
+    let c = child("rastgele-oku").spawn().unwrap();
+    time::sleep_ms(50);
+    let _ = c.kill();
+    check("hazır değil: bekleyen okuyucu öldürülebilir", c.wait().ok() == Some(137));
+    check("hazır değil: okumalar veri vermedi", b == [0; 16]);
+    let (tasks, waits, _) = sched_counts();
+    check("hazır değil: bekleme kaydı kalmadı", waits <= tasks);
+    unsafe { FAILED as i32 }
+}
+
 fn child_mode(what: &str) -> i32 {
     match what {
+        "hazir-degil" => not_ready_tests(),
+        "poll-kisa" => File::open("/dev/random").map_or(1, |f| poll_nothing(f.fd(), 1) as i32),
+        "poll-uzun" => File::open("/dev/random").map_or(1, |f| poll_nothing(f.fd(), 60_000) as i32),
+        "rastgele-oku" => {
+            let mut b = [0u8; 16];
+            let ok = larp::crypto::random_bytes(&mut b);
+            println!("okundu: {}", larp::crypto::hex(&b));
+            !ok as i32
+        }
+        // Çok sayıda kısa okuma: üretecin kilidine olabildiğince sık girilsin.
+        "rastgele" => {
+            let mut out = Vec::new();
+            for _ in 0..2000 {
+                let mut b = [0u8; 16];
+                if !larp::crypto::random_bytes(&mut b) {
+                    return 1;
+                }
+                out.extend_from_slice(&b);
+            }
+            io::write_all(1, &out).is_err() as i32
+        }
         "boru" => {
             println!("alt surec: boru");
             42
@@ -285,6 +435,24 @@ fn child_mode(what: &str) -> i32 {
             let Ok(mut m2) = mem::map_file(&n, 0, 4096, mem::PROT_RW, true) else { return 13 };
             m2.as_mut_slice()[..5].copy_from_slice(b"selam");
             0
+        }
+        "bos-munmap" => {
+            // Kod, yığın ve heap'in arasında kalan boş alan (4 GiB .. 64 GiB) ve
+            // mmap alanının ötesi (32 TiB .. 96 TiB)
+            let ok = larp::sys::munmap(0x1_0000_0000, 0xF_0000_0000).is_ok()
+                && larp::sys::munmap(0x2000_0000_0000, 0x4000_0000_0000).is_ok();
+            !ok as i32
+        }
+        "mmap-sonu" => {
+            // 64 GiB'lık bölgeler: yer ayrılmaz, yalnızca adres tükenir.
+            for _ in 0..2100 {
+                match larp::sys::mmap(1 << 36, mem::PROT_RW) {
+                    Ok(a) if a + (1 << 36) <= 0x7fff_ffff_f000 => {}
+                    Ok(_) => return 1,
+                    Err(e) => return (e.0 != larp::abi::errno::ENOMEM) as i32,
+                }
+            }
+            2
         }
         "mprotect" => {
             let Ok(mut m) = mem::map_anon(4096, mem::PROT_RW) else { return 10 };
@@ -568,6 +736,41 @@ fn recurse(n: u64, buf: &mut [u8; 4096]) -> u64 {
     recurse(n + 1, &mut local) + local[0] as u64
 }
 
+/// Sınır değerler: kullanıcının verdiği adres ve süreler çekirdeği bozmamalı
+/// (varsayılan derlemede tamsayı taşması da çekirdek paniğidir).
+fn limit_tests() {
+    use larp::abi::errno::EINVAL;
+    use larp::sys;
+    let einval = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(EINVAL);
+    check(
+        "sınır: munmap çekirdek belleğine dokunamaz",
+        [0xffff_ffff_8000_0000, 0xffff_8000_0000_0000, 0x8000_0000_0000].iter().all(|&a| einval(sys::munmap(a, 4096)))
+            && einval(sys::munmap(0x7fff_ffff_f000, 8192)),
+    );
+    check("sınır: munmap taşan uzunluk → EINVAL", einval(sys::munmap(4096, usize::MAX)) && einval(sys::munmap(4096, usize::MAX - 8191)));
+    let t = time::monotonic_ns();
+    let c = child("bos-munmap").spawn().ok().and_then(|c| c.wait().ok());
+    check("sınır: dev boş aralıkta munmap takılmaz", c == Some(0) && time::monotonic_ns() - t < 2_000_000_000);
+    let c = child("mmap-sonu").spawn().ok().and_then(|c| c.wait().ok());
+    check("sınır: mmap alanı bitince ENOMEM", c == Some(0));
+    let zero = File::open("/dev/zero").unwrap();
+    check("sınır: dosya eşlemede taşan konum → hata", mem::map_file(&zero, !0xfff, 8192, mem::PROT_READ, false).is_err());
+
+    // Bitmeyecek kadar uzun süreler; hepsi hemen dönecek durumda çağrılır.
+    let long = usize::MAX - 1;
+    let mut pf = [larp::abi::PollFd { fd: zero.fd() as i32, events: larp::abi::POLL_IN, revents: 0 }];
+    check("sınır: poll'da çok uzun süre", sys::call(sys::nr::POLL, &[pf.as_mut_ptr() as usize, 1, long]).ok() == Some(1));
+    let _ = sys::call(sys::nr::ALARM, &[long]);
+    check("sınır: alarm'da çok uzun süre", sys::call(sys::nr::ALARM, &[0]).is_ok_and(|left| left > long / 4));
+    let ok = (|| -> Option<bool> {
+        let u = larp::net::UdpSocket::bind(40123).ok()?;
+        u.send_to(b"x", [127, 0, 0, 1], 40123).ok()?;
+        let mut b = [0u8; 4];
+        Some(u.recv_from(&mut b, Some(long as u64)).ok()?.0 == 1)
+    })();
+    check("sınır: recvfrom'da çok uzun süre", ok == Some(true));
+}
+
 fn uaccess_tests() {
     use larp::sys;
     let efault = |r: Result<usize, larp::Error>| r.err().map(|e| e.0) == Some(larp::abi::errno::EFAULT);
@@ -578,6 +781,7 @@ fn uaccess_tests() {
         efault(sys::call(sys::nr::READ, &[0, 0xffff_8000_0010_0000, 16])),
     );
     check("işaretçi: taşan uzunluk → EFAULT", efault(sys::call(sys::nr::WRITE, &[devnull.fd(), 0x7fff_ffff_f000, usize::MAX / 2])));
+    limit_tests();
     // Bir iş parçacığı yazarken diğeri arabelleği bırakır: çekirdek çökmemeli.
     let mut ok = true;
     for _ in 0..20 {

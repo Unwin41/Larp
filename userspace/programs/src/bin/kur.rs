@@ -27,6 +27,8 @@ const EFI_MNT: &str = "/mnt/kur-efi";
 const ROOT_MNT: &str = "/mnt/kur-kok";
 /// Köke kopyalanmayan (sanal ya da geçici) üst dizinler
 const SKIP: [&str; 5] = ["dev", "proc", "tmp", "mnt", "sys"];
+/// Çekirdeğin rastgele üreteç tohumu (kernel/src/rng): her kuruluma ayrı üretilir
+const SEED: &str = "etc/rastgele-tohum";
 
 #[derive(Default)]
 struct Stats {
@@ -86,6 +88,10 @@ fn copy_tree(src: &str, dst: &str, top: bool, stats: &mut Stats) -> larp::Result
         }
         let s = fs::join(src, &e.name);
         let d = fs::join(dst, &e.name);
+        // Çalışan sistemin tohumu kopyalanırsa iki makine aynı tohumla açılır.
+        if s.trim_start_matches('/') == SEED {
+            continue;
+        }
         let st = fs::symlink_metadata(&s)?;
         match FileType::from_u8(st.kind) {
             Some(FileType::Symlink) => {
@@ -116,6 +122,17 @@ fn write_file(path: &str, data: &[u8]) {
     if let Err(e) = fs::write(path, data) {
         die(larp::format_args!("{path}: {e}"));
     }
+}
+
+/// İlk açılışın da saklanmış bir tohumu olsun: 32 bayt ve "hazır üreteçten"
+/// işareti (biçim kernel/src/rng ile aynı; /dev/random hazır olmadan yanıt vermez).
+fn write_seed(path: &str) -> larp::Result<()> {
+    let mut b = [0u8; 33];
+    if !larp::crypto::random_bytes(&mut b[..32]) {
+        return Ok(());
+    }
+    b[32] = 1;
+    fs::File::create_private(path)?.write_all(&b)
 }
 
 fn limine_conf(partuuid: &str) -> String {
@@ -230,6 +247,11 @@ fn main() -> i32 {
     if let Err(e) = fs::mount(&root, ROOT_MNT) {
         die(larp::format_args!("{root} bağlanamadı: {e}"));
     }
+    // Kopyalanan dosyalar (ör. /etc/shadow) kendi izinlerini içerikten sonra
+    // alır: o arada kimse okuyamasın diye kök dizin iş bitene dek kapalı.
+    if let Err(e) = users::chmod(ROOT_MNT, 0o700) {
+        die(larp::format_args!("{ROOT_MNT}: {e}"));
+    }
 
     // 3) Önyükleyici ve çekirdek
     step("Önyükleyici ve çekirdek kopyalanıyor");
@@ -267,9 +289,15 @@ fn main() -> i32 {
         "Larp {date} tarihinde /dev/{name} diskine kuruldu.\nkök: PARTUUID={root_uuid}\n"
     );
     write_file(&fs::join(ROOT_MNT, "etc/kurulum"), note.as_bytes());
+    if let Err(e) = write_seed(&fs::join(ROOT_MNT, SEED)) {
+        die(larp::format_args!("{SEED}: {e}"));
+    }
 
     // 5) Bitir
     step("Diske yazılıyor");
+    if let Err(e) = users::chmod(ROOT_MNT, 0o755) {
+        die(larp::format_args!("{ROOT_MNT}: {e}"));
+    }
     fs::sync();
     if let Err(e) = fs::unmount(EFI_MNT) {
         die(larp::format_args!("{EFI_MNT}: {e}"));

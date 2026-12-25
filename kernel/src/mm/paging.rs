@@ -237,6 +237,32 @@ impl PageTable {
         }
     }
 
+    /// `virt` ya da ondan sonra, son düzey tablosu olan ilk sayfanın adresi.
+    /// Boş aralıkları tablo tablo atlar (yalnızca kullanıcı yarısı için).
+    pub fn next_mapped_table(&self, mut virt: u64, end: u64) -> u64 {
+        while virt < end {
+            let [i4, i3, i2, _] = indices(virt);
+            // Eksik tablonun kapsadığı aralık (2^shift bayt) geçilir.
+            let shift = unsafe {
+                let e4 = *table(self.pml4).add(i4);
+                if e4 & 1 == 0 {
+                    39
+                } else {
+                    let e3 = *table(e4 & ADDR_MASK).add(i3);
+                    if e3 & 1 == 0 {
+                        30
+                    } else if *table(e3 & ADDR_MASK).add(i2) & 1 == 0 {
+                        21
+                    } else {
+                        return virt;
+                    }
+                }
+            };
+            virt = ((virt >> shift) + 1) << shift;
+        }
+        end
+    }
+
     /// Son düzey girdinin ham değeri (sayfa tablosu yoksa `None`).
     pub fn raw_entry(&self, virt: u64) -> Option<u64> {
         self.leaf_entry(virt).map(|e| unsafe { *e })

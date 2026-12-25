@@ -264,7 +264,7 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                         got.is_some() || nonblock
                     };
                     let ok = match timeout {
-                        Some(t) => i.wq.wait_until_timeout(&mut cond, t * 1_000_000),
+                        Some(t) => i.wq.wait_until_timeout(&mut cond, t.saturating_mul(1_000_000)),
                         None => i.wq.wait_until(&mut cond),
                     };
                     let interrupted = !ok && crate::task::current().interrupted();
