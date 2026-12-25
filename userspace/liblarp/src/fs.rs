@@ -23,6 +23,14 @@ impl File {
         Self::open_with(path, flags::WRITE | flags::CREATE | flags::TRUNCATE)
     }
 
+    /// Yalnızca sahibinin okuyabildiği (0600) yeni bir dosya oluşturur; eskisi
+    /// varsa silinir. Dosya bu kiple doğar: sonradan `chmod` yapmak, arada
+    /// açmış olanı engellemez.
+    pub fn create_private(path: &str) -> Result<File> {
+        let _ = remove(path);
+        Self::open_with(path, flags::WRITE | flags::CREATE | flags::EXCLUSIVE | flags::PRIVATE)
+    }
+
     pub fn open_with(path: &str, f: usize) -> Result<File> {
         sys::open(path, f).map(|fd| File { fd })
     }

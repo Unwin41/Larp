@@ -99,6 +99,24 @@ impl RamInode {
         self.touch();
         Ok(node)
     }
+
+    /// Hazırlanmış düğümü bu dizine ekler.
+    fn create_node(&self, name: &str, node: Arc<RamInode>) -> KResult<Arc<dyn Inode>> {
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return Err(EINVAL);
+        }
+        let mut d = self.data.lock();
+        let Data::Dir(map) = &mut *d else {
+            return Err(ENOTDIR);
+        };
+        if map.contains_key(name) {
+            return Err(EEXIST);
+        }
+        map.insert(String::from(name), node.clone());
+        drop(d);
+        self.touch();
+        Ok(node)
+    }
 }
 
 impl Inode for RamInode {
@@ -182,21 +200,13 @@ impl Inode for RamInode {
     }
 
     fn create(&self, name: &str, kind: FileType) -> KResult<Arc<dyn Inode>> {
-        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
-            return Err(EINVAL);
-        }
-        let mut d = self.data.lock();
-        let Data::Dir(map) = &mut *d else {
-            return Err(ENOTDIR);
-        };
-        if map.contains_key(name) {
-            return Err(EEXIST);
-        }
-        let node = RamInode::new(kind, self.fs_id);
-        map.insert(String::from(name), node.clone());
-        drop(d);
-        self.touch();
-        Ok(node)
+        self.create_node(name, RamInode::new(kind, self.fs_id))
+    }
+
+    fn create_private(&self, name: &str) -> KResult<Arc<dyn Inode>> {
+        let node = RamInode::new(FileType::File, self.fs_id);
+        node.mode.store(0o600, Ordering::Relaxed);
+        self.create_node(name, node)
     }
 
     fn unlink(&self, name: &str) -> KResult<()> {
