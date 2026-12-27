@@ -8,6 +8,23 @@ metin editörü ve pencereli bir grafik masaüstü vardır. Hazır bir işletim
 sistemi çekirdeği ya da altyapısı kullanılmaz. Depodaki kodun dışından gelen
 parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde listelidir.
 
+![Larp tanıtımı: açılış, masaüstü, C derleme, tarayıcı ve oyun](docs/screenshots/larp-demo.gif)
+
+## Hemen dene
+
+Derlemeden denemek için [son sürümün](https://github.com/Unwin41/Larp/releases/latest)
+hazır ISO'sunu (35 MB) QEMU'da açın:
+
+```sh
+curl -LO https://github.com/Unwin41/Larp/releases/download/v1.0.0/larp-v1.0.0.iso
+qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.0.0.iso -nic user,model=e1000e
+```
+
+Açılınca grafik masaüstü için `masa` yazın. Linux'ta `-accel kvm` eklemek
+sistemi hızlandırır.
+
+## Ekran görüntüleri
+
 ![Larp masaüstü](docs/screenshots/desktop-network.png)
 
 | | |

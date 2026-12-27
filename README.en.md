@@ -10,6 +10,23 @@ kernel or framework. The parts that come from elsewhere are listed under
 
 The system's own interface, command help and source comments are in Turkish.
 
+![Larp demo: boot, desktop, compiling C, browser and game](docs/screenshots/larp-demo.gif)
+
+## Try it now
+
+To try Larp without building it, open the ready-made ISO (35 MB) from the
+[latest release](https://github.com/Unwin41/Larp/releases/latest) in QEMU:
+
+```sh
+curl -LO https://github.com/Unwin41/Larp/releases/download/v1.0.0/larp-v1.0.0.iso
+qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.0.0.iso -nic user,model=e1000e
+```
+
+When it has started, type `masa` for the graphical desktop, and `keymap us` if
+you have a US keyboard. On Linux, adding `-accel kvm` makes it faster.
+
+## Screenshots
+
 ![Larp desktop](docs/screenshots/desktop-network.png)
 
 | | |
