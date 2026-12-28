@@ -439,7 +439,7 @@ impl Builder<'_> {
             .or_else(|| ["srcset", "data-srcset"].iter().find_map(|a| doc.attr(n, a)).and_then(set))
             .or_else(|| {
                 let p = doc.nodes[n].parent;
-                let known = |c: NodeId| doc.attr(c, "type").is_none_or(|t| matches!(t, "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/svg+xml"));
+                let known = |c: NodeId| doc.attr(c, "type").is_none_or(|t| matches!(t, "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/svg+xml"));
                 (doc.tag(p) == "picture").then(|| doc.children(p).iter().find(|&&c| doc.tag(c) == "source" && known(c)).and_then(|&c| set(doc.attr(c, "srcset")?)))?
             })
             .or_else(|| doc.attr(n, "src").filter(|s| !s.trim().is_empty()).map(String::from))

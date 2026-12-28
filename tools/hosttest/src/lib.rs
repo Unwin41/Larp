@@ -41,6 +41,10 @@ pub mod aml;
 pub mod http;
 #[path = "../../../userspace/liblarp/src/web/mod.rs"]
 pub mod web;
+#[path = "../../../userspace/liblarp/src/prefix.rs"]
+pub mod prefix;
+#[path = "../../../userspace/liblarp/src/brotli.rs"]
+pub mod brotli;
 #[path = "../../../userspace/liblarp/src/deflate.rs"]
 pub mod deflate;
 #[path = "../../../userspace/liblarp/src/audio.rs"]
@@ -59,6 +63,12 @@ pub mod svg;
 pub mod tuval;
 #[path = "../../../userspace/gui/src/gif.rs"]
 pub mod gif;
+#[path = "../../../userspace/gui/src/webp.rs"]
+pub mod webp;
+#[path = "../../../userspace/gui/src/webp_tablo.rs"]
+mod webp_tablo;
+#[path = "../../../userspace/gui/src/woff.rs"]
+pub mod woff;
 #[path = "../../../userspace/gui/src/ttf.rs"]
 pub mod ttf;
 #[path = "../../../userspace/gui/src/image.rs"]
@@ -106,6 +116,10 @@ mod ttf_tests;
 mod tls_tests;
 #[cfg(test)]
 mod ssh_tests;
+#[cfg(test)]
+mod brotli_tests;
+#[cfg(test)]
+mod webp_tests;
 #[cfg(test)]
 mod deflate_tests;
 #[cfg(test)]

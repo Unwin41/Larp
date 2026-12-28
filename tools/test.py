@@ -9,7 +9,7 @@ yazar), xHCI + USB klavye.
 Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
 Çıkış kodu: tüm testler geçerse 0.
 """
-import argparse, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -1608,6 +1608,17 @@ addEventListener('load', async () => {
 </script></html>"""
 
 
+# Sıkıştırılmış stil metni (Brotli), tek renk WebP ve iki kareli (#c41256, #2e6be5) hareketli resimler
+MEDYA = {k: base64.b64decode(v) for k, v in {
+    "stil": "GzQBAByF6Ra7bdRP2mlha3Fbqs+4p3pnuKTKElmfpNSsWXfAFz8IfL/97RAGGEdZUQFerAUeCAb/3mJs7jMyvV+ndIi47q+6e3pc8LQtO3Ks33jf9r1DtlgUzI5xFDrUKyjq9JKHxDuidrq3cnvadHKV7yumglZoYd1g6TGaD7znKySo3bc9CczqNfOB8nde0rym60ITzfRKa5yjEI5fJtnwG/yhly8qAZt04h0MMpng4ksjsx8=",
+    "duz": "UklGRh4AAABXRUJQVlA4TBEAAAAvB8ABAAdQ0xJXov+BiOh/AAA=",
+    "oynar_webp": "UklGRogAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAcAAAcAAJABAAJWUDhMEQAAAC8HwAEAB1CJEteq/4GI6H8AAEFOTUYqAAAAAAAAAAAABwAABwAAkAEAAFZQOEwRAAAALwfAAQAH0LW6tLz/gYjofwAA",
+    "oynar_gif": "R0lGODlhCAAIAIEAAMQSVgAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAKAAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBKAABACwAAAAACAAIAIEua+UAAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAA7",
+}.items()}
+# "AVTo.fifl" metninin 40 piksellik küçük yazı tipiyle eni
+MEDYA_YAZI_EN = 157
+
+
 class GezSite:
     """gez'in gezdiği küçük site: Türkçe kodlama, gzip, chunked, yönlendirme, çerez, form, resim."""
     def __init__(self, d, tls=None):
@@ -1616,6 +1627,8 @@ class GezSite:
         site = self
         with open(os.path.join(ROOT, "tools/hosttest/data/gez/kopru.png"), "rb") as f:
             png = f.read()
+        with open(os.path.join(ROOT, "tools/hosttest/data/woff/kucuk.woff2"), "rb") as f:
+            yazi = f.read()
         pages = {
             "/": ("text/html; charset=iso-8859-9", """<html lang=tr><head><title>Deneme sitesi</title>
                 <style>.gizli { display: none } h2 { text-transform: uppercase }</style></head><body>
@@ -1642,6 +1655,14 @@ class GezSite:
             "/betik/modul.mjs": ("text/javascript", b"import { iki } from './kardes.mjs'; sira.push('modul:' + iki(21)); window.modulBitti = true;"),
             "/betik/kardes.mjs": ("text/javascript", b"export const iki = (x) => x * 2;"),
             "/betik/veri.json": ("application/json", '{"ad": "Larp", "sayı": [1, 2, 3]}'.encode()),
+            "/medya.html": ("text/html; charset=utf-8", """<!doctype html><title>Medya</title><link rel=stylesheet href=/medya.css>
+                <div class=kutu></div><p><span id=p>AVTo.fifl</span></p><img src=duz.webp width=200 height=50><img src=oynar.webp width=100 height=40><img src=oynar.gif width=100 height=30>
+                <script>document.fonts.load("40px Kucuk").then((l) => { 
+                fetch("/rapor/yazi", { method: "POST", body: JSON.stringify([l.length, document.fonts.check("40px Kucuk"), Math.round(p.getBoundingClientRect().width)]) }); });</script>""".encode()),
+            "/kucuk.woff2": ("font/woff2", yazi),
+            "/duz.webp": ("image/webp", MEDYA["duz"]),
+            "/oynar.webp": ("image/webp", MEDYA["oynar_webp"]),
+            "/oynar.gif": ("image/gif", MEDYA["oynar_gif"]),
             "/daire.svg": ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#c41256'/></svg>"),
         }
 
@@ -1666,6 +1687,10 @@ class GezSite:
                 html = "text/html; charset=utf-8"
                 if path in pages:
                     self.reply(*pages[path], extra=[("Set-Cookie", "oturum=abc123; Path=/; HttpOnly")])
+                elif path == "/medya.css":
+                    # Tarayıcı istemediyse düz metin yerine hiçbir şey: sayfa boyanmaz
+                    ok = "br" in self.headers.get("Accept-Encoding", "")
+                    self.reply("text/css", MEDYA["stil"] if ok else b"", extra=[("Content-Encoding", "br")] if ok else [])
                 elif path == "/yazi":
                     # gzip + chunked
                     text = "<title>Uzun yazı</title>" + "".join(f"<p>Paragraf {i}: çok uzun bir yazının parçası." + (" <b id=orta>ORTA NOKTA</b>" if i == 60 else "") for i in range(1, 121))
@@ -1987,6 +2012,44 @@ def t_browser_scripts(vm):
         vm.keys("ctrl-alt-backspace")
         time.sleep(3)
     ok_run(vm, "rm -rf ~/.gez")
+
+
+def t_browser_media(vm):
+    """tarayici: Brotli, WOFF2 yazı tipi, WebP ve hareketli resimler; resim: WebP dönüştürme."""
+    d = os.path.join(vm.work, "medya")
+    os.makedirs(d, exist_ok=True)
+    site = GezSite(d)
+
+    def count():
+        px = vm.screenshot(os.path.join(d, "ekran.ppm"))[2]
+        return {c: sum(px[i:i + 3] == bytes.fromhex(c) for i in range(0, len(px), 3)) for c in ("12c456", "c4a612", "c41256", "2e6be5")}
+
+    try:
+        ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+        time.sleep(4)
+        ok_run(vm, f"tarayici http://10.0.2.2:{site.port}/medya.html & echo T=$!", contains=["T="])
+        end = time.time() + 40
+        while not (r := [r for r in site.requests if r[1] == "/rapor/yazi"]):
+            expect(time.time() < end, f"yazı tipi yüklenmedi: {[r[:2] for r in site.requests]}")
+            time.sleep(0.2)
+        got = json.loads(r[0][3])
+        expect(got[:2] == [1, True] and got[2] == MEDYA_YAZI_EN, f"yazı: {got}")
+        time.sleep(1.5)
+        # Hareketli resimlerin iki rengi de görülmeli, kareler yan yana değil sırayla
+        seen = set()
+        for _ in range(40):
+            c = count()
+            expect(c["12c456"] == 20000 and c["c4a612"] == 10000, f"sayfa: {c}")
+            seen |= {k for k in ("c41256", "2e6be5") if c[k] >= 3000}
+            expect(c["c41256"] + c["2e6be5"] == 7000, f"kareler: {c}")
+            if len(seen) == 2:
+                break
+            time.sleep(0.15)
+        expect(len(seen) == 2, f"animasyon oynamıyor: {seen}")
+    finally:
+        site.close()
+        vm.keys("ctrl-alt-backspace")
+        time.sleep(3)
 
 
 def t_sound(vm):
@@ -2548,6 +2611,7 @@ TESTS = [
     ("dosyalar", t_files),
     ("tarayıcı", t_browser),
     ("tarayıcı-betik", t_browser_scripts),
+    ("tarayıcı-medya", t_browser_media),
     ("terminal-pano", t_term_clip),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),

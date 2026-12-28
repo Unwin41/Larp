@@ -19,7 +19,7 @@ use crate::web::cookie::Jar;
 use crate::web::url::Url;
 use crate::sync::Mutex;
 use crate::web::url::{form_encode, parse_data};
-use crate::{String, ToString, Vec, abi, deflate, env, format, fs, io, thread, time};
+use crate::{String, ToString, Vec, abi, brotli, deflate, env, format, fs, io, thread, time};
 
 /// En büyük yanıt (sıkıştırılmış ve açılmış hâli)
 const MAX_BODY: usize = 32 << 20;
@@ -446,13 +446,13 @@ impl Net {
         let absolute = !https && self.proxy_for(false)?.is_some();
         let target = if absolute { format!("{key}{}", url.target()) } else { url.target() };
         let mut req = format!(
-            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept-Encoding: gzip, deflate\r\n",
+            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept-Encoding: gzip, deflate, br\r\n",
             method,
             url.authority(),
             self.agent,
         );
         let fixed = [
-            ("Accept", if extra.method.is_empty() { "text/html,application/xhtml+xml,text/plain;q=0.9,image/png,image/jpeg,*/*;q=0.5" } else { "*/*" }),
+            ("Accept", if extra.method.is_empty() { "text/html,application/xhtml+xml,text/plain;q=0.9,image/webp,image/png,image/jpeg,*/*;q=0.5" } else { "*/*" }),
             ("Accept-Language", dil!("tr,en;q=0.5", "en,tr;q=0.5")),
         ];
         for (k, v) in fixed.into_iter().filter(|f| !extra.headers.iter().any(|h| h.0.eq_ignore_ascii_case(f.0))).chain(extra.headers.iter().map(|h| (h.0.as_str(), h.1.as_str()))) {
@@ -547,6 +547,7 @@ impl Net {
             }
             let out = match c {
                 "gzip" | "x-gzip" => deflate::gunzip_limit(&data, MAX_BODY),
+                "br" => brotli::decompress_limit(&data, MAX_BODY),
                 "deflate" => deflate::zlib_decompress_limit(&data, MAX_BODY).or_else(|_| deflate::inflate_limit(&data, MAX_BODY).map(|r| r.0)),
                 _ => return Err(dil!(format!("desteklenmeyen sıkıştırma: {c}" => "unsupported compression: {c}")).into()),
             };
@@ -592,6 +593,9 @@ pub fn type_by_name(name: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "bmp" => "image/bmp",
         "gif" => "image/gif",
+        "webp" => "image/webp",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
         "svg" => "image/svg+xml",
         _ => "",
     }
@@ -609,6 +613,8 @@ pub fn sniff(declared: &str, data: &[u8]) -> String {
         "image/jpeg"
     } else if data.starts_with(b"GIF8") {
         "image/gif"
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        "image/webp"
     } else if data.starts_with(b"BM") && data.len() > 54 {
         "image/bmp"
     } else {

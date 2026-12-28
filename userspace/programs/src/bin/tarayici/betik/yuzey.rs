@@ -276,10 +276,11 @@ pub fn install(vm: &mut Vm, o: Obj) {
     vm.method(o, "cvFont", 2, |vm, a| {
         let (n, t) = (node(vm, &a.get(0))?, arg(vm, a, 1)?);
         let (w, h) = with(vm, |s| s.view.as_ref().map_or((0.0, 0.0), |v| v.viewport()));
+        let names = with(vm, |s| s.view.as_ref().map(|v| v.fonts()).unwrap_or_default());
         let base = Style { font_size: 10.0, ..Style::initial() };
-        let Some(f) = style::font_of(&t, &base, &Media { width: w, height: h }) else { return Ok(Value::Null) };
+        let Some(f) = style::font_of(&t, &base, &Media { width: w, height: h }, &names) else { return Ok(Value::Null) };
         let t = type_of(&f, 1.0);
-        with(vm, |s| s.draw(n, |d, _| (d.c.st.px, d.c.st.family, d.c.st.style) = (f.font_size, t.family, t.style)));
+        with(vm, |s| s.draw(n, |d, _| (d.c.st.px, d.c.st.family, d.c.st.style, d.c.st.web, d.c.st.weight) = (f.font_size, t.family, t.style, t.web, t.weight)));
         let family = match t.family {
             Family::Serif => "serif",
             Family::Mono => "monospace",
@@ -287,6 +288,40 @@ pub fn install(vm: &mut Vm, o: Obj) {
         };
         let px = format!("{}{}{}px {family}", if f.italic { "italic " } else { "" }, if f.bold() { "bold " } else { "" }, f.font_size);
         Ok(Value::str(&px))
+    });
+    // (yazı tipi, metin): gereken ailelerin bilinip bilinmediği ve gelmemiş dosyaları; metin verilmezse bütün eksikler
+    vm.method(o, "fontNeeds", 2, |vm, a| {
+        super::gorunum::fresh(vm);
+        let names = with(vm, |s| s.view.as_ref().map(|v| v.fonts()).unwrap_or_default());
+        let mut known: Vec<String> = names.values().filter_map(|i| larp::web::fonts::get(*i)).flat_map(|s| s.faces.iter().flat_map(|f| f.src.clone()).collect::<Vec<_>>()).collect();
+        if !a.get(0).is_nullish() {
+            let (t, text) = (arg(vm, a, 0)?, arg(vm, a, 1)?);
+            let base = Style { font_size: 10.0, ..Style::initial() };
+            let Some(f) = style::font_of(&t, &base, &Media { width: 0.0, height: 0.0 }, &names) else { return Ok(Value::Null) };
+            let Some(set) = larp::web::fonts::get(f.web) else { return Ok(false.into()) };
+            let old = gui::text::missing();
+            gui::text::forget_missing();
+            type_of(&f, 1.0).width(&text);
+            let now = gui::text::missing();
+            old.iter().for_each(|u| gui::text::still_missing(u));
+            known.retain(|u| now.contains(u) && set.faces.iter().any(|f| f.src.contains(u)));
+        } else {
+            let now = gui::text::missing();
+            known.retain(|u| now.contains(u));
+        }
+        known.sort();
+        known.dedup();
+        let v = known.iter().map(|u| Value::str(u)).collect();
+        Ok(vm.array(v).into())
+    });
+    // (adres, baytlar | null): yazı tipini tanıtır; okunabildiyse `true`
+    vm.method(o, "addFont", 2, |vm, a| {
+        let (u, v) = (arg(vm, a, 0)?, a.get(1));
+        let face = vm.bytes_of(&v).and_then(|b| gui::ttf::Face::parse(b.to_vec()));
+        let ok = face.is_some();
+        gui::text::add_web(&u, face);
+        with(vm, |s| s.out.push(super::Command::Fonts));
+        Ok(ok.into())
     });
     vm.method(o, "cvText", 6, |vm, a| {
         let (n, t) = (node(vm, &a.get(0))?, arg(vm, a, 1)?);

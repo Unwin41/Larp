@@ -7,8 +7,11 @@
 //! bitmap yazı tipine düşer. Yazı tipinde olmayan karakterler (oklar, kutu
 //! çizgileri…) bitmap yazı tipinden alınır.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
+
+use larp::web::fonts;
 
 use crate::gfx::{Canvas, Font, Style};
 use crate::ttf::{self, Bitmap, Face};
@@ -57,9 +60,16 @@ const CACHE_MAX: usize = 3000;
 
 struct State {
     tried: [bool; COUNT],
-    faces: [Option<Face>; COUNT],
+    /// İlk `COUNT` tanesi `FILES`, sonrakiler sayfaların yazı tipleri
+    faces: Vec<Option<Face>>,
+    /// Adresinden yüzün yeri; `None`: yüklenemedi
+    web: BTreeMap<String, Option<usize>>,
+    /// Gereken ama daha yüklenmemiş adresler
+    wanted: BTreeSet<String>,
+    /// Gereken ve henüz gelmemiş bütün adresler (istenmişler de)
+    missing: BTreeSet<String>,
     /// (yüz + biçim bitleri, boyut × 8, glif, piksel altı konum)
-    cache: BTreeMap<(u8, u16, u16, u8), Option<Bitmap>>,
+    cache: BTreeMap<(u32, u16, u16, u8), Option<Bitmap>>,
     gamma: [u8; 256],
     /// Açık zemin üzerindeki koyu yazı için
     flat: [u8; 256],
@@ -92,7 +102,7 @@ fn state() -> &'static mut State {
         for (i, g) in flat.iter_mut().enumerate() {
             *g = (libm::powf(i as f32 / 255.0, 0.92) * 255.0 + 0.5) as u8;
         }
-        State { tried: [false; COUNT], faces: [const { None }; COUNT], cache: BTreeMap::new(), gamma, flat }
+        State { tried: [false; COUNT], faces: (0..COUNT).map(|_| None).collect(), web: BTreeMap::new(), wanted: BTreeSet::new(), missing: BTreeSet::new(), cache: BTreeMap::new(), gamma, flat }
     })
 }
 
@@ -117,6 +127,89 @@ fn face_for(st: &mut State, family: Family, style: Style) -> Option<(usize, f32)
         }
     }
     None
+}
+
+// ─────────────────────────────── Sayfanın yazı tipleri ───────────────────────────────
+
+/// Bellekte tutulan sayfa yazı tiplerinin toplam boyu
+const WEB_MAX: usize = 48 << 20;
+
+/// Çizilen yazının gerektirdiği, daha istenmemiş yazı tipi adresleri
+pub fn wanted() -> Vec<String> {
+    core::mem::take(&mut state().wanted).into_iter().collect()
+}
+
+/// Henüz gelmemiş, ama çizilen yazının gerektirdiği adresler
+pub fn missing() -> Vec<String> {
+    state().missing.iter().cloned().collect()
+}
+
+pub fn still_missing(url: &str) {
+    let st = state();
+    if !st.web.contains_key(url) {
+        st.missing.insert(url.into());
+    }
+}
+
+/// Eksiklerin listesini boşaltır (çizim gerekenleri yeniden ekler).
+pub fn forget_missing() {
+    state().missing.clear();
+}
+
+/// İnen yazı tipini tanıtır (`None`: yüklenemedi, sıradaki adres denenir).
+pub fn add_web(url: &str, face: Option<Face>) {
+    let st = state();
+    st.missing.remove(url);
+    st.wanted.remove(url);
+    let used: usize = st.faces[COUNT..].iter().flatten().map(Face::size).sum();
+    if used + face.as_ref().map_or(0, Face::size) > WEB_MAX {
+        st.faces.truncate(COUNT);
+        st.web.clear();
+        st.cache.clear();
+    }
+    let at = face.map(|f| {
+        st.faces.push(Some(f));
+        st.faces.len() - 1
+    });
+    st.web.insert(url.into(), at);
+}
+
+enum Web {
+    Face(usize, f32),
+    Loading,
+    None,
+}
+
+/// Karakterin sayfa yazı tipindeki yüzü; dosyası yoksa istenir.
+fn web_face(st: &mut State, set: &fonts::Set, weight: u16, italic: bool, ch: char) -> Web {
+    let mut best: Option<(u32, usize, bool)> = None;
+    for f in set.faces.iter().filter(|f| f.covers(ch)) {
+        let d = f.distance(weight, italic);
+        if best.is_some_and(|b| b.0 <= d) {
+            continue;
+        }
+        for u in &f.src {
+            match st.web.get(u) {
+                Some(None) => continue,
+                Some(Some(i)) => best = Some((d, *i, f.italic)),
+                None => best = Some((d, usize::MAX, false)),
+            }
+            break;
+        }
+    }
+    match best {
+        None => Web::None,
+        Some((d, usize::MAX, _)) => {
+            let f = set.faces.iter().filter(|f| f.covers(ch) && f.distance(weight, italic) == d);
+            let urls: Vec<&String> = f.filter_map(|f| f.src.iter().find(|u| st.web.get(*u) != Some(&None))).filter(|u| !st.web.contains_key(*u)).collect();
+            if let Some(u) = urls.first() {
+                st.missing.insert((*u).clone());
+                st.wanted.insert((*u).clone());
+            }
+            Web::Loading
+        }
+        Some((_, i, it)) => Web::Face(i, if italic && !it { 0.2 } else { 0.0 }),
+    }
 }
 
 /// Yazı tipi dosyaları var mı
@@ -217,7 +310,7 @@ pub fn draw(c: &mut Canvas, x: i32, y: i32, s: &str, color: u32, style: Style, p
             Item::Glyph(g) => {
                 let ix = ttf::floor(gx);
                 let sub = (((gx - ix) * SUBPX) as u8).min(SUBPX as u8 - 1);
-                let key = (fi as u8 | (((slant != 0.0) as u8) << 5), px as u16 * 8, g, sub);
+                let key = (fi as u32 | ((slant != 0.0) as u32) << 29, px as u16 * 8, g, sub);
                 if !st.cache.contains_key(&key) {
                     if st.cache.len() >= CACHE_MAX {
                         st.cache.clear();
@@ -249,16 +342,34 @@ pub struct Type {
     pub family: Family,
     pub style: Style,
     pub px: f32,
+    /// Sayfanın yazı tipi ([`fonts::get`]); 0: yok
+    pub web: u16,
+    pub weight: u16,
 }
 
 /// Yüz seçilmiş glif: (yüz, eğiklik, glif)
 type Pick = Option<(usize, f32, u16)>;
 
 impl Type {
+    pub fn new(family: Family, style: Style, px: f32) -> Type {
+        Type { family, style, px, web: 0, weight: if matches!(style, Style::Bold | Style::BoldItalic) { 700 } else { 400 } }
+    }
+
+    fn italic(&self) -> bool {
+        matches!(self.style, Style::Italic | Style::BoldItalic)
+    }
+
     /// (taban çizgisinin üstü, altı, satır boşluğu); piksele yuvarlanır
     pub fn metrics(&self) -> (f32, f32, f32) {
         let st = state();
-        let Some((fi, _)) = face_for(st, self.family, self.style) else { return (12.0, 4.0, 0.0) };
+        let web = fonts::get(self.web).map(|s| web_face(st, &s, self.weight, self.italic(), ' '));
+        let fi = match web {
+            Some(Web::Face(fi, _)) => fi,
+            _ => match face_for(st, self.family, self.style) {
+                Some((fi, _)) => fi,
+                None => return (12.0, 4.0, 0.0),
+            },
+        };
         let f = st.faces[fi].as_ref().unwrap();
         let k = f.scale(self.px);
         let round = |v: f32| ttf::floor(v + 0.5);
@@ -271,10 +382,32 @@ impl Type {
         let main = face_for(st, self.family, self.style);
         let mut pen = 0.0f32;
         let mut prev: Option<(usize, u16)> = None;
-        for ch in s.chars() {
-            let ch = if matches!(ch, '\t' | '\n' | '\u{a0}' | '\u{202f}' | '\u{2007}') { ' ' } else { ch };
+        let web = fonts::get(self.web);
+        let plain = |ch: char| if matches!(ch, '\t' | '\n' | '\u{a0}' | '\u{202f}' | '\u{2007}') { ' ' } else { ch };
+        let mut rest = s.chars();
+        while let Some(ch) = rest.next() {
+            let ch = plain(ch);
             let mut pick = None;
-            if let Some((fi, slant)) = main {
+            // Bitişik harflerin yuttuğu karakter sayısı
+            let mut joined = 0;
+            let found = web.as_ref().map(|s| web_face(st, s, self.weight, self.italic(), ch));
+            if let Some(Web::Face(fi, slant)) = found {
+                let f = st.faces[fi].as_mut().unwrap();
+                let g = f.glyph_id(ch);
+                if g != 0 {
+                    pick = Some((fi, slant, g));
+                    if letter == 0.0 && f.joins(g) {
+                        let next: Vec<u16> = rest.clone().take(40).map(|c| f.glyph_id(plain(c))).collect();
+                        if let Some((g, n)) = f.ligature(g, &next) {
+                            pick = Some((fi, slant, g));
+                            joined = n;
+                        }
+                    }
+                }
+            }
+            if pick.is_none()
+                && let Some((fi, slant)) = main
+            {
                 let g = st.faces[fi].as_mut().unwrap().glyph_id(ch);
                 if g != 0 || ch == ' ' {
                     pick = Some((fi, slant, g));
@@ -284,7 +417,7 @@ impl Type {
                 && let Some((fi, _)) = face_for(st, Family::Symbols, Style::Regular)
             {
                 let g = st.faces[fi].as_mut().unwrap().glyph_id(ch);
-                let slant = if matches!(self.style, Style::Italic | Style::BoldItalic) { 0.2 } else { 0.0 };
+                let slant = if self.italic() { 0.2 } else { 0.0 };
                 pick = (g != 0).then_some((fi, slant, g));
             }
             let adv = match pick {
@@ -303,8 +436,13 @@ impl Type {
                     if ch as u32 >= 0x2e80 { self.px } else { self.px * 0.6 }
                 }
             };
-            cb(st, pick, ch, pen);
+            // Simge yazı tipi gelene dek yerine anlamsız işaret çizilmez
+            let shown = if pick.is_none() && matches!(ch, '\u{e000}'..='\u{f8ff}') { ' ' } else { ch };
+            cb(st, pick, shown, pen);
             pen += adv + letter + if ch == ' ' { space } else { 0.0 };
+            for _ in rest.by_ref().take(joined) {
+                cb(st, None, ' ', pen);
+            }
         }
         pen
     }
@@ -339,7 +477,7 @@ impl Type {
                 return;
             };
             let sub = (((gx - ix) * SUBPX) as u8).min(SUBPX as u8 - 1);
-            let key = (fi as u8 | ((slant != 0.0) as u8) << 5 | (light as u8) << 6 | 0x80, px8, g, sub);
+            let key = (fi as u32 | ((slant != 0.0) as u32) << 29 | (light as u32) << 30 | 1 << 31, px8, g, sub);
             if !st.cache.contains_key(&key) {
                 if st.cache.len() >= CACHE_MAX {
                     st.cache.clear();

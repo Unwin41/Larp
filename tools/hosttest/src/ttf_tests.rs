@@ -58,3 +58,66 @@ fn turkish_and_kerning() {
     let it = render(&f, gl, 20.0, 0.2);
     assert!(it.w > r.w);
 }
+
+fn small(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/data/woff/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// WOFF ve WOFF2 (dönüştürülmüş ve düz tablolarla) TTF ile aynı glifleri verir.
+#[test]
+fn woff_is_the_same_font() {
+    let mut a = Face::parse(small("kucuk.ttf")).unwrap();
+    for name in ["kucuk.woff", "kucuk.woff2", "hmtx.woff2", "duz.woff2"] {
+        let mut b = Face::parse(small(name)).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!((a.ascent, a.descent, a.line_gap), (b.ascent, b.descent, b.line_gap), "{name}");
+        for ch in "AVTo.fiflçğİşé 0189▲".chars() {
+            let g = a.glyph_id(ch);
+            assert_ne!(g, 0, "{ch}");
+            assert_eq!(g, b.glyph_id(ch), "{name} {ch}");
+            assert_eq!(a.advance(g), b.advance(g), "{name} {ch}");
+            assert_eq!(a.contours(g), b.contours(g), "{name} {ch}");
+        }
+        let (x, y) = (a.glyph_id('A'), a.glyph_id('V'));
+        assert!(b.kern(x, y) < 0.0 && a.kern(x, y) == b.kern(x, y), "{name}");
+        let (f, i) = (a.glyph_id('f'), a.glyph_id('i'));
+        let l = b.ligature(f, &[i]);
+        assert!(l.is_some_and(|l| l.0 != f && l.1 == 1), "{name} {l:?}");
+        assert_eq!(a.ligature(f, &[i]), l);
+        assert!(b.joins(f) && !b.joins(x));
+    }
+}
+
+#[test]
+fn broken_fonts_do_not_panic() {
+    let mut seed = 99u32;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize
+    };
+    for name in ["kucuk.ttf", "kucuk.woff", "kucuk.woff2", "duz.woff2"] {
+        let data = small(name);
+        for i in 0..1500 {
+            let mut d = data.clone();
+            if i % 3 == 0 {
+                d.truncate(rnd() % data.len());
+            }
+            for _ in 0..rnd() % 4 {
+                // Bozulmaların yarısı başlıklarda
+                let at = rnd() % if i & 1 == 0 { 200 } else { d.len().max(1) };
+                if let Some(b) = d.get_mut(at) {
+                    *b = rnd() as u8;
+                }
+            }
+            let Some(mut f) = Face::parse(d) else { continue };
+            for ch in "AVfiğ▲".chars() {
+                let g = f.glyph_id(ch);
+                f.advance(g);
+                f.contours(g);
+                f.kern(g, g);
+                f.ligature(g, &[g, 5]);
+            }
+        }
+    }
+}

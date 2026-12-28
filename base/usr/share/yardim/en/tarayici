@@ -11,11 +11,13 @@ DESCRIPTION
     opens in a tab; without one the start page with the bookmarks appears.
 
     Supported: CSS (flex, grid, tables, floated and positioned boxes,
-    variables, media queries, transforms, transitions and animations), PNG, JPEG, GIF, BMP and SVG pictures, forms,
-    text selection, find in page, zoom, downloads.
+    variables, media queries, transforms, transitions and animations),
+    web fonts (WOFF, WOFF2, TrueType), PNG, JPEG, WebP, GIF, BMP and SVG
+    pictures (animated ones play), forms, text selection, find in
+    page, zoom, downloads.
     The JavaScript of pages runs in Larp's own engine.
-    Not supported: frames, WebGL, WebAssembly, web fonts, WebP, sound and
-    video, uploading files with forms.
+    Not supported: frames, WebGL, WebAssembly, sound and video,
+    uploading files with forms.
 
     Cookies are kept only in memory and disappear when the window is closed.
     The local storage of sites is in ~/.gez/yerel; delete the files to clear it.

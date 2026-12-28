@@ -35,7 +35,7 @@ pub fn type_of(s: &style::Style, zoom: f32) -> Type {
         (false, true) => Style::Italic,
         (true, true) => Style::BoldItalic,
     };
-    Type { family, style, px: (s.font_size * zoom).clamp(1.0, 400.0) }
+    Type { web: s.web, weight: s.weight, ..Type::new(family, style, (s.font_size * zoom).clamp(1.0, 400.0)) }
 }
 
 /// Yerleşimin yazı ölçüleri; yakınlaştırılmış boyutta ölçülür ki satır

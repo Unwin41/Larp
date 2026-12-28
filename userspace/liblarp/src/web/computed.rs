@@ -298,12 +298,12 @@ pub fn value(s: &Style, name: &str, r: Option<Rect>) -> String {
         "font-size" => px(s.font_size),
         "font-weight" => s.weight.to_string(),
         "font-style" => word(if s.italic { "italic" } else { "normal" }),
-        "font-family" => word(match s.family {
+        "font-family" => super::fonts::get(s.web).map(|f| alloc::format!("\"{}\", ", f.name)).unwrap_or_default() + match s.family {
             Family::Sans => "sans-serif",
             Family::Serif => "serif",
             Family::Mono => "monospace",
             Family::Ui => "system-ui",
-        }),
+        },
         "line-height" => match s.line_height {
             LineHeight::Normal => word("normal"),
             LineHeight::Times(k) => px(k * s.font_size),

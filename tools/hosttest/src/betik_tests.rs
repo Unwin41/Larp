@@ -32,6 +32,7 @@ pub struct World {
     layers: BTreeMap<NodeId, (f32, f32)>,
     cookies: BTreeMap<String, String>,
     pictures: BTreeMap<String, Option<(f32, f32)>>,
+    fonts: larp::web::fonts::Names,
     answers: Vec<Option<String>>,
     asked: Vec<(u32, String, String)>,
     surfaces: betik::Surfaces,
@@ -50,6 +51,7 @@ impl World {
             layers: BTreeMap::new(),
             cookies: BTreeMap::new(),
             pictures: BTreeMap::new(),
+            fonts: Default::default(),
             answers: Vec::new(),
             asked: Vec::new(),
             surfaces: Default::default(),
@@ -84,6 +86,7 @@ impl View for World {
         self.page = paint::paint(&self.doc, &root, VIEW);
         drop(root);
         self.styles = Some(styles);
+        self.fonts = sheet.fonts.clone();
     }
     fn page(&self) -> &Page {
         &self.page
@@ -97,6 +100,9 @@ impl View for World {
     }
     fn viewport(&self) -> (f32, f32) {
         VIEW
+    }
+    fn fonts(&self) -> larp::web::fonts::Names {
+        self.fonts.clone()
     }
     fn zoom(&self) -> f32 {
         1.0
@@ -292,6 +298,10 @@ impl Site {
         if path == "/yanki" {
             let body = format!("{} {}", ask.method, String::from_utf8_lossy(ask.body.as_deref().unwrap_or_default()));
             return Ok(Answer { status: 200, reason: "OK".into(), url: ask.url.clone(), headers: head("text/plain"), body: body.into_bytes() });
+        }
+        if path == "/yazi.ttf" {
+            let body = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/data/fonts/DejaVuSans-Bold.ttf")).unwrap();
+            return Ok(Answer { status: 200, reason: "OK".into(), url: ask.url.clone(), headers: head("font/ttf"), body });
         }
         Ok(match self.files.get(&path) {
             Some(t) => {
@@ -1010,4 +1020,32 @@ fn moves() {
     got[2..10].sort();
     exp[2..10].sort();
     assert_eq!(got, exp, "{l:#?}");
+}
+
+#[test]
+fn loads_fonts() {
+    let mut s = Site::open(
+        r##"<style>@font-face { font-family: Sayfa; src: url("/yok.woff2") format("woff2"), url(http://ornek.com/yazi.ttf) } @font-face { font-family: Kayip; src: url(http://ornek.com/kayip.ttf) }</style>
+        <canvas id=c></canvas><script type=module>
+        const x = document.getElementById("c").getContext("2d");
+        const boy = (f) => { x.font = f; return Math.round(x.measureText("mmmm").width); };
+        const eski = boy("20px sans-serif");
+        const f = new FontFace("Benim", "url(/yazi.ttf)", { weight: "700" });
+        console.log(f.status, f.family, document.fonts.size, document.fonts.check("20px Benim"));
+        console.log(await f.load() === f, f.status, document.fonts.add(f) === document.fonts, document.fonts.size, document.fonts.has(f), document.querySelectorAll("style").length);
+        console.log(boy("20px Benim") > eski, boy("20px Yok, sans-serif") === eski, document.fonts.check("20px Benim"));
+        console.log(document.fonts.check("bold 20px Sayfa"));
+        const l = await document.fonts.load("bold 20px/1.5 Sayfa", "m"); console.log(l.length, document.fonts.check("bold 20px Sayfa"), boy("20px Sayfa") === boy("20px Benim"));
+        try { await new FontFace("Z", "url(/yok)").load(); } catch (e) { console.log(e.name); }
+        try { await document.fonts.load("20px Kayip"); console.log("bitti", document.fonts.check("20px Kayip")); } catch (e) { console.log(e.name); }
+        const b = await (await fetch("/yazi.ttf")).arrayBuffer(), g = new FontFace("Bayt", b); await g.loaded; document.fonts.add(g); console.log(g.status, boy("20px Bayt") > eski);
+        const k = new FontFace("Bozuk", new ArrayBuffer(9)); await k.loaded.catch((e) => console.log(e.name, k.status));
+        document.fonts.delete(g); console.log([...document.fonts].length, boy("20px Bayt, sans-serif") === eski);
+        console.log(await document.fonts.ready === document.fonts, document.fonts.status);
+        </script>"##,
+        &[],
+    );
+    let want = ["unloaded Benim 0 true", "true loaded true 1 true 1", "true true true", "false", "1 true true", "NetworkError", "bitti true", "loaded true", "SyntaxError error", "1 true", "true loaded"];
+    let got = s.log();
+    assert_eq!(got, want, "{got:#?}");
 }

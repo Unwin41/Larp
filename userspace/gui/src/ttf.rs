@@ -64,12 +64,15 @@ pub struct Face {
     cmap_fmt: u16,
     /// GPOS çift ayarı alt tabloları (dosya içi konum)
     pairs: Vec<usize>,
+    /// GSUB bitişik harf alt tabloları
+    joins: Vec<usize>,
     kern_memo: BTreeMap<(u16, u16), i16>,
     gid_memo: BTreeMap<char, u16>,
 }
 
 impl Face {
     pub fn parse(data: Vec<u8>) -> Option<Face> {
+        let data = crate::woff::unpack(data)?;
         let d = &data[..];
         let ver = rd32(d, 0);
         if ver != 0x0001_0000 && ver != 0x7472_7565 {
@@ -141,12 +144,16 @@ impl Face {
             cmap,
             cmap_fmt,
             pairs: Vec::new(),
+            joins: Vec::new(),
             kern_memo: BTreeMap::new(),
             gid_memo: BTreeMap::new(),
             data: Vec::new(),
         };
         if let Some((g, _)) = gpos {
-            face.pairs = find_pair_tables(d, g);
+            face.pairs = find_tables(d, g, &[b"kern"], 2, 9);
+        }
+        if let Some((g, _)) = tbl(b"GSUB") {
+            face.joins = find_tables(d, g, &[b"liga", b"rlig"], 4, 7);
         }
         face.data = data;
         Some(face)
@@ -267,6 +274,36 @@ impl Face {
         k as f32
     }
 
+    /// Bellekteki boyu
+    pub fn size(&self) -> usize {
+        self.data.len()
+    }
+
+    /// `g` ile başlayan bitişik harfler
+    fn joined(&self, g: u16) -> impl Iterator<Item = usize> + '_ {
+        let d = &self.data[..];
+        self.joins.iter().filter_map(move |&st| {
+            let i = coverage_index(d, st + rd16(d, st + 2) as usize, g)?;
+            (i < rd16(d, st + 4) as usize).then(|| st + rd16(d, st + 6 + i * 2) as usize)
+        })
+    }
+
+    pub fn joins(&self, g: u16) -> bool {
+        !self.joins.is_empty() && self.joined(g).next().is_some()
+    }
+
+    /// `g`den sonra `next` gelirse yerine geçen glif ve yutulan karakter sayısı
+    pub fn ligature(&self, g: u16, next: &[u16]) -> Option<(u16, usize)> {
+        let d = &self.data[..];
+        self.joined(g).find_map(|set| {
+            (0..rd16(d, set) as usize).find_map(|j| {
+                let l = set + rd16(d, set + 2 + j * 2) as usize;
+                let n = (rd16(d, l + 2) as usize).checked_sub(1)?;
+                (n > 0 && n <= next.len() && (0..n).all(|k| rd16(d, l + 4 + k * 2) == next[k])).then(|| (rd16(d, l), n))
+            })
+        })
+    }
+
     fn glyph_range(&self, gid: u16) -> Option<(usize, usize)> {
         if gid >= self.num_glyphs {
             return None;
@@ -297,7 +334,7 @@ impl Face {
             self.simple(g, nc as usize, end, xf, out);
             return;
         }
-        if depth > 8 {
+        if depth > 8 || out.len() > 4096 {
             return;
         }
         // Bileşik glif
@@ -504,8 +541,9 @@ fn quad(out: &mut Vec<Pt>, p0: Pt, p1: Pt, p2: Pt) {
 
 // ─────────────────────────────── GPOS ───────────────────────────────
 
-/// `kern` özelliğine bağlı (yoksa tüm) çift ayarı alt tablolarını bulur.
-fn find_pair_tables(d: &[u8], gpos: usize) -> Vec<usize> {
+/// GPOS ya da GSUB'da özelliklere bağlı, türü `want` olan alt tablolar;
+/// `far`: uzak tablo sarmalının türü
+fn find_tables(d: &[u8], gpos: usize, tags: &[&[u8; 4]], want: u16, far: u16) -> Vec<usize> {
     let mut out = Vec::new();
     let feat_list = gpos + rd16(d, gpos + 6) as usize;
     let lookup_list = gpos + rd16(d, gpos + 8) as usize;
@@ -516,7 +554,7 @@ fn find_pair_tables(d: &[u8], gpos: usize) -> Vec<usize> {
         if r + 6 > d.len() {
             break;
         }
-        if &d[r..r + 4] == b"kern" {
+        if tags.iter().any(|t| d[r..r + 4] == **t) {
             let f = feat_list + rd16(d, r + 4) as usize;
             let n = rd16(d, f + 2) as usize;
             for j in 0..n {
@@ -539,11 +577,11 @@ fn find_pair_tables(d: &[u8], gpos: usize) -> Vec<usize> {
         for s in 0..nsub {
             let mut st = l + rd16(d, l + 6 + s * 2) as usize;
             let mut t = ty;
-            if t == 9 {
+            if t == far {
                 t = rd16(d, st + 2);
                 st += rd32(d, st + 4) as usize;
             }
-            if t == 2 && st < d.len() {
+            if t == want && st < d.len() {
                 out.push(st);
             }
         }

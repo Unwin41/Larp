@@ -77,7 +77,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Automatic (DHCP) or manual (`/etc/ag`) addresses, cached DNS resolver, NTP time sync at boot
 - TLS 1.3 and 1.2 client (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA certificate chains, OCSP stapling, session resumption, Mozilla roots)
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)
-- `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), real fonts, PNG/JPEG/GIF/SVG images, tabs, forms, bookmarks, history, downloads, find in page and zoom; page JavaScript runs in an engine written for this project ([details](docs/javascript.md))
+- `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), web fonts (WOFF2), PNG/JPEG/WebP/GIF/SVG images, Brotli, tabs, forms, bookmarks, history, downloads, find in page and zoom; page JavaScript runs in an engine written for this project ([details](docs/javascript.md))
 - Tools: `ifconfig`, `ping`, `host`, `fetch` (HTTP and HTTPS), `nc`, `httpd` (web server, CGI-like scripts), `netstat`, `ntp`
 - SSH: client (`ssh`, `scp`, port forwarding) and server (`sshd`, SFTP), tested against OpenSSH in both directions. Ed25519, ECDSA and RSA keys, ChaCha20-Poly1305 and AES-GCM
 
@@ -107,7 +107,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Applications are separate processes and talk to the desktop through shared memory and local sockets; if one crashes, the desktop keeps running
 - Terminal (VT100), Files, Text Editor, Image Viewer, Music (WAV, FLAC), Clock, Screenshot, Settings, System Monitor, Calculator
 - Four virtual desktops, window snapping, lock screen, clipboard, drag and drop, notifications (`bildir`)
-- `gui` library: drawing, TrueType text, image decoders (PNG, JPEG, BMP) and widgets
+- `gui` library: drawing, TrueType text, image decoders (PNG, JPEG, WebP, GIF, SVG, BMP) and widgets
 
 ## Build and run
 
@@ -217,7 +217,7 @@ the output of `larp-rapor` helps with bug reports.
 ### Known gaps
 
 - No Wi-Fi yet (see [PLAN.md](PLAN.md)).
-- `tarayici` does not support frames, WebGL, WebAssembly, WOFF2 fonts, WebP,
+- `tarayici` does not support frames, WebGL, WebAssembly,
   audio or video, so many script-heavy sites look incomplete.
 - The cryptography and TLS code is specific to this project and has had no
   outside security audit; do not rely on it for sensitive data.

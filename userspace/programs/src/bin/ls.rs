@@ -53,7 +53,7 @@ fn colored(e: &Entry, color: bool, in_bin: bool) -> String {
                 "0"
             } else if [".tar", ".gz", ".zip", ".img", ".iso"].iter().any(|x| lower.ends_with(x)) {
                 "31"
-            } else if [".png", ".bmp", ".ppm", ".jpg"].iter().any(|x| lower.ends_with(x)) {
+            } else if [".png", ".bmp", ".ppm", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|x| lower.ends_with(x)) {
                 "35"
             } else if [".sh", ".lsh"].iter().any(|x| lower.ends_with(x)) {
                 "32"

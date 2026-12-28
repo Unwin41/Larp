@@ -12,7 +12,8 @@ use larp::dil;
 use larp::web::html::{NONE, NodeId};
 use larp::web::motion::Key;
 use larp::web::paint::{Draw, Item};
-use larp::{ToString, Vec, format, time};
+use larp::web::style::Picture;
+use larp::{String, ToString, Vec, format, time};
 
 use crate::sayfa::{Doc, Pic, Shown};
 use crate::{BAR_H, Browser, FIND_H, Modal, SCHEME, TABS_H};
@@ -48,7 +49,7 @@ const TOOL: i32 = 34;
 
 /// Simge yazı tipinden tek karakteri dikdörtgene ortalar.
 fn glyph(c: &mut Canvas, r: Rect, s: &str, px: f32, color: u32) {
-    let t = Type { family: Family::Symbols, style: Style::Regular, px };
+    let t = Type::new(Family::Symbols, Style::Regular, px);
     let o = t.outline(s);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for (x, y) in o.iter().flatten() {
@@ -269,6 +270,22 @@ impl Browser {
         })
     }
 
+    /// Bu resimlerin ekranda kapladığı alan
+    pub fn picture_area(&self, urls: &[String]) -> Option<Rect> {
+        let (area, z) = (self.area(), self.zoomed());
+        let tab = &self.tabs[self.cur];
+        let (d, e) = (tab.doc()?, tab.entry()?);
+        let mine = |x: &&Draw| match &x.item {
+            Item::Image { url, .. } => urls.contains(url),
+            Item::Box { style, .. } => style.layers.iter().any(|l| matches!(&l.picture, Picture::Url(u) if urls.contains(u))),
+            _ => false,
+        };
+        view(d, z, area, e.scroll, |v| {
+            let each = d.page.draws.iter().filter(mine).map(|x| v.rect(&x.r, x.layer).inset(-v.slack(x)).intersect(&v.clip(x.layer)).intersect(&area));
+            each.filter(|r| !r.is_empty()).reduce(|a, b| a.union(&b))
+        })
+    }
+
     /// Sayfanın bu bölümleri yeniden çizilsin.
     pub fn refresh(&mut self, parts: impl Iterator<Item = Rect>) {
         if self.covered() {
@@ -399,6 +416,7 @@ impl Browser {
                 } else if let Some(p) = pic {
                     let img = match &p {
                         Pic::Bitmap { img, .. } => img.scaled(16, 16),
+                        Pic::Movie(m, ..) => m.first().scaled(16, 16),
                         Pic::Vector(d, n) => gui::svg::render(d, *n, 16, 16, TEXT, None),
                     };
                     c.image(&img, ir.x, ir.y);

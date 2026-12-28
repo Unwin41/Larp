@@ -73,7 +73,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
-- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma; sayfaların JavaScript'i bu proje için yazılmış motorla çalışır ([ayrıntılar](docs/javascript.md))
+- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), web yazı tipleri (WOFF2), PNG/JPEG/WebP/GIF/SVG resimler, Brotli, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma; sayfaların JavaScript'i bu proje için yazılmış motorla çalışır ([ayrıntılar](docs/javascript.md))
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu, CGI benzeri betikler), `netstat`, `ntp`
 - SSH: istemci (`ssh`, `scp`, port yönlendirme) ve sunucu (`sshd`, SFTP); OpenSSH ile iki yönde de sınanır. Ed25519, ECDSA ve RSA anahtarları, ChaCha20-Poly1305 ve AES-GCM
 
@@ -103,7 +103,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
 - Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
 - Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
-- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, GIF, SVG, BMP) ve bileşenler
+- `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, WebP, GIF, SVG, BMP) ve bileşenler
 
 ## Derleme ve çalıştırma
 
@@ -213,7 +213,7 @@ sorun bildirmek için yardımcı olur.
 ### Bilinen eksikler
 
 - Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
-- `tarayici` çerçeve (iframe), WebGL, WebAssembly, WOFF2 yazı tipleri, WebP,
+- `tarayici` çerçeve (iframe), WebGL, WebAssembly,
   ses ve video desteklemez; büyük betikli sitelerin çoğu bu yüzden eksik görünür.
 - Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
   denetiminden geçmemiştir; hassas veriler için güvenmeyin.

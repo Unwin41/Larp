@@ -1,8 +1,8 @@
-//! Resim görüntüleyici: PNG, JPEG, BMP ve PPM dosyalarını gösterir.
+//! Resim görüntüleyici: PNG, JPEG, WebP, GIF, BMP ve PPM dosyalarını gösterir.
 //!
 //! Yakınlaştırma (tekerlek, +/-), sığdırma ve gerçek boyut, sürükleyerek
 //! kaydırma, döndürme, aynı klasördeki önceki/sonraki resim (←/→) ve resmi
-//! masaüstü duvar kâğıdı yapma. Dosya pencereye sürüklenip bırakılabilir.
+//! masaüstü duvar kâğıdı yapma. Hareketli GIF ve WebP oynar. Dosya pencereye sürüklenip bırakılabilir.
 
 #![no_std]
 #![no_main]
@@ -17,17 +17,19 @@ use alloc::vec::Vec;
 use gui::app::{Action, App, Ctx, KeyEv, MouseEv, MouseKind, key};
 use gui::gfx::{Canvas, Font, Rect};
 use gui::icons::Icon;
-use gui::image::{self, Image};
+use gui::image::{self, Animation, Image};
 use gui::theme::*;
 use gui::widgets::{Button, DialogEvent, FileDialog, FileMode};
 
 const BAR_H: i32 = 46;
 const STATUS_H: i32 = 26;
-const EXTS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "ppm", "pgm"];
+const EXTS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ppm", "pgm"];
 
 struct Viewer {
     path: Option<String>,
     img: Option<Image>,
+    /// Hareketli resmin kareleri, gösterilen ve onun bitiş anı (ms)
+    movie: Option<(Animation, usize, u64)>,
     /// Küçültülmüş görüntü önbelleği (yakınlaştırma < 1)
     cache: Option<(i32, i32, Image)>,
     error: String,
@@ -56,6 +58,7 @@ impl Viewer {
         let mut v = Viewer {
             path: None,
             img: None,
+            movie: None,
             cache: None,
             error: String::new(),
             zoom: None,
@@ -88,9 +91,15 @@ impl Viewer {
         self.zoom = None;
         self.pan = (0, 0);
         self.status.clear();
-        match image::load(p) {
-            Ok(img) => {
-                self.img = Some(img);
+        self.movie = None;
+        let data = larp::fs::read(p).map_err(|e| e.describe().to_string());
+        match data.and_then(|d| image::frames(&d).map_err(String::from)) {
+            Ok(a) => {
+                self.img = a.frames.first().map(|f| f.0.clone());
+                if a.frames.len() > 1 {
+                    let end = larp::time::uptime_ms() + a.frames[0].1 as u64;
+                    self.movie = Some((a, 0, end));
+                }
                 self.error.clear();
             }
             Err(e) => {
@@ -161,15 +170,10 @@ impl Viewer {
 
     fn rotate(&mut self) {
         let Some(img) = &self.img else { return };
-        let (w, h) = (img.w, img.h);
-        let mut out = Image::new(h, w, 0);
-        for y in 0..h {
-            for x in 0..w {
-                // 90° saat yönünde
-                out.px[(x * h + (h - 1 - y)) as usize] = img.px[(y * w + x) as usize];
-            }
+        self.img = Some(turned(img));
+        if let Some((a, ..)) = &mut self.movie {
+            a.frames.iter_mut().for_each(|f| f.0 = turned(&f.0));
         }
-        self.img = Some(out);
         self.cache = None;
         self.dirty = true;
     }
@@ -274,6 +278,18 @@ impl Viewer {
     }
 }
 
+/// 90° saat yönünde döndürülmüş resim
+fn turned(img: &Image) -> Image {
+    let (w, h) = (img.w, img.h);
+    let mut out = Image::new(h, w, 0);
+    for y in 0..h {
+        for x in 0..w {
+            out.px[(x * h + (h - 1 - y)) as usize] = img.px[(y * w + x) as usize];
+        }
+    }
+    out
+}
+
 impl App for Viewer {
     fn title(&self) -> String {
         match &self.path {
@@ -298,6 +314,22 @@ impl App for Viewer {
         self.w = w;
         self.h = h;
         self.layout();
+        self.cache = None;
+        self.dirty = true;
+    }
+
+    fn frame_interval(&self) -> Option<u64> {
+        let (_, _, end) = self.movie.as_ref()?;
+        Some(end.saturating_sub(larp::time::uptime_ms()).clamp(10, 1000))
+    }
+
+    fn frame(&mut self, _ctx: &mut Ctx) {
+        let now = larp::time::uptime_ms();
+        let Some((a, i, end)) = self.movie.as_mut().filter(|m| now >= m.2) else { return };
+        *i = (*i + 1) % a.frames.len();
+        // Geride kalındıysa kareler atlanmaz, saat kaydırılır
+        *end = now + a.frames[*i].1 as u64;
+        self.img = Some(a.frames[*i].0.clone());
         self.cache = None;
         self.dirty = true;
     }

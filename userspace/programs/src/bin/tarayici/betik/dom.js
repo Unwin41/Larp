@@ -1003,7 +1003,9 @@
     if (adopted.includes(sheet)) adopt();
   };
   let adopted = [];
-  const adopt = () => N.rules(document, adopted.filter((a) => !a.disabled).map((a) => a.cssRules.map((r) => r.cssText).join("\n")).join("\n"));
+  // Betiğin eklediği yazı tipleri de belgenin kendi stil metnine girer
+  const faces = new Set();
+  const adopt = () => N.rules(document, [...faces].map((f) => f[S].css()).join("\n") + adopted.filter((a) => !a.disabled).map((a) => a.cssRules.map((r) => r.cssText).join("\n")).join("\n"));
   class CSSRule { constructor() { illegal(); } }
   class CSSStyleRule extends CSSRule { }
   class CSSMediaRule extends CSSRule { }
@@ -1475,7 +1477,76 @@
     getSelection() { return selection; }, execCommand(c, _, v) { if (lower(c) === "copy") { const s = selection.toString() || document.activeElement?.value; if (s) N.ask("copy", s); return !!s; } return false; }, queryCommandSupported(c) { return lower(c) === "copy"; }, queryCommandEnabled() { return false; }, queryCommandState() { return false; },
     startViewTransition(f) { const p = Promise.resolve().then(typeof f === "function" ? f : f?.update); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() { } }; }, getAnimations() { return [...moving.values()]; }, hasStorageAccess() { return Promise.resolve(true); },
   });
-  const fonts = assign(new EventTarget(), { ready: null, status: "loaded", size: 0, load: () => Promise.resolve([]), check: () => true, add() { return this; }, delete: () => false, clear() { }, forEach() { }, has: () => false });
+  let fontId = 0;
+  const loadFont = (url) => fetch(url).then((r) => r.ok || !r.status ? r.arrayBuffer() : null).catch(() => null).then((b) => { if (!N.addFont(url, b)) throw fault("NetworkError", `Failed to load font: ${url}`); });
+  class FontFace {
+    constructor(family, source, d = {}) {
+      let done, fail;
+      const s = { loaded: new Promise((a, b) => { done = a; fail = b; }), started: false };
+      s.loaded.catch(() => { });
+      hide(this, S, s);
+      assign(this, { family: str(family), style: "normal", weight: "normal", stretch: "normal", unicodeRange: "U+0-10FFFF", variant: "normal", featureSettings: "normal", variationSettings: "normal", display: "auto", ascentOverride: "normal", descentOverride: "normal", lineGapOverride: "normal", sizeAdjust: "100%" }, d);
+      defineProperty(this, "status", { value: "unloaded", writable: true, enumerable: true });
+      s.end = (e) => { this.status = e ? "error" : "loaded"; e ? fail(e) : done(this); };
+      if (typeof source !== "string") {
+        s.src = `url("data:font/larp,${++fontId}")`; s.started = true;
+        s.end(N.addFont(`data:font/larp,${fontId}`, source) ? null : fault("SyntaxError", "The font data could not be parsed."));
+      } else {
+        // Adresler belgeye göre çözülür
+        s.src = source.replace(/url\(\s*(["']?)(.*?)\1\s*\)/g, (_, q, u) => `url("${new URL(u, document.baseURI)}")`);
+        s.urls = [...s.src.matchAll(/url\("(.*?)"\)/g)].map((m) => m[1]);
+      }
+      s.css = () => `@font-face{font-family:"${this.family.replace(/^["']|["']$/g, "").replace(/"/g, "")}";font-style:${this.style};font-weight:${this.weight};unicode-range:${this.unicodeRange};src:${s.src}}\n`;
+    }
+    get loaded() { return this[S].loaded; }
+    load() {
+      const s = this[S];
+      if (!s.started) {
+        s.started = true;
+        this.status = "loading";
+        s.urls.reduce((p, u) => p.catch(() => loadFont(u)), Promise.reject(fault("NetworkError", "A network error occurred."))).then(() => s.end(null), s.end);
+      }
+      return s.loaded;
+    }
+  }
+  class FontFaceSet extends EventTarget {
+    #busy = 0; #ready;
+    get status() { return this.#busy ? "loading" : "loaded"; }
+    get size() { return faces.size; }
+    // Belge yüklenince, yazıların o ana dek istediği dosyalar da gelmiş olmalı
+    get ready() { return this.#ready ??= new Promise((ok) => { const go = () => this.#wait(N.fontNeeds(null) || []).then(() => ok(this)); document.readyState === "complete" ? later(go) : G.addEventListener("load", go, { once: true }); }); }
+    #wait(urls) {
+      if (!urls.length) return Promise.resolve();
+      if (!this.#busy++) fire(this, "loading");
+      return Promise.allSettled(urls.map(loadFont)).then(() => { if (!--this.#busy) { fire(this, "loadingdone"); } });
+    }
+    #names(font) { const m = /(?:^|\s)[\d.]+\w*%?(?:\s*\/\s*[^\s]+)?\s+(.+)$/.exec(font); return m ? m[1].split(",").map((x) => lower(x.trim().replace(/^["']|["']$/g, ""))) : []; }
+    async load(font, text = "BESbswy") {
+      const names = this.#names(str(font)), own = [...faces].filter((f) => names.includes(lower(f.family.replace(/^["']|["']$/g, ""))));
+      await Promise.all(own.map((f) => f.load()));
+      const need = N.fontNeeds(str(font), str(text));
+      if (need === null) throw fault("SyntaxError", `Could not resolve '${font}' as a font.`);
+      if (!need) return own;
+      await this.#wait(need);
+      if (own.length) return own;
+      const f = new FontFace(names[0] ?? "", "url(data:,)");
+      f[S].started = true; f[S].end(null);
+      return [f];
+    }
+    check(font, text = "BESbswy") {
+      const need = N.fontNeeds(str(font), str(text));
+      if (need === null) throw fault("SyntaxError", `Could not resolve '${font}' as a font.`);
+      return !need || !need.length;
+    }
+    add(f) { if (!(f instanceof FontFace)) throw new TypeError("parameter 1 is not of type 'FontFace'."); if (!faces.has(f)) { faces.add(f); adopt(); N.fontNeeds(null); } return this; }
+    delete(f) { const had = faces.delete(f); if (had) { adopt(); N.fontNeeds(null); } return had; }
+    clear() { faces.clear(); adopt(); }
+    has(f) { return faces.has(f); }
+    forEach(f, t) { for (const x of faces) f.call(t, x, x, this); }
+    keys() { return faces.keys(); } values() { return faces.values(); } entries() { return faces.entries(); } [Symbol.iterator]() { return faces.values(); }
+  }
+  handlers(FontFaceSet.prototype, "loading loadingdone loadingerror");
+  const fonts = new FontFaceSet();
   const doctype = { name: "html", publicId: "", systemId: "", nodeType: 10, nodeName: "html", ownerDocument: null };
   const blank = (html) => {
     const d = N.create(5);
@@ -2135,7 +2206,7 @@
 
   N.protos(Object.fromEntries([...Object.entries(protos).map(([k, C]) => [k, C.prototype]), ["#nodes", NodeList.prototype], ["#collection", HTMLCollection.prototype], ["#tokens", DOMTokenList.prototype]]));
   const document = N.document();
-  fonts.ready = Promise.resolve(fonts);
+
   const agent = N.info("agent"), language = Intl.DateTimeFormat().resolvedOptions().locale;
   class Navigator { constructor() { illegal(); } }
   mix(Navigator.prototype, {
@@ -2480,7 +2551,7 @@
   expose({
     Animation, KeyframeEffect, AnimationEffect: KeyframeEffect, AnimationPlaybackEvent,
     DOMException, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, DragEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, CompositionEvent, TouchEvent, SubmitEvent, MessageEvent, ProgressEvent, PopStateEvent, HashChangeEvent, ErrorEvent, PromiseRejectionEvent, StorageEvent, PageTransitionEvent, TransitionEvent, AnimationEvent, ClipboardEvent, ToggleEvent, MediaQueryListEvent, FormDataEvent, CloseEvent,
-    EventTarget, Node, CharacterData, Text, Comment, Element, HTMLElement, SVGElement, SVGSVGElement, Document, HTMLDocument, DocumentFragment, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, MutationObserver, MutationRecord, CustomElementRegistry, CSSStyleDeclaration, StyleSheet, CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, ValidityState, ...classes,
+    FontFace, FontFaceSet, EventTarget, Node, CharacterData, Text, Comment, Element, HTMLElement, SVGElement, SVGSVGElement, Document, HTMLDocument, DocumentFragment, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, MutationObserver, MutationRecord, CustomElementRegistry, CSSStyleDeclaration, StyleSheet, CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, ValidityState, ...classes,
     DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, CanvasRenderingContext2D, OffscreenCanvas, OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics, Path2D, ImageData, ImageBitmap, createImageBitmap, DOMMatrix, DOMMatrixReadOnly, WebKitCSSMatrix: DOMMatrix, DOMPoint, DOMPointReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
     webkitURL: URL, WebKitMutationObserver: MutationObserver,
     fetch, structuredClone, btoa, atob, matchMedia, getComputedStyle, console, crypto, customElements: new CustomElementRegistry(), performance: new Performance(), navigator: create(Navigator.prototype), clientInformation: null, history: create(History.prototype), localStorage: storage(true), sessionStorage: storage(false),

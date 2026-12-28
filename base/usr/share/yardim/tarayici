@@ -13,11 +13,12 @@ AÇIKLAMA
 
     Desteklenenler: CSS (flex, grid, tablo, yüzen ve konumlandırılmış
     kutular, değişkenler, ortam sorguları, dönüşümler, geçişler ve
-    canlandırmalar), PNG, JPEG, GIF, BMP ve SVG
-    resimler, formlar, metin seçme, sayfada arama, yakınlaştırma, indirme.
+    canlandırmalar), web yazı tipleri (WOFF, WOFF2, TrueType), PNG, JPEG,
+    WebP, GIF, BMP ve SVG resimler (hareketliler oynar), formlar,
+    metin seçme, sayfada arama, yakınlaştırma, indirme.
     Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır.
-    Desteklenmeyenler: çerçeve, WebGL, WebAssembly, web yazı tipleri, WebP,
-    ses ve video, formla dosya gönderme.
+    Desteklenmeyenler: çerçeve, WebGL, WebAssembly, ses ve video,
+    formla dosya gönderme.
 
     Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Sitelerin
     yerel deposu ~/.gez/yerel içindedir; silmek için dosyaları kaldırın. Yer

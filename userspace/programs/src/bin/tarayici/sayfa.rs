@@ -3,6 +3,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
+use core::cell::Cell;
 
 use gui::image::Image;
 use gui::svg;
@@ -30,13 +31,58 @@ const IMPORT_DEPTH: usize = 4;
 #[derive(Clone)]
 pub enum Pic {
     Bitmap { img: Rc<Image>, w: f32, h: f32 },
+    Movie(Rc<Movie>, f32, f32),
     Vector(Rc<Document>, NodeId),
+}
+
+/// Oynayan resim (GIF, WebP)
+pub struct Movie {
+    frames: Vec<Rc<Image>>,
+    /// Karelerin bitiş anları (ms, baştan)
+    ends: Vec<f64>,
+    loops: u32,
+    born: f64,
+    /// En son çizilen kare
+    drawn: Cell<usize>,
+}
+
+impl Movie {
+    fn new(a: gui::image::Animation) -> Movie {
+        let mut t = 0.0;
+        let timed = a.frames.into_iter().map(|(i, ms)| {
+            t += ms as f64;
+            (Rc::new(i), t)
+        });
+        let (frames, ends) = timed.unzip();
+        Movie { frames, ends, loops: a.loops, born: clock(), drawn: Cell::new(0) }
+    }
+
+    /// Şimdiki kare ve değişmesine kalan süre (oynatma bittiyse yok)
+    fn now(&self) -> (usize, Option<f64>) {
+        let last = self.ends.len() - 1;
+        let (t, total) = (clock() - self.born, self.ends[last]);
+        if self.loops != 0 && t >= total * self.loops as f64 {
+            return (last, None);
+        }
+        let t = t % total;
+        let i = self.ends.partition_point(|e| *e <= t).min(last);
+        (i, Some(self.ends[i] - t))
+    }
+
+    pub fn first(&self) -> &Rc<Image> {
+        &self.frames[0]
+    }
+
+    fn px(&self) -> usize {
+        self.frames.iter().map(|f| f.px.len()).sum()
+    }
 }
 
 impl From<Loaded> for Option<Pic> {
     fn from(l: Loaded) -> Option<Pic> {
         match l {
             Loaded::Bitmap { img, w, h } => Some(Pic::Bitmap { img: Rc::new(img), w: w as f32, h: h as f32 }),
+            Loaded::Movie(a, w, h) => Some(Pic::Movie(Rc::new(Movie::new(a)), w as f32, h as f32)),
             Loaded::Vector(d) => {
                 let n = svg::root(&d)?;
                 Some(Pic::Vector(Rc::new(d), n))
@@ -78,6 +124,8 @@ impl Store {
         let (w, h) = natural(&p);
         let (d, n) = match p {
             Pic::Bitmap { img, .. } => return Some((img, w, h)),
+            // Tuvale çizilen hareketli resmin ilk karesidir
+            Pic::Movie(m, ..) => return Some((m.first().clone(), w, h)),
             Pic::Vector(d, n) => (d, n),
         };
         let size = ((w + 0.5) as i32, (h + 0.5) as i32);
@@ -86,9 +134,27 @@ impl Store {
         Some((img.clone(), w, h))
     }
 
+    /// Adreslerden oynayan resimlerin olduğu ve karesi değişmiş olanlar; en yakın değişmeye kalan süre
+    pub fn playing(&self, urls: &[String]) -> (Vec<String>, Option<f64>) {
+        let (mut due, mut next) = (Vec::new(), None::<f64>);
+        for u in urls {
+            let Some(Some(Pic::Movie(m, ..))) = self.pictures.get(u) else { continue };
+            let (i, left) = m.now();
+            if i != m.drawn.get() {
+                due.push(u.clone());
+            }
+            next = left.map(|l| next.map_or(l, |n| n.min(l))).or(next);
+        }
+        (due, next)
+    }
+
     /// Bellek sınırı aşıldıysa `keep` dışındaki resimleri atar.
     pub fn trim(&mut self, keep: &[String]) {
-        let used: usize = self.pictures.values().flatten().map(|p| if let Pic::Bitmap { img, .. } = p { img.px.len() } else { 0 }).sum();
+        let used: usize = self.pictures.values().flatten().map(|p| match p {
+            Pic::Bitmap { img, .. } => img.px.len(),
+            Pic::Movie(m, ..) => m.px(),
+            Pic::Vector(..) => 0,
+        }).sum();
         if used > STORE_MAX {
             self.pictures.retain(|u, _| keep.contains(u));
             self.forget_scaled();
@@ -116,7 +182,7 @@ fn find(store: &Store, tree: &Rc<Document>, url: &str) -> Option<Pic> {
 
 fn natural(p: &Pic) -> (f32, f32) {
     match p {
-        Pic::Bitmap { w, h, .. } => (*w, *h),
+        Pic::Bitmap { w, h, .. } | Pic::Movie(_, w, h) => (*w, *h),
         Pic::Vector(d, n) => svg::size(d, *n),
     }
 }
@@ -152,7 +218,15 @@ impl Pictures for Shown<'_> {
             return Some(img.clone());
         }
         let inline = url.starts_with("svg:");
-        let tint = if matches!(p, Pic::Vector(..)) { s.color ^ s.fill.unwrap_or(0).rotate_left(7) } else { s.pixelated as u32 };
+        let tint = match &p {
+            Pic::Vector(..) => s.color ^ s.fill.unwrap_or(0).rotate_left(7),
+            Pic::Bitmap { .. } => s.pixelated as u32,
+            Pic::Movie(m, ..) => {
+                let i = m.now().0;
+                m.drawn.set(i);
+                s.pixelated as u32 | (i as u32) << 1
+            }
+        };
         let key = (if inline { format!("{}/{url}", self.id) } else { url.to_string() }, w, h, tint);
         if let Some(i) = self.store.scaled.get(&key) {
             return Some(i.clone());
@@ -160,6 +234,8 @@ impl Pictures for Shown<'_> {
         let i = Rc::new(match &p {
             Pic::Bitmap { img, .. } if s.pixelated => img.scaled_sharp(w, h),
             Pic::Bitmap { img, .. } => img.scaled(w, h),
+            Pic::Movie(m, ..) if s.pixelated => m.frames[m.drawn.get()].scaled_sharp(w, h),
+            Pic::Movie(m, ..) => m.frames[m.drawn.get()].scaled(w, h),
             Pic::Vector(d, n) => svg::render(d, *n, w, h, s.color, s.fill),
         });
         if self.store.scaled_px > SCALED_MAX {
@@ -393,7 +469,16 @@ impl Doc {
                 }
             }
         }
-        sheet.add(css, media);
+        if css.contains("@font-face") {
+            sheet.add(&style::absolute_urls(css, base), media);
+        } else {
+            sheet.add(css, media);
+        }
+    }
+
+    /// Sayfanın `@font-face` aileleri
+    pub fn font_names(&self) -> larp::web::fonts::Names {
+        self.sheet.as_ref().map(|s| s.own.fonts.clone()).unwrap_or_default()
     }
 
     fn link_sheet(sheet: &mut Sheet, wanted: &mut Vec<String>, u: Url, media: &Media, store: &Store, depth: usize) {

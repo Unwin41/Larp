@@ -231,11 +231,11 @@ pub fn program_for(path: &str) -> Option<&'static str> {
     let l = path.to_lowercase();
     let ext = l.rsplit('.').next().unwrap_or("");
     Some(match ext {
-        "png" | "bmp" | "jpg" | "jpeg" | "ppm" | "pgm" => "resim",
+        "png" | "bmp" | "jpg" | "jpeg" | "webp" | "gif" | "ppm" | "pgm" => "resim",
         "wav" | "flac" => "muzik",
         "txt" | "md" | "rs" | "c" | "h" | "lua" | "sh" | "conf" | "cfg" | "ini" | "log" | "json" | "toml" | "csv"
         | "css" => "notdefteri",
-        "html" | "htm" | "svg" | "gif" => "tarayici",
+        "html" | "htm" | "svg" => "tarayici",
         "wad" => "doom",
         _ => return None,
     })

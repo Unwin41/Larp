@@ -59,6 +59,10 @@ pub trait View: Any {
     fn style(&self, n: NodeId) -> Option<Rc<Style>>;
     fn pseudo(&self, n: NodeId, after: bool) -> Option<Rc<Style>>;
     fn viewport(&self) -> (f32, f32);
+    /// Sayfanın `@font-face` aileleri
+    fn fonts(&self) -> larp::web::fonts::Names {
+        Default::default()
+    }
     fn zoom(&self) -> f32;
     fn scroll(&self) -> (f32, f32);
     fn set_scroll(&mut self, to: (f32, f32));
@@ -125,6 +129,8 @@ pub enum Command {
     Reveal(NodeId),
     Copy(String),
     Notice(String),
+    /// Yeni yazı tipi tanıtıldı: yazılar yeniden ölçülecek
+    Fonts,
 }
 
 /// `localStorage` / `sessionStorage`

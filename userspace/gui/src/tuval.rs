@@ -129,6 +129,9 @@ pub struct State {
     pub smooth: bool,
     pub px: f32,
     pub family: Family,
+    /// Sayfanın yazı tipi ve kalınlığı
+    pub web: u16,
+    pub weight: u16,
     pub style: Style,
     /// 0 sol, 1 orta, 2 sağ
     pub align: u8,
@@ -182,6 +185,8 @@ impl Context {
             smooth: true,
             px: 10.0,
             family: Family::Sans,
+            web: 0,
+            weight: 400,
             style: Style::Regular,
             align: 0,
             base: 0,
@@ -607,7 +612,7 @@ impl Context {
 
     fn face(&self) -> (Type, f32) {
         // Dış çizgiler büyük boyda alınıp küçültülür
-        (Type { family: self.st.family, style: self.st.style, px: 100.0 }, self.st.px / 100.0)
+        (Type { web: self.st.web, weight: self.st.weight, ..Type::new(self.st.family, self.st.style, 100.0) }, self.st.px / 100.0)
     }
 
     /// Yazının başlangıcı: (x kayması, taban çizgisi kayması)

@@ -30,7 +30,7 @@ const SIDE_W: i32 = 210;
 const PAD: i32 = 28;
 const THUMB_W: i32 = 176;
 const THUMB_H: i32 = 110;
-const IMG_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "bmp"];
+const IMG_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {

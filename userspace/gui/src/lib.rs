@@ -33,8 +33,11 @@ pub mod text;
 pub mod theme;
 pub mod ttf;
 pub mod tuval;
+pub mod webp;
+mod webp_tablo;
 pub mod webview;
 pub mod widgets;
+pub mod woff;
 
 #[path = "../../../kernel/src/drivers/glyphs.rs"]
 #[allow(dead_code)]

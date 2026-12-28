@@ -7,7 +7,8 @@ KULLANIM
     resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ
 
 AÇIKLAMA
-    PNG, JPEG (temel ve aşamalı), BMP ve PPM resimlerini gösterir. Fare tekerleğiyle
+    PNG, JPEG (temel ve aşamalı), WebP, GIF, BMP ve PPM resimlerini
+    gösterir; hareketli GIF ve WebP oynar. Fare tekerleğiyle
     yakınlaştırılır, sürükleyerek kaydırılır. Aynı klasördeki diğer
     resimler arasında gezilebilir ve resim masaüstü duvar kâğıdı yapılabilir.
     Dosyalar penceresinden resim sürükleyip bırakmak da onu açar.

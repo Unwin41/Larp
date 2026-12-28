@@ -167,6 +167,7 @@ enum Modal {
 struct Part {
     url: String,
     sheet: bool,
+    font: bool,
     cancel: Cancel,
 }
 
@@ -828,6 +829,17 @@ impl Browser {
                 self.arrived(&p, ok);
             }
             Event::Answer(id, r) => self.answered(id, r),
+            Event::Font(id, f) => {
+                let Some(p) = self.parts.remove(&id) else { return };
+                if p.cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                gui::text::add_web(&p.url, f);
+                self.new_fonts();
+                if self.parts.is_empty() {
+                    self.last_layout = 0;
+                }
+            }
             Event::Picture(id, r) => {
                 let Some(p) = self.parts.remove(&id) else { return };
                 if !p.cancel.load(Ordering::Relaxed) {
@@ -837,6 +849,12 @@ impl Browser {
                 self.arrived(&p, ok);
             }
         }
+    }
+
+    /// Yazıların ölçüleri değişmiş olabilir.
+    pub fn new_fonts(&mut self) {
+        self.tabs.iter_mut().for_each(|t| t.stale = true);
+        self.dirty = true;
     }
 
     /// Bu parçayı kullanan sayfalar yeniden yerleştirilecek.
@@ -871,7 +889,7 @@ impl Browser {
         want.extend(d.icon.iter().chain(d.pictures.iter().take(MAX_PICTURES)).filter(|u| !u.starts_with("svg:") && !self.store.pictures.contains_key(*u)).map(|u| (u.clone(), false)));
         let local = d.url.scheme == "file";
         for (u, sheet) in want {
-            if self.parts.values().any(|p| p.url == u && p.sheet == sheet) {
+            if self.parts.values().any(|p| p.url == u && p.sheet == sheet && !p.font) {
                 continue;
             }
             // Yerel dosya yalnızca yerel sayfadan
@@ -885,7 +903,19 @@ impl Browser {
                 continue;
             };
             let id = self.loader.start(if sheet { Kind::Sheet } else { Kind::Picture }, Request { url, body: None }, cancel.clone());
-            self.parts.insert(id, Part { url: u, sheet, cancel: cancel.clone() });
+            self.parts.insert(id, Part { url: u, sheet, font: false, cancel: cancel.clone() });
+        }
+        for u in gui::text::wanted() {
+            if self.parts.values().any(|p| p.url == u && p.font && !p.cancel.load(Ordering::Relaxed)) {
+                continue;
+            }
+            match Url::parse(&u).filter(|x| x.is_http() || x.scheme == "data" || x.scheme == "file" && local) {
+                Some(url) => {
+                    let id = self.loader.start(Kind::Font, Request { url, body: None }, cancel.clone());
+                    self.parts.insert(id, Part { url: u, sheet: false, font: true, cancel: cancel.clone() });
+                }
+                None => gui::text::add_web(&u, None),
+            }
         }
     }
 
@@ -1143,10 +1173,7 @@ impl App for Browser {
     }
 
     fn frame_interval(&self) -> Option<u64> {
-        let script = match (self.script_interval(), self.motion_interval()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let script = [self.script_interval(), self.motion_interval(), self.movie_interval()].into_iter().flatten().min();
         let tab = self.tab();
         if tab.soon || tab.pump && !self.waiting() {
             Some(5)
@@ -1166,6 +1193,7 @@ impl App for Browser {
         self.run_scripts();
         self.sense();
         self.move_on();
+        self.play();
         self.animate();
         self.flush(ctx);
     }

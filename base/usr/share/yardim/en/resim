@@ -7,7 +7,8 @@ USAGE
     resim -o OUTPUT.png [-b WIDTHxHEIGHT] INPUT
 
 DESCRIPTION
-    Shows PNG, JPEG (baseline and progressive), BMP and PPM pictures. Zoom with
+    Shows PNG, JPEG (baseline and progressive), WebP, GIF, BMP and PPM pictures;
+    animated GIF and WebP files play. Zoom with
     the mouse wheel and drag to move. You can step through the other pictures
     in the same folder and set one as the wallpaper. Dropping a picture from
     the Files window opens it too.

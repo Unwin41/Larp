@@ -1015,14 +1015,14 @@ impl Render<'_> {
                 t.push(' ');
             }
             // Ölçü büyük boyda alınıp küçültülür
-            let kind = Type { family: st.family, style: if st.bold { Style::Bold } else { Style::Regular }, px: 100.0 };
+            let kind = Type::new(st.family, if st.bold { Style::Bold } else { Style::Regular }, 100.0);
             let w = kind.width(t.trim_end()) * st.font / 100.0;
             let from = x - w * st.anchor as f32 / 2.0;
             runs.push(((from, y), t, st));
             x = from + w;
         }
         for ((x, y), t, st) in runs {
-            let kind = Type { family: st.family, style: if st.bold { Style::Bold } else { Style::Regular }, px: 100.0 };
+            let kind = Type::new(st.family, if st.bold { Style::Bold } else { Style::Regular }, 100.0);
             let k = st.font / 100.0;
             let polys: Vec<Poly> = kind.outline(&t).into_iter().map(|c| c.into_iter().map(|(px, py)| (x + px * k, y + py * k)).collect()).collect();
             self.fill(&polys, &st.fill, st.fill_opacity * st.opacity, false, &st);

@@ -8,8 +8,9 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use gui::image::{self, Image};
+use gui::image::{self, Animation, Image};
 use gui::svg;
+use gui::ttf::Face;
 use larp::fs::{self, File};
 use larp::sync::{Condvar, Mutex};
 use larp::thread::Builder;
@@ -33,13 +34,21 @@ pub type Cancel = Arc<AtomicBool>;
 /// Çözülmüş resim
 pub enum Loaded {
     Bitmap { img: Image, w: i32, h: i32 },
+    /// Hareketli resim
+    Movie(Animation, i32, i32),
     Vector(Document),
 }
 
 /// Resim verisini çözer.
 pub fn decode(data: &[u8]) -> Option<Loaded> {
-    match image::decode(data) {
-        Ok(img) => {
+    match image::frames(data) {
+        // Kareler küçültülmüş olabilir: doğal boyut ilk karenin kendisinden
+        Ok(a) if a.frames.len() > 1 => {
+            let f = image::decode(data).ok()?;
+            Some(Loaded::Movie(a, f.w, f.h))
+        }
+        Ok(mut a) => {
+            let img = a.frames.pop()?.0;
             let (w, h) = (img.w, img.h);
             let side = w.max(h);
             let img = if side > MAX_SIDE { img.scaled((w as i64 * MAX_SIDE as i64 / side as i64).max(1) as i32, (h as i64 * MAX_SIDE as i64 / side as i64).max(1) as i32) } else { img };
@@ -62,6 +71,7 @@ pub enum Kind {
     Page,
     Sheet,
     Picture,
+    Font,
     /// Betik dosyası ya da `fetch`
     Data,
 }
@@ -80,6 +90,7 @@ pub enum Event {
     /// Stil metni; adresler mutlaklaştırılmamıştır
     Sheet(u64, Option<(Url, String)>),
     Picture(u64, Option<Loaded>),
+    Font(u64, Option<Face>),
     Answer(u64, Result<Answer, String>),
 }
 
@@ -142,7 +153,7 @@ impl Loader {
         let mut jobs = self.shared.jobs.lock();
         match kind {
             Kind::Page => jobs.push_front(job),
-            Kind::Sheet | Kind::Data => {
+            Kind::Sheet | Kind::Font | Kind::Data => {
                 let at = jobs.iter().position(|j| j.kind == Kind::Picture).unwrap_or(jobs.len());
                 jobs.insert(at, job);
             }
@@ -194,6 +205,7 @@ fn work(s: &Shared, mut net: Net) {
                     (r.url, css)
                 }),
             ),
+            Kind::Font => Event::Font(id, good(result).and_then(|r| Face::parse(r.body))),
             Kind::Picture | Kind::Data => Event::Picture(id, good(result).and_then(|r| decode(&r.body))),
         });
     }

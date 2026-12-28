@@ -14,6 +14,8 @@
 //! [`boxes`] (kutu ağacı), [`flow`] (piksel yerleşimi), [`paint`] (çizim
 //! listesi) sırasıyla çalışır.
 //!
+//! [`fonts`]: sayfanın getirdiği yazı tipleri (`@font-face`).
+//!
 //! [`computed`]: hesaplanmış stilin CSS metni (`getComputedStyle`).
 //!
 //! Hepsi yalnızca `core`/`alloc` kullanır ve birbirine `super::` ile bağlanır;
@@ -27,6 +29,7 @@ pub mod cookie;
 pub mod css;
 pub mod dom;
 pub mod flow;
+pub mod fonts;
 pub mod form;
 pub mod html;
 pub mod layout;

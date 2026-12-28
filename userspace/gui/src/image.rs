@@ -1,4 +1,4 @@
-//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG ([`crate::jpeg`]), GIF ([`crate::gif`]), PPM/PGM okuma;
+//! Resim çözücüler ve kodlayıcı: BMP, PNG, JPEG ([`crate::jpeg`]), GIF ([`crate::gif`]), WebP ([`crate::webp`]), PPM/PGM okuma;
 //! PNG yazma; ölçekleme ve tuvale çizme.
 //!
 //! Pikseller 0xAARRGGBB biçimindedir (AA = 255 tam opak).
@@ -184,8 +184,56 @@ pub fn kind(data: &[u8]) -> &'static str {
         [b'B', b'M', ..] => "BMP",
         [b'P', b'5' | b'6', ..] => "PPM",
         [b'G', b'I', b'F', b'8', ..] => "GIF",
+        d if crate::webp::is_webp(d) => "WebP",
         _ => "?",
     }
+}
+
+/// Hareketli resim: her kare bütün tuvaldir (süreleri ms)
+pub struct Animation {
+    pub frames: Vec<(Image, u32)>,
+    /// Kaç kez oynar (0: durmadan)
+    pub loops: u32,
+    /// Bellek sınırı için karelerin kaç kez yarıya küçültüldüğü
+    halved: u32,
+}
+
+/// Bir hareketli resmin karelerinin toplam piksel sınırı
+const MAX_MOVIE: usize = 10 << 20;
+
+impl Animation {
+    pub fn new(loops: u32) -> Animation {
+        Animation { frames: Vec::new(), loops, halved: 0 }
+    }
+
+    /// Kareyi ekler; toplam büyüdükçe bütün kareler küçültülür.
+    pub fn push(&mut self, img: &Image, ms: u32) {
+        let small = |i: &Image| i.scaled((i.w + 1) / 2, (i.h + 1) / 2);
+        let mut img = img.clone();
+        (0..self.halved).for_each(|_| img = small(&img));
+        // Tarayıcılar gibi: çok kısa süre "belirtilmemiş" sayılır
+        self.frames.push((img, if ms <= 10 { 100 } else { ms }));
+        while self.frames.len() > 1 && self.frames.len() * self.frames[0].0.px.len() > MAX_MOVIE && self.frames[0].0.px.len() > 64 {
+            self.halved += 1;
+            self.frames.iter_mut().for_each(|f| f.0 = small(&f.0));
+        }
+    }
+}
+
+/// Resmin bütün kareleri; durağan resimde tek kare
+pub fn frames(data: &[u8]) -> Result<Animation> {
+    if data.starts_with(b"GIF8") {
+        return crate::gif::animation(data, usize::MAX);
+    }
+    if crate::webp::is_webp(data)
+        && let Some(a) = crate::webp::animation(data, usize::MAX)?
+        && !a.frames.is_empty()
+    {
+        return Ok(a);
+    }
+    let mut a = Animation::new(1);
+    a.push(&decode(data)?, 0);
+    Ok(a)
 }
 
 /// Dosya türünü içeriğinden tanır ve çözer.
@@ -198,6 +246,8 @@ pub fn decode(data: &[u8]) -> Result<Image> {
         bmp(data)
     } else if data.starts_with(b"GIF8") {
         crate::gif::decode(data)
+    } else if crate::webp::is_webp(data) {
+        crate::webp::decode(data)
     } else if data.starts_with(b"P6") || data.starts_with(b"P5") {
         ppm(data)
     } else {

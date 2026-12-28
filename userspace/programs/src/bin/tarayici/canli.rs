@@ -77,6 +77,9 @@ impl View for Live {
     fn viewport(&self) -> (f32, f32) {
         self.view
     }
+    fn fonts(&self) -> larp::web::fonts::Names {
+        self.doc.font_names()
+    }
     fn zoom(&self) -> f32 {
         self.zoom
     }
@@ -430,7 +433,7 @@ impl Browser {
                     let Some(url) = url else { return self.landed.push((id, u, false, false)) };
                     let cancel = self.tabs[t].parts.clone();
                     let job = self.loader.start(Kind::Picture, Request { url, body: None }, cancel.clone());
-                    self.parts.insert(job, Part { url: u, sheet: false, cancel });
+                    self.parts.insert(job, Part { url: u, sheet: false, font: false, cancel });
                 }
             }
             Command::Reveal(n) if here => {
@@ -441,6 +444,7 @@ impl Browser {
                     self.reveal(p.r.y, p.r.bottom());
                 }
             }
+            Command::Fonts => self.new_fonts(),
             Command::Copy(s) => self.actions.push(Action::CopyText(s)),
             Command::Notice(s) if here => self.say(s),
             Command::Focus(_) | Command::Select(..) | Command::Reveal(_) | Command::Notice(_) => {}
@@ -661,7 +665,21 @@ impl Browser {
         }
     }
 
-    /// Betiklerin istediği en yakın uyanma
+    /// Oynayan resimlerin karesi değişenleri yeniden çizilir.
+    pub fn play(&mut self) {
+        let Some(d) = self.doc().filter(|d| d.laid) else { return };
+        let (due, _) = self.store.playing(&d.pictures);
+        if !due.is_empty() {
+            let r = self.picture_area(&due);
+            self.refresh(r.into_iter());
+        }
+    }
+
+    pub fn movie_interval(&self) -> Option<u64> {
+        let ms = self.store.playing(&self.doc().filter(|d| d.laid)?.pictures).1?;
+        Some((ms as u64 + 1).clamp(FRAME_MS, 1000))
+    }
+
     /// Geçişlerin ve animasyonların sıradaki karesi
     pub fn move_on(&mut self) {
         let Some(d) = self.tab_mut().doc_mut().filter(|d| d.laid && !d.motions.is_empty()) else { return };
@@ -688,6 +706,7 @@ impl Browser {
         Some((ms as u64).clamp(FRAME_MS, 1000))
     }
 
+    /// Betiklerin istediği en yakın uyanma
     pub fn script_interval(&self) -> Option<u64> {
         let s = self.doc()?.script.as_ref()?;
         let timer = s.next_timer().map(|t| t.clamp(2, 1000));

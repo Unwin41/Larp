@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use super::motion::{self, Ease, Frames, Motion, Motions, Raw};
 use super::css::{Align, Case};
 use super::html::{Document, Kind, NodeId};
+use super::fonts::{self, Names};
 use super::selector::{self, Generated, HTML, Order, Selector, Tree, split_top};
 use super::{color, num};
 
@@ -551,6 +552,8 @@ pub struct Style {
     // Kalıtılanlar
     pub color: u32,
     pub family: Family,
+    /// Sayfanın yazı tipi ([`fonts::get`]); 0: yok. `family` yedeğidir.
+    pub web: u16,
     pub font_size: f32,
     /// Yazı tipi yalnızca `monospace`: göreli boyutlar 13/16 oranında küçüktür
     pub small_mono: bool,
@@ -860,6 +863,7 @@ impl Style {
         Style {
             color: 0xff00_0000,
             family: Family::Serif,
+            web: 0,
             font_size: 16.0,
             small_mono: false,
             weight: 400,
@@ -969,6 +973,7 @@ impl Style {
             family: self.family,
             font_size: self.font_size,
             small_mono: self.small_mono,
+            web: self.web,
             weight: self.weight,
             italic: self.italic,
             line_height: self.line_height,
@@ -1152,9 +1157,13 @@ pub struct Sheet {
     pub imports: Vec<String>,
     /// `@keyframes`
     frames: BTreeMap<String, Frames>,
+    /// `@font-face`
+    faces: Vec<(String, fonts::Face)>,
+    pub fonts: Names,
 }
 
 const MAX_RULES: usize = 60_000;
+const MAX_FACES: usize = 2000;
 
 fn strip_comments(s: &str) -> Cow<'_, str> {
     if !s.contains("/*") {
@@ -1218,7 +1227,7 @@ fn block_end(b: &[u8], open: usize) -> usize {
 }
 
 /// `url(...)` ya da tırnaklı metin
-fn url_of(v: &str) -> Option<String> {
+pub(super) fn url_of(v: &str) -> Option<String> {
     let v = v.trim();
     let inner = if v.len() >= 5 && v[..v.len().min(4)].eq_ignore_ascii_case("url(") { v[4..].strip_suffix(')').unwrap_or(&v[4..]).trim() } else { v };
     let u = unquote(inner);
@@ -1388,7 +1397,15 @@ impl Sheet {
     pub fn add(&mut self, css: &str, media: &Media) {
         let clean = strip_comments(css);
         let clean = if clean.contains("<!--") { Cow::Owned(clean.replace("<!--", " ").replace("-->", " ")) } else { clean };
+        let n = self.faces.len();
         self.block(&clean, media, &Scope { parent: None, layer: String::new(), depth: 0 });
+        let new: alloc::collections::BTreeSet<String> = self.faces[n..].iter().map(|f| f.0.to_ascii_lowercase()).collect();
+        for name in new {
+            let mine = || self.faces.iter().filter(|f| f.0.eq_ignore_ascii_case(&name));
+            let Some((shown, _)) = mine().next() else { continue };
+            let id = fonts::intern(fonts::Set { name: shown.clone(), faces: mine().map(|f| f.1.clone()).collect() });
+            self.fonts.insert(name, id);
+        }
     }
 
     /// Katmanın sırası; katmansız kurallar hepsinden üstündür
@@ -1444,6 +1461,10 @@ impl Sheet {
                     }
                     "keyframes" | "-webkit-keyframes" | "-moz-keyframes" => {
                         self.keyframes(args, body);
+                        false
+                    }
+                    "font-face" => {
+                        self.faces.extend(fonts::parse(body).filter(|_| self.faces.len() < MAX_FACES));
                         false
                     }
                     "scope" | "starting-style" | "container" => false,
@@ -1667,24 +1688,31 @@ fn edge(s: &str, u: &Units) -> Option<Edge> {
 }
 
 /// Adları tanınan ilk yazı ailesi
-fn family(v: &str) -> Option<Family> {
+///
+/// Sayfanın tanımladığı bir ad ondan önce gelirse numarası da döner.
+fn family(v: &str, names: &Names) -> (Option<Family>, u16) {
+    let mut web = 0;
     for f in split_top(v, b',') {
         let f = f.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+        if let Some(&id) = names.get(&f) {
+            web = if web == 0 { id } else { web };
+            continue;
+        }
         let has = |l: &[&str]| l.iter().any(|w| f.contains(w));
         if f == "instrument sans" {
-            return Some(Family::Ui);
+            return (Some(Family::Ui), web);
         }
         if has(&["mono", "code", "courier", "consol", "menlo", "typewriter", "hack"]) {
-            return Some(Family::Mono);
+            return (Some(Family::Mono), web);
         }
         if has(&["sans", "arial", "helvetica", "verdana", "tahoma", "segoe", "roboto", "system-ui", "-apple-system", "blinkmac", "ubuntu", "cantarell", "inter", "calibri", "trebuchet", "geneva", "lato", "montserrat", "poppins", "impact", "nunito", "raleway", "oswald", "cursive", "fantasy", "emoji", "gill", "futura", "avenir", "gotham", "grotesk", "geist"]) {
-            return Some(Family::Sans);
+            return (Some(Family::Sans), web);
         }
         if has(&["serif", "times", "georgia", "garamond", "palatino", "cambria", "merriweather", "playfair", "lora", "baskerville", "charter", "book", "didot", "libertin", "century"]) {
-            return Some(Family::Serif);
+            return (Some(Family::Serif), web);
         }
     }
-    None
+    (None, web)
 }
 
 fn corner(s: &str) -> Option<(f32, f32)> {
@@ -2207,8 +2235,8 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
     macro_rules! c { ($($f:ident),*) => {{ $( s.$f = from.$f.clone(); )*}} }
     match name {
         "color" => c!(color),
-        "font" => c!(family, small_mono, font_size, weight, italic, line_height),
-        "font-family" => c!(family, small_mono),
+        "font" => c!(family, web, small_mono, font_size, weight, italic, line_height),
+        "font-family" => c!(family, web, small_mono),
         "font-size" => c!(font_size),
         "font-weight" => c!(weight),
         "font-style" => c!(italic),
@@ -2340,7 +2368,7 @@ fn line_height(v: &str, u: &Units) -> Option<LineHeight> {
 }
 
 /// `font` kısayolu
-fn font(s: &mut Style, v: &str, parent: &Style, u: &Units) -> Option<()> {
+fn font(s: &mut Style, v: &str, parent: &Style, u: &Units, names: &Names) -> Option<()> {
     let slashed = split_top(v, b'/').join(" / ");
     let w = words(&slashed);
     let mut f = Style { weight: 400, italic: false, line_height: LineHeight::Normal, ..parent.child() };
@@ -2365,16 +2393,17 @@ fn font(s: &mut Style, v: &str, parent: &Style, u: &Units) -> Option<()> {
         i += 2;
     }
     let fam = w.get(i..).filter(|w| !w.is_empty())?.join(" ");
-    s.family = family(&fam).unwrap_or(parent.family);
+    let (f2, web) = family(&fam, names);
+    (s.family, s.web) = (f2.unwrap_or(parent.family), web);
     (s.font_size, s.weight, s.italic, s.line_height) = (f.font_size, f.weight, f.italic, f.line_height);
     Some(())
 }
 
 /// `font` kısaltması tek başına (canvas): aile, boyut, kalınlık, eğiklik
-pub fn font_of(v: &str, parent: &Style, m: &Media) -> Option<Style> {
+pub fn font_of(v: &str, parent: &Style, m: &Media, names: &Names) -> Option<Style> {
     let mut s = parent.child();
     let u = Units { em: parent.font_size, rem: 16.0, vw: m.width, vh: m.height };
-    font(&mut s, &v.trim().to_ascii_lowercase(), parent, &u)?;
+    font(&mut s, &v.trim().to_ascii_lowercase(), parent, &u, names)?;
     Some(s)
 }
 
@@ -2384,6 +2413,7 @@ struct Env<'a> {
     units: Units,
     doc: &'a Document,
     node: NodeId,
+    fonts: &'a Names,
 }
 
 fn direction(w: &str) -> Option<u8> {
@@ -2452,11 +2482,12 @@ impl Env<'_> {
                 None => self.parent.color,
             },
             "font" => {
-                font(s, v, self.parent, u)?;
+                font(s, v, self.parent, u, self.fonts)?;
                 s.small_mono = v.ends_with(" monospace") && !v.contains(',');
             }
             "font-family" => {
-                s.family = family(v).unwrap_or(s.family);
+                let (f, web) = family(v, self.fonts);
+                (s.family, s.web) = (f.unwrap_or(s.family), web);
                 s.small_mono = v.trim() == "monospace";
             }
             "font-size" => s.font_size = font_size(v, self.parent.font_size, u)?.min(2000.0),
@@ -3196,7 +3227,7 @@ impl Cascade<'_> {
     /// Geçiş ve animasyonların o anki görünümü
     fn moving(&mut self, n: NodeId, part: u8, parent: &Rc<Style>, s: Rc<Style>) -> Rc<Style> {
         let Some(m) = self.motions.take() else { return s };
-        let env = Env { parent, units: Units { em: s.font_size, rem: self.rem, vw: self.media.width, vh: self.media.height }, doc: self.tree.doc, node: n };
+        let env = Env { parent, units: Units { em: s.font_size, rem: self.rem, vw: self.media.width, vh: self.media.height }, doc: self.tree.doc, node: n, fonts: &self.author.fonts };
         let find = |name: &str| self.author.frames.get(name).cloned();
         let build = |r: &Raw| {
             let mut k = (*s).clone();
@@ -3264,7 +3295,7 @@ impl Cascade<'_> {
             }
         }
         let units = Units { em: parent.font_size, rem: self.rem, vw: self.media.width, vh: self.media.height };
-        let mut env = Env { parent, units, doc, node: n };
+        let mut env = Env { parent, units, doc, node: n, fonts: &self.author.fonts };
         // Yazı boyutu em'in tabanıdır, renk currentcolor'ın
         let early = |d: &Decl| matches!(&*d.name, "font-size" | "font" | "font-family" | "color");
         let mut fixed = false;

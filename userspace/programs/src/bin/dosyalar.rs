@@ -1143,7 +1143,7 @@ fn band_rect(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
 
 fn is_image(name: &str) -> bool {
     let l = name.to_lowercase();
-    [".png", ".jpg", ".jpeg", ".bmp", ".ppm"].iter().any(|e| l.ends_with(e))
+    [".png", ".jpg", ".jpeg", ".bmp", ".ppm", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
 }
 
 fn icon_for(e: &Entry, in_bin: bool) -> Icon {
