@@ -8,7 +8,7 @@ use gui::webview::{self, Caret, EditLayout, Point};
 use gui::widgets::{DialogEvent, InputEvent, ListEvent, ListItem, ListView, MenuEvent, MenuItem, MessageBox};
 use larp::web::boxes::Target;
 use larp::web::form::{self, Field, FieldKind};
-use larp::web::html::Kind;
+use larp::web::html::{Kind, NONE, States};
 use larp::web::paint::{Draw, Item};
 use larp::{String, ToString, Vec, format, time};
 
@@ -675,6 +675,7 @@ impl Browser {
             d.focus = Some(t);
             d.caret = None;
         }
+        self.ring = true;
         if !fixed {
             self.reveal(r.y, r.bottom());
         }
@@ -1126,6 +1127,35 @@ impl Browser {
             return self.press_spot(s, ev, ctx);
         }
         self.page_mouse(ev, ctx);
+        // Yazı seçerken ve alan içinde sürüklerken altındaki öğe değişmez
+        if matches!(self.drag, Drag::None | Drag::Press(_)) {
+            self.under = self.node_at(ev.x, ev.y).unwrap_or(NONE);
+        }
+        match ev.kind {
+            MouseKind::Down => (self.held, self.ring) = (if ev.button == 1 { self.under } else { NONE }, false),
+            MouseKind::Up => self.held = NONE,
+            _ => {}
+        }
+        self.sense();
+    }
+
+    /// `:hover`, `:active` ve `:focus` durumlarını sayfaya bildirir.
+    pub fn sense(&mut self) {
+        let (hover, active, ring) = (self.under, self.held, self.ring);
+        let Some(d) = self.tab_mut().doc_mut() else { return };
+        let script = d.script.as_ref().and_then(|s| s.state().focus);
+        let (focus, typing) = (d.focus_node().or(script).unwrap_or(NONE), d.caret.is_some());
+        let old = d.tree.states;
+        // Çıpa yalnızca adres değişince aranır
+        let target = if d.targeted != d.url.fragment {
+            d.targeted = d.url.fragment.clone();
+            d.target()
+        } else {
+            old.target
+        };
+        if d.set_states(States { hover, active, focus, ring: ring || typing, target }) {
+            self.relayout();
+        }
     }
 
     fn press_spot(&mut self, s: Spot, ev: &MouseEv, ctx: &mut Ctx) {

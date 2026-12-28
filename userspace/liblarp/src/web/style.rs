@@ -632,8 +632,13 @@ pub struct Style {
     pub fit_pos: (Len, Len),
     /// Resim büyütülürken pikseller yumuşatılmaz
     pub pixelated: bool,
-    /// translate()
+    /// Kutuyu yalnızca kaydıran dönüşüm
     pub shift: (Len, Len),
+    /// Döndüren, büyüten ya da eğen dönüşüm
+    pub turn: Option<Rc<Turn>>,
+    pub origin: (Len, Len),
+    /// `transform`, `translate`, `rotate`, `scale`: birleşimleri `shift` ve `turn`dür
+    pub moves: Option<Rc<Moves>>,
     /// Çizilmeyecek hâle getiren dönüşüm (scale(0) gibi) ya da maske
     pub vanish: bool,
     pub masked: bool,
@@ -672,7 +677,90 @@ pub struct Style {
     pub shut: bool,
 }
 
+/// Dönüşüm: doğrusal bölüm ile öteleme. Öteleme kutunun boyutuna bağlı
+/// olabilir (`translate(-50%)`): sabit + genişlik katı + yükseklik katı.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turn {
+    pub m: [f32; 4],
+    pub t: (f32, f32),
+    pub w: (f32, f32),
+    pub h: (f32, f32),
+}
+
+impl Turn {
+    pub const ID: Turn = Turn { m: [1.0, 0.0, 0.0, 1.0], t: (0.0, 0.0), w: (0.0, 0.0), h: (0.0, 0.0) };
+
+    fn vector(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.m[0] * x + self.m[2] * y, self.m[1] * x + self.m[3] * y)
+    }
+
+    /// Ardına öteleme ekler
+    pub fn slide(&mut self, x: Len, y: Len) {
+        let add = |a: (f32, f32), b: (f32, f32)| (a.0 + b.0, a.1 + b.1);
+        self.t = add(self.t, self.vector(x.px, y.px));
+        self.w = add(self.w, self.vector(x.pct, 0.0));
+        self.h = add(self.h, self.vector(0.0, y.pct));
+    }
+
+    /// Ardına başka bir dönüşüm ekler
+    pub fn join(&mut self, o: &Turn) {
+        let add = |a: (f32, f32), b: (f32, f32)| (a.0 + b.0, a.1 + b.1);
+        self.t = add(self.t, self.vector(o.t.0, o.t.1));
+        self.w = add(self.w, self.vector(o.w.0, o.w.1));
+        self.h = add(self.h, self.vector(o.h.0, o.h.1));
+        self.apply(o.m);
+    }
+
+    /// Ardına doğrusal dönüşüm ekler
+    pub fn apply(&mut self, o: [f32; 4]) {
+        let (x, y) = (self.vector(o[0], o[1]), self.vector(o[2], o[3]));
+        self.m = [x.0, x.1, y.0, y.1];
+    }
+
+    /// Kutunun boyutuna göre öteleme
+    pub fn offset(&self, w: f32, h: f32) -> (f32, f32) {
+        (self.t.0 + self.w.0 * w + self.h.0 * h, self.t.1 + self.w.1 * w + self.h.1 * h)
+    }
+}
+
+/// Dönüşüm özelliklerinin ayrı ayrı değerleri
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moves {
+    pub translate: (Len, Len),
+    pub rotate: f32,
+    pub scale: (f32, f32),
+    pub transform: Turn,
+}
+
 impl Style {
+    fn moves_mut(&mut self) -> &mut Moves {
+        Rc::make_mut(self.moves.get_or_insert_with(|| Rc::new(Moves { translate: (Len::ZERO, Len::ZERO), rotate: 0.0, scale: (1.0, 1.0), transform: Turn::ID })))
+    }
+
+    /// Dönüşüm özelliklerini birleştirir.
+    pub fn settle(&mut self) {
+        (self.shift, self.turn) = ((Len::ZERO, Len::ZERO), None);
+        let Some(p) = &self.moves else { return };
+        let mut m = Turn::ID;
+        m.slide(p.translate.0, p.translate.1);
+        if p.rotate != 0.0 {
+            let (s, c) = (num::sin(p.rotate), num::cos(p.rotate));
+            m.apply([c, s, -s, c]);
+        }
+        m.apply([p.scale.0, 0.0, 0.0, p.scale.1]);
+        m.join(&p.transform);
+        if m.m == Turn::ID.m {
+            self.shift = (Len { pct: m.w.0, ..Len::px(m.t.0) }, Len { pct: m.h.1, ..Len::px(m.t.1) });
+        } else {
+            self.turn = Some(Rc::new(m));
+        }
+    }
+
+    /// Dönüşümü var mı
+    pub fn moved(&self) -> bool {
+        self.turn.is_some() || self.shift != (Len::ZERO, Len::ZERO)
+    }
+
     pub fn initial() -> Style {
         const Z: Len = Len::ZERO;
         const A: Len = Len::AUTO;
@@ -746,6 +834,9 @@ impl Style {
             fit_pos: (Len::pct(0.5), Len::pct(0.5)),
             pixelated: false,
             shift: (Z, Z),
+            turn: None,
+            origin: (Len::pct(0.5), Len::pct(0.5)),
+            moves: None,
             vanish: false,
             masked: false,
             blur: 0.0,
@@ -834,18 +925,23 @@ impl Style {
 
 /// Tanınan özellikler (sıralı)
 static PROPS: &[&str] = &[
-    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "-webkit-text-fill-color", "accent-color", "align-content", "align-items", "align-self", "all", "appearance", "aspect-ratio", "background", "background-clip", "background-color", "background-image", "background-position",
-    "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
-    "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
-    "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
-    "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
-    "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
-    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "image-rendering", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
-    "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask",
-    "mask-image", "max-height", "max-width", "min-height", "min-width", "object-fit", "object-position", "opacity", "order", "outline", "outline-color", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y",
-    "padding", "padding-block", "padding-bottom", "padding-inline", "padding-left", "padding-right", "padding-top", "place-content", "place-items", "place-self", "pointer-events", "position", "right", "row-gap", "table-layout", "text-align",
-    "text-decoration", "text-decoration-color", "text-decoration-line", "text-indent", "text-overflow", "text-transform", "top", "transform", "translate", "vertical-align", "visibility", "white-space", "width", "word-break", "word-spacing",
-    "word-wrap", "z-index",
+    "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "-webkit-text-fill-color", "accent-color", "align-content", "align-items", "align-self",
+    "all", "appearance", "aspect-ratio", "background", "background-clip", "background-color", "background-image", "background-position", "background-position-x",
+    "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius",
+    "border-bottom-right-radius", "border-bottom-style", "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color",
+    "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style", "border-right-width", "border-spacing", "border-style",
+    "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow",
+    "box-sizing", "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment",
+    "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap",
+    "float", "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
+    "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas",
+    "grid-template-columns", "grid-template-rows", "height", "image-rendering", "inset", "inset-block", "inset-inline", "justify-content", "justify-items", "justify-self",
+    "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline",
+    "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-height", "max-width", "min-height", "min-width", "object-fit", "object-position", "opacity", "order",
+    "outline", "outline-color", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y", "padding", "padding-block", "padding-bottom",
+    "padding-inline", "padding-left", "padding-right", "padding-top", "place-content", "place-items", "place-self", "pointer-events", "position", "right", "rotate", "row-gap",
+    "scale", "table-layout", "text-align", "text-decoration", "text-decoration-color", "text-decoration-line", "text-indent", "text-overflow", "text-transform", "top",
+    "transform", "transform-origin", "translate", "vertical-align", "visibility", "white-space", "width", "word-break", "word-spacing", "word-wrap", "z-index",
 ];
 
 /// Mantıksal adlar (soldan sağa, yukarıdan aşağıya yazı) → fiziksel
@@ -886,6 +982,7 @@ fn physical(name: &str) -> &str {
         "-webkit-box-sizing" | "-moz-box-sizing" => "box-sizing",
         "-webkit-background-clip" => "background-clip",
         "-webkit-transform" => "transform",
+        "-webkit-transform-origin" => "transform-origin",
         "-webkit-border-radius" => "border-radius",
         "-webkit-flex" => "flex",
         "-webkit-box-align" => "align-items",
@@ -949,6 +1046,8 @@ pub struct Media {
 pub struct Sheet {
     rules: Vec<Rule>,
     index: BTreeMap<String, Vec<u32>>,
+    /// `:hover` gibi durumlara bakan kurallar
+    live: Vec<u32>,
     layers: Vec<String>,
     /// `@import` adresleri
     pub imports: Vec<String>,
@@ -1262,6 +1361,9 @@ impl Sheet {
             for sel in selector::parse_list(p) {
                 let i = self.rules.len() as u32;
                 self.index.entry(sel.parts[0].key()).or_default().push(i);
+                if sel.has_state() {
+                    self.live.push(i);
+                }
                 self.rules.push(Rule { rank: (layer, sel.specificity()), sel, decls: decls.clone() });
             }
         }
@@ -1284,6 +1386,22 @@ impl Sheet {
                 self.layer(&l);
             }
         }
+    }
+
+    /// Öğelerden birinin etkileşim durumu değişince stiller değişebilir mi
+    pub fn reacts(&self, doc: &Document, nodes: &[NodeId]) -> bool {
+        if self.live.is_empty() || nodes.is_empty() {
+            return false;
+        }
+        // Sıra bilgisi yalnızca yapısal sözde sınıflar için; burada bakılmaz
+        let order = selector::Order::default();
+        let t = Tree { doc, order: &order };
+        self.live.iter().any(|&r| nodes.iter().any(|&n| self.rules[r as usize].sel.reacts(t, n)))
+    }
+
+    /// Fareye ya da odağa bakan kuralı var mı
+    pub fn senses(&self) -> bool {
+        !self.live.is_empty()
     }
 
     fn collect(&self, t: Tree, n: NodeId, generated: Option<Generated>, out: &mut Vec<u32>) {
@@ -2016,7 +2134,8 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "box-shadow" => c!(shadows),
         "accent-color" => c!(accent),
         "fill" => c!(fill),
-        "transform" | "translate" => c!(shift, vanish),
+        "transform" | "translate" | "rotate" | "scale" => c!(moves),
+        "transform-origin" => c!(origin),
         "overflow" => c!(clip_x, clip_y, scroll_x, scroll_y),
         "flex" => c!(grow, shrink, basis),
         "object-fit" => c!(fit),
@@ -2449,24 +2568,58 @@ impl Env<'_> {
             "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges" | "-moz-crisp-edges" | "optimize-contrast"),
             "object-position" => s.fit_pos = position(v, u)?,
             "transform" => {
-                s.shift = (Len::ZERO, Len::ZERO);
-                s.vanish = false;
+                let mut m = Turn::ID;
                 for f in words(&v.replace(')', ") ")) {
                     let Some((n, a)) = f.strip_suffix(')').and_then(|f| f.split_once('(')) else { continue };
                     let a: Vec<&str> = split_top(a, b',').into_iter().map(str::trim).collect();
                     let len = |i: usize| a.get(i).and_then(|v| length(v, u)).unwrap_or(Len::ZERO);
+                    let num = |i: usize, or: f32| a.get(i).and_then(|v| v.strip_suffix('%').map_or_else(|| number(v, u), |v| number(v, u).map(|v| v / 100.0))).unwrap_or(or);
+                    let turn = |i: usize| a.get(i).and_then(|v| angle(v)).unwrap_or(0.0).to_radians();
+                    let spin = |a: f32| [num::cos(a), num::sin(a), -num::sin(a), num::cos(a)];
+                    let tan = |a: f32| num::sin(a) / num::cos(a);
                     match n {
-                        "translate" | "translate3d" => s.shift = (len(0), len(1)),
-                        "translatex" => s.shift.0 = len(0),
-                        "translatey" => s.shift.1 = len(0),
-                        "scale" | "scalex" | "scaley" | "scale3d" => s.vanish |= a.iter().any(|v| number(v, u) == Some(0.0)),
+                        "translate" | "translate3d" => m.slide(len(0), len(1)),
+                        "translatex" => m.slide(len(0), Len::ZERO),
+                        "translatey" => m.slide(Len::ZERO, len(0)),
+                        "scale" => m.apply([num(0, 1.0), 0.0, 0.0, num(1, num(0, 1.0))]),
+                        "scale3d" => m.apply([num(0, 1.0), 0.0, 0.0, num(1, 1.0)]),
+                        "scalex" => m.apply([num(0, 1.0), 0.0, 0.0, 1.0]),
+                        "scaley" => m.apply([1.0, 0.0, 0.0, num(0, 1.0)]),
+                        "rotate" | "rotatez" => m.apply(spin(turn(0))),
+                        // Derinlik yok: yandan bakış yalnızca daralma olarak görünür
+                        "rotatex" => m.apply([1.0, 0.0, 0.0, num::cos(turn(0))]),
+                        "rotatey" => m.apply([num::cos(turn(0)), 0.0, 0.0, 1.0]),
+                        "rotate3d" if num(2, 0.0) != 0.0 => m.apply(spin(turn(3) * num(2, 1.0).signum())),
+                        "skew" => m.apply([1.0, tan(turn(1)), tan(turn(0)), 1.0]),
+                        "skewx" => m.apply([1.0, 0.0, tan(turn(0)), 1.0]),
+                        "skewy" => m.apply([1.0, tan(turn(0)), 0.0, 1.0]),
+                        "matrix" | "matrix3d" => {
+                            let at = if n == "matrix" { [0, 1, 2, 3, 4, 5] } else { [0, 1, 4, 5, 12, 13] };
+                            let v = at.map(|i| num(i, 0.0));
+                            m.slide(Len::px(v[4]), Len::px(v[5]));
+                            m.apply([v[0], v[1], v[2], v[3]]);
+                        }
                         _ => {}
                     }
                 }
+                s.moves_mut().transform = m;
+            }
+            "transform-origin" => {
+                let w: Vec<&str> = words(v).into_iter().take(2).collect();
+                s.origin = position(&w.join(" "), u)?;
+            }
+            "rotate" => {
+                let a = words(v).iter().find_map(|w| angle(w)).unwrap_or(0.0).to_radians();
+                s.moves_mut().rotate = a;
+            }
+            "scale" => {
+                let w: Vec<f32> = words(v).iter().filter_map(|w| w.strip_suffix('%').map_or_else(|| number(w, u), |v| number(v, u).map(|v| v / 100.0))).collect();
+                let x = w.first().copied().unwrap_or(1.0);
+                s.moves_mut().scale = (x, w.get(1).copied().unwrap_or(x));
             }
             "translate" => {
                 let w = words(v);
-                s.shift = (length(w.first()?, u).unwrap_or(Len::ZERO), w.get(1).and_then(|w| length(w, u)).unwrap_or(Len::ZERO));
+                s.moves_mut().translate = (length(w.first()?, u).unwrap_or(Len::ZERO), w.get(1).and_then(|w| length(w, u)).unwrap_or(Len::ZERO));
             }
             "flex-direction" => {
                 s.flex_col = v.starts_with("column");
@@ -2903,6 +3056,7 @@ impl Cascade<'_> {
 
     /// Birbirine bağlı özellikler
     fn fix(&self, s: &mut Style, n: NodeId, generated: Option<Generated>) {
+        s.settle();
         // Biri kırpılıyorsa öteki eksen de görünür kalamaz (auto olur)
         if s.clip_x != s.clip_y {
             (s.scroll_x, s.scroll_y) = (s.scroll_x || !s.clip_x, s.scroll_y || !s.clip_y);

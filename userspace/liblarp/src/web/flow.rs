@@ -643,7 +643,7 @@ impl<'a> Flow<'a> {
         {
             f = self.captions(b, t, f);
         }
-        if s.is_positioned() || b.node == super::selector::HTML || s.shift != (Len::ZERO, Len::ZERO) {
+        if s.is_positioned() || b.node == super::selector::HTML || s.moved() {
             self.resolve(&mut f, b.node == super::selector::HTML);
         }
         f
@@ -789,7 +789,7 @@ impl<'a> Flow<'a> {
             dx += s.inset[3].get(Some(cw)).or_else(|| s.inset[1].get(Some(cw)).map(|v| -v)).unwrap_or(0.0);
             dy += s.inset[0].get(ch).or_else(|| s.inset[2].get(ch).map(|v| -v)).unwrap_or(0.0);
         }
-        let layer = if s.is_positioned() || s.shift != (Len::ZERO, Len::ZERO) || s.z.is_some() && layer == Layer::Flow { Layer::Positioned } else { layer };
+        let layer = if s.is_positioned() || s.moved() || s.z.is_some() && layer == Layer::Flow { Layer::Positioned } else { layer };
         let (x, y) = (x + dx, y + dy);
         o.pending.extend(frag.pending.iter().map(|p| Pending { x: p.x + x, y: p.y + y, block: p.block }));
         o.kids.push(Kid { x, y, frag, layer });

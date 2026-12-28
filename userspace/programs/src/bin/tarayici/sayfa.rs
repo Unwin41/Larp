@@ -170,6 +170,16 @@ impl Pictures for Shown<'_> {
     }
 }
 
+struct Parsed {
+    view: (f32, f32),
+    base: Url,
+    sources: Vec<Source>,
+    /// Gelmiş olan dış dosyaların sayısı
+    ready: usize,
+    ua: Sheet,
+    own: Sheet,
+}
+
 pub struct Doc {
     pub id: u64,
     pub url: Url,
@@ -192,6 +202,10 @@ pub struct Doc {
     /// Sayfanın istediği bütün stil dosyaları
     pub sheets: Vec<String>,
     styles: Option<Styles>,
+    /// Ayrıştırılmış stil dosyaları ve kaynakları: belge değişse de aynıysa yeniden kullanılır
+    sheet: Option<Parsed>,
+    /// `:target` için aranmış çıpa
+    pub targeted: Option<String>,
     media: (f32, f32),
     /// Sayfanın betikleri (varsa)
     pub script: Option<alloc::boxed::Box<Script>>,
@@ -266,6 +280,8 @@ impl Doc {
             pictures: Vec::new(),
             sheets: Vec::new(),
             styles: None,
+            sheet: None,
+            targeted: None,
             media: (0.0, 0.0),
             script: None,
             surfaces: Default::default(),
@@ -285,6 +301,41 @@ impl Doc {
     /// Stiller yeniden hesaplansın (yeni stil dosyası, değişen belge).
     pub fn restyle(&mut self) {
         self.styles = None;
+    }
+
+    /// Etkileşim durumlarını yazar; görünüm değişebilecekse `true`
+    pub fn set_states(&mut self, new: html::States) -> bool {
+        let old = self.tree.states;
+        if old == new {
+            return false;
+        }
+        // Zincirlerin yalnızca birinde olan öğelerin durumu değişmiştir
+        let mut nodes: Vec<NodeId> = Vec::new();
+        for (a, b) in [(old.hover, new.hover), (old.active, new.active), (old.focus, new.focus)] {
+            for (x, y) in [(a, b), (b, a)] {
+                let mut n = x;
+                while n < self.tree.nodes.len() && !self.tree.within(n, y) {
+                    nodes.push(n);
+                    n = self.tree.nodes[n].parent;
+                }
+            }
+        }
+        // Odağın, halkanın ve çıpanın kendisi içinde olunan zincirde de değişmiş olabilir
+        if (old.focus, old.ring, old.target) != (new.focus, new.ring, new.target) {
+            nodes.extend([old.focus, new.focus, old.target, new.target].into_iter().filter(|n| *n < self.tree.nodes.len()));
+        }
+        let hit = self.sheet.as_ref().is_some_and(|p| p.own.reacts(&self.tree, &nodes) || p.ua.reacts(&self.tree, &nodes));
+        self.tree_mut().states = new;
+        if hit {
+            self.restyle();
+        }
+        hit
+    }
+
+    /// Çıpanın gösterdiği öğe
+    pub fn target(&self) -> NodeId {
+        let f = self.url.fragment.as_deref().filter(|f| !f.is_empty());
+        f.and_then(|f| self.tree.descendants(DOCUMENT).find(|&n| self.tree.attr(n, "id") == Some(f))).unwrap_or(NONE)
     }
 
     /// Bir stil metnini, önce onun `@import` ettiklerini ekleyerek katar.
@@ -406,23 +457,34 @@ impl Doc {
     pub fn layout(&mut self, view: (f32, f32), zoom: f32, store: &Store) {
         let media = Media { width: view.0, height: view.1 };
         if self.styles.is_none() || self.media != view {
-            let mut sheet = Sheet::default();
-            if self.scripting {
-                sheet.add("noscript{display:none!important}", &media);
-            }
-            let mut wanted = Vec::new();
-            for s in style::sources(&self.tree, &media) {
-                match s {
-                    Source::Inline(css) => Self::add_sheet(&mut sheet, &mut wanted, &css, &self.base, &media, store, 0),
-                    Source::Link(h) => {
-                        if let Some(u) = self.base.join(&h) {
-                            Self::link_sheet(&mut sheet, &mut wanted, u, &media, store, 0);
+            let sources = style::sources(&self.tree, &media);
+            let ready = |l: &[String]| l.iter().filter(|u| store.sheets.contains_key(*u)).count();
+            let fresh = self.sheet.as_ref().is_some_and(|p| p.view == view && p.base == self.base && p.sources == sources && p.ready == ready(&self.sheets));
+            if !fresh {
+                let mut own = Sheet::default();
+                if self.scripting {
+                    own.add("noscript{display:none!important}", &media);
+                }
+                let mut wanted = Vec::new();
+                for s in &sources {
+                    match s {
+                        Source::Inline(css) => Self::add_sheet(&mut own, &mut wanted, css, &self.base, &media, store, 0),
+                        Source::Link(h) => {
+                            if let Some(u) = self.base.join(h) {
+                                Self::link_sheet(&mut own, &mut wanted, u, &media, store, 0);
+                            }
                         }
                     }
                 }
+                self.sheet = Some(Parsed { view, base: self.base.clone(), sources, ready: ready(&wanted), ua: style::user_agent(&media), own });
+                self.sheets = wanted;
             }
-            self.sheets = wanted;
-            self.styles = Some(style::compute(&self.tree, &style::user_agent(&media), &sheet, media));
+            let Some(p) = &self.sheet else { return };
+            let senses = p.own.senses() || p.ua.senses();
+            if self.tree.senses != senses {
+                Rc::make_mut(&mut self.tree).senses = senses;
+            }
+            self.styles = Some(style::compute(&self.tree, &p.ua, &p.own, media));
             self.media = view;
         }
         // Bağlantı odağı ve yazı seçimi yeni yerleşimde aynı öğelerde kalsın

@@ -51,6 +51,24 @@ pub struct Node {
 
 pub type Attrs = Vec<(String, String)>;
 
+/// Etkileşim durumları (`:hover`, `:active`, `:focus`); öğe yoksa [`NONE`]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct States {
+    pub hover: NodeId,
+    pub active: NodeId,
+    pub focus: NodeId,
+    /// Odak halkası gösterilsin (`:focus-visible`)
+    pub ring: bool,
+    /// Adresin `#çıpa`sı
+    pub target: NodeId,
+}
+
+impl Default for States {
+    fn default() -> States {
+        States { hover: NONE, active: NONE, focus: NONE, ring: false, target: NONE }
+    }
+}
+
 /// Belge ağacı: [`DOCUMENT`] → [`HTML`] → [`HEAD`], [`BODY`]. Gövde dışındaki
 /// düğümler sayfada görünmez.
 #[derive(Debug, Clone)]
@@ -68,6 +86,10 @@ pub struct Document {
     pub rules: BTreeMap<NodeId, String>,
     /// Sayfanın betikleri çalışıyor
     pub scripted: bool,
+    /// Farenin, basılı düğmenin ve odağın bulunduğu öğeler
+    pub states: States,
+    /// Stil kuralları fareye bakıyor: görünmeyen kutular da izlenir
+    pub senses: bool,
     /// Boşalmış, yeniden kullanılabilir numaralar
     pub(super) spare: Vec<NodeId>,
 }
@@ -88,6 +110,8 @@ impl Default for Document {
             checks: BTreeMap::new(),
             rules: BTreeMap::new(),
             scripted: false,
+            states: States::default(),
+            senses: false,
             spare: Vec::new(),
         }
     }

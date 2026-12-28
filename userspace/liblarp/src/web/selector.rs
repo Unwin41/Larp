@@ -2,8 +2,9 @@
 //!
 //! Etiket, `*`, `.sınıf`, `#kimlik`, `[öznitelik]`; torun, `>`, `+`, `~`
 //! birleştiricileri; yapısal sözde sınıflar (`:first-child`, `:nth-child()`…),
-//! `:not()`, `:is()`, `:where()`, `:has()` ve `::before`/`::after`. `:hover` gibi
-//! etkileşim durumları hiç eşleşmez; tanınmayan seçiciler kuralıyla atılır.
+//! `:not()`, `:is()`, `:where()`, `:has()` ve `::before`/`::after`. `:hover`,
+//! `:focus` gibi durumlar belgenin `states` alanından okunur; tanınmayan
+//! seçiciler kuralıyla atılır.
 //!
 
 use alloc::string::{String, ToString};
@@ -67,7 +68,17 @@ enum Pseudo {
     Checked,
     Disabled,
     Enabled,
-    /// Etkileşim durumları: hiç doğru olmaz
+    Hover,
+    Active,
+    Focus,
+    FocusWithin,
+    FocusVisible,
+    Target,
+    /// Boş ve yer tutucusu görünen alan
+    PlaceholderShown,
+    Required(bool),
+    ReadOnly(bool),
+    /// Hiç doğru olmayan durumlar
     Never,
     Not(Vec<Selector>),
     Is(Vec<Selector>, bool),
@@ -181,6 +192,20 @@ impl Tree<'_> {
 }
 
 impl Pseudo {
+    /// Öğeye bağlı bir etkileşim durumu mu
+    fn is_state(&self) -> bool {
+        matches!(self, Pseudo::Hover | Pseudo::Active | Pseudo::Focus | Pseudo::FocusWithin | Pseudo::FocusVisible | Pseudo::Target)
+    }
+
+    fn inner(&self) -> impl Iterator<Item = &Selector> {
+        let (l, h) = match self {
+            Pseudo::Not(l) | Pseudo::Is(l, _) => (&l[..], &[][..]),
+            Pseudo::Has(l) => (&[][..], &l[..]),
+            _ => (&[][..], &[][..]),
+        };
+        l.iter().chain(h.iter().map(|s| &s.1))
+    }
+
     fn matches(&self, t: Tree, n: NodeId) -> bool {
         match self {
             Pseudo::Root => n == HTML,
@@ -198,6 +223,18 @@ impl Pseudo {
             Pseudo::Checked => matches!(tag(t.doc, n), "input" | "option") && t.doc.is_checked(n),
             Pseudo::Disabled => attr(t.doc, n, "disabled").is_some(),
             Pseudo::Enabled => matches!(tag(t.doc, n), "input" | "button" | "select" | "textarea") && attr(t.doc, n, "disabled").is_none(),
+            Pseudo::Hover => t.doc.within(n, t.doc.states.hover),
+            Pseudo::Active => t.doc.within(n, t.doc.states.active),
+            Pseudo::Focus => n == t.doc.states.focus,
+            Pseudo::FocusWithin => t.doc.within(n, t.doc.states.focus),
+            Pseudo::FocusVisible => n == t.doc.states.focus && t.doc.states.ring,
+            Pseudo::Target => n == t.doc.states.target,
+            Pseudo::PlaceholderShown => matches!(tag(t.doc, n), "input" | "textarea") && attr(t.doc, n, "placeholder").is_some() && t.doc.value_is_empty(n),
+            Pseudo::Required(on) => matches!(tag(t.doc, n), "input" | "select" | "textarea") && attr(t.doc, n, "required").is_some() == *on,
+            Pseudo::ReadOnly(on) => {
+                let edits = attr(t.doc, n, "readonly").is_none() && attr(t.doc, n, "disabled").is_none();
+                (matches!(tag(t.doc, n), "input" | "textarea") && edits) != *on
+            }
             Pseudo::Never => false,
             Pseudo::Not(l) => !l.iter().any(|s| s.matches(t, n)),
             Pseudo::Is(l, _) => l.iter().any(|s| s.matches(t, n)),
@@ -222,6 +259,16 @@ impl Compound {
     }
 
     fn matches(&self, t: Tree, n: NodeId) -> bool {
+        self.plain(t, n) && self.pseudos.iter().all(|p| p.matches(t, n))
+    }
+
+    /// `n`nin durumu değişince bu bileşiğin sonucu değişebilir mi
+    fn reacts(&self, t: Tree, n: NodeId) -> bool {
+        self.pseudos.iter().any(|p| (p.is_state() || !matches!(p, Pseudo::Has(_)) && p.inner().any(|s| s.has_state())) && self.plain(t, n) || p.inner().any(|s| (s.parts.len() > 1 || matches!(p, Pseudo::Has(_))) && s.reacts(t, n)))
+    }
+
+    /// Sözde sınıflar dışındaki koşullar
+    fn plain(&self, t: Tree, n: NodeId) -> bool {
         let doc = t.doc;
         if self.tag.as_ref().is_some_and(|x| x != tag(doc, n)) || self.id.as_ref().is_some_and(|i| attr(doc, n, "id") != Some(i)) {
             return false;
@@ -251,7 +298,7 @@ impl Compound {
                     _ => a == v,
                 }
             })
-        }) && self.pseudos.iter().all(|p| p.matches(t, n))
+        })
     }
 
     fn specificity(&self) -> u32 {
@@ -274,6 +321,16 @@ impl Compound {
 }
 
 impl Selector {
+    /// Etkileşim durumlarına bakıyor mu
+    pub fn has_state(&self) -> bool {
+        self.parts.iter().flat_map(|c| &c.pseudos).any(|p| p.is_state() || p.inner().any(|s| s.has_state()))
+    }
+
+    /// `n`nin durumu değişince seçicinin sonucu değişebilir mi
+    pub fn reacts(&self, t: Tree, n: NodeId) -> bool {
+        self.parts.iter().any(|c| c.reacts(t, n))
+    }
+
     /// Eşleştirmesi kardeş sırası ([`Order`]) gerektirmiyor mu
     pub fn is_simple(&self) -> bool {
         self.parts.iter().all(|c| c.pseudos.is_empty()) && self.join.iter().all(|j| matches!(j, Join::Descendant | Join::Child))
@@ -483,7 +540,18 @@ impl Parser<'_> {
             "checked" | "default" => Pseudo::Checked,
             "disabled" => Pseudo::Disabled,
             "enabled" => Pseudo::Enabled,
-            "hover" | "focus" | "active" | "focus-within" | "focus-visible" | "visited" | "target" | "target-within" | "fullscreen" | "modal" | "popover-open" | "playing" | "invalid" | "user-invalid" | "indeterminate"
+            "hover" => Pseudo::Hover,
+            "active" => Pseudo::Active,
+            "focus" => Pseudo::Focus,
+            "focus-within" => Pseudo::FocusWithin,
+            "focus-visible" | "-moz-focusring" => Pseudo::FocusVisible,
+            "target" => Pseudo::Target,
+            "placeholder-shown" => Pseudo::PlaceholderShown,
+            "required" => Pseudo::Required(true),
+            "optional" => Pseudo::Required(false),
+            "read-only" => Pseudo::ReadOnly(true),
+            "read-write" => Pseudo::ReadOnly(false),
+            "visited" | "target-within" | "fullscreen" | "modal" | "popover-open" | "playing" | "invalid" | "user-invalid" | "indeterminate"
             | "autofill" | "-webkit-autofill" => Pseudo::Never,
             "not" | "is" | "where" | "matches" | "-webkit-any" | "-moz-any" => {
                 let a = self.args()?;

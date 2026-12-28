@@ -104,8 +104,8 @@ impl View for World {
     fn set_scroll(&mut self, to: (f32, f32)) {
         self.scroll = (to.0.clamp(0.0, (self.page.width - VIEW.0).max(0.0)), to.1.clamp(0.0, (self.page.height - VIEW.1).max(0.0)));
     }
-    fn offset(&self, _layer: usize) -> (f32, f32) {
-        self.scroll
+    fn map(&self, layer: usize) -> paint::Map {
+        paint::Map::slide(-self.scroll.0, -self.scroll.1).after(&self.page.map(layer, &|_| (0.0, 0.0)))
     }
     fn layer_scroll(&self, n: NodeId) -> (f32, f32) {
         self.layers.get(&n).copied().unwrap_or_default()

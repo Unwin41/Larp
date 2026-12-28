@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use larp::web::flow::Metrics;
 use larp::web::form::{Field, FieldKind};
-use larp::web::paint::{self, Draw, Item, Page};
+use larp::web::paint::{self, Draw, Item, Map, Page};
 use larp::web::style::{self, BgSize, Fit, Len, LenKind, Line, Picture};
 
 use crate::gfx::{Canvas, Rect, Style, mix};
@@ -91,6 +91,8 @@ pub struct View<'a> {
     /// Bulunan metinler; ikinci değer etkin olanın sırası
     pub marks: &'a [(Point, Point)],
     pub mark: usize,
+    /// Koordinatların ölçüldüğü katman: 0 ya da çizilen dönüşüm katmanı
+    pub base: usize,
 }
 
 const SELECT: u32 = 0x3a7bd5;
@@ -99,13 +101,27 @@ const FIELD_ACCENT: u32 = 0x1a63d8;
 impl View<'_> {
     /// Belge noktasının ekrandaki yeri
     fn at(&self, layer: usize) -> (f32, f32) {
-        let (lx, ly) = self.page.offset(layer, self.layers);
-        let (sx, sy) = if self.page.is_fixed(layer) { (0.0, 0.0) } else { self.scroll };
+        let m = self.page.map_to(layer, self.base, self.layers).0;
+        let (lx, ly) = (-m[4], -m[5]);
+        let (sx, sy) = if self.base == 0 && self.page.is_fixed(layer) { (0.0, 0.0) } else { self.scroll };
         (self.area.x as f32 - (sx + lx) * self.zoom, self.area.y as f32 - (sy + ly) * self.zoom)
+    }
+
+    /// Katman içeriğinin ekran pikseline dönüşümü
+    pub fn map(&self, layer: usize) -> Map {
+        let m = self.page.map_to(layer, self.base, self.layers);
+        let (sx, sy) = if self.base == 0 && self.page.is_fixed(layer) { (0.0, 0.0) } else { self.scroll };
+        let z = self.zoom;
+        Map([z, 0.0, 0.0, z, self.area.x as f32 - sx * z, self.area.y as f32 - sy * z]).after(&m)
     }
 
     /// CSS dikdörtgeni → piksele oturtulmuş ekran dikdörtgeni
     pub fn rect(&self, r: &paint::Rect, layer: usize) -> Rect {
+        if self.page.turned(layer, self.base) != self.base {
+            let b = self.map(layer).bound(r);
+            let (x, y) = (floor(b.x) as i32, floor(b.y) as i32);
+            return Rect::new(x, y, libm::ceilf(b.right()) as i32 - x, libm::ceilf(b.bottom()) as i32 - y);
+        }
         let (ox, oy) = self.at(layer);
         let z = self.zoom;
         // Sayfa kaydıkça kutuların boyu değişmesin diye önce belge içinde yuvarlanır
@@ -116,7 +132,7 @@ impl View<'_> {
     pub fn clip(&self, layer: usize) -> Rect {
         let mut c = self.area;
         let mut l = layer;
-        while l != 0 {
+        while l != self.base && l != 0 {
             let y = &self.page.layers[l];
             if let Some(r) = &y.clip {
                 c = c.intersect(&self.rect(r, y.parent));
@@ -136,15 +152,51 @@ impl View<'_> {
             let r = self.rect(&paint::Rect::new(0.0, 0.0, w, h), 0);
             background(c, r, r, &[0.0; 4], s, 255, self.zoom, pics);
         }
+        self.draws(c, 0, self.page.draws.len(), area, pics);
+        c.clip = old;
+    }
+
+    /// Gölge ve taşan yazı için pay
+    fn slack(&self, d: &Draw) -> i32 {
+        match &d.item {
+            Item::Box { style, .. } if style.blur > 0.0 => (style.blur * 3.0 * self.zoom) as i32 + 80,
+            Item::Box { style, .. } if !style.shadows.is_empty() || style.outline.used() > 0.0 => (80.0 * self.zoom) as i32,
+            Item::Marker { .. } => 120,
+            _ => (8.0 * self.zoom) as i32 + 4,
+        }
+    }
+
+    /// Çizim listesinin bir bölümü
+    fn draws(&self, c: &mut Canvas, from: usize, to: usize, area: Rect, pics: &mut dyn Pictures) {
         let mut layer = (usize::MAX, area);
         // Yuvarlak köşeli kırpma: katmana girerken köşeler saklanır, çıkarken geri konur
         let mut open: Vec<(usize, Corners)> = Vec::new();
-        for (i, d) in self.page.draws.iter().enumerate() {
-            if layer.0 != d.layer {
-                layer = (d.layer, self.clip(d.layer).intersect(&area));
+        let mut next = from;
+        while next < to {
+            let i = next;
+            let d = &self.page.draws[i];
+            next += 1;
+            let turn = self.page.turned(d.layer, self.base);
+            let mut host = d.layer;
+            if turn != self.base {
+                // Aynı dönüşümün ardışık çizimleri birlikte; dıştaki kırpmalar en dış
+                // dönüşümün üst katmanından
+                while next < to && self.page.turned(self.page.draws[next].layer, self.base) == turn {
+                    next += 1;
+                }
+                loop {
+                    let t = self.page.turned(host, self.base);
+                    if t == self.base {
+                        break;
+                    }
+                    host = self.page.layers[t].parent;
+                }
+            }
+            if layer.0 != host {
+                layer = (host, self.clip(host).intersect(&area));
                 let mut chain = Vec::new();
-                let mut l = d.layer;
-                while l != 0 {
+                let mut l = host;
+                while l != self.base && l != 0 {
                     if self.page.layers[l].round.is_some() {
                         chain.push(l);
                     }
@@ -165,18 +217,18 @@ impl View<'_> {
                     open.push((l, Corners::save(c, r, rad)));
                 }
             }
+            if turn != self.base {
+                if !layer.1.is_empty() {
+                    c.clip = layer.1;
+                    self.turned(c, i, next, turn, pics);
+                }
+                continue;
+            }
             if layer.1.is_empty() || d.alpha <= 0.0 {
                 continue;
             }
             let r = self.rect(&d.r, d.layer);
-            // Gölge ve taşan yazı için pay
-            let slack = match &d.item {
-                Item::Box { style, .. } if style.blur > 0.0 => (style.blur * 3.0 * self.zoom) as i32 + 80,
-                Item::Box { style, .. } if !style.shadows.is_empty() || style.outline.used() > 0.0 => (80.0 * self.zoom) as i32,
-                Item::Marker { .. } => 120,
-                _ => (8.0 * self.zoom) as i32 + 4,
-            };
-            if !r.inset(-slack).intersects(&layer.1) {
+            if !r.inset(-self.slack(d)).intersects(&layer.1) {
                 continue;
             }
             c.clip = layer.1;
@@ -185,7 +237,90 @@ impl View<'_> {
         while let Some((_, k)) = open.pop() {
             k.restore(c);
         }
-        c.clip = old;
+    }
+
+    /// Dönüşüm katmanının çizimleri. Yalnızca büyüten ve kaydıran dönüşümde
+    /// doğrudan, ötekilerde ayrı bir yüzeyde çizilip eğilerek aktarılır.
+    fn turned(&self, c: &mut Canvas, from: usize, to: usize, turn: usize, pics: &mut dyn Pictures) {
+        let m = self.map(turn);
+        let Some(back) = m.inverse() else { return };
+        let v = &m.0;
+        let k = libm::hypotf(v[0], v[1]).max(libm::hypotf(v[2], v[3])).clamp(self.zoom * 0.1, self.zoom * 6.0);
+        let sub = |k: f32, area: Rect, scroll: (f32, f32)| View { zoom: k, area, scroll, base: turn, ..*self };
+        // İçeriğin kendi düzlemindeki sınırı, `k` ölçeğinde
+        let flat = sub(k, Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21), (0.0, 0.0));
+        let mut all = Rect::new(0, 0, 0, 0);
+        for d in &self.page.draws[from..to] {
+            if d.alpha > 0.0 && !matches!(d.item, Item::Ghost) {
+                let r = flat.rect(&d.r, d.layer).offset(1 << 20, 1 << 20);
+                all = all.union(&r.inset(-flat.slack(d)).intersect(&flat.clip(d.layer).offset(1 << 20, 1 << 20)));
+            }
+        }
+        // Yalnızca ekranda görünen bölümü
+        let q = c.clip;
+        let seen = back.bound(&paint::Rect::new(q.x as f32 - 1.0, q.y as f32 - 1.0, q.w as f32 + 2.0, q.h as f32 + 2.0));
+        let near = |v: f32| (v * k).clamp(-1e6, 1e6);
+        let (sx, sy) = (floor(near(seen.x)) as i32, floor(near(seen.y)) as i32);
+        let all = all.intersect(&Rect::new(sx - 1, sy - 1, near(seen.right()) as i32 - sx + 3, near(seen.bottom()) as i32 - sy + 3));
+        if all.is_empty() {
+            return;
+        }
+        let at = (all.x as f32 / k, all.y as f32 / k);
+        let same = |a: f32, b: f32| (a / k - b).abs() < 1e-3;
+        if same(v[0], 1.0) && same(v[1], 0.0) && same(v[2], 0.0) && same(v[3], 1.0) {
+            let area = all.offset(round(v[4]), round(v[5]));
+            let old = c.clip;
+            c.clip = old.intersect(&area);
+            sub(k, area, at).draws(c, from, to, c.clip, pics);
+            c.clip = old;
+            return;
+        }
+        if all.area() > 8 << 20 {
+            return;
+        }
+        // Saydamlık, siyah ve beyaz zemine çizilmiş iki kopyanın farkından bulunur
+        let [dark, light] = [0u32, 0xffffff].map(|bg| {
+            let mut t = Canvas::new(all.w, all.h, bg);
+            let area = t.bounds();
+            sub(k, area, at).draws(&mut t, from, to, area, pics);
+            t
+        });
+        let px = |x: i32, y: i32| -> [i32; 4] {
+            if x < 0 || y < 0 || x >= all.w || y >= all.h {
+                return [0; 4];
+            }
+            let i = (y * all.w + x) as usize;
+            let (d, l) = (dark.px[i], light.px[i]);
+            let ch = |p: u32, s: u32| (p >> s & 0xff) as i32;
+            [255 - (ch(l, 8) - ch(d, 8)).clamp(0, 255), ch(d, 16), ch(d, 8), ch(d, 0)]
+        };
+        let b = m.bound(&paint::Rect::new(at.0, at.1, all.w as f32 / k, all.h as f32 / k));
+        let b = Rect::new(floor(b.x) as i32 - 1, floor(b.y) as i32 - 1, b.w as i32 + 3, b.h as i32 + 3).intersect(&c.clip);
+        let r = back.0.map(|v| v * k);
+        for y in b.y..b.bottom() {
+            let row = (y * c.w) as usize;
+            for x in b.x..b.right() {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let u = ((r[0] * fx + r[2] * fy + r[4] - all.x as f32 - 0.5) * 256.0) as i32;
+                let w = ((r[1] * fx + r[3] * fy + r[5] - all.y as f32 - 0.5) * 256.0) as i32;
+                let (ux, uy, tx, ty) = (u >> 8, w >> 8, u & 255, w & 255);
+                if ux < -1 || uy < -1 || ux >= all.w || uy >= all.h {
+                    continue;
+                }
+                let q = [px(ux, uy), px(ux + 1, uy), px(ux, uy + 1), px(ux + 1, uy + 1)];
+                let mut o = [0i32; 4];
+                for (n, o) in o.iter_mut().enumerate() {
+                    let (a, b) = (q[0][n] * (256 - tx) + q[1][n] * tx, q[2][n] * (256 - tx) + q[3][n] * tx);
+                    *o = (a * (256 - ty) + b * ty + 32768) >> 16;
+                }
+                if o[0] == 0 && o[1] | o[2] | o[3] == 0 {
+                    continue;
+                }
+                let p = &mut c.px[row + x as usize];
+                let mixed = |s: u32, v: i32| (v + (*p >> s & 0xff) as i32 * (255 - o[0]) / 255).clamp(0, 255) as u32;
+                *p = mixed(16, o[1]) << 16 | mixed(8, o[2]) << 8 | mixed(0, o[3]) | *p & 0xff00_0000;
+            }
+        }
     }
 
     fn item(&self, c: &mut Canvas, i: usize, d: &Draw, r: Rect, pics: &mut dyn Pictures) {

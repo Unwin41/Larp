@@ -466,6 +466,7 @@ fn view<R>(d: &Doc, zoom: f32, area: Rect, scroll: (i32, i32), f: impl FnOnce(&V
         selection: d.selection,
         marks: &d.marks,
         mark: d.mark,
+        base: 0,
     })
 }
 

@@ -23,7 +23,7 @@ use core::cell::{Cell, RefCell};
 use gui::image::Image;
 use js::{Host, Marker, Obj, Value, Vm};
 use larp::web::html::{DOCUMENT, Document, NONE, NodeId};
-use larp::web::paint::Page;
+use larp::web::paint::{Map, Page};
 use larp::web::selector::Selector;
 use larp::web::style::Style;
 use larp::web::url::Url;
@@ -61,8 +61,8 @@ pub trait View: Any {
     fn zoom(&self) -> f32;
     fn scroll(&self) -> (f32, f32);
     fn set_scroll(&mut self, to: (f32, f32));
-    /// Katmanın sayfa kaydırması dahil toplam kayması
-    fn offset(&self, layer: usize) -> (f32, f32);
+    /// Katmanın içeriğinin pencereye dönüşümü
+    fn map(&self, layer: usize) -> Map;
     fn layer_scroll(&self, n: NodeId) -> (f32, f32);
     fn set_layer_scroll(&mut self, n: NodeId, to: (f32, f32));
     /// Numaraları yeniden kullanılacak düğümler

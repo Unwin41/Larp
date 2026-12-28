@@ -24,7 +24,7 @@ use larp::web::boxes::Target;
 use larp::web::cookie::Jar;
 use larp::web::form::FieldKind;
 use larp::web::html::{BODY, Document, NONE, NodeId};
-use larp::web::paint::Page;
+use larp::web::paint::{Map, Page};
 use larp::web::style::Style;
 use larp::web::url::Url;
 use larp::webnet::Request;
@@ -86,10 +86,10 @@ impl View for Live {
         let p = &self.doc.page;
         self.scroll = (to.0.min(p.width - self.view.0).max(0.0), to.1.min(p.height - self.view.1).max(0.0));
     }
-    fn offset(&self, layer: usize) -> (f32, f32) {
+    fn map(&self, layer: usize) -> Map {
         let p = &self.doc.page;
-        let (x, y) = p.offset(layer, &|l| layer_scroll(&self.doc, l, self.scroll.1, self.view.1));
-        if p.is_fixed(layer) { (x, y) } else { (x + self.scroll.0, y + self.scroll.1) }
+        let m = p.map(layer, &|l| layer_scroll(&self.doc, l, self.scroll.1, self.view.1));
+        if p.is_fixed(layer) { m } else { Map::slide(-self.scroll.0, -self.scroll.1).after(&m) }
     }
     fn layer_scroll(&self, n: NodeId) -> (f32, f32) {
         self.doc.layer_scroll.get(&n).copied().unwrap_or_default()
@@ -101,6 +101,15 @@ impl View for Live {
         for n in gone {
             self.doc.layer_scroll.remove(n);
             self.doc.surfaces.borrow_mut().remove(n);
+        }
+        let mut st = self.doc.tree.states;
+        for n in [&mut st.hover, &mut st.active, &mut st.focus, &mut st.target] {
+            if gone.contains(n) {
+                *n = NONE;
+            }
+        }
+        if st != self.doc.tree.states {
+            self.doc.tree_mut().states = st;
         }
         if self.doc.told.is_some_and(|n| gone.contains(&n)) {
             self.doc.told = None;

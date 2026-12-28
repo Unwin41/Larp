@@ -73,6 +73,55 @@ pub struct Draw {
     pub node: NodeId,
 }
 
+/// Düzlem dönüşümü: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Map(pub [f32; 6]);
+
+impl Map {
+    pub const ID: Map = Map([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+    pub fn slide(x: f32, y: f32) -> Map {
+        Map([1.0, 0.0, 0.0, 1.0, x, y])
+    }
+
+    pub fn at(&self, x: f32, y: f32) -> (f32, f32) {
+        let m = &self.0;
+        (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+    }
+
+    /// Önce `o`, sonra `self`
+    pub fn after(&self, o: &Map) -> Map {
+        let (m, o) = (&self.0, &o.0);
+        let (e, f) = self.at(o[4], o[5]);
+        Map([m[0] * o[0] + m[2] * o[1], m[1] * o[0] + m[3] * o[1], m[0] * o[2] + m[2] * o[3], m[1] * o[2] + m[3] * o[3], e, f])
+    }
+
+    pub fn inverse(&self) -> Option<Map> {
+        let m = &self.0;
+        let k = m[0] * m[3] - m[1] * m[2];
+        if k.abs() < 1e-9 || !k.is_finite() {
+            return None;
+        }
+        Some(Map([m[3] / k, -m[1] / k, -m[2] / k, m[0] / k, (m[2] * m[5] - m[3] * m[4]) / k, (m[1] * m[4] - m[0] * m[5]) / k]))
+    }
+
+    /// Yalnızca kaydırıyor mu
+    pub fn is_slide(&self) -> bool {
+        self.0[..4] == [1.0, 0.0, 0.0, 1.0]
+    }
+
+    /// Dönüşen dikdörtgeni saran dikdörtgen
+    pub fn bound(&self, r: &Rect) -> Rect {
+        let p = [self.at(r.x, r.y), self.at(r.right(), r.y), self.at(r.x, r.bottom()), self.at(r.right(), r.bottom())];
+        let (mut a, mut b) = (p[0], p[0]);
+        for q in &p[1..] {
+            a = (a.0.min(q.0), a.1.min(q.1));
+            b = (b.0.max(q.0), b.1.max(q.1));
+        }
+        Rect::new(a.0, a.1, b.0 - a.0, b.1 - a.1)
+    }
+}
+
 /// Öğenin sayfadaki yeri: bütün kutularını saran dikdörtgen ve katmanı
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
@@ -94,6 +143,8 @@ pub struct Layer {
     /// Kaydırılabilir eksenler ve en büyük kaydırma
     pub scroll: (f32, f32),
     pub sticky: Option<Sticky>,
+    /// İçeriğin üst katmana dönüşümü (`transform`)
+    pub turn: Option<Map>,
     can: (bool, bool),
 }
 
@@ -143,30 +194,60 @@ impl Page {
             if d.inert || d.alpha == 0.0 {
                 return false;
             }
-            let (dx, dy) = self.offset(d.layer, scroll);
-            // Kırpılan yer tıklanamaz
-            let mut l = d.layer;
-            while l != 0 {
-                let c = &self.layers[l];
-                let (ox, oy) = self.offset(c.parent, scroll);
-                if c.clip.is_some_and(|r| !r.contains(x + ox, y + oy)) {
-                    return false;
-                }
-                l = c.parent;
-            }
-            d.r.contains(x + dx, y + dy)
+            self.reaches(d, x, y, &|l| self.map(l, scroll))
         })
     }
 
-    /// Katmandaki öğelerin toplam kayması (0: sayfa kaydırması hariç)
-    pub fn offset(&self, mut l: usize, scroll: &dyn Fn(usize) -> (f32, f32)) -> (f32, f32) {
-        let (mut x, mut y) = (0.0, 0.0);
+    /// Nokta çizimin içinde mi; kırpılan yer tıklanamaz. `map(katman)`: içeriğin
+    /// noktanın verildiği düzleme dönüşümü
+    pub fn reaches(&self, d: &Draw, x: f32, y: f32, map: &dyn Fn(usize) -> Map) -> bool {
+        let inside = |l: usize, r: &Rect| map(l).inverse().is_some_and(|m| {
+            let p = m.at(x, y);
+            r.contains(p.0, p.1)
+        });
+        if !inside(d.layer, &d.r) {
+            return false;
+        }
+        let mut l = d.layer;
         while l != 0 {
+            let c = &self.layers[l];
+            if c.clip.is_some_and(|r| !inside(c.parent, &r)) {
+                return false;
+            }
+            l = c.parent;
+        }
+        true
+    }
+
+    /// Katmanın içeriğinin belgeye dönüşümü: kaydırmalar ve `transform`lar
+    /// (0: sayfa kaydırması hariç)
+    pub fn map(&self, l: usize, scroll: &dyn Fn(usize) -> (f32, f32)) -> Map {
+        self.map_to(l, 0, scroll)
+    }
+
+    /// `l`den üst katmanı `base`e dönüşüm
+    pub fn map_to(&self, mut l: usize, base: usize, scroll: &dyn Fn(usize) -> (f32, f32)) -> Map {
+        let mut m = Map::ID;
+        while l != base && l != 0 {
             let s = scroll(l);
-            (x, y) = (x + s.0, y + s.1);
+            m = Map::slide(-s.0, -s.1).after(&m);
+            if let Some(t) = &self.layers[l].turn {
+                m = t.after(&m);
+            }
             l = self.layers[l].parent;
         }
-        (x, y)
+        m
+    }
+
+    /// Katmanı içeren, `base`in altındaki en yakın dönüşüm katmanı; yoksa `base`
+    pub fn turned(&self, mut l: usize, base: usize) -> usize {
+        while l != base && l != 0 {
+            if self.layers[l].turn.is_some() {
+                return l;
+            }
+            l = self.layers[l].parent;
+        }
+        base
     }
 
     pub fn is_fixed(&self, mut l: usize) -> bool {
@@ -209,7 +290,7 @@ struct Painter {
 
 /// Çizim listesini üretir.
 pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
-    let mut p = Painter { inks: Vec::new(), layers: alloc::vec![Layer::default()], places: BTreeMap::new(), ghosts: doc.scripted, canvas: None };
+    let mut p = Painter { inks: Vec::new(), layers: alloc::vec![Layer::default()], places: BTreeMap::new(), ghosts: doc.scripted || doc.senses, canvas: None };
     // Kökün zemini bütün tuvali kaplar; yoksa gövdeninki kullanılır
     let filled = |s: &Style| s.bg >> 24 != 0 || !s.layers.is_empty();
     if filled(&root.block.style) {
@@ -224,14 +305,19 @@ pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
     // Kaydırma sınırları: katmandaki öğelerin en uzağı
     let mut far = alloc::vec![(0f32, 0f32); layers.len()];
     for d in &draws {
-        let (mut l, mut r) = (d.layer, (d.r.right(), d.r.bottom()));
+        let (mut l, mut q) = (d.layer, d.r);
         loop {
+            let mut r = (q.right(), q.bottom());
             far[l] = (far[l].0.max(r.0), far[l].1.max(r.1));
             if l == 0 || layers[l].fixed {
                 break;
             }
             if let Some(c) = layers[l].clip {
                 r = (r.0.min(c.right()), r.1.min(c.bottom()));
+                (q.w, q.h) = (r.0 - q.x, r.1 - q.y);
+            }
+            if let Some(t) = &layers[l].turn {
+                q = t.bound(&q);
             }
             l = layers[l].parent;
         }
@@ -252,7 +338,7 @@ pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
 
 /// Kendi yığın bağlamını kurar mı
 fn is_context(s: &Style) -> bool {
-    s.z.is_some() || s.opacity < 1.0 || matches!(s.position, Position::Fixed | Position::Sticky) || s.shift != (Len::ZERO, Len::ZERO)
+    s.z.is_some() || s.opacity < 1.0 || matches!(s.position, Position::Fixed | Position::Sticky) || s.moved()
 }
 
 impl Painter {
@@ -293,7 +379,7 @@ impl Painter {
         if !s.clip_y {
             (r.y, r.h) = (-FAR, 2.0 * FAR);
         }
-        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), sticky: None, can: (s.scroll_x, s.scroll_y) });
+        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), sticky: None, turn: None, can: (s.scroll_x, s.scroll_y) });
         Cx { layer: self.layers.len() - 1, ..cx }
     }
 
@@ -326,7 +412,7 @@ impl Painter {
         }
         let s = &b.style;
         let is_canvas = self.canvas.as_ref().is_some_and(|c| c.0 == b.node);
-        if !f.paint || s.hidden || s.masked {
+        if !f.paint || s.hidden || s.masked || s.vanish {
             return;
         }
         if flow::draws(s) || b.target.is_some() {
@@ -416,6 +502,15 @@ impl Painter {
                     let side = |l: Len| Some(l).filter(|l| l.kind == LenKind::Fixed);
                     let sticky = Sticky { top: side(ks.inset[0]), bottom: side(ks.inset[2]), y: (ky, ky + k.frag.h), within: (content.y, content.bottom()) };
                     self.layers.push(Layer { parent: cx.layer, node: k.frag.block.node, sticky: Some(sticky), ..Layer::default() });
+                    kcx.layer = self.layers.len() - 1;
+                }
+                if let Some(t) = &ks.turn {
+                    let (w, h) = (k.frag.w, k.frag.h);
+                    let (ox, oy) = (kx + ks.origin.0.or0(w), ky + ks.origin.1.or0(h));
+                    let (tx, ty) = t.offset(w, h);
+                    let m = Map([t.m[0], t.m[1], t.m[2], t.m[3], tx, ty]);
+                    let turn = Map::slide(ox, oy).after(&m).after(&Map::slide(-ox, -oy));
+                    self.layers.push(Layer { parent: kcx.layer, node: NONE, turn: Some(turn), ..Layer::default() });
                     kcx.layer = self.layers.len() - 1;
                 }
                 let outer = if is_context(ks) { None } else { Some(&mut *later) };

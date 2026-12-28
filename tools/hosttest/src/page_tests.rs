@@ -224,7 +224,7 @@ impl Pictures for NoPictures {
 
 fn drawn(s: &Sheeted, w: i32, h: i32) -> Canvas {
     let mut c = Canvas::new(w, h, 0);
-    View { page: &s.page, zoom: 1.0, area: Rect::new(0, 0, w, h), scroll: (0.0, 0.0), layers: &|_| (0.0, 0.0), fields: &s.fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0 }.paint(&mut c, &mut NoPictures);
+    View { page: &s.page, zoom: 1.0, area: Rect::new(0, 0, w, h), scroll: (0.0, 0.0), layers: &|_| (0.0, 0.0), fields: &s.fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0, base: 0 }.paint(&mut c, &mut NoPictures);
     c
 }
 
@@ -336,4 +336,75 @@ fn random_pages() {
     }
     // Çok derin iç içelik
     open(&"<div style='display:flex'>".repeat(3000));
+}
+
+#[test]
+fn transforms() {
+    let draw = |css: &str, inner: &str| {
+        let s = open(&format!("<div style='position:absolute;left:50px;top:50px;width:40px;height:20px;background:#f00;{css}'>{inner}</div>"));
+        let mut c = Canvas::new(150, 150, 0);
+        View { page: &s.page, zoom: 1.0, area: Rect::new(0, 0, 150, 150), scroll: (0.0, 0.0), layers: &|_| (0.0, 0.0), fields: &s.fields, focus: None, field_scroll: &|_| 0, selection: None, marks: &[], mark: 0, base: 0 }.paint(&mut c, &mut NoPictures);
+        (c, s)
+    };
+    let px = |c: &Canvas, x: i32, y: i32| c.px[(y * 150 + x) as usize] & 0xffffff;
+    // Kutunun kapladığı alan (sol, üst, sağ, alt)
+    let area = |c: &Canvas| {
+        let on = |x: i32, y: i32| px(c, x, y) == 0xff0000;
+        let all: Vec<(i32, i32)> = (0..150).flat_map(|y| (0..150).map(move |x| (x, y))).filter(|p| on(p.0, p.1)).collect();
+        (all.iter().map(|p| p.0).min().unwrap(), all.iter().map(|p| p.1).min().unwrap(), all.iter().map(|p| p.0).max().unwrap() + 1, all.iter().map(|p| p.1).max().unwrap() + 1)
+    };
+    for (css, want) in [
+        ("", (50, 50, 90, 70)),
+        ("transform:translate(10px,-50%)", (60, 40, 100, 60)),
+        ("transform:scale(2)", (30, 40, 110, 80)),
+        ("transform:scale(.5,2)", (60, 40, 80, 80)),
+        ("transform:rotate(90deg)", (60, 40, 80, 80)),
+        ("transform:rotate(.5turn) translate(10px,0)", (40, 50, 80, 70)),
+        ("transform:rotate(90deg);transform-origin:0 0", (30, 50, 50, 90)),
+        ("transform:scale(2);transform-origin:left top", (50, 50, 130, 90)),
+        ("rotate:90deg;translate:20px 0", (80, 40, 100, 80)),
+        ("scale:2 1", (30, 50, 110, 70)),
+        ("transform:matrix(1,0,0,1,5,6)", (55, 56, 95, 76)),
+        ("transform:scaleX(-1)", (50, 50, 90, 70)),
+        // Dıştaki kırpma dönüşümden sonra, içteki önce uygulanır
+        ("transform:rotate(90deg);clip-path:none;overflow:hidden", (60, 40, 80, 80)),
+    ] {
+        let (c, _) = draw(css, "");
+        let got = area(&c);
+        let near = |a: i32, b: i32| (a - b).abs() <= 1;
+        assert!(near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2) && near(got.3, want.3), "{css}: {got:?}, beklenen {want:?}");
+        assert_eq!(px(&c, 5, 5), 0xffffff);
+    }
+    // İç içe dönüşüm ve isabet
+    let (c, s) = draw("transform:rotate(90deg)", "<b id=ic style='position:absolute;left:0;top:0;width:10px;height:10px;background:#00f;transform:scale(.5)'></b>");
+    assert_eq!((px(&c, 74, 44), px(&c, 78, 41)), (0x0000ff, 0xff0000));
+    let hit = |x: f32, y: f32| s.page.hit(x, y, &|_| (0.0, 0.0)).map(|d| d.node);
+    assert_eq!(hit(75.0, 45.0), Some(s.id("ic")));
+    assert_ne!(hit(65.0, 75.0), hit(55.0, 55.0));
+    assert!(hit(65.0, 75.0).is_some());
+    // Yarı saydamlık dönüşümde de korunur
+    let (c, _) = draw("transform:rotate(180deg);opacity:.5", "");
+    let p = px(&c, 70, 60);
+    assert!((p >> 16) >= 0xfd && (p & 0xff).abs_diff(0x7f) < 3, "{p:06x}");
+}
+
+#[test]
+fn states() {
+    let mut s = open("<style>a:hover{color:#010203}li:hover>ul{display:block}ul ul{display:none}.x:not(:hover){color:#040506}input:focus{color:#070809}p:active{color:#0a0b0c}div:focus-within{color:#0d0e0f}</style><ul><li id=l>x<ul id=u><li>y</ul></ul><a id=a href=q>b</a><i class=x id=x>i</i><div id=d><input id=n></div><p id=p>");
+    let color = |s: &Sheeted, id: &str| styled(&s.doc, VIEW).nodes[s.id(id)].as_ref().map(|s| (s.color & 0xffffff, s.display == style::Display::None));
+    assert_eq!((color(&s, "u").unwrap().1, color(&s, "x").unwrap().0), (true, 0x040506));
+    let set = |s: &mut Sheeted, hover: &str, active: &str, focus: &str| {
+        let id = |i: &str| if i.is_empty() { html::NONE } else { s.id(i) };
+        s.doc.states = html::States { hover: id(hover), active: id(active), focus: id(focus), ..Default::default() };
+    };
+    set(&mut s, "a", "p", "n");
+    assert_eq!(["a", "p", "n", "d"].map(|i| color(&s, i).unwrap().0), [0x010203, 0x0a0b0c, 0x070809, 0x0d0e0f]);
+    set(&mut s, "l", "", "");
+    assert!(!color(&s, "u").unwrap().1);
+    set(&mut s, "x", "", "");
+    assert_ne!(color(&s, "x").unwrap().0, 0x040506);
+    let mut sheet = style::Sheet::default();
+    sheet.add("a:hover{color:red} .x:not(:hover){color:red} p b{color:red}", &Media { width: 800.0, height: 600.0 });
+    let r = |i: &str| sheet.reacts(&s.doc, &[s.id(i)]);
+    assert_eq!([r("a"), r("x"), r("p"), r("l")], [true, true, false, false]);
 }

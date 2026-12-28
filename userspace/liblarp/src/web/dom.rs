@@ -11,6 +11,26 @@ use super::html::{self, Attrs, BODY, DOCUMENT, Document, HEAD, HTML, Kind, NONE,
 use super::selector::{Order, Selector, Tree};
 
 impl Document {
+    /// `n`, `x`in kendisi ya da atası mı
+    pub fn within(&self, n: NodeId, mut x: NodeId) -> bool {
+        while x != NONE && x < self.nodes.len() {
+            if x == n {
+                return true;
+            }
+            x = self.nodes[x].parent;
+        }
+        false
+    }
+
+    /// Alana hiç değer yazılmamış mı
+    pub fn value_is_empty(&self, n: NodeId) -> bool {
+        match self.values.get(&n) {
+            Some(v) => v.is_empty(),
+            None if self.tag(n) == "textarea" => self.children(n).is_empty(),
+            None => self.attr(n, "value").is_none_or(str::is_empty),
+        }
+    }
+
     pub fn is_element(&self, n: NodeId) -> bool {
         matches!(self.nodes[n].kind, Kind::Element { .. })
     }

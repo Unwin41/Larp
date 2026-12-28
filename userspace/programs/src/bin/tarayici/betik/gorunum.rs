@@ -38,8 +38,7 @@ impl St {
     /// Pencereye göre yeri
     pub fn rect(&self, n: NodeId) -> Option<Rect> {
         let (r, l) = self.place(n)?;
-        let (dx, dy) = self.view.as_ref()?.offset(l);
-        Some(Rect::new(r.x - dx, r.y - dy, r.w, r.h))
+        Some(self.view.as_ref()?.map(l).bound(&r))
     }
 
     pub fn style(&self, n: NodeId) -> Option<Rc<Style>> {
@@ -330,20 +329,7 @@ pub fn hit(s: &St, x: f32, y: f32) -> Option<NodeId> {
     }
     let p = v.page();
     let d = p.draws.iter().rev().find(|d| {
-        if d.inert || d.alpha == 0.0 || d.node == NONE {
-            return false;
-        }
-        let mut l = d.layer;
-        while l != 0 {
-            let c = &p.layers[l];
-            let (ox, oy) = v.offset(c.parent);
-            if c.clip.is_some_and(|r| !r.contains(x + ox, y + oy)) {
-                return false;
-            }
-            l = c.parent;
-        }
-        let (dx, dy) = v.offset(d.layer);
-        d.r.contains(x + dx, y + dy)
+        !(d.inert || d.alpha == 0.0 || d.node == NONE) && p.reaches(d, x, y, &|l| v.map(l))
     });
     Some(d.map_or(HTML, |d| d.node))
 }

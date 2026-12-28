@@ -208,6 +208,11 @@ struct Browser {
     /// Geçici ileti ve bitiş zamanı
     notice: (String, u64),
     hover: Option<cizim::Spot>,
+    /// Farenin altındaki ve basılı tutulan öğe
+    under: larp::web::html::NodeId,
+    held: larp::web::html::NodeId,
+    /// Odak klavyeyle taşındı
+    ring: bool,
     mouse: (i32, i32),
     mods: u8,
     drag: Drag,
@@ -293,6 +298,9 @@ impl Browser {
             hint: String::new(),
             notice: (String::new(), 0),
             hover: None,
+            under: larp::web::html::NONE,
+            held: larp::web::html::NONE,
+            ring: false,
             mouse: (-1, -1),
             mods: 0,
             drag: Drag::None,
@@ -1088,6 +1096,7 @@ impl App for Browser {
         } else if self.page_has_keys() {
             self.key_event(ev);
         }
+        self.sense();
         self.flush(ctx);
     }
 
@@ -1152,6 +1161,7 @@ impl App for Browser {
     fn frame(&mut self, ctx: &mut Ctx) {
         self.settle();
         self.run_scripts();
+        self.sense();
         self.animate();
         self.flush(ctx);
     }

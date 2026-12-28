@@ -372,6 +372,11 @@ pub fn value(s: &Style, name: &str, r: Option<Rect>) -> String {
             Fit::ScaleDown => "scale-down",
         }),
         "transform" => {
+            if let Some(t) = &s.turn {
+                let (x, y) = r.map_or((t.t.0, t.t.1), |r| t.offset(r.w, r.h));
+                let v: Vec<String> = t.m.iter().chain(&[x, y]).map(|v| number((v * 1e6 + 0.5 * v.signum()) as i64 as f32 / 1e6)).collect();
+                return format!("matrix({})", v.join(", ")).into();
+            }
             let (x, y) = r.map_or((s.shift.0.or0(0.0), s.shift.1.or0(0.0)), |r| (s.shift.0.or0(r.w), s.shift.1.or0(r.h)));
             if (x, y) == (0.0, 0.0) { word("none") } else { format!("matrix(1, 0, 0, 1, {}, {})", number(x), number(y)) }
         }
