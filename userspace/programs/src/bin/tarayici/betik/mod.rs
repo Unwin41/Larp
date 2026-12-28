@@ -23,6 +23,7 @@ use core::cell::{Cell, RefCell};
 use gui::image::Image;
 use js::{Host, Marker, Obj, Value, Vm};
 use larp::web::html::{DOCUMENT, Document, NONE, NodeId};
+use larp::web::motion::{Motions, Told};
 use larp::web::paint::{Map, Page};
 use larp::web::selector::Selector;
 use larp::web::style::Style;
@@ -73,6 +74,8 @@ pub trait View: Any {
     fn bitmap(&mut self, url: &str) -> Option<(Rc<Image>, f32, f32)>;
     /// `<canvas>` öğelerinin yüzeyleri
     fn surfaces(&self) -> Surfaces;
+    /// Geçişler ve animasyonlar
+    fn motions(&mut self) -> &mut Motions;
     fn cookie(&self) -> String;
     fn set_cookie(&mut self, line: &str);
     /// 0 uyarı, 1 onay, 2 soru. Onayda boş metin "evet", None "vazgeç" demektir.
@@ -605,6 +608,18 @@ impl Script {
     pub fn frame(&mut self) {
         self.state().wants_frame = false;
         self.hook("frame", &[]);
+    }
+
+    /// Geçiş ve animasyonların başlangıç ve bitişleri
+    pub fn moved(&mut self, told: &[Told]) {
+        for t in told {
+            if self.dead || t.id == 0 && !self.listens(t.kind) {
+                continue;
+            }
+            let n = dugum::wrap(&mut self.vm, t.key.0);
+            let part = ["", "::before", "::after"][t.key.1 as usize];
+            self.hook("moved", &[Value::str(t.kind), n, Value::str(&t.name), Value::Num(t.elapsed as f64), Value::str(part), Value::Num(t.id as f64)]);
+        }
     }
 
     pub fn scrolled(&mut self, n: Option<NodeId>) {

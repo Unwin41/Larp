@@ -1143,7 +1143,10 @@ impl App for Browser {
     }
 
     fn frame_interval(&self) -> Option<u64> {
-        let script = self.script_interval();
+        let script = match (self.script_interval(), self.motion_interval()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let tab = self.tab();
         if tab.soon || tab.pump && !self.waiting() {
             Some(5)
@@ -1162,6 +1165,7 @@ impl App for Browser {
         self.settle();
         self.run_scripts();
         self.sense();
+        self.move_on();
         self.animate();
         self.flush(ctx);
     }

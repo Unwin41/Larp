@@ -12,6 +12,7 @@ use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use super::motion::{self, Ease, Frames, Motion, Motions, Raw};
 use super::css::{Align, Case};
 use super::html::{Document, Kind, NodeId};
 use super::selector::{self, Generated, HTML, Order, Selector, Tree, split_top};
@@ -639,6 +640,10 @@ pub struct Style {
     pub origin: (Len, Len),
     /// `transform`, `translate`, `rotate`, `scale`: birleşimleri `shift` ve `turn`dür
     pub moves: Option<Rc<Moves>>,
+    /// Geçiş ve animasyon tanımları
+    pub motion: Option<Rc<Motion>>,
+    /// Dönüşümü ya da saydamlığı canlandırılıyor: kendi katmanında çizilir
+    pub lifted: Option<motion::Key>,
     /// Çizilmeyecek hâle getiren dönüşüm (scale(0) gibi) ya da maske
     pub vanish: bool,
     pub masked: bool,
@@ -723,24 +728,112 @@ impl Turn {
     }
 }
 
+/// `transform` işlevi; açılar radyan
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Slide(Len, Len),
+    Scale(f32, f32),
+    Spin(f32),
+    /// Yatay ya da dikey eksende dönüş: derinlik olmadığından yalnızca daralma
+    Tilt(bool, f32),
+    Skew(f32, f32),
+    Flat(Turn),
+}
+
+impl Op {
+    fn add(&self, m: &mut Turn) {
+        let tan = |a: f32| num::sin(a) / num::cos(a);
+        match self {
+            Op::Slide(x, y) => m.slide(*x, *y),
+            Op::Scale(x, y) => m.apply([*x, 0.0, 0.0, *y]),
+            Op::Spin(a) => m.apply([num::cos(*a), num::sin(*a), -num::sin(*a), num::cos(*a)]),
+            Op::Tilt(true, a) => m.apply([1.0, 0.0, 0.0, num::cos(*a)]),
+            Op::Tilt(false, a) => m.apply([num::cos(*a), 0.0, 0.0, 1.0]),
+            Op::Skew(x, y) => m.apply([1.0, tan(*y), tan(*x), 1.0]),
+            Op::Flat(t) => m.join(t),
+        }
+    }
+
+    /// Bütün işlevlerin birleşimi
+    pub fn flat(l: &[Op]) -> Op {
+        let mut m = Turn::ID;
+        l.iter().for_each(|o| o.add(&mut m));
+        Op::Flat(m)
+    }
+
+    /// Aynı türün etkisiz değeri
+    pub fn still(&self) -> Op {
+        match self {
+            Op::Slide(..) => Op::Slide(Len::ZERO, Len::ZERO),
+            Op::Scale(..) => Op::Scale(1.0, 1.0),
+            Op::Spin(_) => Op::Spin(0.0),
+            Op::Tilt(x, _) => Op::Tilt(*x, 0.0),
+            Op::Skew(..) => Op::Skew(0.0, 0.0),
+            Op::Flat(_) => Op::Flat(Turn::ID),
+        }
+    }
+
+    /// Aynı türden iki işlevin arası
+    pub fn mix(&self, o: &Op, t: f32) -> Option<Op> {
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        let len = |a: &Len, b: &Len| Len { px: f(a.px, b.px), pct: f(a.pct, b.pct), ..Len::ZERO };
+        let two = |a: (f32, f32), b: (f32, f32)| (f(a.0, b.0), f(a.1, b.1));
+        Some(match (self, o) {
+            (Op::Slide(a, b), Op::Slide(c, d)) => Op::Slide(len(a, c), len(b, d)),
+            (Op::Scale(a, b), Op::Scale(c, d)) => Op::Scale(f(*a, *c), f(*b, *d)),
+            (Op::Spin(a), Op::Spin(b)) => Op::Spin(f(*a, *b)),
+            (Op::Tilt(x, a), Op::Tilt(y, b)) if x == y => Op::Tilt(*x, f(*a, *b)),
+            (Op::Skew(a, b), Op::Skew(c, d)) => Op::Skew(f(*a, *c), f(*b, *d)),
+            (Op::Flat(a), Op::Flat(b)) => Op::Flat(Turn { m: core::array::from_fn(|i| f(a.m[i], b.m[i])), t: two(a.t, b.t), w: two(a.w, b.w), h: two(a.h, b.h) }),
+            _ => return None,
+        })
+    }
+}
+
 /// Dönüşüm özelliklerinin ayrı ayrı değerleri
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moves {
     pub translate: (Len, Len),
     pub rotate: f32,
     pub scale: (f32, f32),
-    pub transform: Turn,
+    pub transform: Vec<Op>,
+}
+
+impl Default for Moves {
+    fn default() -> Moves {
+        Moves { translate: (Len::ZERO, Len::ZERO), rotate: 0.0, scale: (1.0, 1.0), transform: Vec::new() }
+    }
+}
+
+impl Styles {
+    /// Canlandırılan öğenin yeni stilini yazar.
+    pub fn put(&mut self, (n, part): motion::Key, s: Rc<Style>) {
+        match part {
+            0 => self.nodes[n] = Some(s),
+            1 => drop(self.before.insert(n, s)),
+            _ => drop(self.after.insert(n, s)),
+        }
+    }
 }
 
 impl Style {
     fn moves_mut(&mut self) -> &mut Moves {
-        Rc::make_mut(self.moves.get_or_insert_with(|| Rc::new(Moves { translate: (Len::ZERO, Len::ZERO), rotate: 0.0, scale: (1.0, 1.0), transform: Turn::ID })))
+        Rc::make_mut(self.moves.get_or_insert_with(Rc::default))
+    }
+
+    fn motion_mut(&mut self) -> &mut Motion {
+        Rc::make_mut(self.motion.get_or_insert_with(Rc::default))
     }
 
     /// Dönüşüm özelliklerini birleştirir.
     pub fn settle(&mut self) {
         (self.shift, self.turn) = ((Len::ZERO, Len::ZERO), None);
-        let Some(p) = &self.moves else { return };
+        let none = Moves::default();
+        let p = match &self.moves {
+            Some(p) => &**p,
+            None if self.lifted.is_some() => &none,
+            None => return,
+        };
         let mut m = Turn::ID;
         m.slide(p.translate.0, p.translate.1);
         if p.rotate != 0.0 {
@@ -748,8 +841,8 @@ impl Style {
             m.apply([c, s, -s, c]);
         }
         m.apply([p.scale.0, 0.0, 0.0, p.scale.1]);
-        m.join(&p.transform);
-        if m.m == Turn::ID.m {
+        p.transform.iter().for_each(|o| o.add(&mut m));
+        if m.m == Turn::ID.m && self.lifted.is_none() {
             self.shift = (Len { pct: m.w.0, ..Len::px(m.t.0) }, Len { pct: m.h.1, ..Len::px(m.t.1) });
         } else {
             self.turn = Some(Rc::new(m));
@@ -837,6 +930,8 @@ impl Style {
             turn: None,
             origin: (Len::pct(0.5), Len::pct(0.5)),
             moves: None,
+            motion: None,
+            lifted: None,
             vanish: false,
             masked: false,
             blur: 0.0,
@@ -926,27 +1021,31 @@ impl Style {
 /// Tanınan özellikler (sıralı)
 static PROPS: &[&str] = &[
     "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask", "-webkit-mask-image", "-webkit-text-fill-color", "accent-color", "align-content", "align-items", "align-self",
-    "all", "appearance", "aspect-ratio", "background", "background-clip", "background-color", "background-image", "background-position", "background-position-x",
-    "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom", "border-bottom-color", "border-bottom-left-radius",
-    "border-bottom-right-radius", "border-bottom-style", "border-bottom-width", "border-collapse", "border-color", "border-inline", "border-left", "border-left-color",
-    "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style", "border-right-width", "border-spacing", "border-style",
-    "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow",
-    "box-sizing", "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment",
-    "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap",
-    "float", "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
-    "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas",
-    "grid-template-columns", "grid-template-rows", "height", "image-rendering", "inset", "inset-block", "inset-inline", "justify-content", "justify-items", "justify-self",
-    "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline",
-    "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-height", "max-width", "min-height", "min-width", "object-fit", "object-position", "opacity", "order",
-    "outline", "outline-color", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y", "padding", "padding-block", "padding-bottom",
-    "padding-inline", "padding-left", "padding-right", "padding-top", "place-content", "place-items", "place-self", "pointer-events", "position", "right", "rotate", "row-gap",
-    "scale", "table-layout", "text-align", "text-decoration", "text-decoration-color", "text-decoration-line", "text-indent", "text-overflow", "text-transform", "top",
-    "transform", "transform-origin", "translate", "vertical-align", "visibility", "white-space", "width", "word-break", "word-spacing", "word-wrap", "z-index",
+    "all", "animation", "animation-delay", "animation-direction", "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
+    "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "background", "background-clip", "background-color", "background-image",
+    "background-position", "background-position-x", "background-position-y", "background-repeat", "background-size", "border", "border-block", "border-bottom",
+    "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width", "border-collapse", "border-color",
+    "border-inline", "border-left", "border-left-color", "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
+    "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
+    "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing", "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns",
+    "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction",
+    "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area",
+    "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap", "grid-row", "grid-row-end",
+    "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "image-rendering", "inset", "inset-block",
+    "inset-inline", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position",
+    "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-height", "max-width",
+    "min-height", "min-width", "object-fit", "object-position", "opacity", "order", "outline", "outline-color", "outline-style", "outline-width", "overflow", "overflow-wrap",
+    "overflow-x", "overflow-y", "padding", "padding-block", "padding-bottom", "padding-inline", "padding-left", "padding-right", "padding-top", "place-content", "place-items",
+    "place-self", "pointer-events", "position", "right", "rotate", "row-gap", "scale", "table-layout", "text-align", "text-decoration", "text-decoration-color",
+    "text-decoration-line", "text-indent", "text-overflow", "text-transform", "top", "transform", "transform-origin", "transition", "transition-behavior", "transition-delay",
+    "transition-duration", "transition-property", "transition-timing-function", "translate", "vertical-align", "visibility", "white-space", "width", "word-break", "word-spacing",
+    "word-wrap", "z-index",
 ];
 
 /// Mantıksal adlar (soldan sağa, yukarıdan aşağıya yazı) → fiziksel
 fn physical(name: &str) -> &str {
     match name {
+        n if n.starts_with("-webkit-transition") || n.starts_with("-webkit-animation") => &n[8..],
         "margin-inline-start" => "margin-left",
         "margin-inline-end" => "margin-right",
         "margin-block-start" => "margin-top",
@@ -991,9 +1090,9 @@ fn physical(name: &str) -> &str {
 }
 
 #[derive(Debug)]
-struct Decl {
+pub(super) struct Decl {
     /// `PROPS` ya da `--değişken`
-    name: Cow<'static, str>,
+    pub(super) name: Cow<'static, str>,
     value: String,
     /// Küçük harfli değer (aynıysa boş)
     lower: String,
@@ -1051,6 +1150,8 @@ pub struct Sheet {
     layers: Vec<String>,
     /// `@import` adresleri
     pub imports: Vec<String>,
+    /// `@keyframes`
+    frames: BTreeMap<String, Frames>,
 }
 
 const MAX_RULES: usize = 60_000;
@@ -1341,6 +1442,10 @@ impl Sheet {
                         self.layer(&inner.layer);
                         true
                     }
+                    "keyframes" | "-webkit-keyframes" | "-moz-keyframes" => {
+                        self.keyframes(args, body);
+                        false
+                    }
                     "scope" | "starting-style" | "container" => false,
                     _ => false,
                 };
@@ -1367,6 +1472,32 @@ impl Sheet {
                 self.rules.push(Rule { rank: (layer, sel.specificity()), sel, decls: decls.clone() });
             }
         }
+    }
+
+    fn keyframes(&mut self, name: &str, body: &str) {
+        let name = name.trim_matches(|c| matches!(c, '"' | '\''));
+        let mut out: Vec<Raw> = Vec::new();
+        let mut rest = body;
+        while let Some(i) = rest.find('{') {
+            let end = block_end(rest.as_bytes(), i);
+            let decls = || split_top(&rest[(i + 1).min(end)..end], b';').into_iter().filter_map(declaration).filter(|d| !d.important).collect::<Vec<Decl>>();
+            for at in rest[..i].split(',') {
+                let at = match at.trim().to_ascii_lowercase().as_str() {
+                    "from" => 0.0,
+                    "to" => 1.0,
+                    p => match p.strip_suffix('%').and_then(num::parse) {
+                        Some(v) if (0.0..=100.0).contains(&v) => v / 100.0,
+                        _ => continue,
+                    },
+                };
+                let decls = decls();
+                let ease = decls.iter().find(|d| d.name == "animation-timing-function").and_then(|d| Ease::parse(d.low()));
+                out.push(Raw { at, ease, decls });
+            }
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
+        out.sort_by(|a, b| a.at.total_cmp(&b.at));
+        self.frames.insert(name.to_owned(), Rc::new(out));
     }
 
     fn statement(&mut self, at: &str, media: &Media, sc: &Scope) {
@@ -2134,6 +2265,7 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "box-shadow" => c!(shadows),
         "accent-color" => c!(accent),
         "fill" => c!(fill),
+        n if n.starts_with("transition") || n.starts_with("animation") => c!(motion),
         "transform" | "translate" | "rotate" | "scale" => c!(moves),
         "transform-origin" => c!(origin),
         "overflow" => c!(clip_x, clip_y, scroll_x, scroll_y),
@@ -2252,6 +2384,20 @@ struct Env<'a> {
     units: Units,
     doc: &'a Document,
     node: NodeId,
+}
+
+fn direction(w: &str) -> Option<u8> {
+    ["normal", "reverse", "alternate", "alternate-reverse"].iter().position(|x| *x == w).map(|i| [0, 1, 2, 3][i])
+}
+
+fn filling(w: &str) -> Option<(bool, bool)> {
+    Some(match w {
+        "none" => (false, false),
+        "forwards" => (false, true),
+        "backwards" => (true, false),
+        "both" => (true, true),
+        _ => return None,
+    })
 }
 
 impl Env<'_> {
@@ -2568,41 +2714,106 @@ impl Env<'_> {
             "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges" | "-moz-crisp-edges" | "optimize-contrast"),
             "object-position" => s.fit_pos = position(v, u)?,
             "transform" => {
-                let mut m = Turn::ID;
+                let mut m: Vec<Op> = Vec::new();
                 for f in words(&v.replace(')', ") ")) {
                     let Some((n, a)) = f.strip_suffix(')').and_then(|f| f.split_once('(')) else { continue };
                     let a: Vec<&str> = split_top(a, b',').into_iter().map(str::trim).collect();
                     let len = |i: usize| a.get(i).and_then(|v| length(v, u)).unwrap_or(Len::ZERO);
                     let num = |i: usize, or: f32| a.get(i).and_then(|v| v.strip_suffix('%').map_or_else(|| number(v, u), |v| number(v, u).map(|v| v / 100.0))).unwrap_or(or);
                     let turn = |i: usize| a.get(i).and_then(|v| angle(v)).unwrap_or(0.0).to_radians();
-                    let spin = |a: f32| [num::cos(a), num::sin(a), -num::sin(a), num::cos(a)];
-                    let tan = |a: f32| num::sin(a) / num::cos(a);
-                    match n {
-                        "translate" | "translate3d" => m.slide(len(0), len(1)),
-                        "translatex" => m.slide(len(0), Len::ZERO),
-                        "translatey" => m.slide(Len::ZERO, len(0)),
-                        "scale" => m.apply([num(0, 1.0), 0.0, 0.0, num(1, num(0, 1.0))]),
-                        "scale3d" => m.apply([num(0, 1.0), 0.0, 0.0, num(1, 1.0)]),
-                        "scalex" => m.apply([num(0, 1.0), 0.0, 0.0, 1.0]),
-                        "scaley" => m.apply([1.0, 0.0, 0.0, num(0, 1.0)]),
-                        "rotate" | "rotatez" => m.apply(spin(turn(0))),
-                        // Derinlik yok: yandan bakış yalnızca daralma olarak görünür
-                        "rotatex" => m.apply([1.0, 0.0, 0.0, num::cos(turn(0))]),
-                        "rotatey" => m.apply([num::cos(turn(0)), 0.0, 0.0, 1.0]),
-                        "rotate3d" if num(2, 0.0) != 0.0 => m.apply(spin(turn(3) * num(2, 1.0).signum())),
-                        "skew" => m.apply([1.0, tan(turn(1)), tan(turn(0)), 1.0]),
-                        "skewx" => m.apply([1.0, 0.0, tan(turn(0)), 1.0]),
-                        "skewy" => m.apply([1.0, tan(turn(0)), 0.0, 1.0]),
+                    m.push(match n {
+                        "translate" | "translate3d" => Op::Slide(len(0), len(1)),
+                        "translatex" => Op::Slide(len(0), Len::ZERO),
+                        "translatey" => Op::Slide(Len::ZERO, len(0)),
+                        "scale" => Op::Scale(num(0, 1.0), num(1, num(0, 1.0))),
+                        "scale3d" => Op::Scale(num(0, 1.0), num(1, 1.0)),
+                        "scalex" => Op::Scale(num(0, 1.0), 1.0),
+                        "scaley" => Op::Scale(1.0, num(0, 1.0)),
+                        "rotate" | "rotatez" => Op::Spin(turn(0)),
+                        "rotatex" => Op::Tilt(true, turn(0)),
+                        "rotatey" => Op::Tilt(false, turn(0)),
+                        "rotate3d" if num(2, 0.0) != 0.0 => Op::Spin(turn(3) * num(2, 1.0).signum()),
+                        "rotate3d" => Op::Tilt(num(0, 0.0) != 0.0, turn(3)),
+                        "skew" => Op::Skew(turn(0), turn(1)),
+                        "skewx" => Op::Skew(turn(0), 0.0),
+                        "skewy" => Op::Skew(0.0, turn(0)),
                         "matrix" | "matrix3d" => {
                             let at = if n == "matrix" { [0, 1, 2, 3, 4, 5] } else { [0, 1, 4, 5, 12, 13] };
                             let v = at.map(|i| num(i, 0.0));
-                            m.slide(Len::px(v[4]), Len::px(v[5]));
-                            m.apply([v[0], v[1], v[2], v[3]]);
+                            Op::Flat(Turn { m: [v[0], v[1], v[2], v[3]], t: (v[4], v[5]), ..Turn::ID })
                         }
-                        _ => {}
-                    }
+                        _ => continue,
+                    });
                 }
                 s.moves_mut().transform = m;
+            }
+            "transition" | "animation" => {
+                let own = |s: &mut Style| {
+                    let m = s.motion_mut();
+                    if name == "transition" {
+                        (m.props, m.times, m.waits, m.eases) = Default::default();
+                    } else {
+                        (m.names, m.play_times, m.play_waits, m.play_eases) = Default::default();
+                        (m.counts, m.flips, m.fills, m.paused) = Default::default();
+                    }
+                };
+                own(s);
+                for (part, raw) in split_top(v, b',').into_iter().zip(split_top(raw.trim(), b',')) {
+                    let (mut id, mut times, mut ease, mut count, mut flip, mut fill, mut paused) = (None, [None; 2], Ease::EASE, 1.0, 0, (false, false), false);
+                    for (w, r) in words(part).into_iter().zip(words(raw)) {
+                        if let Some(t) = motion::time(w) {
+                            if times[0].is_none() { times[0] = Some(t) } else { times[1] = Some(t) }
+                        } else if let Some(e) = Ease::parse(w) {
+                            ease = e;
+                        } else if name == "animation" && (w == "infinite" || number(w, u).is_some()) {
+                            count = number(w, u).unwrap_or(f32::INFINITY);
+                        } else if name == "animation" && (direction(w).is_some() || filling(w).is_some_and(|_| w != "none") || matches!(w, "running" | "paused")) {
+                            flip = direction(w).unwrap_or(flip);
+                            fill = filling(w).unwrap_or(fill);
+                            paused |= w == "paused";
+                        } else if !matches!(w, "allow-discrete" | "normal") {
+                            id = Some(if name == "animation" { r.trim_matches(|c| matches!(c, '"' | '\'')).to_owned() } else { w.to_owned() });
+                        }
+                    }
+                    let m = s.motion_mut();
+                    let (t, d) = (times[0].unwrap_or(0.0), times[1].unwrap_or(0.0));
+                    if name == "transition" {
+                        m.props.push(id.unwrap_or_else(|| "all".to_owned()));
+                        (m.times.push(t), m.waits.push(d), m.eases.push(ease));
+                    } else if let Some(id) = id {
+                        m.names.push(id);
+                        (m.play_times.push(t), m.play_waits.push(d), m.play_eases.push(ease), m.counts.push(count));
+                        (m.flips.push(flip), m.fills.push(fill), m.paused.push(paused));
+                    }
+                }
+                let m = s.motion_mut();
+                if name == "animation" {
+                    m.names.iter_mut().filter(|n| *n == "none").for_each(String::clear);
+                }
+                if *m == Motion::default() || m.names.iter().all(String::is_empty) && m.times.iter().chain(&m.waits).all(|t| *t <= 0.0) {
+                    s.motion = None;
+                }
+            }
+            n if n.starts_with("transition-") || n.starts_with("animation-") => {
+                let l = || split_top(v, b',').into_iter().map(str::trim);
+                let times = || l().map(motion::time).collect::<Option<Vec<f32>>>();
+                let eases = || l().map(Ease::parse).collect::<Option<Vec<Ease>>>();
+                let m = s.motion_mut();
+                match n {
+                    "transition-property" => m.props = l().map(str::to_owned).collect(),
+                    "transition-duration" => m.times = times()?,
+                    "transition-delay" => m.waits = times()?,
+                    "transition-timing-function" => m.eases = eases()?,
+                    "animation-name" => m.names = split_top(raw.trim(), b',').into_iter().map(|n| n.trim().trim_matches(|c| matches!(c, '"' | '\'')).to_owned()).map(|n| if n == "none" { String::new() } else { n }).collect(),
+                    "animation-duration" => m.play_times = times()?,
+                    "animation-delay" => m.play_waits = times()?,
+                    "animation-timing-function" => m.play_eases = eases()?,
+                    "animation-iteration-count" => m.counts = l().map(|w| if w == "infinite" { Some(f32::INFINITY) } else { number(w, u) }).collect::<Option<_>>()?,
+                    "animation-direction" => m.flips = l().map(direction).collect::<Option<_>>()?,
+                    "animation-fill-mode" => m.fills = l().map(filling).collect::<Option<_>>()?,
+                    "animation-play-state" => m.paused = l().map(|w| w == "paused").collect(),
+                    _ => {}
+                }
             }
             "transform-origin" => {
                 let w: Vec<&str> = words(v).into_iter().take(2).collect();
@@ -2961,7 +3172,15 @@ pub struct Styles {
     pub after: BTreeMap<NodeId, Rc<Style>>,
 }
 
+/// Betiğin verdiği karelerin (`0% { opacity: 0 } …`) çözülmüş hâli
+pub fn keyframes(css: &str) -> Frames {
+    let mut s = Sheet::default();
+    s.keyframes("k", css);
+    s.frames.remove("k").unwrap_or_default()
+}
+
 struct Cascade<'a> {
+    motions: Option<&'a mut Motions>,
     tree: Tree<'a>,
     ua: &'a Sheet,
     author: &'a Sheet,
@@ -2974,6 +3193,23 @@ struct Cascade<'a> {
 }
 
 impl Cascade<'_> {
+    /// Geçiş ve animasyonların o anki görünümü
+    fn moving(&mut self, n: NodeId, part: u8, parent: &Rc<Style>, s: Rc<Style>) -> Rc<Style> {
+        let Some(m) = self.motions.take() else { return s };
+        let env = Env { parent, units: Units { em: s.font_size, rem: self.rem, vw: self.media.width, vh: self.media.height }, doc: self.tree.doc, node: n };
+        let find = |name: &str| self.author.frames.get(name).cloned();
+        let build = |r: &Raw| {
+            let mut k = (*s).clone();
+            for d in r.decls.iter().filter(|d| !d.name.starts_with("--")) {
+                env.apply(&mut k, &d.name, &d.value, d.low());
+            }
+            Rc::new(k)
+        };
+        let out = m.step((n, part), &s, &find, &build);
+        self.motions = Some(m);
+        out
+    }
+
     fn compute(&mut self, n: NodeId, parent: &Rc<Style>, generated: Option<Generated>) -> Option<Rc<Style>> {
         let doc = self.tree.doc;
         self.ua_hits.clear();
@@ -3084,10 +3320,13 @@ impl Cascade<'_> {
         if doc.tag(n).is_empty() || depth > 260 {
             return;
         }
-        let Some(mut s) = self.compute(n, parent, None) else { return };
+        let Some(s) = self.compute(n, parent, None) else { return };
+        let mut s = self.moving(n, 0, parent, s);
         if s.display != Display::None {
             for (g, map) in [(Generated::Before, &mut out.before), (Generated::After, &mut out.after)] {
                 if let Some(p) = self.compute(n, &s, Some(g)).filter(|p| p.content.is_some() && p.display != Display::None) {
+                    let part = if g == Generated::Before { 1 } else { 2 };
+                    let p = self.moving(n, part, &s, p);
                     map.insert(n, p);
                 }
             }
@@ -3142,13 +3381,21 @@ pub fn user_agent(media: &Media) -> Sheet {
 /// Belgenin bütün stillerini hesaplar. `zoom`: 1.0 = %100 (kök yazı boyutu değil,
 /// görünüm alanı ayrıca bölünmelidir).
 pub fn compute(doc: &Document, ua: &Sheet, author: &Sheet, media: Media) -> Styles {
+    compute_at(doc, ua, author, media, None)
+}
+
+/// [`compute`]; `motions` verilirse geçiş ve animasyonlar da işler.
+pub fn compute_at(doc: &Document, ua: &Sheet, author: &Sheet, media: Media, motions: Option<&mut Motions>) -> Styles {
     let order = Order::new(doc);
-    let mut c = Cascade { tree: Tree { doc, order: &order }, ua, author, media, rem: 16.0, cache: BTreeMap::new(), ua_hits: Vec::new(), hits: Vec::new() };
+    let mut c = Cascade { motions, tree: Tree { doc, order: &order }, ua, author, media, rem: 16.0, cache: BTreeMap::new(), ua_hits: Vec::new(), hits: Vec::new() };
     let root = Rc::new(Style::initial());
     let html = c.compute(HTML, &root, None).unwrap_or(root);
     c.rem = html.font_size;
     let mut out = Styles { html: html.clone(), nodes: alloc::vec![None; doc.nodes.len()], before: BTreeMap::new(), after: BTreeMap::new() };
     c.walk(0, &html, &mut out, 0);
+    if let Some(m) = c.motions.take() {
+        m.sweep();
+    }
     if out.before.values().chain(out.after.values()).any(|s| s.content.as_ref().is_some_and(|t| t.contains(COUNTER_OPEN))) {
         Counting { doc, live: Vec::new() }.walk(0, &mut out, 0);
     }

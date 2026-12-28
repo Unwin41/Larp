@@ -10,6 +10,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::motion::{Key, Moved};
 use super::boxes::{Content, Deco, NONE, Target};
 use super::flow::{self, Frag, Layer as Kind, Run};
 use super::html::{Document, NodeId};
@@ -145,6 +146,10 @@ pub struct Layer {
     pub sticky: Option<Sticky>,
     /// İçeriğin üst katmana dönüşümü (`transform`)
     pub turn: Option<Map>,
+    /// Canlandırılan öğenin katmanı: öğe ve kutusu
+    pub lift: Option<(Key, Rect)>,
+    /// Canlandırılan saydamlık; `Draw::alpha` ile çarpılır
+    pub fade: Option<f32>,
     can: (bool, bool),
 }
 
@@ -191,7 +196,7 @@ impl Page {
     /// Noktadaki hedef. `scroll(katman)`: katmanın içeriğinin kayması
     pub fn hit(&self, x: f32, y: f32, scroll: &dyn Fn(usize) -> (f32, f32)) -> Option<&Draw> {
         self.draws.iter().rev().find(|d| {
-            if d.inert || d.alpha == 0.0 {
+            if d.inert {
                 return false;
             }
             self.reaches(d, x, y, &|l| self.map(l, scroll))
@@ -237,6 +242,62 @@ impl Page {
             l = self.layers[l].parent;
         }
         m
+    }
+
+    /// Katmanın canlandırılan saydamlığı
+    pub fn fade(&self, mut l: usize) -> f32 {
+        let mut a = 1.0;
+        while l != 0 {
+            a *= self.layers[l].fade.unwrap_or(1.0);
+            l = self.layers[l].parent;
+        }
+        a
+    }
+
+    /// Canlandırılan öğeleri yeniden yerleştirmeden günceller; `false`: çizim
+    /// listesinde bulunmayan var, yerleşim gerekiyor.
+    pub fn restyle(&mut self, moved: &[Moved]) -> bool {
+        let mut map: BTreeMap<*const Style, (usize, &Rc<Style>)> = BTreeMap::new();
+        // Kutusu görünmeye başlayan öğe çizim listesinde henüz olmayabilir
+        let boxed = |s: &Style| (s.bg, s.border, s.outline, s.radius, s.blur);
+        let mut found: Vec<bool> = moved.iter().map(|m| boxed(&m.old) == boxed(&m.new) && m.old.shadows == m.new.shadows && m.old.layers == m.new.layers).collect();
+        for (i, m) in moved.iter().enumerate() {
+            map.insert(Rc::as_ptr(&m.old), (i, &m.new));
+        }
+        for l in &mut self.layers {
+            if let Some((key, r)) = l.lift
+                && let Some(m) = moved.iter().find(|m| m.key == key)
+            {
+                (l.turn, l.fade) = (turn(&m.new, &r), Some(m.new.opacity));
+            }
+            if let Some(s) = &mut l.round
+                && let Some((_, n)) = map.get(&Rc::as_ptr(s))
+            {
+                *s = (*n).clone();
+            }
+        }
+        let own = self.draws.iter_mut().filter_map(|d| match &mut d.item {
+            Item::Box { style, .. } | Item::Text { style, .. } | Item::Marker { style, .. } | Item::Image { style, .. } | Item::Field { style, .. } | Item::Gauge { style, .. } => Some(style),
+            Item::Ghost => None,
+        });
+        for s in own.chain(self.canvas.iter_mut()) {
+            if let Some((i, n)) = map.get(&Rc::as_ptr(s)) {
+                *s = (*n).clone();
+                found[*i] = true;
+            }
+        }
+        found.iter().all(|f| *f)
+    }
+
+    /// `l` katmanı bu öğenin katmanında ya da içinde mi
+    pub fn lifted_by(&self, mut l: usize, key: Key) -> bool {
+        while l != 0 {
+            if self.layers[l].lift.is_some_and(|k| k.0 == key) {
+                return true;
+            }
+            l = self.layers[l].parent;
+        }
+        false
     }
 
     /// Katmanı içeren, `base`in altındaki en yakın dönüşüm katmanı; yoksa `base`
@@ -336,6 +397,15 @@ pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
     Page { width: w, height: h, draws, layers, canvas: canvas.map(|c| c.1), places }
 }
 
+/// `transform`: `r` kutusunun kendi noktası çevresindeki dönüşümü
+fn turn(s: &Style, r: &Rect) -> Option<Map> {
+    let t = s.turn.as_ref()?;
+    let (ox, oy) = (r.x + s.origin.0.or0(r.w), r.y + s.origin.1.or0(r.h));
+    let (tx, ty) = t.offset(r.w, r.h);
+    let m = Map([t.m[0], t.m[1], t.m[2], t.m[3], tx, ty]);
+    Some(Map::slide(ox, oy).after(&m).after(&Map::slide(-ox, -oy)))
+}
+
 /// Kendi yığın bağlamını kurar mı
 fn is_context(s: &Style) -> bool {
     s.z.is_some() || s.opacity < 1.0 || matches!(s.position, Position::Fixed | Position::Sticky) || s.moved()
@@ -343,7 +413,8 @@ fn is_context(s: &Style) -> bool {
 
 impl Painter {
     fn cx(&self, f: &Frag, cx: Cx) -> Cx {
-        Cx { alpha: cx.alpha * f.block.style.opacity, ..cx }
+        let s = &f.block.style;
+        if s.lifted.is_some() { cx } else { Cx { alpha: cx.alpha * s.opacity, ..cx } }
     }
 
     fn locate(&mut self, node: NodeId, r: Rect, layer: usize) {
@@ -379,7 +450,7 @@ impl Painter {
         if !s.clip_y {
             (r.y, r.h) = (-FAR, 2.0 * FAR);
         }
-        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), sticky: None, turn: None, can: (s.scroll_x, s.scroll_y) });
+        self.layers.push(Layer { parent: cx.layer, clip: Some(r), round: (s.clip_x && s.clip_y && s.radius.iter().any(|l| l.px > 0.0 || l.pct > 0.0)).then(|| s.clone()), fixed: false, node: f.block.node, scroll: (0.0, 0.0), sticky: None, turn: None, lift: None, fade: None, can: (s.scroll_x, s.scroll_y) });
         Cx { layer: self.layers.len() - 1, ..cx }
     }
 
@@ -504,13 +575,10 @@ impl Painter {
                     self.layers.push(Layer { parent: cx.layer, node: k.frag.block.node, sticky: Some(sticky), ..Layer::default() });
                     kcx.layer = self.layers.len() - 1;
                 }
-                if let Some(t) = &ks.turn {
-                    let (w, h) = (k.frag.w, k.frag.h);
-                    let (ox, oy) = (kx + ks.origin.0.or0(w), ky + ks.origin.1.or0(h));
-                    let (tx, ty) = t.offset(w, h);
-                    let m = Map([t.m[0], t.m[1], t.m[2], t.m[3], tx, ty]);
-                    let turn = Map::slide(ox, oy).after(&m).after(&Map::slide(-ox, -oy));
-                    self.layers.push(Layer { parent: kcx.layer, node: NONE, turn: Some(turn), ..Layer::default() });
+                if ks.turn.is_some() {
+                    let r = Rect::new(kx, ky, k.frag.w, k.frag.h);
+                    let lift = ks.lifted.map(|key| (key, r));
+                    self.layers.push(Layer { parent: kcx.layer, node: NONE, turn: turn(ks, &r), lift, fade: lift.map(|_| ks.opacity), ..Layer::default() });
                     kcx.layer = self.layers.len() - 1;
                 }
                 let outer = if is_context(ks) { None } else { Some(&mut *later) };

@@ -30,6 +30,7 @@ pub mod flow;
 pub mod form;
 pub mod html;
 pub mod layout;
+pub mod motion;
 pub mod num;
 pub mod paint;
 pub mod selector;

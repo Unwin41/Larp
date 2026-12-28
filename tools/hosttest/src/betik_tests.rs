@@ -9,6 +9,7 @@ use std::rc::Rc;
 use crate::image::Image;
 use crate::web::boxes::{self, Img};
 use crate::web::html::{self, Document, NodeId};
+use crate::web::motion;
 use crate::web::paint::{self, Page};
 use crate::web::style::{self, Media, Source, Style, Styles};
 use crate::web::{flow, form, url::Url};
@@ -34,6 +35,7 @@ pub struct World {
     answers: Vec<Option<String>>,
     asked: Vec<(u32, String, String)>,
     surfaces: betik::Surfaces,
+    motions: motion::Motions,
 }
 
 impl World {
@@ -51,6 +53,7 @@ impl World {
             answers: Vec::new(),
             asked: Vec::new(),
             surfaces: Default::default(),
+            motions: Default::default(),
         };
         w.layout();
         w
@@ -72,7 +75,7 @@ impl View for World {
                 sheet.add(&css, &media);
             }
         }
-        let styles = style::compute(&self.doc, &style::user_agent(&media), &sheet, media);
+        let styles = style::compute_at(&self.doc, &style::user_agent(&media), &sheet, media, Some(&mut self.motions));
         self.fields = form::collect(&self.doc);
         let base = Url::parse("http://ornek.com/").unwrap();
         let tree = boxes::build(&boxes::Input { doc: &self.doc, styles: &styles, base: &base, fields: &self.fields, image: &|_| Img::Size(40.0, 20.0) });
@@ -126,6 +129,9 @@ impl View for World {
     }
     fn surfaces(&self) -> betik::Surfaces {
         self.surfaces.clone()
+    }
+    fn motions(&mut self) -> &mut motion::Motions {
+        &mut self.motions
     }
     fn cookie(&self) -> String {
         self.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
@@ -206,6 +212,8 @@ impl Site {
     }
 
     pub fn enter<R>(&mut self, f: impl FnOnce(&mut Script) -> R) -> R {
+        let now = self.time.uptime();
+        self.world(|w| w.motions.now = now);
         let view = self.view.take().unwrap();
         let (view, r) = self.script.enter(view, true, f);
         self.view = Some(view);
@@ -247,6 +255,21 @@ impl Site {
             if self.script.state().wants_frame {
                 self.time.skew.set(self.time.skew.get() + 16.0);
                 self.enter(|s| s.frame());
+                continue;
+            }
+            // Geçiş ve animasyonların sıradaki karesi
+            let mut wake = None;
+            self.world(|w| wake = w.motions.wake());
+            if let Some(ms) = wake.filter(|ms| *ms < self.script.next_timer().map_or(20_000.0, |t| t as f64)) {
+                self.time.skew.set(self.time.skew.get() + ms.max(16.0));
+                let (now, mut told) = (self.time.uptime(), Vec::new());
+                self.world(|w| {
+                    if !matches!(w.motions.advance(now), motion::Step::Idle) {
+                        w.layout();
+                    }
+                    told = std::mem::take(&mut w.motions.told);
+                });
+                self.enter(|s| s.moved(&told));
                 continue;
             }
             match self.script.next_timer() {
@@ -934,4 +957,57 @@ fn draws_on_canvas() {
         assert_eq!(g, w, "{log:#?}");
     }
     assert_eq!(log.len(), want.len(), "{log:#?}");
+}
+
+#[test]
+fn moves() {
+    let mut s = Site::open(
+        "<style>#a{transition:width 2s linear,opacity 1s;width:100px;height:10px}#a.g{width:200px;opacity:0}@keyframes k{from{margin-left:0}to{margin-left:50px}}#b{animation:k .9s 2 forwards;height:5px}</style><div id=a></div><div id=b></div><div id=c>c</div>
+        <script>
+        const L = (...v) => console.log(...v), a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');
+        for (const t of ['transitionstart', 'transitionend', 'animationstart', 'animationiteration', 'animationend']) document.addEventListener(t, (e) => L(t, e.target.id, e.propertyName ?? e.animationName, e.elapsedTime.toFixed(2)));
+        const w = () => parseFloat(getComputedStyle(a).width);
+        L(w());
+        a.className = 'g';
+        L(w());
+        setTimeout(() => L(w() > 110 && w() < 190), 1000);
+        setTimeout(() => {
+            L(w(), getComputedStyle(a).opacity, getComputedStyle(b).marginLeft);
+            const m = c.animate([{ opacity: 0, transform: 'translateX(0)' }, { opacity: 1, transform: 'translateX(100px)' }], { duration: 2000, fill: 'forwards', easing: 'linear' });
+            L(m.playState, c.getAnimations().length, document.getAnimations().length);
+            m.onfinish = (e) => L('bitti', e.type, m.playState, m.currentTime, c.getBoundingClientRect().x > 100);
+            setTimeout(() => { const o = +getComputedStyle(c).opacity; L(o > .2 && o < .9); m.pause(); const t = m.currentTime; setTimeout(() => { L(m.playState, Math.abs(m.currentTime - t) < 100); m.play(); }, 3000); }, 1000);
+            m.finished.then(() => setTimeout(() => { m.cancel(); L(m.playState, getComputedStyle(c).opacity);
+                const n = c.animate({ width: ['10px', '20px'] }, 500); n.cancel(); n.finished.catch(() => { });
+                const h = document.createElement('div'); h.animate({ opacity: [0, 1] }, 300).finished.then(() => L('kopuk bitti'));
+            }, 50));
+        }, 4000);
+        </script>",
+        &[],
+    );
+    let l = s.log();
+    let want = [
+        "100",
+        "100",
+        "transitionstart a opacity 0.00",
+        "transitionstart a width 0.00",
+        "animationstart b k 0.00",
+        "true",
+        "animationiteration b k 0.90",
+        "transitionend a opacity 1.00",
+        "transitionend a width 2.00",
+        "animationend b k 1.80",
+        "200 0 50px",
+        "running 1 1",
+        "true",
+        "paused true",
+        "bitti finish finished 2000 true",
+        "idle 1",
+        "kopuk bitti",
+    ];
+    let (mut got, mut exp) = (l.clone(), want.map(String::from).to_vec());
+    // Aynı karede olabilenlerin sırası önemli değil
+    got[2..10].sort();
+    exp[2..10].sort();
+    assert_eq!(got, exp, "{l:#?}");
 }

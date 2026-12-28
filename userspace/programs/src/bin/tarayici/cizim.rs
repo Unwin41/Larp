@@ -9,9 +9,10 @@ use gui::theme::*;
 use gui::webview::View;
 use gui::widgets::ScrollBar;
 use larp::dil;
-use larp::web::html::NodeId;
+use larp::web::html::{NONE, NodeId};
+use larp::web::motion::Key;
 use larp::web::paint::{Draw, Item};
-use larp::{ToString, format, time};
+use larp::{ToString, Vec, format, time};
 
 use crate::sayfa::{Doc, Pic, Shown};
 use crate::{BAR_H, Browser, FIND_H, Modal, SCHEME, TABS_H};
@@ -246,6 +247,35 @@ impl Browser {
             each.filter(|r| !r.is_empty()).reduce(|a, b| a.union(&b))
         });
         if let Some(r) = all {
+            self.dirty_rect = Some(self.dirty_rect.map_or(r, |o| o.union(&r)));
+        }
+    }
+
+    /// Canlandırılan öğelerin ekranda kapladığı alan
+    pub fn lifted_area(&self, keys: &[Key]) -> Option<Rect> {
+        let (area, z) = (self.area(), self.zoomed());
+        let tab = &self.tabs[self.cur];
+        let (d, e) = (tab.doc()?, tab.entry()?);
+        // Rengi değişenlerin yazısı kendi katmanında değildir: kutusuna bakılır
+        let nodes: Vec<_> = keys.iter().map(|k| k.0).collect();
+        let mut hit = alloc::vec![None; d.page.layers.len()];
+        view(d, z, area, e.scroll, |v| {
+            let mine = |x: &&Draw| {
+                let l = x.layer;
+                *hit[l].get_or_insert_with(|| keys.iter().any(|k| d.page.lifted_by(l, *k))) || x.node != NONE && nodes.iter().any(|n| d.tree.within(x.node, *n))
+            };
+            let each = d.page.draws.iter().filter(mine).map(|x| v.rect(&x.r, x.layer).inset(-v.slack(x)).intersect(&v.clip(x.layer)).intersect(&area));
+            each.filter(|r| !r.is_empty()).reduce(|a, b| a.union(&b))
+        })
+    }
+
+    /// Sayfanın bu bölümleri yeniden çizilsin.
+    pub fn refresh(&mut self, parts: impl Iterator<Item = Rect>) {
+        if self.covered() {
+            self.dirty = true;
+            return;
+        }
+        for r in parts {
             self.dirty_rect = Some(self.dirty_rect.map_or(r, |o| o.union(&r)));
         }
     }

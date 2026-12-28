@@ -12,11 +12,12 @@ AÇIKLAMA
     başlangıç sayfası gelir.
 
     Desteklenenler: CSS (flex, grid, tablo, yüzen ve konumlandırılmış
-    kutular, değişkenler, ortam sorguları), PNG, JPEG, GIF, BMP ve SVG
+    kutular, değişkenler, ortam sorguları, dönüşümler, geçişler ve
+    canlandırmalar), PNG, JPEG, GIF, BMP ve SVG
     resimler, formlar, metin seçme, sayfada arama, yakınlaştırma, indirme.
     Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır.
     Desteklenmeyenler: çerçeve, WebGL, WebAssembly, web yazı tipleri, WebP,
-    ses ve video, CSS döndürme ve canlandırmaları, formla dosya gönderme.
+    ses ve video, formla dosya gönderme.
 
     Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Sitelerin
     yerel deposu ~/.gez/yerel içindedir; silmek için dosyaları kaldırın. Yer

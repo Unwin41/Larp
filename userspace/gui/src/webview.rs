@@ -98,6 +98,9 @@ pub struct View<'a> {
 const SELECT: u32 = 0x3a7bd5;
 const FIELD_ACCENT: u32 = 0x1a63d8;
 
+/// Canlandırılan katmanların çizim ölçekleri
+const STEPS: [f32; 5] = [0.5, 1.0, 1.5, 2.5, 4.0];
+
 impl View<'_> {
     /// Belge noktasının ekrandaki yeri
     fn at(&self, layer: usize) -> (f32, f32) {
@@ -157,7 +160,7 @@ impl View<'_> {
     }
 
     /// Gölge ve taşan yazı için pay
-    fn slack(&self, d: &Draw) -> i32 {
+    pub fn slack(&self, d: &Draw) -> i32 {
         match &d.item {
             Item::Box { style, .. } if style.blur > 0.0 => (style.blur * 3.0 * self.zoom) as i32 + 80,
             Item::Box { style, .. } if !style.shadows.is_empty() || style.outline.used() > 0.0 => (80.0 * self.zoom) as i32,
@@ -246,6 +249,8 @@ impl View<'_> {
         let Some(back) = m.inverse() else { return };
         let v = &m.0;
         let k = libm::hypotf(v[0], v[1]).max(libm::hypotf(v[2], v[3])).clamp(self.zoom * 0.1, self.zoom * 6.0);
+        // Büyüyüp küçülürken içerik her karede yeni ölçekte hazırlanmasın
+        let k = if self.page.layers[turn].lift.is_some() { STEPS.iter().map(|s| s * self.zoom).find(|s| *s >= k - 1e-3).unwrap_or(k) } else { k };
         let sub = |k: f32, area: Rect, scroll: (f32, f32)| View { zoom: k, area, scroll, base: turn, ..*self };
         // İçeriğin kendi düzlemindeki sınırı, `k` ölçeğinde
         let flat = sub(k, Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21), (0.0, 0.0));
@@ -324,7 +329,10 @@ impl View<'_> {
     }
 
     fn item(&self, c: &mut Canvas, i: usize, d: &Draw, r: Rect, pics: &mut dyn Pictures) {
-        let alpha = (d.alpha.clamp(0.0, 1.0) * 255.0) as u32;
+        let alpha = ((d.alpha * self.page.fade(d.layer)).clamp(0.0, 1.0) * 255.0) as u32;
+        if alpha == 0 {
+            return;
+        }
         let z = self.zoom;
         let (ox, oy) = self.at(d.layer);
         match &d.item {

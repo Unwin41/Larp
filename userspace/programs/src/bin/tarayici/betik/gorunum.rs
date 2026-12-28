@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use js::{Args, Obj, Res, Value, Vm};
 use larp::web::computed;
 use larp::web::html::{BODY, HTML, Kind, NONE, NodeId};
+use larp::web::motion::{Ease, Timing};
 use larp::web::paint::Rect;
 use larp::web::style::{self, Display, Position, Space, Style};
 
@@ -226,6 +227,51 @@ pub fn install(vm: &mut Vm, o: Obj) {
         fresh(vm);
         with(vm, |s| s.view.as_mut().expect("sayfa").set_scroll((x, y)));
         Ok(Value::Undefined)
+    });
+    // (öğe, kareler, süre, gecikme, yumuşatma, tekrar, yön, dolgu, kareler arası) → numara
+    vm.method(o, "animate", 9, |vm, a| {
+        let n = target(vm, a)?;
+        let css = arg(vm, a, 1)?;
+        let mut num = [0f32; 7];
+        for (i, v) in num.iter_mut().enumerate() {
+            if i != 2 {
+                *v = vm.to_num(&a.get(i + 2))? as f32;
+            }
+        }
+        let ease = |s: &str| Ease::parse(s.trim()).unwrap_or(Ease::Linear);
+        let (whole, each) = (arg(vm, a, 4)?, arg(vm, a, 8)?);
+        let fill = num[5] as u32;
+        let t = Timing { time: num[0].max(0.0), wait: num[1], ease: ease(&each), whole: ease(&whole), count: num[3].max(0.0), flip: num[4] as u8, fill: (fill & 1 != 0, fill & 2 != 0), paused: false };
+        fresh(vm);
+        Ok(Value::Num(with(vm, |s| {
+            let now = s.clock.uptime();
+            s.edit();
+            let m = s.view.as_mut().expect("sayfa").motions();
+            m.now = now;
+            m.start(n, style::keyframes(&css), t)
+        }) as f64))
+    });
+    // (numara, işlem, değer): bkz. `Motions::control`
+    vm.method(o, "animation", 3, |vm, a| {
+        let (id, op, v) = (vm.to_num(&a.get(0))? as u64, vm.to_num(&a.get(1))? as u32, vm.to_num(&a.get(2))?);
+        with(vm, |s| {
+            let now = s.clock.uptime();
+            s.edit();
+            let m = s.view.as_mut().expect("sayfa").motions();
+            m.now = now;
+            m.control(id, op, v);
+        });
+        Ok(Value::Undefined)
+    });
+    vm.method(o, "animationTime", 1, |vm, a| {
+        let id = vm.to_num(&a.get(0))? as u64;
+        Ok(with(vm, |s| {
+            let now = s.clock.uptime();
+            let m = s.view.as_mut().expect("sayfa").motions();
+            m.now = now;
+            m.time_of(id)
+        })
+        .map_or(Value::Null, Value::Num))
     });
     vm.method(o, "scrollNode", 3, |vm, a| {
         let n = target(vm, a)?;

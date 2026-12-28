@@ -10,6 +10,7 @@ use gui::webview::{Caret, Fonts, Pictures, Point};
 use larp::web::boxes::{self, Img};
 use larp::web::flow::Flow;
 use larp::web::form::{self, Field};
+use larp::web::motion::{Motions, Moved, Step};
 use larp::web::html::{self, DOCUMENT, Document, NONE, NodeId};
 use larp::web::paint::{self, Page};
 use larp::web::style::{self, Media, Picture, Sheet, Source, Style, Styles};
@@ -170,6 +171,11 @@ impl Pictures for Shown<'_> {
     }
 }
 
+/// Canlandırmaların saati (ms)
+fn clock() -> f64 {
+    larp::time::monotonic_ns() as f64 / 1e6
+}
+
 struct Parsed {
     view: (f32, f32),
     base: Url,
@@ -206,6 +212,7 @@ pub struct Doc {
     sheet: Option<Parsed>,
     /// `:target` için aranmış çıpa
     pub targeted: Option<String>,
+    pub motions: Motions,
     media: (f32, f32),
     /// Sayfanın betikleri (varsa)
     pub script: Option<alloc::boxed::Box<Script>>,
@@ -282,6 +289,7 @@ impl Doc {
             styles: None,
             sheet: None,
             targeted: None,
+            motions: Motions::default(),
             media: (0.0, 0.0),
             script: None,
             surfaces: Default::default(),
@@ -301,6 +309,44 @@ impl Doc {
     /// Stiller yeniden hesaplansın (yeni stil dosyası, değişen belge).
     pub fn restyle(&mut self) {
         self.styles = None;
+    }
+
+    /// Canlandırmaları şimdiye getirir. `Some(false)`: yalnızca çizim değişti,
+    /// `Some(true)`: yeniden yerleştirilmeli
+    pub fn advance(&mut self) -> Option<bool> {
+        let (moved, place) = match self.motions.advance(clock()) {
+            Step::Idle => return None,
+            Step::Full => {
+                self.restyle();
+                return Some(true);
+            }
+            Step::Draw(m) => (m, false),
+            Step::Patch(m) => (m, true),
+        };
+        let Some(styles) = &mut self.styles else { return Some(true) };
+        let mut all = moved;
+        for i in 0..all.len() {
+            let (n, part) = all[i].key;
+            let (old, new) = (all[i].old.color, all[i].new.color);
+            styles.put(all[i].key, all[i].new.clone());
+            if part != 0 || old == new {
+                continue;
+            }
+            // Yazı rengini kalıtanlar da onunla değişir
+            for k in self.tree.descendants(n) {
+                let own = styles.nodes[k].clone().map(|s| ((k, 0), s));
+                let extra = [(1, &styles.before), (2, &styles.after)].into_iter().filter_map(|(p, m)| m.get(&k).map(|s| ((k, p), s.clone())));
+                let kids: Vec<_> = own.into_iter().chain(extra).filter(|(key, s)| key.0 != n && s.color == old).collect();
+                for (key, old) in kids {
+                    let mut s = (*old).clone();
+                    s.color = new;
+                    let new = Rc::new(s);
+                    styles.put(key, new.clone());
+                    all.push(Moved { key, old, new });
+                }
+            }
+        }
+        Some(place || !self.page.restyle(&all))
     }
 
     /// Etkileşim durumlarını yazar; görünüm değişebilecekse `true`
@@ -476,6 +522,7 @@ impl Doc {
                         }
                     }
                 }
+                self.motions.quiet = true;
                 self.sheet = Some(Parsed { view, base: self.base.clone(), sources, ready: ready(&wanted), ua: style::user_agent(&media), own });
                 self.sheets = wanted;
             }
@@ -484,7 +531,8 @@ impl Doc {
             if self.tree.senses != senses {
                 Rc::make_mut(&mut self.tree).senses = senses;
             }
-            self.styles = Some(style::compute(&self.tree, &p.ua, &p.own, media));
+            self.motions.now = clock();
+            self.styles = Some(style::compute_at(&self.tree, &p.ua, &p.own, media, Some(&mut self.motions)));
             self.media = view;
         }
         // Bağlantı odağı ve yazı seçimi yeni yerleşimde aynı öğelerde kalsın

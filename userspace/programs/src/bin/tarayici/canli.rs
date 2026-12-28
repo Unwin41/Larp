@@ -24,6 +24,7 @@ use larp::web::boxes::Target;
 use larp::web::cookie::Jar;
 use larp::web::form::FieldKind;
 use larp::web::html::{BODY, Document, NONE, NodeId};
+use larp::web::motion::Motions;
 use larp::web::paint::{Map, Page};
 use larp::web::style::Style;
 use larp::web::url::Url;
@@ -123,6 +124,9 @@ impl View for Live {
     }
     fn surfaces(&self) -> Surfaces {
         self.doc.surfaces.clone()
+    }
+    fn motions(&mut self) -> &mut Motions {
+        &mut self.doc.motions
     }
     fn cookie(&self) -> String {
         self.jar.lock().visible(&self.doc.url, time::unix_time())
@@ -658,6 +662,32 @@ impl Browser {
     }
 
     /// Betiklerin istediği en yakın uyanma
+    /// Geçişlerin ve animasyonların sıradaki karesi
+    pub fn move_on(&mut self) {
+        let Some(d) = self.tab_mut().doc_mut().filter(|d| d.laid && !d.motions.is_empty()) else { return };
+        let keys = d.motions.lifted();
+        let seen = self.lifted_area(&keys);
+        let Some(d) = self.tab_mut().doc_mut() else { return };
+        match d.advance() {
+            Some(true) => self.relayout(),
+            Some(false) => {
+                let area = self.lifted_area(&keys);
+                self.refresh(seen.into_iter().chain(area));
+            }
+            None => {}
+        }
+        let told = self.tab_mut().doc_mut().map(|d| core::mem::take(&mut d.motions.told)).unwrap_or_default();
+        let heard = self.doc().and_then(|d| d.script.as_ref()).is_some_and(|s| told.iter().any(|t| t.id != 0 || s.listens(t.kind)));
+        if heard {
+            self.with_script(self.cur, |s| s.moved(&told));
+        }
+    }
+
+    pub fn motion_interval(&self) -> Option<u64> {
+        let ms = self.doc().filter(|d| d.laid)?.motions.wake()?;
+        Some((ms as u64).clamp(FRAME_MS, 1000))
+    }
+
     pub fn script_interval(&self) -> Option<u64> {
         let s = self.doc()?.script.as_ref()?;
         let timer = s.next_timer().map(|t| t.clamp(2, 1000));

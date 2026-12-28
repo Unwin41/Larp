@@ -726,20 +726,127 @@
     },
     scrollIntoViewIfNeeded() { this.scrollIntoView({ block: "nearest" }); },
     checkVisibility() { return N.hasBox(this) && N.computed(this, "", "visibility") !== "hidden"; },
-    getAnimations() { return []; },
-    animate(frames, opt) {
-      // Canlandırma yok: son kare hemen geçerli olur
-      const last = Array.isArray(frames) ? frames.at(-1) : frames && Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, Array.isArray(v) ? v.at(-1) : v]));
-      if (last && (opt?.fill === "forwards" || opt?.fill === "both") && this.style) for (const k in last) if (k !== "offset" && k !== "easing") this.style[k] = last[k];
-      const a = new EventTarget(), done = Promise.withResolvers();
-      assign(a, { playState: "finished", currentTime: 0, finished: done.promise, onfinish: null, effect: null, play() { }, pause() { }, cancel() { }, finish() { }, reverse() { }, updatePlaybackRate() { }, commitStyles() { }, persist() { } });
-      later(() => { done.resolve(a); const e = new Event("finish"); a.onfinish?.(e); dispatch(a, e); });
-      return a;
-    },
+    getAnimations() { return [...moving.values()].filter((a) => a.effect.target === this); },
+    animate(frames, opt) { return new Animation(new KeyframeEffect(this, frames, opt), null, SECRET); },
     setPointerCapture() { }, releasePointerCapture() { }, hasPointerCapture() { return false; },
     requestPointerLock() { }, requestFullscreen() { return Promise.reject(new TypeError("fullscreen is not supported")); },
     get shadowRoot() { return null; }, get assignedSlot() { return null; }, get part() { return N.tokens(this); },
   });
+
+  // ───────────────────────────── Canlandırma ─────────────────────────────
+
+  const moving = new Map(), SECRET = {};
+  const DIRECTIONS = ["normal", "reverse", "alternate", "alternate-reverse"], FILLS = ["none", "backwards", "forwards", "both"];
+  const kebab = (k) => k.startsWith("--") ? k : k === "cssFloat" ? "float" : k === "cssOffset" ? "offset" : k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+  class KeyframeEffect {
+    #frames = []; #timing;
+    constructor(target, frames, opt) {
+      if (target instanceof KeyframeEffect) { this.#frames = target.getKeyframes(); this.#timing = target.getTiming(); this.target = target.target; return; }
+      this.target = target; this.pseudoElement = opt?.pseudoElement ?? null; this.composite = opt?.composite ?? "replace"; this.setKeyframes(frames);
+      const o = typeof opt === "number" ? { duration: opt } : opt ?? {};
+      this.#timing = { delay: 0, direction: "normal", duration: "auto", easing: "linear", endDelay: 0, fill: "auto", iterationStart: 0, iterations: 1 };
+      this.updateTiming(o);
+    }
+    setKeyframes(frames) {
+      let l = [];
+      if (frames && typeof frames[Symbol.iterator] === "function") l = [...frames].map((f) => ({ ...f }));
+      else if (frames) {
+        const { offset, easing, composite, ...props } = frames, at = [].concat(offset ?? []), ease = [].concat(easing ?? []), slots = new Map();
+        for (const k in props) {
+          const v = [].concat(props[k]);
+          v.forEach((x, i) => { const o = at[i] ?? (v.length === 1 ? 1 : i / (v.length - 1)); if (!slots.has(o)) slots.set(o, { offset: o }); slots.get(o)[k] = x; });
+        }
+        l = [...slots.values()].sort((a, b) => a.offset - b.offset);
+        if (ease.length) l.forEach((f, i) => { f.easing = ease[i % ease.length]; });
+      }
+      // Yeri verilmeyenler aralarına eşit dağılır
+      if (l.length) { l.at(-1).offset ??= 1; if (l.length > 1) l[0].offset ??= 0; }
+      for (let i = 0; i < l.length; i++) if (l[i].offset == null) { let j = i; while (l[j].offset == null) j++; const a = l[i - 1].offset, n = j - i + 1; for (let k = i; k < j; k++) l[k].offset = a + (l[j].offset - a) * (k - i + 1) / n; }
+      for (const f of l) { f.offset = +f.offset; if (!(f.offset >= 0 && f.offset <= 1)) throw new TypeError("Keyframe offsets must be in the range [0, 1]"); f.easing ??= "linear"; f.composite ??= "auto"; }
+      this.#frames = l;
+    }
+    getKeyframes() { return this.#frames.map((f) => ({ computedOffset: f.offset, ...f })); }
+    getTiming() { return { ...this.#timing }; }
+    getComputedTiming() { const t = this.#timing, d = t.duration === "auto" ? 0 : t.duration, active = d * t.iterations || 0; return { ...t, duration: d, fill: t.fill === "auto" ? "none" : t.fill, activeDuration: active, endTime: t.delay + active + t.endDelay, localTime: null, progress: null, currentIteration: null }; }
+    updateTiming(o) {
+      for (const k in this.#timing) if (o?.[k] !== undefined) this.#timing[k] = o[k];
+      const t = this.#timing;
+      if (t.duration !== "auto" && !(t.duration >= 0) || !(t.iterations >= 0)) throw new TypeError("Invalid animation timing");
+    }
+    get css() { return this.#frames.map((f) => { let s = `${f.offset * 100}%{animation-timing-function:${f.easing};`; for (const k in f) if (k !== "offset" && k !== "easing" && k !== "composite" && k !== "computedOffset") s += `${kebab(k)}:${f[k]};`; return s + "}"; }).join(""); }
+    get props() { return [...new Set(this.#frames.flatMap((f) => Object.keys(f)))].filter((k) => k !== "offset" && k !== "easing" && k !== "composite" && k !== "computedOffset"); }
+  }
+  class Animation extends EventTarget {
+    #id = 0; #state = "idle"; #done = Promise.withResolvers(); #rate = 1; #timer = 0; #hold = null;
+    constructor(effect = null, timeline, key) {
+      super();
+      assign(this, { effect, id: "", onfinish: null, oncancel: null, onremove: null, replaceState: "active", pending: false, timeline: document.timeline });
+      this.#done.promise.catch(() => { });
+      if (key === SECRET) this.play();
+    }
+    #start() {
+      const e = this.effect, t = e?.getComputedTiming();
+      if (!e?.target) return;
+      let dir = DIRECTIONS.indexOf(t.direction);
+      if (this.#rate < 0) dir ^= 1;
+      const speed = Math.abs(this.#rate) || 1;
+      this.#id = N.animate(e.target, e.css, t.duration / speed, t.delay / speed, t.easing, t.iterations, dir, FILLS.indexOf(t.fill), "linear");
+      moving.set(this.#id, this);
+      // Kutusu olmayan öğede canlandırma işlemez, ama biter
+      if (!e.target.isConnected || !N.hasBox(e.target)) this.#timer = G.setTimeout(() => this.#end(), t.endTime / speed);
+    }
+    #end() {
+      if (this.#state === "finished" || this.#state === "idle") return;
+      this.#state = "finished"; this.#done.resolve(this);
+      const f = this.effect?.getComputedTiming().fill;
+      if (f !== "forwards" && f !== "both") moving.delete(this.#id);
+      const e = new AnimationPlaybackEvent("finish", { currentTime: this.currentTime });
+      this.#tell(e);
+    }
+    [SECRET]() { this.#end(); }
+    #tell(e) { later(() => { dispatch(this, trusted(e)); this["on" + e.type]?.call(this, e); }); }
+    #again() { if (this.#state === "finished") this.#done = Promise.withResolvers(); }
+    get playState() { return this.#state; }
+    get finished() { return this.#done.promise; } get ready() { return Promise.resolve(this); }
+    get startTime() { return this.#state === "running" ? nowMs() - (this.currentTime ?? 0) : null; } set startTime(v) { }
+    get playbackRate() { return this.#rate; } set playbackRate(v) { this.updatePlaybackRate(v); }
+    get currentTime() {
+      if (this.#state === "idle") return this.#hold;
+      const end = this.effect?.getComputedTiming().endTime ?? 0;
+      if (this.#state === "finished") return this.#rate < 0 ? 0 : end;
+      const t = N.animationTime(this.#id);
+      return t == null ? null : Math.min(Math.max(t * Math.abs(this.#rate || 1), 0), end);
+    }
+    set currentTime(v) { if (v == null) return; if (!this.#id) { this.#start(); this.pause(); } if (this.#state === "finished") { this.#again(); this.#state = "running"; } N.animation(this.#id, 4, +v / Math.abs(this.#rate || 1)); }
+    play() {
+      if (this.#state === "running") return;
+      const from = this.#state; this.#again(); this.#state = "running";
+      if (from === "paused") N.animation(this.#id, 2, 0);
+      else { if (this.#id) { N.animation(this.#id, 0, 0); moving.delete(this.#id); } this.#start(); }
+    }
+    pause() { if (!this.#id) this.#start(); this.#state = "paused"; G.clearTimeout(this.#timer); N.animation(this.#id, 1, 0); }
+    finish() { if (this.#state === "finished") return; if (!this.#id) this.#start(); if (this.#state === "idle") this.#state = "running"; N.animation(this.#id, 3, 0); this.#end(); }
+    cancel() {
+      if (this.#id) { N.animation(this.#id, 0, 0); moving.delete(this.#id); }
+      G.clearTimeout(this.#timer); const was = this.#state; this.#id = 0; this.#state = "idle";
+      if (was === "idle" || was === "finished") return;
+      this.#done.reject(new DOMException("The user aborted a request.", "AbortError")); this.#done = Promise.withResolvers(); this.#done.promise.catch(() => { });
+      this.#tell(new AnimationPlaybackEvent("cancel"));
+    }
+    reverse() { this.updatePlaybackRate(-this.#rate); this.play(); }
+    updatePlaybackRate(v) {
+      v = +v; if (v === this.#rate) return;
+      const t = this.currentTime, end = this.effect?.getComputedTiming().endTime ?? 0, flip = v < 0 !== this.#rate < 0, live = this.#state === "running" || this.#state === "paused";
+      this.#rate = v;
+      if (!live) return;
+      N.animation(this.#id, 0, 0); moving.delete(this.#id); this.#start();
+      if (t != null) N.animation(this.#id, 4, (flip ? end - t : t) / Math.abs(v || 1));
+      if (this.#state === "paused" || v === 0) N.animation(this.#id, 1, 0);
+    }
+    commitStyles() { const t = this.effect?.target; if (t?.style) for (const k of this.effect.props) t.style.setProperty(kebab(k), N.computed(t, "", kebab(k))); }
+    persist() { this.replaceState = "persisted"; }
+  }
+  const AnimationPlaybackEvent = kind("AnimationPlaybackEvent", Event, { currentTime: null, timelineTime: null });
   const ARIA = "ariaLabel=aria-label ariaHidden=aria-hidden ariaExpanded=aria-expanded ariaSelected=aria-selected ariaChecked=aria-checked ariaDisabled=aria-disabled ariaPressed=aria-pressed ariaCurrent=aria-current ariaLive=aria-live role";
   reflect(Element.prototype, ARIA, (a) => ({ get() { return this.getAttribute(a); }, set(v) { if (v == null) delAttr(this, a); else setAttr(this, a, str(v)); } }));
   const isPage = (n) => n === document.documentElement || n === document.body && N.metric(n, 5) <= N.metric(n, 3);
@@ -1366,7 +1473,7 @@
     get fonts() { return fonts; }, get fullscreenElement() { return null; }, get fullscreenEnabled() { return false; }, get pointerLockElement() { return null; }, exitFullscreen() { return Promise.resolve(); }, exitPointerLock() { }, get timeline() { return { currentTime: nowMs() }; },
     write(...v) { const t = v.join(""); for (const n of N.write(t)) { if (customs.size) connect(n); if (n.nodeType === 1) { hide(n, S, n[S] ?? {}); n[S].ordered = true; runScripts(n); } } }, writeln(...v) { this.write(...v, "\n"); }, open() { if (N.phase() === 2) clear(this.body); return this; }, close() { },
     getSelection() { return selection; }, execCommand(c, _, v) { if (lower(c) === "copy") { const s = selection.toString() || document.activeElement?.value; if (s) N.ask("copy", s); return !!s; } return false; }, queryCommandSupported(c) { return lower(c) === "copy"; }, queryCommandEnabled() { return false; }, queryCommandState() { return false; },
-    startViewTransition(f) { const p = Promise.resolve().then(typeof f === "function" ? f : f?.update); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() { } }; }, getAnimations() { return []; }, hasStorageAccess() { return Promise.resolve(true); },
+    startViewTransition(f) { const p = Promise.resolve().then(typeof f === "function" ? f : f?.update); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() { } }; }, getAnimations() { return [...moving.values()]; }, hasStorageAccess() { return Promise.resolve(true); },
   });
   const fonts = assign(new EventTarget(), { ready: null, status: "loaded", size: 0, load: () => Promise.resolve([]), check: () => true, add() { return this; }, delete: () => false, clear() { }, forEach() { }, has: () => false });
   const doctype = { name: "html", publicId: "", systemId: "", nodeType: 10, nodeName: "html", ownerDocument: null };
@@ -2371,6 +2478,7 @@
   // Yöntemler genel nesnede `this` olmadan da çağrılır
   for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"]) hide(G, k, EventTarget.prototype[k]);
   expose({
+    Animation, KeyframeEffect, AnimationEffect: KeyframeEffect, AnimationPlaybackEvent,
     DOMException, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, DragEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, CompositionEvent, TouchEvent, SubmitEvent, MessageEvent, ProgressEvent, PopStateEvent, HashChangeEvent, ErrorEvent, PromiseRejectionEvent, StorageEvent, PageTransitionEvent, TransitionEvent, AnimationEvent, ClipboardEvent, ToggleEvent, MediaQueryListEvent, FormDataEvent, CloseEvent,
     EventTarget, Node, CharacterData, Text, Comment, Element, HTMLElement, SVGElement, SVGSVGElement, Document, HTMLDocument, DocumentFragment, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, MutationObserver, MutationRecord, CustomElementRegistry, CSSStyleDeclaration, StyleSheet, CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, ValidityState, ...classes,
     DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, CanvasRenderingContext2D, OffscreenCanvas, OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics, Path2D, ImageData, ImageBitmap, createImageBitmap, DOMMatrix, DOMMatrixReadOnly, WebKitCSSMatrix: DOMMatrix, DOMPoint, DOMPointReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
@@ -2453,6 +2561,11 @@
       for (const q of queries) if (q[S] !== q.matches) { q[S] = q.matches; fire(q, "change", { media: q.media, matches: q.matches }, MediaQueryListEvent); }
     },
     observed() { if (observers.size) observed(); },
+    moved(type, el, name, elapsedTime, pseudoElement, id) {
+      if (id) { if (type === "animationend") moving.get(id)?.[SECRET](); return; }
+      const init = { bubbles: true, cancelable: true, elapsedTime, pseudoElement };
+      if (type.startsWith("t")) fire(el, type, { ...init, propertyName: name }, TransitionEvent); else fire(el, type, { ...init, animationName: name }, AnimationEvent);
+    },
     scrolled(n) { if (n) fire(n, "scroll"); else { fire(document, "scroll", { bubbles: true }); } if (observers.size) observed(); },
     resized() { fire(G, "resize"); fire(viewport, "resize"); for (const q of queries) if (q[S] !== q.matches) { q[S] = q.matches; fire(q, "change", { media: q.media, matches: q.matches }, MediaQueryListEvent); } if (observers.size) observed(); },
     popped(old, hashOnly) { state = readState(); fire(G, "popstate", { state }, PopStateEvent); if (hashOnly) fire(G, "hashchange", { oldURL: old, newURL: location.href }, HashChangeEvent); },

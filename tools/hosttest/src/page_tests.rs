@@ -408,3 +408,59 @@ fn states() {
     let r = |i: &str| sheet.reacts(&s.doc, &[s.id(i)]);
     assert_eq!([r("a"), r("x"), r("p"), r("l")], [true, true, false, false]);
 }
+
+#[test]
+fn motions() {
+    use crate::web::motion::{Ease, Motions, Step};
+    for (e, t, want) in [("ease", 0.5, 0.8024), ("ease-in-out", 0.25, 0.1291), ("linear", 0.3, 0.3), ("steps(4)", 0.6, 0.5), ("steps(4,start)", 0.6, 0.75), ("cubic-bezier(.5,-1,.5,2)", 0.5, 0.5)] {
+        let v = Ease::parse(e).unwrap().at(t);
+        assert!((v - want).abs() < 0.002, "{e}: {v}");
+    }
+    let media = Media { width: 800.0, height: 600.0 };
+    let mut sheet = style::Sheet::default();
+    sheet.add(
+        "@keyframes don{to{transform:rotate(1turn)}}@keyframes renk{0%{background:#000}50%{background:#f00}100%{background:#fff}}
+        #a{animation:don 1s linear infinite}#b{animation:renk 1s linear 1 .5s both}#c{transition:background-color 1s linear,left 1s;background:#000;left:0}#c.x{background:#ffffff;left:100px}
+        #d{animation:don 1s infinite paused}#e{transition:none}#f{transition:color 1s linear}#f.x{color:#fff}",
+        &media,
+    );
+    let mut doc = html::parse("<div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><p id=f><b id=g>x</b></p>");
+    let ua = style::user_agent(&media);
+    let id = |d: &Document, i: &str| (0..d.nodes.len()).find(|&n| d.attr(n, "id") == Some(i)).unwrap();
+    let ids: Vec<NodeId> = ["a", "b", "c", "f", "g"].iter().map(|i| id(&doc, i)).collect();
+    let mut m = Motions::default();
+    let run = |d: &Document, m: &mut Motions| style::compute_at(d, &ua, &sheet, media, Some(m));
+    let at = |s: &Styles, i: usize| s.nodes[ids[i]].clone().unwrap();
+    let s = run(&doc, &mut m);
+    assert_eq!((at(&s, 1).bg, at(&s, 2).bg), (0xff000000, 0xff000000));
+    // Yalnızca dönen öğe: çizim listesi yeter
+    let Step::Draw(l) = m.advance(250.0) else { panic!() };
+    assert_eq!(l[0].key, (ids[0], 0));
+    let t = l[0].new.turn.clone().unwrap();
+    assert!(t.m[0].abs() < 1e-3 && (t.m[1] - 1.0).abs() < 1e-3, "{t:?}");
+    assert_eq!(m.wake(), Some(0.0));
+    // Sınıf değişince geçiş başlar
+    for i in [2, 3] {
+        doc.set_attr(ids[i], "class", "x".into());
+    }
+    let s = run(&doc, &mut m);
+    assert_eq!(at(&s, 2).bg, 0xff000000);
+    let Step::Patch(l) = m.advance(750.0) else { panic!() };
+    let new = |n: usize| l.iter().find(|m| m.key.0 == ids[n]).unwrap().new.clone();
+    assert_eq!((new(2).bg, new(1).bg, new(3).color & 0xffffff), (0xff808080, 0xff800000, 0x808080));
+    assert!(new(2).inset[3].px > 70.0);
+    // Kalıtan öğe de yarı yolda
+    let s = run(&doc, &mut m);
+    assert_eq!(at(&s, 4).color & 0xffffff, 0x808080);
+    m.advance(1000.0);
+    assert!(matches!(m.advance(1300.0), Step::Full));
+    let s = run(&doc, &mut m);
+    assert_eq!((at(&s, 2).bg, at(&s, 2).inset[3].px, at(&s, 4).color), (0xffffffff, 100.0, 0xffffffff));
+    m.advance(1600.0);
+    let s = run(&doc, &mut m);
+    assert_eq!(at(&s, 1).bg, 0xffffffff);
+    let kinds: Vec<_> = m.told.iter().map(|t| (t.kind, t.key.0 == ids[1])).collect();
+    assert!(kinds.contains(&("animationend", true)) && kinds.contains(&("transitionend", false)) && kinds.contains(&("animationiteration", false)), "{kinds:?}");
+    // Yalnızca dönen kalınca yine ucuz yol
+    assert!(matches!(m.advance(1700.0), Step::Draw(_)));
+}

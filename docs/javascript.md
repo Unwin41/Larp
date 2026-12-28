@@ -37,8 +37,8 @@ are not implemented are skipped and not counted.
 
 | Section | Passed | Run | |
 |---|---|---|---|
-| `language` | @L@ |
-| `built-ins`, `annexB` | @B@ |
+| `language` | 22,324 | 22,812 | 97.9% |
+| `built-ins`, `annexB` | 16,493 | 17,277 | 95.5% |
 
 ## Bridge
 
@@ -60,6 +60,7 @@ What works, among other things:
 - `fetch`, `XMLHttpRequest`, `Headers`, `FormData`, `Blob`, `URL`, with CORS checks
 - `setTimeout`, `requestAnimationFrame`, mutation, resize and intersection observers
 - `history`, `location`, `localStorage`, `sessionStorage`, `document.cookie`
+- `element.animate()`, transition and animation events
 - `<canvas>` with the full 2D context: paths, text, gradients, patterns, shadows,
   blend modes, pixel access, `Path2D`, `OffscreenCanvas` (no WebGL)
 - `alert`, `confirm` and `prompt`, shown by a separate process while the script waits
