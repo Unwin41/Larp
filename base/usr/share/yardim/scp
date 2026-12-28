@@ -1,0 +1,24 @@
+AD
+    scp - SSH üzerinden dosya kopyalar
+
+KULLANIM
+    scp [-r] [-p] [-P port] [-i anahtar] kaynak... hedef
+
+AÇIKLAMA
+    Bu bilgisayarla bir SSH sunucusu arasında dosya kopyalar. Uzaktaki dosya
+    `[kullanıcı@]sunucu:yol` biçiminde yazılır; göreli yol uzaktaki ev
+    dizininden başlar. Giriş ssh ile aynıdır.
+
+SEÇENEKLER
+    -r    dizinleri içindekilerle kopyala
+    -p    tarih ve izinleri koru
+    -P    bağlanılacak port (öntanımlı 22)
+    -i    gizli anahtar dosyası
+    --kabul  ilk kez görülen sunucuyu sormadan kaydet
+
+ÖRNEKLER
+    scp yazi.txt ada@sunucu:belgeler/
+    scp -r ada@sunucu:proje .
+
+BAKINIZ
+    ssh, cp

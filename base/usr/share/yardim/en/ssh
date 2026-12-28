@@ -1,0 +1,38 @@
+NAME
+    ssh - opens a shell or runs a command on another computer
+
+USAGE
+    ssh [options] [user@]host [command...]
+
+DESCRIPTION
+    Connects to the server over an encrypted channel. Without a command it
+    opens a shell; with one, the command's input and output flow through here
+    and its exit code is returned.
+
+    On the first connection the server's fingerprint is shown for approval and
+    saved in ~/.ssh/known_hosts. If a server's key changes later, ssh refuses
+    to connect.
+
+    The keys in ~/.ssh (id_ed25519, id_ecdsa, id_rsa) are tried first, then a
+    password. Use ssh-keygen to create a key.
+
+    While a shell is open, typing `~.` at the start of a line disconnects.
+
+OPTIONS
+    -p port      port to connect to (default 22)
+    -l user      user name on the other side
+    -i file      private key file
+    -L port:target:target_port
+                 connects a local port to a target as seen by the server
+    -N           do not run a command (only for -L)
+    -t, -T       ask for a terminal, never ask
+    --accept     save a server seen for the first time without asking
+    -v           details
+
+EXAMPLES
+    ssh ada@192.168.1.10
+    ssh ada@server 'tar cf - documents' > documents.tar
+    ssh -N -L 8080:localhost:80 ada@server
+
+SEE ALSO
+    scp, ssh-keygen, sshd

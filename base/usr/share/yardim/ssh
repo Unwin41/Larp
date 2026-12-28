@@ -1,0 +1,36 @@
+AD
+    ssh - uzak bir bilgisayarda kabuk açar ya da komut çalıştırır
+
+KULLANIM
+    ssh [seçenekler] [kullanıcı@]sunucu [komut...]
+
+AÇIKLAMA
+    Sunucuya şifreli bağlanır. Komut verilmezse kabuk açılır; verilirse komut
+    çalışır, girdisi ve çıktısı buradan akar, çıkış kodu aynen döner.
+
+    İlk bağlantıda sunucunun parmak izi sorulur ve ~/.ssh/known_hosts'a
+    kaydedilir. Anahtarı sonradan değişen sunucuya bağlanılmaz.
+
+    Girişte önce ~/.ssh altındaki anahtarlar (id_ed25519, id_ecdsa, id_rsa),
+    sonra parola denenir. Anahtar üretmek için ssh-keygen kullanılır.
+
+    Kabuk açıkken satır başında `~.` yazmak bağlantıyı koparır.
+
+SEÇENEKLER
+    -p port      bağlanılacak port (öntanımlı 22)
+    -l kullanıcı uzaktaki kullanıcı adı
+    -i dosya     gizli anahtar dosyası
+    -L port:hedef:hedef_portu
+                 yerel portu sunucunun gördüğü hedefe bağlar
+    -N           komut çalıştırma (yalnızca -L için)
+    -t, -T       terminal iste, hiç isteme
+    --kabul      ilk kez görülen sunucuyu sormadan kaydet
+    -v           ayrıntılı bilgi
+
+ÖRNEKLER
+    ssh ada@192.168.1.10
+    ssh ada@sunucu 'tar cf - belgeler' > belgeler.tar
+    ssh -N -L 8080:localhost:80 ada@sunucu
+
+BAKINIZ
+    scp, ssh-keygen, sshd

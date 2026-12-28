@@ -1,0 +1,12 @@
+AD
+    sftp-server - SSH dosya aktarımının sunucu tarafı
+
+KULLANIM
+    sftp-server
+
+AÇIKLAMA
+    SFTP iletilerini standart girişten okur, yanıtları standart çıktıya yazar.
+    Elle çalıştırılmaz: scp ya da sftp ile bağlanıldığında sshd başlatır.
+
+BAKINIZ
+    sshd, scp

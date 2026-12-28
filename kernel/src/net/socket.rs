@@ -219,7 +219,8 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                     Inner::NewTcp(_) => return Err(ENOTCONN),
                 };
                 match inner {
-                    Inner::Tcp(t) => t.send(&data, false),
+                    // TCP'de adres yoktur; dördüncü değer 1 ise beklemeden gönderilir
+                    Inner::Tcp(t) => t.send(&data, a[3] == 1),
                     Inner::Udp(u) => {
                         let (ip, port) = if a[3] != 0 {
                             let ad = read_addr(a[3])?;

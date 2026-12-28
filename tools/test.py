@@ -89,6 +89,7 @@ class Vm:
         self.wav = os.path.join(work, "ses.wav")
         self.disk = os.path.join(work, "disk.img")
         self.http_port = free_port()
+        self.ssh_port = free_port()
         self.stick = os.path.join(work, "usb.img")
         self.install = os.path.join(work, "kur.img")
         if boot_disk:
@@ -117,7 +118,7 @@ class Vm:
             "-serial", "chardev:s0",
             "-qmp", f"unix:{self.qmp_path},server,nowait",
             *disks,
-            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.http_port}-:80",
+            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.http_port}-:80,hostfwd=tcp:127.0.0.1:{self.ssh_port}-:22",
             "-device", "e1000e,netdev=n0",
             "-audiodev", f"wav,id=snd0,path={self.wav}",
             "-device", "ich9-intel-hda", "-device", "hda-output,audiodev=snd0",
@@ -1342,6 +1343,117 @@ def t_https(vm):
             p.wait()
 
 
+def t_ssh(vm):
+    """ssh, scp ve sshd: iki yönde de gerçek OpenSSH ile."""
+    if not (os.path.exists("/usr/sbin/sshd") and shutil.which("ssh-keygen")):
+        print("    (OpenSSH kurulu değil, atlandı)")
+        return
+    d = os.path.join(vm.work, "ssh")
+    os.makedirs(d)
+    if os.geteuid() == 0:
+        os.makedirs("/run/sshd", exist_ok=True)
+    me = subprocess.check_output(["id", "-un"], text=True).strip()
+    for n in ("host", "misafir"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{d}/{n}"], check=True)
+    port = free_port()
+    with open(f"{d}/conf", "w") as f:
+        f.write(f"ListenAddress 127.0.0.1\nPort {port}\nHostKey {d}/host\nAuthorizedKeysFile {d}/izinli\n"
+                f"StrictModes no\nPidFile none\nUsePAM no\nPermitRootLogin yes\nSubsystem sftp internal-sftp\n")
+    ok_run(vm, "rm -rf .ssh ; ssh-keygen -N '' -C deneme ; ssh-keygen -l", contains=["(ED25519)", "SHA256:"])
+    pub = ok_run(vm, "cat .ssh/id_ed25519.pub").strip()
+    line = next(l for l in pub.splitlines() if l.startswith("ssh-ed25519"))
+    # Seri terminal uzun satırı bölmez; dosya olduğu gibi okunur
+    with open(f"{d}/izinli", "w") as f:
+        f.write(line + "\n")
+    srv = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", f"{d}/conf"], stderr=open(f"{d}/sshd.log", "w"))
+    known = ["-F", "none", "-o", f"UserKnownHostsFile={d}/bilinen", "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR",
+             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", f"{d}/misafir"]
+    try:
+        time.sleep(0.5)
+        to = f"{me}@10.0.2.2"
+        start = len(vm.text())
+        vm.type(f"ssh -p {port} {to} true ; echo @@KOD=$?@@\r")
+        expect(vm.wait_for(r"Bağlanılsın mı\? \(evet/hayır\) ", 30, start) is not None, "tanınmayan sunucu sorulmadı")
+        vm.type("h\r")
+        expect(vm.wait_for(r"@@KOD=255@@", 10, start) is not None, "reddedilen sunucuya bağlanıldı")
+        rc, out = vm.run(f"ssh --kabul -p {port} {to} 'echo uzak; echo hata >&2; exit 7' < /dev/null", 30)
+        expect(rc == 7 and "uzak" in out and "hata" in out, f"uzak komut (kod {rc}):\n{out}")
+        ok_run(vm, f"head -c 3000000 /dev/random > /tmp/veri ; ssh -p {port} {to} cat < /tmp/veri | cmp /tmp/veri - 2>/dev/null || "
+                   f"ssh -p {port} {to} cat < /tmp/veri > /tmp/veri2 ; diff /tmp/veri /tmp/veri2 && echo AYNI", 90, ["AYNI"])
+        ok_run(vm, f"scp -P {port} /tmp/veri {to}:{d}/gelen && scp -P {port} {to}:{d}/gelen /tmp/veri3 && diff /tmp/veri /tmp/veri3 && echo AYNI", 90, ["AYNI"])
+        ok_run(vm, f"rm -rf /tmp/agac ; mkdir -p /tmp/agac/alt ; echo bir > /tmp/agac/bir ; echo iki > /tmp/agac/alt/iki ; "
+                   f"scp -r -P {port} /tmp/agac {to}:{d}/ && scp -r -P {port} {to}:{d}/agac /tmp/agac2 && cat /tmp/agac2/alt/iki", 60, ["iki"])
+        expect(open(f"{d}/agac/bir").read() == "bir\n", "scp -r dizini göndermedi")
+        # Etkileşimli kabuk: terminal boyutu ve kaçış
+        start = len(vm.text())
+        vm.type(f"ssh -p {port} {to} -t 2>/dev/null ; ssh -t -p {port} {to} 'stty size; cat'\r")
+        m = vm.wait_for(r"\n(\d+) (\d+)\n", 30, start)
+        expect(m is not None and int(m.group(1)) > 10, "uzaktaki terminalin boyutu yok")
+        vm.type("\r~.")
+        expect(vm.wait_for(r"bağlantı kapatıldı", 10, start) is not None, "~. bağlantıyı koparmadı")
+        vm.wait_for(r"larp@larp", 10, len(vm.text()) - 5)
+        # Port yönlendirme: konuktan ana makinenin bir hizmetine
+        web = subprocess.Popen([sys.executable, "-m", "http.server", str(wp := free_port()), "--bind", "127.0.0.1", "--directory", d],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            ok_run(vm, f"ssh -N -L 8022:127.0.0.1:{wp} -p {port} {to} & echo T=$!", contains=["T="])
+            time.sleep(3)
+            ok_run(vm, "fetch -q http://127.0.0.1:8022/agac/alt/iki ; kill %1", 30, ["iki"])
+        finally:
+            web.kill()
+            web.wait()
+        # Sunucunun anahtarı değişirse bağlanılmaz
+        ok_run(vm, f"cp .ssh/known_hosts /tmp/bilinen ; sed -i 's/ssh-ed25519 .*/{' '.join(line.split()[:2]).replace('/', chr(92) + '/')}/' .ssh/known_hosts")
+        rc, out = vm.run(f"ssh --kabul -p {port} {to} true < /dev/null", 30)
+        expect(rc == 255 and "DEĞİŞMİŞ" in out, f"değişen anahtar fark edilmedi:\n{out}")
+        ok_run(vm, "cp /tmp/bilinen .ssh/known_hosts")
+
+        # Larp'ın sunucusu, OpenSSH istemcisiyle
+        rc, out = run_with_password(vm, "su -c 'sshd -b'", ["larp"])
+        expect(rc == 0, f"sshd -b: {out}")
+        ok_run(vm, f"scp -P {port} {to}:{d}/misafir.pub .ssh/authorized_keys", 30)
+        time.sleep(2)
+
+        def ssh(*a, **k):
+            return subprocess.run(["ssh", *known, "-p", str(vm.ssh_port), "larp@127.0.0.1", *a], capture_output=True, timeout=60, **k)
+
+        r = ssh("id; echo hata >&2; exit 9", stdin=subprocess.DEVNULL)
+        expect(r.returncode == 9 and b"uid=1000(larp)" in r.stdout and b"hata" in r.stderr, f"sshd komut: {r}")
+        blob = os.urandom(2_000_000)
+        r = ssh("cat", input=blob)
+        expect(r.stdout == blob and r.returncode == 0, f"sshd ile veri bozuldu: {len(r.stdout)} bayt, {r.stderr}")
+        r = subprocess.run(["ssh", *known, "-tt", "-p", str(vm.ssh_port), "larp@127.0.0.1"], input=b"echo $((6*7)) $TERM\nexit 3\n",
+                           capture_output=True, timeout=60, env={**os.environ, "TERM": "xterm"})
+        expect(r.returncode == 3 and b"42 xterm" in r.stdout, f"sshd kabuğu: {r}")
+        r = subprocess.run(["ssh", *known, "-p", str(vm.ssh_port), "root@127.0.0.1", "id"], capture_output=True, timeout=60)
+        expect(r.returncode == 255 and b"denied" in r.stderr, f"kök anahtarsız girdi: {r}")
+        # Parola: fabrikadaki reddedilir, yeni kullanıcınınki geçerlidir
+        rc, out = run_with_password(vm, "su -c 'useradd selin && passwd selin'", ["larp", "kiraz9", "kiraz9"])
+        expect(rc == 0, f"useradd: {out}")
+        for user, pw, good in [("larp", "larp", False), ("selin", "elma", False), ("selin", "kiraz9", True)]:
+            with open(f"{d}/sor", "w") as f:
+                f.write(f"#!/bin/sh\necho {pw}\n")
+            os.chmod(f"{d}/sor", 0o700)
+            r = subprocess.run(["ssh", "-F", "none", "-o", f"UserKnownHostsFile={d}/bilinen", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
+                                "-p", str(vm.ssh_port), f"{user}@127.0.0.1", "whoami"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "SSH_ASKPASS": f"{d}/sor", "SSH_ASKPASS_REQUIRE": "force"})
+            expect((r.returncode == 0 and r.stdout.strip() == user.encode()) == good, f"{user}/{pw}: {r}")
+        with open(f"{d}/blob", "wb") as f:
+            f.write(blob)
+        scp = ["scp", "-q", "-r", *known, "-P", str(vm.ssh_port)]
+        subprocess.run([*scp, f"{d}/blob", f"{d}/agac", "larp@127.0.0.1:/tmp/"], check=True, timeout=60)
+        subprocess.run([*scp, "larp@127.0.0.1:/tmp/blob", f"{d}/blob2"], check=True, timeout=60)
+        expect(open(f"{d}/blob2", "rb").read() == blob, "scp ile dosya bozuldu")
+        batch = "cd /tmp\nmkdir sftpd\nput {0}/blob sftpd/x\nrename sftpd/x sftpd/y\nchmod 600 sftpd/y\nls -l sftpd\nrm sftpd/y\nrmdir sftpd\npwd\n".format(d)
+        r = subprocess.run(["sftp", "-b", "-", *known, "-P", str(vm.ssh_port), "larp@127.0.0.1"], input=batch.encode(), capture_output=True, timeout=60)
+        expect(r.returncode == 0 and b"-rw-------" in r.stdout and b"2000000" in r.stdout, f"sftp: {r}")
+        rc, out = run_with_password(vm, "su -c 'cat /var/log/sshd.log; kill $(ps | grep sshd | head -n 1 | tr -s \" \" | sed \"s/^ //\" | cut -d \" \" -f 1)'", ["larp"])
+        expect("larp bağlandı" in out, f"günlükte giriş yok:\n{out}")
+    finally:
+        srv.terminate()
+        srv.wait()
+
+
 def t_early_data(vm, d):
     """fetch -0: saklı biletle GET isteği 0-RTT verisi olarak gider. s_server -early_data -www'yi
     desteklemez: sunucu aldığını stdout'a yazar, yanıtı stdin'den gönderir."""
@@ -2419,6 +2531,7 @@ TESTS = [
     ("http-dışarıdan", t_http_host),
     ("https", t_https),
     ("http11", t_http11),
+    ("ssh", t_ssh),
     ("gez", t_gez),
     ("resim", t_image),
     ("ses", t_sound),

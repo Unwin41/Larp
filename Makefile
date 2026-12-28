@@ -19,6 +19,8 @@ QEMUFLAGS ?=
 AUDIO     ?= $(if $(filter Darwin,$(shell uname -s)),coreaudio,pa)
 # Konuk 80. portu (httpd) ana makinenin bu portuna yönlendirilir.
 HTTP_PORT ?= 8080
+# Konuk 22. portu (sshd): ssh -p 2222 larp@localhost
+SSH_PORT  ?= 2222
 
 # OVMF (UEFI firmware) yolları; dağıtıma göre değişebilir.
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/qemu/edk2-x86_64-code.fd))
@@ -61,7 +63,7 @@ INITRD_ROOT := $(BUILD)/initrd_root
 DISK      ?= $(BUILD)/disk.img
 DISK_FLAGS := -drive file=$(DISK),format=raw,if=virtio
 
-NET_FLAGS   := -netdev user,id=n0,hostfwd=tcp::$(HTTP_PORT)-:80 -device e1000e,netdev=n0
+NET_FLAGS   := -netdev user,id=n0,hostfwd=tcp::$(HTTP_PORT)-:80,hostfwd=tcp:127.0.0.1:$(SSH_PORT)-:22 -device e1000e,netdev=n0
 AUDIO_FLAGS = -audiodev $(AUDIO),id=snd0 -device ich9-intel-hda -device hda-output,audiodev=snd0
 QEMU_COMMON = -M q35 -cpu max -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -no-shutdown \
 	$(NET_FLAGS) $(AUDIO_FLAGS) $(QEMUFLAGS)

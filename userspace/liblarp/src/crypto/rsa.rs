@@ -142,6 +142,31 @@ pub struct PrivateKey<'a> {
 }
 
 impl PrivateKey<'_> {
+    /// RSASSA-PKCS1-v1_5 imzası
+    pub fn sign_pkcs1(&self, alg: HashAlg, msg: &[u8]) -> Option<Vec<u8>> {
+        let n = trim(self.n);
+        let k = n.len();
+        let mut t = alg.digest_info().to_vec();
+        t.extend_from_slice(&alg.digest(msg));
+        if k < 128 || k < t.len() + 11 {
+            return None;
+        }
+        let mut em = alloc::vec![0xff; k - t.len()];
+        (em[0], em[1], em[k - t.len() - 1]) = (0, 1, 0);
+        em.extend_from_slice(&t);
+        self.raw(&em, k)
+    }
+
+    /// `em`^d mod n
+    fn raw(&self, em: &[u8], k: usize) -> Option<Vec<u8>> {
+        let limbs = k.div_ceil(4);
+        let d = bignum::from_be(trim(self.d), limbs)?;
+        let m = Mont::new(bignum::from_be(trim(self.n), limbs)?);
+        let x = bignum::from_be(em, limbs)?;
+        let s = m.from_mont(&m.pow_ct(&m.to_mont(&x), &d, limbs * 32));
+        Some(bignum::to_be(&s, k))
+    }
+
     /// RSASSA-PSS imzası (MGF1 aynı özetle, tuz uzunluğu = özet uzunluğu).
     /// Gizli üs sabit zamanlı üs almayla, modülün tam bit uzunluğunda uygulanır.
     pub fn sign_pss(&self, alg: HashAlg, msg: &[u8], salt: &[u8]) -> Option<Vec<u8>> {
@@ -174,13 +199,7 @@ impl PrivateKey<'_> {
         let mut em = db;
         em.extend_from_slice(&hh);
         em.push(0xbc);
-        let limbs = k.div_ceil(4);
-        let nl = bignum::from_be(n, limbs)?;
-        let d = bignum::from_be(trim(self.d), limbs)?;
-        let m = Mont::new(nl);
-        let x = bignum::from_be(&em, limbs)?;
-        let s = m.from_mont(&m.pow_ct(&m.to_mont(&x), &d, limbs * 32));
-        Some(bignum::to_be(&s, k))
+        self.raw(&em, k)
     }
 }
 

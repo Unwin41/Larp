@@ -1,0 +1,27 @@
+AD
+    ssh-keygen - SSH anahtarı üretir, parmak izini gösterir
+
+KULLANIM
+    ssh-keygen [-f dosya] [-N parola] [-C açıklama]
+    ssh-keygen -l [-f dosya]
+    ssh-keygen -y [-f dosya]
+
+AÇIKLAMA
+    Bir Ed25519 anahtar çifti üretir. Gizli anahtar (öntanımlı
+    ~/.ssh/id_ed25519) kimseyle paylaşılmaz; `.pub` uzantılı açık anahtar
+    sunucudaki ~/.ssh/authorized_keys dosyasına eklenir. Parola verilirse
+    gizli anahtar şifreli saklanır. Dosyalar OpenSSH ile uyumludur.
+
+SEÇENEKLER
+    -f    anahtar dosyası
+    -N    parola (verilmezse sorulur; "" parolasız)
+    -C    anahtara yazılacak açıklama
+    -l    anahtarın uzunluğu ve parmak izi
+    -y    gizli anahtardan açık anahtarı yaz
+
+ÖRNEKLER
+    ssh-keygen
+    ssh ada@sunucu 'cat >> .ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+
+BAKINIZ
+    ssh, sshd

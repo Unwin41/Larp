@@ -1,0 +1,13 @@
+NAME
+    sftp-server - the server side of file transfer over SSH
+
+USAGE
+    sftp-server
+
+DESCRIPTION
+    Reads SFTP messages from standard input and writes the replies to standard
+    output. It is not run by hand: sshd starts it when someone connects with
+    scp or sftp.
+
+SEE ALSO
+    sshd, scp

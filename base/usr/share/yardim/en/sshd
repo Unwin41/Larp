@@ -1,0 +1,25 @@
+NAME
+    sshd - SSH server: log in to Larp from other computers
+
+USAGE
+    su -c 'sshd [-b] [-p port]'
+    su -c 'sshd -a [-p port]'
+    su -c 'sshd -k'
+
+DESCRIPTION
+    Listens for connections and gives users who log in a shell, runs their
+    command or transfers files (scp, sftp). The server's key is created on the
+    first run and its fingerprint is printed.
+
+    Users log in with a key listed in ~/.ssh/authorized_keys or with their
+    password. Root can log in only with a key. The factory password is not
+    accepted over the network: set your own with passwd first.
+
+OPTIONS
+    -p    port to listen on (default 22)
+    -b    run in the background; log in /var/log/sshd.log
+    -a    start at every boot from now on
+    -k    do not start at boot
+
+SEE ALSO
+    ssh, ssh-keygen, passwd

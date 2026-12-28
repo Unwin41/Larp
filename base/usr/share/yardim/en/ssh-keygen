@@ -1,0 +1,27 @@
+NAME
+    ssh-keygen - creates an SSH key, shows its fingerprint
+
+USAGE
+    ssh-keygen [-f file] [-N passphrase] [-C comment]
+    ssh-keygen -l [-f file]
+    ssh-keygen -y [-f file]
+
+DESCRIPTION
+    Creates an Ed25519 key pair. Never share the private key (by default
+    ~/.ssh/id_ed25519); add the public one, ending in `.pub`, to
+    ~/.ssh/authorized_keys on the server. With a passphrase the private key is
+    stored encrypted. The files are compatible with OpenSSH.
+
+OPTIONS
+    -f    key file
+    -N    passphrase (asked for if missing; "" for none)
+    -C    comment to store with the key
+    -l    length and fingerprint of the key
+    -y    print the public key of a private key
+
+EXAMPLES
+    ssh-keygen
+    ssh ada@server 'cat >> .ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+
+SEE ALSO
+    ssh, sshd

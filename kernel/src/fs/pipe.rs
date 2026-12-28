@@ -11,6 +11,8 @@ use super::{FileType, Inode, KResult, alloc_inode_number};
 use crate::sync::{IrqMutex, WaitQueue};
 
 const CAPACITY: usize = 64 * 1024;
+/// Bu kadar yer varken yazılabilir sayılır: bu boydaki yazma hiç beklemez
+const ATOMIC: usize = 4096;
 
 pub struct Pipe {
     ino: u64,
@@ -149,7 +151,7 @@ impl Inode for PipeWriter {
         if p.readers_gone.load(Ordering::Acquire) {
             return POLL_HUP;
         }
-        if p.buf.lock().len() < CAPACITY {
+        if p.buf.lock().len() + ATOMIC <= CAPACITY {
             POLL_OUT
         } else {
             0

@@ -1,0 +1,25 @@
+AD
+    sshd - SSH sunucusu: Larp'a başka bilgisayarlardan bağlanılır
+
+KULLANIM
+    su -c 'sshd [-b] [-p port]'
+    su -c 'sshd -a [-p port]'
+    su -c 'sshd -k'
+
+AÇIKLAMA
+    Bağlantıları dinler; giren kullanıcıya kabuk açar, komutunu çalıştırır ya
+    da dosya aktarır (scp, sftp). Sunucu anahtarı ilk çalıştırmada üretilir;
+    parmak izi ekrana yazılır.
+
+    Giriş ~/.ssh/authorized_keys'teki bir anahtarla ya da parolayla yapılır.
+    Kök yalnızca anahtarla girebilir. Fabrika parolası ağdan kabul edilmez:
+    önce passwd ile kendi parolanızı belirleyin.
+
+SEÇENEKLER
+    -p    dinlenecek port (öntanımlı 22)
+    -b    arka planda çalış; günlük /var/log/sshd.log
+    -a    bundan sonra her açılışta başlat
+    -k    açılışta başlatma
+
+BAKINIZ
+    ssh, ssh-keygen, passwd

@@ -75,6 +75,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
 - `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma; sayfaların JavaScript'i bu proje için yazılmış motorla çalışır ([ayrıntılar](docs/javascript.md))
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu, CGI benzeri betikler), `netstat`, `ntp`
+- SSH: istemci (`ssh`, `scp`, port yönlendirme) ve sunucu (`sshd`, SFTP); OpenSSH ile iki yönde de sınanır. Ed25519, ECDSA ve RSA anahtarları, ChaCha20-Poly1305 ve AES-GCM
 
 **Ses**
 - Intel HD Audio: codec keşfi, çıkış yolu kurma, jak algılama, HDMI/DP çıkışları, 48 kHz/16 bit stereo DMA, çok programlı karıştırma
@@ -211,7 +212,7 @@ sorun bildirmek için yardımcı olur.
 
 ### Bilinen eksikler
 
-- SSH ve Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
+- Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
 - `tarayici` çerçeve (iframe), WebGL, WebAssembly, WOFF2 yazı tipleri, WebP,
   ses ve video desteklemez; büyük betikli sitelerin çoğu bu yüzden eksik görünür.
 - Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik

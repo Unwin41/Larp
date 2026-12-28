@@ -26,6 +26,10 @@ fn main() -> i32 {
     if fs::exists("/etc/ag") && fs::exists("/bin/ifconfig") {
         let _ = Command::new("/bin/ifconfig").arg("--acilis").status();
     }
+    // Uzaktan bağlantı sunucusu (`sshd -a` ile istendiyse)
+    if let Ok(port) = fs::read_to_string("/etc/ssh/acilista") {
+        let _ = Command::new("/bin/sshd").arg("-b").arg("-p").arg(port.trim()).spawn();
+    }
     // Saati ağdan eşitle (arka planda; ağ yoksa sessizce vazgeçer).
     if fs::exists("/bin/ntp") {
         let _ = Command::new("/bin/ntp").arg("-a").spawn();

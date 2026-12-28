@@ -1,11 +1,11 @@
 //! X25519 Diffie-Hellman (RFC 7748). Alan öğeleri 51 bitlik beş limb.
 //! Montgomery merdiveni koşullu takaslarla sabit zamanlıdır.
 
-type Fe = [u64; 5];
+pub(super) type Fe = [u64; 5];
 
 const MASK: u64 = (1 << 51) - 1;
 
-fn load(b: &[u8; 32]) -> Fe {
+pub(super) fn load(b: &[u8; 32]) -> Fe {
     let le = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     [
         le(0) & MASK,
@@ -16,7 +16,7 @@ fn load(b: &[u8; 32]) -> Fe {
     ]
 }
 
-fn carry(mut a: Fe) -> Fe {
+pub(super) fn carry(mut a: Fe) -> Fe {
     for _ in 0..2 {
         let mut c;
         for i in 0..4 {
@@ -31,12 +31,12 @@ fn carry(mut a: Fe) -> Fe {
     a
 }
 
-fn add(a: &Fe, b: &Fe) -> Fe {
+pub(super) fn add(a: &Fe, b: &Fe) -> Fe {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4]]
 }
 
 /// a - b (2p eklenerek negatif olmaz)
-fn sub(a: &Fe, b: &Fe) -> Fe {
+pub(super) fn sub(a: &Fe, b: &Fe) -> Fe {
     carry([
         a[0] + 0xfffffffffffda - b[0],
         a[1] + 0xffffffffffffe - b[1],
@@ -46,7 +46,7 @@ fn sub(a: &Fe, b: &Fe) -> Fe {
     ])
 }
 
-fn mul(a: &Fe, b: &Fe) -> Fe {
+pub(super) fn mul(a: &Fe, b: &Fe) -> Fe {
     let m = |x: u64, y: u64| x as u128 * y as u128;
     let b19 = [b[1] * 19, b[2] * 19, b[3] * 19, b[4] * 19];
     let t0 = m(a[0], b[0]) + m(a[1], b19[3]) + m(a[2], b19[2]) + m(a[3], b19[1]) + m(a[4], b19[0]);
@@ -77,7 +77,7 @@ fn mul(a: &Fe, b: &Fe) -> Fe {
     r
 }
 
-fn sq(a: &Fe) -> Fe {
+pub(super) fn sq(a: &Fe) -> Fe {
     mul(a, a)
 }
 
@@ -94,7 +94,7 @@ fn mul_small(a: &Fe, k: u64) -> Fe {
 }
 
 /// a^(p-2) = a^-1
-fn invert(a: &Fe) -> Fe {
+pub(super) fn invert(a: &Fe) -> Fe {
     // p - 2 = 2^255 - 21: kare-çarp zinciri
     let sqn = |x: &Fe, n: usize| {
         let mut r = *x;
@@ -117,7 +117,7 @@ fn invert(a: &Fe) -> Fe {
     mul(&sqn(&z2_250_0, 5), &z11)
 }
 
-fn store(a: &Fe) -> [u8; 32] {
+pub(super) fn store(a: &Fe) -> [u8; 32] {
     let mut t = carry(*a);
     // Tam indirgeme: t >= p ise p'yi çıkar
     let mut q = (t[0] + 19) >> 51;
@@ -144,7 +144,7 @@ fn store(a: &Fe) -> [u8; 32] {
     out
 }
 
-fn cswap(swap: u64, a: &mut Fe, b: &mut Fe) {
+pub(super) fn cswap(swap: u64, a: &mut Fe, b: &mut Fe) {
     let mask = 0u64.wrapping_sub(swap);
     for i in 0..5 {
         let t = mask & (a[i] ^ b[i]);

@@ -20,3 +20,8 @@ pub mod sha2;
 pub mod x25519;
 #[path = "../../../userspace/liblarp/src/crypto/sha1.rs"]
 pub mod sha1;
+#[path = "../../../userspace/liblarp/src/crypto/ed25519.rs"]
+pub mod ed25519;
+#[path = "../../../userspace/liblarp/src/crypto/bcrypt.rs"]
+pub mod bcrypt;
+pub use hmac::constant_time_eq;

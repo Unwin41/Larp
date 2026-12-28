@@ -1,0 +1,24 @@
+NAME
+    scp - copies files over SSH
+
+USAGE
+    scp [-r] [-p] [-P port] [-i key] source... target
+
+DESCRIPTION
+    Copies files between this computer and an SSH server. A remote file is
+    written as `[user@]host:path`; a relative path starts at the home
+    directory on the other side. Logging in works as in ssh.
+
+OPTIONS
+    -r    copy directories with their contents
+    -p    keep times and permissions
+    -P    port to connect to (default 22)
+    -i    private key file
+    --accept  save a server seen for the first time without asking
+
+EXAMPLES
+    scp notes.txt ada@server:documents/
+    scp -r ada@server:project .
+
+SEE ALSO
+    ssh, cp

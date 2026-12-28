@@ -79,6 +79,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)
 - `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), real fonts, PNG/JPEG/GIF/SVG images, tabs, forms, bookmarks, history, downloads, find in page and zoom; page JavaScript runs in an engine written for this project ([details](docs/javascript.md))
 - Tools: `ifconfig`, `ping`, `host`, `fetch` (HTTP and HTTPS), `nc`, `httpd` (web server, CGI-like scripts), `netstat`, `ntp`
+- SSH: client (`ssh`, `scp`, port forwarding) and server (`sshd`, SFTP), tested against OpenSSH in both directions. Ed25519, ECDSA and RSA keys, ChaCha20-Poly1305 and AES-GCM
 
 **Sound**
 - Intel HD Audio: codec discovery, output path setup, jack detection, HDMI/DP outputs, 48 kHz/16-bit stereo DMA, mixing across programs
@@ -215,7 +216,7 @@ the output of `larp-rapor` helps with bug reports.
 
 ### Known gaps
 
-- No SSH or Wi-Fi yet (see [PLAN.md](PLAN.md)).
+- No Wi-Fi yet (see [PLAN.md](PLAN.md)).
 - `tarayici` does not support frames, WebGL, WebAssembly, WOFF2 fonts, WebP,
   audio or video, so many script-heavy sites look incomplete.
 - The cryptography and TLS code is specific to this project and has had no

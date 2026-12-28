@@ -8,6 +8,8 @@
 //! - `chacha20poly1305`: ChaCha20-Poly1305 AEAD (RFC 8439)
 //! - `aes_gcm`: AES-128-GCM (FIPS 197, SP 800-38D)
 //! - `x25519`: Curve25519 Diffie-Hellman (RFC 7748)
+//! - `ed25519`: Ed25519 imzaları (RFC 8032)
+//! - `bcrypt`: parolalı SSH anahtarlarının bcrypt_pbkdf türetmesi
 //! - `bignum`, `rsa`, `ecdsa`: imza doğrulama (PKCS#1 v1.5, PSS; P-256, P-384)
 
 use alloc::string::String;
@@ -15,7 +17,9 @@ use alloc::string::String;
 pub mod aes_gcm;
 pub mod bignum;
 pub mod chacha20poly1305;
+pub mod bcrypt;
 pub mod ecdsa;
+pub mod ed25519;
 pub mod hkdf;
 pub mod hmac;
 pub mod rsa;
@@ -23,6 +27,7 @@ pub mod sha1;
 pub mod sha2;
 pub mod x25519;
 
+pub use hmac::constant_time_eq;
 pub use sha2::{Hash, Sha256, Sha384, Sha512, sha256};
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -40,18 +45,6 @@ pub fn unhex(s: &str) -> Option<alloc::vec::Vec<u8>> {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
-}
-
-/// Zamanlaması içerikten bağımsız karşılaştırma (parola özetleri için)
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut d = 0u8;
-    for (x, y) in a.iter().zip(b) {
-        d |= x ^ y;
-    }
-    core::hint::black_box(d) == 0
 }
 
 /// /dev/random'dan rastgele baytlar

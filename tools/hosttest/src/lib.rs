@@ -87,6 +87,9 @@ pub mod rng;
 #[path = "tls_mod.rs"]
 pub mod tls;
 
+#[path = "../../../userspace/liblarp/src/ssh/mod.rs"]
+pub mod ssh;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -101,6 +104,8 @@ mod audio_tests;
 mod ttf_tests;
 #[cfg(test)]
 mod tls_tests;
+#[cfg(test)]
+mod ssh_tests;
 #[cfg(test)]
 mod deflate_tests;
 #[cfg(test)]

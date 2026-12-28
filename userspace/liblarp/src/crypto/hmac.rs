@@ -41,3 +41,15 @@ pub fn hmac<H: Hash>(key: &[u8], data: &[u8]) -> Vec<u8> {
     m.update(data);
     m.finish()
 }
+
+/// Zamanlaması içerikten bağımsız karşılaştırma (parola özetleri için)
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut d = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        d |= x ^ y;
+    }
+    core::hint::black_box(d) == 0
+}

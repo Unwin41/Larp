@@ -195,6 +195,16 @@ impl TcpStream {
         self.file.write_all(buf)
     }
 
+    /// Beklemeden sığdığı kadarını gönderir; yer yoksa `EAGAIN`.
+    pub fn try_write(&self, buf: &[u8]) -> Result<usize> {
+        sys::call(sys::nr::SENDTO, &[self.file.fd(), buf.as_ptr() as usize, buf.len(), 1])
+    }
+
+    /// Devralınmış tanımlayıcıdan (başka bir sürecin açtığı bağlantı)
+    pub fn from_fd(fd: usize) -> TcpStream {
+        TcpStream { file: File::from_fd(fd) }
+    }
+
     pub fn read_to_end(&self) -> Result<Vec<u8>> {
         self.file.read_to_end()
     }
