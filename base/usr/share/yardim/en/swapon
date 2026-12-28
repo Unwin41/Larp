@@ -1,0 +1,15 @@
+NAME
+    swapon - turns swap space on
+
+USAGE
+    swapon [device|file ...]
+
+DESCRIPTION
+    Turns swap space on; without arguments it lists the active ones and how full they are.
+
+EXAMPLES
+    swapon vdb2
+    swapon
+
+SEE ALSO
+    swapoff, mkswap, free

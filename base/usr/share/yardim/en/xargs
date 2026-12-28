@@ -1,0 +1,28 @@
+NAME
+    xargs - runs commands with words from its input
+
+USAGE
+    xargs [-n N] [-I PLACE] [-0] [-d DELIMITER] [-t] [-r] [-P N] [command [argument...]]
+
+DESCRIPTION
+    Splits standard input at spaces and line ends (respecting quotes) and adds
+    the pieces as arguments to the command; without a command, `echo`. Exit
+    code: 123 a run failed, 124 the command exited with 255, 126 it could not
+    be run, 127 it was not found.
+
+OPTIONS
+    -n N       at most N arguments per run
+    -I PLACE   run once per input line, replacing PLACE with the line
+    -0         input items are separated by NUL
+    -d DELIMITER  input items are separated by this character
+    -t         print the command to standard error before running it
+    -r         do not run at all if the input is empty
+    -P N       run N commands at the same time
+
+EXAMPLES
+    find . -name '*.tmp' | xargs rm
+    ls *.wav | xargs -I {} cp {} /mnt/usb0p1/
+    seq 1 10 | xargs -n 3
+
+SEE ALSO
+    find, sh

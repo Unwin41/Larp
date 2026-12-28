@@ -1,0 +1,26 @@
+NAME
+    edit - text editor
+
+USAGE
+    edit [file]
+
+DESCRIPTION
+    A simple editor without modes: line numbers, syntax colours (Rust, C,
+    shell scripts, configuration files), find and replace, unlimited undo,
+    automatic indentation and mouse scrolling.
+
+    Keys
+      Ctrl+S   save                  Ctrl+Q   quit (asks if not saved)
+      Ctrl+F   find                  Ctrl+N   next match
+      Ctrl+R   find and replace      Ctrl+G   go to line
+      Ctrl+K   cut the line          Ctrl+C   copy the line
+      Ctrl+U   paste                 Ctrl+D   duplicate the line
+      Ctrl+Z   undo                  Ctrl+Y   redo
+      Home/End, PgUp/PgDn, Ctrl+←/→ word by word
+
+EXAMPLES
+    edit notes.txt
+    edit /etc/motd
+
+SEE ALSO
+    less, sed

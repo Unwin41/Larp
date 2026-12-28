@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::audio::{self, Resampler};
 use larp::sound::{Dsp, RATE};
 use larp::{Vec, cli, eprintln, fs, print, println, time, tty};
@@ -27,7 +28,7 @@ fn play(dsp: &Dsp, path: &str, gain: i32, quiet: bool) -> Result<(), larp::Strin
             match track.channels {
                 1 => "mono",
                 2 => "stereo",
-                _ => "çok kanallı",
+                _ => dil!("çok kanallı", "multichannel"),
             },
             mmss(total, track.rate)
         );
@@ -79,7 +80,7 @@ fn play(dsp: &Dsp, path: &str, gain: i32, quiet: bool) -> Result<(), larp::Strin
     }
     let _ = dsp.drain();
     if show {
-        println!("\r  ✓ {} çalındı{:40}", mmss(written as u64, RATE), "");
+        dil!(println!("\r  ✓ {} çalındı{:40}" => "\r  ✓ played {}{:40}", mmss(written as u64, RATE), ""));
     }
     Ok(())
 }
@@ -87,12 +88,12 @@ fn play(dsp: &Dsp, path: &str, gain: i32, quiet: bool) -> Result<(), larp::Strin
 fn main() -> i32 {
     let args = cli::parse("v");
     if args.help_requested() || args.free.is_empty() {
-        cli::usage("play [-v SES] [-q] DOSYA...\n  WAV (PCM 8/16/24/32 bit, kayan nokta) ve FLAC dosyalarını çalar; her örnekleme hızı.\n  -v  bu çalma için ses düzeyi (0-100, varsayılan 100)\n  -q  sessiz: bilgi yazma");
+        cli::usage(dil!("play [-v SES] [-q] DOSYA...\n  WAV (PCM 8/16/24/32 bit, kayan nokta) ve FLAC dosyalarını çalar; her örnekleme hızı.\n  -v  bu çalma için ses düzeyi (0-100, varsayılan 100)\n  -q  sessiz: bilgi yazma", "play [-v VOLUME] [-q] FILE...\n  Plays WAV (PCM 8/16/24/32 bit, floating point) and FLAC files at any sample rate.\n  -v  volume for this playback (0-100, default 100)\n  -q  quiet: print nothing"));
         return if args.free.is_empty() { 2 } else { 0 };
     }
     let dsp = match Dsp::open() {
         Ok(d) => d,
-        Err(e) => cli::fail(larp::format!("/dev/dsp: {e} (ses kartı yok mu?)")),
+        Err(e) => cli::fail(dil!(larp::format!("/dev/dsp: {e} (ses kartı yok mu?)" => "/dev/dsp: {e} (no sound card?)"))),
     };
     let gain = (args.num('v', 100).clamp(0, 200) * 256 / 100) as i32;
     let mut status = 0;

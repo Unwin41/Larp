@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use larp::system::Bytes;
 use larp::{cli, disk, fs, io, print, println};
 
@@ -27,7 +28,7 @@ fn parse_size(s: &str) -> Option<u64> {
 fn main() -> i32 {
     let a = cli::parse("sL");
     if a.free.len() != 1 || a.help_requested() {
-        cli::usage("[-L etiket] [-f] aygıt | -s boyut dosya   ör: mkswap vdb2, mkswap -s 64M /takas");
+        cli::usage(dil!("[-L etiket] [-f] aygıt | -s boyut dosya   ör: mkswap vdb2, mkswap -s 64M /takas", "[-L label] [-f] device | -s size file   e.g. mkswap vdb2, mkswap -s 64M /takas"));
         return 1;
     }
     let label = a.value('L').unwrap_or("");
@@ -38,7 +39,7 @@ fn main() -> i32 {
         let path = larp::format!("/dev/{name}");
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
         if mounts.lines().any(|l| l.split_whitespace().next() == Some(name)) {
-            cli::fail(larp::format_args!("{name} bağlı; önce umount ile ayırın"));
+            cli::fail(dil!(larp::format!("{name} bağlı; önce umount ile ayırın" => "{name} is mounted; unmount it with umount first")));
         }
         let f = match fs::File::open_with(&path, fs::flags::READ | fs::flags::WRITE) {
             Ok(f) => f,
@@ -46,9 +47,9 @@ fn main() -> i32 {
         };
         if let Some(old) = disk::detect_fs(&f) {
             if old != "takas" && !a.has('f') {
-                print!("{path} üzerinde {old} dosya sistemi var; silinecek. Devam edilsin mi? (evet/hayır) ");
-                if io::read_line().unwrap_or_default().trim() != "evet" {
-                    println!("vazgeçildi");
+                dil!(print!("{path} üzerinde {old} dosya sistemi var; silinecek. Devam edilsin mi? (evet/hayır) " => "{path} contains a {old} file system; it will be erased. Continue? (yes/no) "));
+                if !io::read_line().is_some_and(|s| cli::is_yes(&s)) {
+                    dil!(println!("vazgeçildi" => "canceled"));
                     return 1;
                 }
             }
@@ -60,11 +61,11 @@ fn main() -> i32 {
         let size = match a.value('s') {
             Some(s) => match parse_size(s) {
                 Some(n) => n / 4096 * 4096,
-                None => cli::fail(larp::format_args!("geçersiz boyut: {s}")),
+                None => cli::fail(dil!(larp::format!("geçersiz boyut: {s}" => "invalid size: {s}"))),
             },
             None => match fs::metadata(&path) {
                 Ok(m) => m.size / 4096 * 4096,
-                Err(e) => cli::fail(larp::format_args!("{path}: {e} (yeni dosya için -s boyut)")),
+                Err(e) => cli::fail(dil!(larp::format!("{path}: {e} (yeni dosya için -s boyut)" => "{path}: {e} (for a new file use -s size)"))),
             },
         };
         let f = match fs::File::open_with(&path, fs::flags::READ | fs::flags::WRITE | fs::flags::CREATE) {
@@ -89,7 +90,7 @@ fn main() -> i32 {
     match disk::mkswap(&f, size, label) {
         Ok(usable) => {
             fs::sync();
-            println!("{path}: {} takas alanı hazır (açmak için: swapon {path})", Bytes(usable));
+            dil!(println!("{path}: {} takas alanı hazır (açmak için: swapon {path})" => "{path}: {} swap space ready (to enable: swapon {path})", Bytes(usable)));
             0
         }
         Err(e) => cli::fail(larp::format_args!("{path}: {e}")),

@@ -1,0 +1,33 @@
+NAME
+    gzip - compresses or expands files
+
+USAGE
+    gzip [-d] [-c] [-k] [-f] [-t] [-l] [-v] [-n] [-1..-9] [file...]
+    gunzip [file.gz...]
+    zcat [file.gz...]
+
+DESCRIPTION
+    Compresses in gzip format with DEFLATE: `file` → `file.gz`, and the
+    original is deleted. `gunzip` (`gzip -d`) does the reverse; `zcat` prints
+    the expanded data. Without a file it works from standard input to standard
+    output. Fully compatible with GNU gzip.
+
+OPTIONS
+    -d          expand (gunzip)
+    -c          write to standard output and leave the files alone
+    -k          keep the original file
+    -f          overwrite an existing file
+    -t          test the integrity
+    -l          list compressed/original sizes and the ratio
+    -v          print the ratio and the new name
+    -n          do not store the original name and time
+    -1 .. -9    speed/ratio balance (1 fast, 9 best; default 6)
+
+EXAMPLES
+    gzip -k big.txt
+    gunzip archive.tar.gz
+    zcat log.gz | grep error
+    tar -cf - documents | gzip -9 > documents.tar.gz
+
+SEE ALSO
+    tar

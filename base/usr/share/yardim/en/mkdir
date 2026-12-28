@@ -1,0 +1,17 @@
+NAME
+    mkdir - makes directories
+
+USAGE
+    mkdir [-p] directory...
+
+DESCRIPTION
+    Makes new directories with the given names.
+
+OPTIONS
+    -p    also make missing parents; no error if the directory exists
+
+EXAMPLES
+    mkdir -p projects/larp/notes
+
+SEE ALSO
+    rmdir, ls

@@ -2,6 +2,7 @@
 //! aktarır. Zemin, kenarlık, köşe yuvarlama, gölge, renk geçişi, resim,
 //! yazı ve form alanları burada piksele dönüşür.
 
+use larp::dil;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -390,12 +391,12 @@ impl View<'_> {
                 }
             }
             FieldKind::File => {
-                let b = Rect::new(r.x, r.y, round(t.width("Dosya seç") + 20.0 * z), r.h);
+                let b = Rect::new(r.x, r.y, round(t.width(dil!("Dosya seç", "Choose file")) + 20.0 * z), r.h);
                 shape(c, b, [3.0; 4], None, alpha, &|_, _| 0xffefefef);
                 shape(c, b, [3.0; 4], Some((b.inset(1), [2.0; 4])), alpha, &|_, _| 0xff767676);
                 let base = r.y + (r.h - (asc + desc) as i32) / 2 + asc as i32;
-                t.draw(c, b.x as f32 + 10.0 * z, base, "Dosya seç", 0, alpha, 0.0, 0.0);
-                let name = if f.value.is_empty() { "Dosya seçilmedi" } else { f.value.rsplit('/').next().unwrap_or("") };
+                t.draw(c, b.x as f32 + 10.0 * z, base, dil!("Dosya seç", "Choose file"), 0, alpha, 0.0, 0.0);
+                let name = if f.value.is_empty() { dil!("Dosya seçilmedi", "No file chosen") } else { f.value.rsplit('/').next().unwrap_or("") };
                 c.clip = old.intersect(&r);
                 t.draw(c, b.right() as f32 + 6.0 * z, base, name, fg, alpha, 0.0, 0.0);
             }

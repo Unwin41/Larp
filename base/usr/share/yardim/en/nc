@@ -1,0 +1,22 @@
+NAME
+    nc - moves data over TCP (netcat)
+
+USAGE
+    nc host port
+    nc -l port
+
+DESCRIPTION
+    Makes a TCP connection (or waits for one with `-l`), sends standard input
+    to the other side and writes what arrives to standard output. Handy for
+    moving files or testing a server by hand.
+
+OPTIONS
+    -l    wait for a connection on the port
+    -v    print connection details
+
+EXAMPLES
+    nc -l 9000 > received.txt
+    nc 10.0.2.15 9000 < send.txt
+
+SEE ALSO
+    fetch, netstat

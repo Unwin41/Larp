@@ -1,0 +1,17 @@
+NAME
+    uname - prints the system name and version
+
+USAGE
+    uname [-a] [-r] [-n] [-m]
+
+DESCRIPTION
+    Without options it prints the name of the operating system (Larp).
+
+OPTIONS
+    -a    everything
+    -r    kernel version
+    -n    computer name (/etc/hostname)
+    -m    processor architecture (x86_64)
+
+SEE ALSO
+    larpfetch

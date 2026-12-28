@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs, io, print};
 
 larp::main!(main);
@@ -10,7 +11,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() {
-        cli::usage("[-n (satır numarası)] [dosya...]   (dosya yoksa ya da '-': standart giriş)");
+        cli::usage(dil!("[-n (satır numarası)] [dosya...]   (dosya yoksa ya da '-': standart giriş)", "[-n (line numbers)] [file...]   (no file or '-': standard input)"));
         return 0;
     }
     let number = a.has('n');

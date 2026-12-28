@@ -3,6 +3,7 @@
 //!
 //! Pikseller 0xAARRGGBB biçimindedir (AA = 255 tam opak).
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -187,7 +188,7 @@ pub fn decode(data: &[u8]) -> Result<Image> {
     } else if data.starts_with(b"P6") || data.starts_with(b"P5") {
         ppm(data)
     } else {
-        Err("tanınmayan resim biçimi")
+        Err(dil!("tanınmayan resim biçimi", "unknown image format"))
     }
 }
 
@@ -201,10 +202,10 @@ const MAX_PIXELS: u64 = 40_000_000;
 
 pub(crate) fn check_size(w: u64, h: u64) -> Result<()> {
     if w == 0 || h == 0 {
-        return Err("resim boyutu sıfır");
+        return Err(dil!("resim boyutu sıfır", "image size is zero"));
     }
     if w * h > MAX_PIXELS || w > 32768 || h > 32768 {
-        return Err("resim çok büyük");
+        return Err(dil!("resim çok büyük", "image too large"));
     }
     Ok(())
 }
@@ -221,7 +222,7 @@ fn le32(d: &[u8], o: usize) -> u32 {
 
 pub fn bmp(d: &[u8]) -> Result<Image> {
     if d.len() < 26 {
-        return Err("BMP kısa");
+        return Err(dil!("BMP kısa", "BMP truncated"));
     }
     let off = le32(d, 10) as usize;
     let hsz = le32(d, 14) as usize;
@@ -242,11 +243,11 @@ pub fn bmp(d: &[u8]) -> Result<Image> {
     let top_down = h < 0;
     let h = h.unsigned_abs() as i32;
     if w <= 0 {
-        return Err("BMP genişliği geçersiz");
+        return Err(dil!("BMP genişliği geçersiz", "invalid BMP width"));
     }
     check_size(w as u64, h as u64)?;
     if comp != 0 && comp != 3 && comp != 6 {
-        return Err("sıkıştırılmış BMP desteklenmiyor");
+        return Err(dil!("sıkıştırılmış BMP desteklenmiyor", "compressed BMP is not supported"));
     }
     // Bit alanları
     let (mut rm, mut gm, mut bm, mut am) = match bpp {
@@ -277,7 +278,7 @@ pub fn bmp(d: &[u8]) -> Result<Image> {
     }
     let stride = ((w as usize * bpp as usize).div_ceil(32)) * 4;
     if off + stride * h as usize > d.len() {
-        return Err("BMP verisi eksik");
+        return Err(dil!("BMP verisi eksik", "BMP data missing"));
     }
     let field = |v: u32, m: u32| -> u32 {
         if m == 0 {
@@ -310,7 +311,7 @@ pub fn bmp(d: &[u8]) -> Result<Image> {
                     let v = le32(src, x * 4);
                     (field(v, am) << 24) | (field(v, rm) << 16) | (field(v, gm) << 8) | field(v, bm)
                 }
-                _ => return Err("desteklenmeyen BMP bit derinliği"),
+                _ => return Err(dil!("desteklenmeyen BMP bit derinliği", "unsupported BMP bit depth")),
             };
         }
     }
@@ -346,18 +347,18 @@ pub fn ppm(d: &[u8]) -> Result<Image> {
         while i < d.len() && d[i].is_ascii_digit() {
             i += 1;
         }
-        *n = core::str::from_utf8(&d[s..i]).ok().and_then(|t| t.parse().ok()).ok_or("PPM başlığı bozuk")?;
+        *n = core::str::from_utf8(&d[s..i]).ok().and_then(|t| t.parse().ok()).ok_or(dil!("PPM başlığı bozuk", "corrupt PPM header"))?;
     }
     i += 1;
     let (w, h, max) = (nums[0], nums[1], nums[2]);
     check_size(w as u64, h as u64)?;
     if max == 0 || max > 255 {
-        return Err("16 bitlik PPM desteklenmiyor");
+        return Err(dil!("16 bitlik PPM desteklenmiyor", "16-bit PPM is not supported"));
     }
     let ch = if gray { 1 } else { 3 };
     let need = (w * h) as usize * ch;
     if d.len() < i + need {
-        return Err("PPM verisi eksik");
+        return Err(dil!("PPM verisi eksik", "PPM data missing"));
     }
     let sc = |v: u8| (v as u32 * 255 / max) & 0xFF;
     let mut img = Image::new(w as i32, h as i32, 0);
@@ -389,11 +390,11 @@ pub fn png(d: &[u8]) -> Result<Image> {
     while p + 8 <= d.len() {
         let len = be32(d, p) as usize;
         let ty = &d[p + 4..p + 8];
-        let body = d.get(p + 8..p + 8 + len).ok_or("PNG parçası eksik")?;
+        let body = d.get(p + 8..p + 8 + len).ok_or(dil!("PNG parçası eksik", "PNG chunk missing"))?;
         match ty {
             b"IHDR" => {
                 if len < 13 {
-                    return Err("PNG başlığı bozuk");
+                    return Err(dil!("PNG başlığı bozuk", "corrupt PNG header"));
                 }
                 w = be32(body, 0);
                 h = be32(body, 4);
@@ -413,7 +414,7 @@ pub fn png(d: &[u8]) -> Result<Image> {
         p += 12 + len;
     }
     if !seen_ihdr {
-        return Err("PNG başlığı yok");
+        return Err(dil!("PNG başlığı yok", "PNG header missing"));
     }
     check_size(w as u64, h as u64)?;
     let channels = match ctype {
@@ -422,10 +423,10 @@ pub fn png(d: &[u8]) -> Result<Image> {
         3 => 1,
         4 => 2,
         6 => 4,
-        _ => return Err("geçersiz PNG renk türü"),
+        _ => return Err(dil!("geçersiz PNG renk türü", "invalid PNG color type")),
     };
     if !matches!(depth, 1 | 2 | 4 | 8 | 16) || (ctype == 3 && depth == 16) || (matches!(ctype, 2 | 4 | 6) && depth < 8) {
-        return Err("geçersiz PNG bit derinliği");
+        return Err(dil!("geçersiz PNG bit derinliği", "invalid PNG bit depth"));
     }
     for (i, a) in trns.iter().enumerate() {
         if ctype == 3 && i < pal.len() {
@@ -436,7 +437,7 @@ pub fn png(d: &[u8]) -> Result<Image> {
     // Açılmış veri bundan büyük olamaz (Adam7 satır başına en çok birkaç bayt
     // ekler); sıkıştırma bombaları belleği doldurmadan reddedilir.
     let limit = (w as usize * bits_pp).div_ceil(8).saturating_add(8).saturating_mul(h as usize).saturating_mul(2).saturating_add(4096);
-    let raw = larp::deflate::zlib_decompress_limit(&idat, limit).map_err(|_| "PNG verisi açılamadı")?;
+    let raw = larp::deflate::zlib_decompress_limit(&idat, limit).map_err(|_| dil!("PNG verisi açılamadı", "could not decompress PNG data"))?;
     let bpp = bits_pp.div_ceil(8).max(1);
     let mut img = Image::new(w as i32, h as i32, 0);
     // Saydam renk (tür 0 ve 2)
@@ -466,8 +467,8 @@ pub fn png(d: &[u8]) -> Result<Image> {
         let mut prev = vec![0u8; stride];
         let mut cur = vec![0u8; stride];
         for row in 0..ph {
-            let ft = *raw.get(pos).ok_or("PNG verisi eksik")?;
-            let src = raw.get(pos + 1..pos + 1 + stride).ok_or("PNG verisi eksik")?;
+            let ft = *raw.get(pos).ok_or(dil!("PNG verisi eksik", "PNG data missing"))?;
+            let src = raw.get(pos + 1..pos + 1 + stride).ok_or(dil!("PNG verisi eksik", "PNG data missing"))?;
             pos += 1 + stride;
             cur.copy_from_slice(src);
             unfilter(ft, &mut cur, &prev, bpp)?;
@@ -519,7 +520,7 @@ fn unfilter(ft: u8, cur: &mut [u8], prev: &[u8], bpp: usize) -> Result<()> {
                 cur[i] = cur[i].wrapping_add(pr as u8);
             }
         }
-        _ => return Err("geçersiz PNG süzgeci"),
+        _ => return Err(dil!("geçersiz PNG süzgeci", "invalid PNG filter")),
     }
     Ok(())
 }

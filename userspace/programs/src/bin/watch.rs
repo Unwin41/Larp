@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -30,7 +31,7 @@ fn main() -> i32 {
                 let v = all.get(i).copied().unwrap_or("2");
                 // Ondalıklı saniye: 0.5
                 let (s, f) = v.split_once('.').unwrap_or((v, ""));
-                let s: u64 = s.parse().unwrap_or_else(|_| cli::fail("-n: geçersiz süre"));
+                let s: u64 = s.parse().unwrap_or_else(|_| cli::fail(dil!("-n: geçersiz süre", "-n: invalid interval")));
                 let mut frac: String = f.chars().take(3).collect();
                 while frac.len() < 3 {
                     frac.push('0');
@@ -45,15 +46,15 @@ fn main() -> i32 {
                 break;
             }
             "-h" | "--help" => {
-                cli::usage("[-n saniye] [-t] [-d] [-g] komut...");
+                cli::usage(dil!("[-n saniye] [-t] [-d] [-g] komut...", "[-n seconds] [-t] [-d] [-g] command..."));
                 return 0;
             }
-            o => cli::fail(larp::format_args!("{o}: bilinmeyen seçenek")),
+            o => cli::fail(dil!(larp::format!("{o}: bilinmeyen seçenek" => "{o}: unknown option"))),
         }
         i += 1;
     }
     if i >= all.len() {
-        cli::fail("çalıştırılacak komut gerekli");
+        cli::fail(dil!("çalıştırılacak komut gerekli", "a command is required"));
     }
     let cmd = all[i..].join(" ");
     let mut prev: Option<Vec<String>> = None;
@@ -76,7 +77,7 @@ fn main() -> i32 {
         let mut screen = String::from("\x1b[H\x1b[2J");
         let mut avail = rows.max(3);
         if title {
-            let left = larp::format!("Her {}.{}s: {cmd}", interval_ms / 1000, (interval_ms % 1000) / 100);
+            let left = dil!(larp::format!("Her {}.{}s: {cmd}" => "Every {}.{}s: {cmd}", interval_ms / 1000, (interval_ms % 1000) / 100));
             let right = larp::format!("{}", time::DateTime::now());
             let pad = cols.saturating_sub(left.chars().count() + right.chars().count()).max(1);
             screen.push_str(&larp::format!("\x1b[1m{left}\x1b[0m{}{right}\n\n", " ".repeat(pad)));

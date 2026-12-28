@@ -1,0 +1,22 @@
+NAME
+    wc - counts lines, words and bytes
+
+USAGE
+    wc [-l] [-w] [-c] [-m] [file...]
+
+DESCRIPTION
+    Prints the number of lines, words and bytes of the files (or standard
+    input); all three if no option is given.
+
+OPTIONS
+    -l    lines
+    -w    words
+    -c    bytes
+    -m    characters (UTF-8)
+
+EXAMPLES
+    wc -l /etc/passwd
+    ls /bin | wc -l
+
+SEE ALSO
+    grep, uniq

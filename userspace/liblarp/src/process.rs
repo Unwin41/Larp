@@ -1,5 +1,6 @@
 //! Süreç yönetimi: program başlatma, bekleme, sonlandırma.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -325,8 +326,8 @@ pub fn list() -> Result<Vec<ProcInfo>> {
 /// Süreç durumunun adı.
 pub fn state_name(s: u8) -> &'static str {
     match s {
-        1 => "çalışıyor",
-        2 => "zombi",
+        1 => dil!("çalışıyor", "running"),
+        2 => dil!("zombi", "zombie"),
         _ => "?",
     }
 }

@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::time::{self, DateTime};
 use larp::{cli, println};
 
@@ -44,26 +45,32 @@ fn main() -> i32 {
     let a = cli::parse("a");
     if a.help_requested() {
         cli::usage(
-            "date [-u] [-s] [-a ZAMAN [-w]]\n\
+            dil!("date [-u] [-s] [-a ZAMAN [-w]]\n\
              \x20 Tarihi ve saati (yerel saat dilimiyle) yazar.\n\
              \x20 -u        UTC olarak yaz\n\
              \x20 -s        Unix zamanını (saniye) yaz\n\
              \x20 -a ZAMAN  saati ayarla (kök): \"2026-12-10 21:30[:00]\",\n\
              \x20           \"10.12.2026 21:30\" (yerel) ya da \"@1797000000\"\n\
-             \x20 -w        -a ile: donanım saatine (RTC) de yaz",
+             \x20 -w        -a ile: donanım saatine (RTC) de yaz", "date [-u] [-s] [-a TIME [-w]]\n\
+             \x20 Prints the date and time (in the local time zone).\n\
+             \x20 -u        print as UTC\n\
+             \x20 -s        print the Unix time (seconds)\n\
+             \x20 -a TIME   set the clock (root): \"2026-12-10 21:30[:00]\",\n\
+             \x20           \"10.12.2026 21:30\" (local) or \"@1797000000\"\n\
+             \x20 -w        with -a: also write the hardware clock (RTC)"),
         );
         return 0;
     }
     if let Some(v) = a.value('a') {
         let Some(t) = parse_time(v) else {
-            cli::error(larp::format!("geçersiz zaman: {v}"));
+            cli::error(dil!(larp::format!("geçersiz zaman: {v}" => "invalid time: {v}")));
             return 2;
         };
         if let Err(e) = time::set_unix_time_ns(t * 1_000_000_000, a.has('w')) {
             cli::error(if e == larp::Error(larp::abi::errno::EPERM) {
-                larp::String::from("saati yalnızca kök ayarlayabilir")
+                larp::String::from(dil!("saati yalnızca kök ayarlayabilir", "only root can set the clock"))
             } else {
-                larp::format!("saat ayarlanamadı: {e}")
+                dil!(larp::format!("saat ayarlanamadı: {e}" => "could not set the clock: {e}"))
             });
             return 1;
         }

@@ -1,0 +1,11 @@
+NAME
+    yes - prints the same line endlessly
+
+USAGE
+    yes [text]
+
+DESCRIPTION
+    Prints the text (default `y`) until it is stopped (Ctrl+C) or the program reading its output ends.
+
+EXAMPLES
+    yes | head -3

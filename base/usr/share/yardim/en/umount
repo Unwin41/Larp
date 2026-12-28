@@ -1,0 +1,16 @@
+NAME
+    umount - unmounts a file system
+
+USAGE
+    umount directory...
+
+DESCRIPTION
+    Unmounts the file system after writing the cached data to disk. It cannot
+    be unmounted while a file or the current directory of a process is in it.
+    Use it before unplugging a USB drive.
+
+EXAMPLES
+    umount /mnt/usb0p1
+
+SEE ALSO
+    mount, sync

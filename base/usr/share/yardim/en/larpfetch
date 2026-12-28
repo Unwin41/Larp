@@ -1,0 +1,11 @@
+NAME
+    larpfetch - system summary with the logo
+
+USAGE
+    larpfetch
+
+DESCRIPTION
+    Shows the version, kernel, processor, memory, display and uptime beside the Larp logo.
+
+SEE ALSO
+    uname, free

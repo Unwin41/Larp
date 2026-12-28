@@ -3,6 +3,7 @@
 //!
 //! Biten iş bir boruya yazılan baytla pencere döngüsünü uyandırır.
 
+use larp::dil;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -162,7 +163,7 @@ fn work(s: &Shared, mut net: Net) {
                 }
             })
         };
-        let good = |r: Result<Raw, Fail>| r.ok().filter(|r| r.info.first().is_none_or(|(k, v)| k != "Durum" || v.starts_with('2')));
+        let good = |r: Result<Raw, Fail>| r.ok().filter(|r| r.info.first().is_none_or(|(k, v)| k != dil!("Durum", "Status") || v.starts_with('2')));
         s.send(match kind {
             Kind::Page => Event::Page(id, result),
             Kind::Sheet => Event::Sheet(

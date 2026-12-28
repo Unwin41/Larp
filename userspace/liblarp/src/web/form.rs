@@ -1,5 +1,6 @@
 //! Form alanları: belgeden çıkarma, değerler ve gönderim.
 
+use crate::dil;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -161,9 +162,9 @@ fn field(doc: &Document, n: NodeId, form: Option<NodeId>, disabled: bool) -> Opt
         FieldKind::Submit | FieldKind::Reset | FieldKind::Button => {
             let inner = if doc.tag(n) == "button" { doc.text(n) } else { String::new() };
             let d = match kind {
-                FieldKind::Submit => "Gönder",
-                FieldKind::Reset => "Sıfırla",
-                _ => "Düğme",
+                FieldKind::Submit => dil!("Gönder", "Send"),
+                FieldKind::Reset => dil!("Sıfırla", "Reset"),
+                _ => dil!("Düğme", "Button"),
             };
             let own = if doc.tag(n) == "input" && ty != "image" { attr("value") } else { None };
             first(Some(inner.as_str()).filter(|s| !s.trim().is_empty()).or(own).or(attr("alt")).or(attr("aria-label")).or(attr("title")), d)

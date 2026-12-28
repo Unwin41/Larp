@@ -15,6 +15,7 @@ mod doc;
 mod pages;
 mod view;
 
+use larp::dil;
 use alloc::collections::BTreeSet;
 
 use doc::{Doc, Images, View};
@@ -121,11 +122,11 @@ impl Browser {
         let url = &req.url;
         let internal = from.is_none_or(|f| f.scheme == "gez");
         if url.scheme == "file" && !internal && from.is_some_and(|f| f.scheme != "file") {
-            return Err("web sayfaları yerel dosyalara bağlanamaz; adresi g ile yazabilirsiniz".to_string().into());
+            return Err(dil!("web sayfaları yerel dosyalara bağlanamaz; adresi g ile yazabilirsiniz", "web pages cannot link to local files; you can type the address with g").to_string().into());
         }
         if url.scheme == "gez" {
             if !internal {
-                return Err("web sayfaları gez'in iç sayfalarını açamaz".to_string().into());
+                return Err(dil!("web sayfaları gez'in iç sayfalarını açamaz", "web pages cannot open gez's internal pages").to_string().into());
             }
             let (name, arg) = match &url.query {
                 Some(q) => (url.path.clone(), q.clone()),
@@ -140,7 +141,7 @@ impl Browser {
                     if let Some(i) = arg.parse::<usize>().ok().filter(|&i| i < v.len()) {
                         v.remove(i);
                         save_bookmarks(&v)?;
-                        self.message = "yer imi silindi".to_string();
+                        self.message = dil!("yer imi silindi", "bookmark deleted").to_string();
                     }
                     pages::bookmark_page()
                 }
@@ -148,7 +149,7 @@ impl Browser {
             }));
         }
         if !url.is_http() && !matches!(url.scheme.as_str(), "file" | "data") {
-            return Err(format!("desteklenmeyen adres türü: {url}").into());
+            return Err(dil!(format!("desteklenmeyen adres türü: {url}" => "unsupported address type: {url}")).into());
         }
         let size = self.size;
         load(&mut self.net, req, Default::default(), &|m| status(size, m)).map(Some)
@@ -173,7 +174,7 @@ impl Browser {
                 Ok(Some(r)) => r,
                 Ok(None) => return,
                 Err(Fail::Cancelled) => {
-                    self.message = "durduruldu".to_string();
+                    self.message = dil!("durduruldu", "stopped").to_string();
                     return;
                 }
                 // Hiç sayfa yokken ve ağ hatasında hata sayfası; yoksa ileti yeter
@@ -198,12 +199,12 @@ impl Browser {
                         self.open(Request { url: Url::parse("gez:baslangic").unwrap(), body: None }, None, false);
                     }
                     let kind = raw.content_type.split(';').next().unwrap_or("").to_string();
-                    self.save(&raw.url, &raw.body, &format!("{} gösterilemiyor", if kind.is_empty() { "bu dosya" } else { &kind }));
+                    self.save(&raw.url, &raw.body, &dil!(format!("{} gösterilemiyor" => "cannot display {}", if kind.is_empty() { dil!("bu dosya", "this file") } else { &kind })));
                 }
             }
             return;
         }
-        self.message = "çok fazla yönlendirme".to_string();
+        self.message = dil!("çok fazla yönlendirme", "too many redirects").to_string();
     }
 
     fn show(&mut self, d: Doc, body: Option<(String, Vec<u8>)>, fragment: Option<String>, replace: bool) {
@@ -262,7 +263,7 @@ impl Browser {
                 self.cur().sel = None;
             }
             None if f.is_empty() || f == "top" => self.cur().top = 0,
-            None => self.message = format!("sayfada #{name} yok"),
+            None => self.message = dil!(format!("sayfada #{name} yok" => "no #{name} on this page")),
         }
     }
 
@@ -291,7 +292,7 @@ impl Browser {
         if self.hist[to].doc.is_none() {
             // Durduruldu: boş girdide kalınamaz
             let url = self.hist[to].url.clone();
-            if let Ok(d) = Doc::load(pages::error(&url, "yükleme durduruldu"), &mut self.images) {
+            if let Ok(d) = Doc::load(pages::error(&url, dil!("yükleme durduruldu", "loading stopped")), &mut self.images) {
                 self.hist[to].doc = Some(d);
             }
         }
@@ -303,7 +304,7 @@ impl Browser {
     fn reload(&mut self) {
         let e = &self.hist[self.pos];
         let req = Request { url: e.url.clone(), body: e.body.clone() };
-        if req.body.is_some() && !self.confirm("Form verisi yeniden gönderilsin mi?") {
+        if req.body.is_some() && !self.confirm(dil!("Form verisi yeniden gönderilsin mi?", "Send the form data again?")) {
             return;
         }
         // Yenilenen sayfanın resimleri de yenilensin
@@ -327,10 +328,10 @@ impl Browser {
             if !(url.is_http() || url.scheme == "data" || url.scheme == "file" && page.scheme == "file") {
                 continue;
             }
-            let img = match load(&mut self.net, Request { url, body: None }, Default::default(), &|m| status(size, &format!("resim {}/{n}  {m}", i + 1))) {
+            let img = match load(&mut self.net, Request { url, body: None }, Default::default(), &|m| status(size, &dil!(format!("resim {}/{n}  {m}" => "image {}/{n}  {m}", i + 1)))) {
                 Ok(r) => gui::image::decode(&r.body).ok(),
                 Err(Fail::Cancelled) => {
-                    self.message = "resimler durduruldu".to_string();
+                    self.message = dil!("resimler durduruldu", "images stopped").to_string();
                     break;
                 }
                 Err(_) => None,
@@ -386,7 +387,7 @@ impl Browser {
                 self.cur().sel = Some(x);
                 self.cur().top = l.saturating_sub(h / 2);
             }
-            _ if anywhere => self.message = if down { "sonraki bağlantı yok" } else { "önceki bağlantı yok" }.to_string(),
+            _ if anywhere => self.message = if down { dil!("sonraki bağlantı yok", "no next link") } else { dil!("önceki bağlantı yok", "no previous link") }.to_string(),
             _ if down => {
                 self.cur().top += 1;
                 // Kaydırınca görünen yeni satırdaki öğe
@@ -405,10 +406,10 @@ impl Browser {
 
     fn activate(&mut self) {
         match self.cur().sel {
-            None => self.message = "seçili bağlantı yok (Tab ile seçin)".to_string(),
+            None => self.message = dil!("seçili bağlantı yok (Tab ile seçin)", "no link selected (select with Tab)").to_string(),
             Some(Target::Link(i)) => match self.doc().page.links.get(i as usize).cloned().flatten() {
                 Some(u) => self.follow(u),
-                None => self.message = "bağlantının adresi geçersiz".to_string(),
+                None => self.message = dil!("bağlantının adresi geçersiz", "the link's address is invalid").to_string(),
             },
             Some(Target::Field(i)) => self.field(i as usize),
         }
@@ -419,7 +420,7 @@ impl Browser {
     fn field(&mut self, i: usize) {
         let f = self.doc().fields[i].clone();
         if f.disabled {
-            self.message = "bu alan kapalı".to_string();
+            self.message = dil!("bu alan kapalı", "this field is disabled").to_string();
             return;
         }
         match f.kind {
@@ -428,15 +429,15 @@ impl Browser {
             FieldKind::Reset => form::reset(&mut self.doc_mut().fields, f.form),
             FieldKind::Submit => return self.submit(f.form, Some(i)),
             FieldKind::Button => {
-                self.message = "bu düğme JavaScript ister".to_string();
+                self.message = dil!("bu düğme JavaScript ister", "this button needs JavaScript").to_string();
                 return;
             }
             FieldKind::File => {
-                self.message = "dosya gönderme desteklenmiyor".to_string();
+                self.message = dil!("dosya gönderme desteklenmiyor", "uploading files is not supported").to_string();
                 return;
             }
             FieldKind::Select { multiple } => {
-                let labels: Vec<String> = f.choices.iter().map(|c| format!("{}{}{}", if multiple { if c.selected { "[x] " } else { "[ ] " } } else { "" }, c.label, if c.disabled { "  (kapalı)" } else { "" })).collect();
+                let labels: Vec<String> = f.choices.iter().map(|c| format!("{}{}{}", if multiple { if c.selected { "[x] " } else { "[ ] " } } else { "" }, c.label, if c.disabled { dil!("  (kapalı)", "  (disabled)") } else { "" })).collect();
                 let cur = f.choices.iter().position(|c| c.selected).unwrap_or(0);
                 if let Some(k) = self.choose(&f.name, &labels, cur).filter(|&k| !f.choices[k].disabled) {
                     for (j, c) in self.doc_mut().fields[i].choices.iter_mut().enumerate() {
@@ -445,7 +446,7 @@ impl Browser {
                 }
             }
             _ if f.readonly => {
-                self.message = "bu alan salt okunur".to_string();
+                self.message = dil!("bu alan salt okunur", "this field is read-only").to_string();
                 return;
             }
             FieldKind::TextArea => match self.edit_text(&f.value) {
@@ -453,7 +454,7 @@ impl Browser {
                 Err(e) => self.message = e,
             },
             _ => {
-                let label = if !f.placeholder.is_empty() { f.placeholder.clone() } else if !f.name.is_empty() { f.name.clone() } else { "değer".to_string() };
+                let label = if !f.placeholder.is_empty() { f.placeholder.clone() } else if !f.name.is_empty() { f.name.clone() } else { dil!("değer", "value").to_string() };
                 let Some(v) = self.prompt(&format!("{label}: "), &f.value, f.kind == FieldKind::Password) else { return };
                 self.doc_mut().fields[i].set_text(&v);
                 // Tek alanlı formlarda (arama kutusu) Enter gönderir
@@ -471,17 +472,17 @@ impl Browser {
 
     fn submit(&mut self, form: Option<usize>, button: Option<usize>) {
         let Some(id) = form else {
-            self.message = "düğme bir forma bağlı değil".to_string();
+            self.message = dil!("düğme bir forma bağlı değil", "the button does not belong to a form").to_string();
             return;
         };
         let page = self.hist[self.pos].url.clone();
         let d = self.doc();
         let Some(s) = form::submit(&d.tree, &d.fields, id, button, &d.base, &page) else {
-            self.message = "formun adresi geçersiz".to_string();
+            self.message = dil!("formun adresi geçersiz", "the form's address is invalid").to_string();
             return;
         };
         let secret = d.fields.iter().any(|f| f.form == form && f.kind == FieldKind::Password && !f.value.is_empty());
-        if secret && s.url.scheme != "https" && !self.confirm("Parola ŞİFRESİZ gönderilecek. Sürdürülsün mü?") {
+        if secret && s.url.scheme != "https" && !self.confirm(dil!("Parola ŞİFRESİZ gönderilecek. Sürdürülsün mü?", "The password will be sent UNENCRYPTED. Continue?")) {
             return;
         }
         self.open(Request { url: s.url, body: s.body }, Some(page), false);
@@ -549,7 +550,7 @@ impl Browser {
     }
 
     fn confirm(&mut self, q: &str) -> bool {
-        self.prompt(&format!("{q} (e/h) "), "", false).is_some_and(|a| matches!(a.trim(), "e" | "E" | "evet"))
+        self.prompt(&dil!(format!("{q} (e/h) " => "{q} (y/n) ")), "", false).is_some_and(|a| matches!(a.trim(), "e" | "E" | "y" | "Y") || larp::cli::is_yes(&a))
     }
 
     /// Tam ekran liste; seçilen satır
@@ -562,7 +563,7 @@ impl Browser {
             let clip = |s: &str| -> String { s.chars().filter(|c| !c.is_control()).take(cols.saturating_sub(4)).collect() };
             let mut out = larp::vec![format!("\x1b[1m {}", clip(title))];
             out.extend((top..top + h).map(|i| items.get(i).map(|s| if i == at { format!("\x1b[7m > {} ", clip(s)) } else { format!("   {}", clip(s)) }).unwrap_or_default()));
-            out.push("\x1b[90m ↑↓ seç, Enter tamam, Esc vazgeç".to_string());
+            out.push(dil!("\x1b[90m ↑↓ seç, Enter tamam, Esc vazgeç", "\x1b[90m ↑↓ select, Enter accept, Esc cancel").to_string());
             self.screen.draw(&out, None);
             match self.term.read_key(None) {
                 None | Some(Key::Esc) | Some(Key::Char('q')) | Some(Key::Ctrl('c')) => break None,
@@ -587,41 +588,41 @@ impl Browser {
 
     fn save(&mut self, url: &Url, data: &[u8], why: &str) {
         let home = env::var("HOME").unwrap_or_else(|| "/tmp".to_string());
-        let label = if why.is_empty() { "Kaydet: ".to_string() } else { format!("{why}. Kaydet: ") };
+        let label = if why.is_empty() { dil!("Kaydet: ", "Save: ").to_string() } else { dil!(format!("{why}. Kaydet: " => "{why}. Save: ")) };
         let Some(p) = self.prompt(&label, &fs::join(&home, &url.file_name()), false).filter(|p| !p.trim().is_empty()) else {
-            self.message = "kaydedilmedi".to_string();
+            self.message = dil!("kaydedilmedi", "not saved").to_string();
             return;
         };
         let p = p.trim();
         if fs::is_dir(p) {
-            self.message = format!("{p} bir dizin");
+            self.message = dil!(format!("{p} bir dizin" => "{p} is a directory"));
             return;
         }
-        if fs::exists(p) && !self.confirm(&format!("{p} var. Üzerine yazılsın mı?")) {
-            self.message = "kaydedilmedi".to_string();
+        if fs::exists(p) && !self.confirm(&dil!(format!("{p} var. Üzerine yazılsın mı?" => "{p} exists. Overwrite it?"))) {
+            self.message = dil!("kaydedilmedi", "not saved").to_string();
             return;
         }
         self.message = match fs::write(p, data) {
-            Ok(()) => format!("{p} kaydedildi ({} bayt)", data.len()),
+            Ok(()) => dil!(format!("{p} kaydedildi ({} bayt)" => "{p} saved ({} bytes)", data.len())),
             Err(e) => format!("{p}: {e}"),
         };
     }
 
     fn save_link(&mut self) {
         let Some(Target::Link(i)) = self.cur().sel else {
-            self.message = "seçili bağlantı yok (sayfayı kaydetmek için S)".to_string();
+            self.message = dil!("seçili bağlantı yok (sayfayı kaydetmek için S)", "no link selected (S to save the page)").to_string();
             return;
         };
         let Some(u) = self.doc().page.links[i as usize].clone() else { return };
         let from = self.doc().url.clone();
         if u.scheme == "gez" {
-            self.message = "iç sayfalar kaydedilemez".to_string();
+            self.message = dil!("iç sayfalar kaydedilemez", "internal pages cannot be saved").to_string();
             return;
         }
         match self.resolve(Request { url: u, body: None }, Some(&from)) {
             Ok(Some(r)) => self.save(&r.url, &r.body, ""),
             Ok(None) => {}
-            Err(Fail::Cancelled) => self.message = "durduruldu".to_string(),
+            Err(Fail::Cancelled) => self.message = dil!("durduruldu", "stopped").to_string(),
             Err(Fail::Message(m)) => self.message = m,
         }
     }
@@ -636,9 +637,9 @@ impl Browser {
         match next {
             Some(&i) => {
                 self.cur().top = i;
-                self.message = format!("{}/{} satır: {}", hits.iter().position(|&x| x == i).unwrap_or(0) + 1, hits.len(), self.search);
+                self.message = dil!(format!("{}/{} satır: {}" => "{}/{} lines: {}", hits.iter().position(|&x| x == i).unwrap_or(0) + 1, hits.len(), self.search));
             }
-            None => self.message = format!("bulunamadı: {}", self.search),
+            None => self.message = dil!(format!("bulunamadı: {}" => "not found: {}", self.search)),
         }
     }
 
@@ -660,7 +661,7 @@ impl Browser {
         // Başlık: sayfa adı solda, sunucu ve güvenlik sağda
         let site = match d.url.scheme.as_str() {
             "https" => format!("● {} ", d.url.authority()),
-            "http" => format!("○ şifresiz {} ", d.url.authority()),
+            "http" => dil!(format!("○ şifresiz {} " => "○ unencrypted {} ", d.url.authority())),
             s => format!("{s}: "),
         };
         let site = clip(&site, cols / 2);
@@ -679,16 +680,16 @@ impl Browser {
             match sel {
                 Some(Target::Link(i)) => d.page.links.get(i as usize).and_then(|u| u.as_ref()).map(|u| u.to_string()).unwrap_or_default(),
                 Some(Target::Field(i)) => match d.fields[i as usize].kind {
-                    FieldKind::Submit => "Enter: formu gönder",
-                    FieldKind::Checkbox | FieldKind::Radio => "Enter: değiştir",
-                    FieldKind::Select { .. } => "Enter: seç",
-                    _ => "Enter: düzenle",
+                    FieldKind::Submit => dil!("Enter: formu gönder", "Enter: submit the form"),
+                    FieldKind::Checkbox | FieldKind::Radio => dil!("Enter: değiştir", "Enter: toggle"),
+                    FieldKind::Select { .. } => dil!("Enter: seç", "Enter: select"),
+                    _ => dil!("Enter: düzenle", "Enter: edit"),
                 }
                 .to_string(),
-                None => "g: adrese git  Tab: bağlantı seç  h: yardım  q: çık".to_string(),
+                None => dil!("g: adrese git  Tab: bağlantı seç  h: yardım  q: çık", "g: go to address  Tab: select link  h: help  q: quit").to_string(),
             }
         };
-        let right = if n <= h { "tümü ".to_string() } else { format!("%{} ", ((top + h) * 100 / n).min(100)) };
+        let right = if n <= h { dil!("tümü ", "all ").to_string() } else { dil!(format!("%{} " => "{}% ", ((top + h) * 100 / n).min(100))) };
         let left = clip(&left, cols.saturating_sub(right.chars().count() + 2));
         let pad = cols.saturating_sub(left.chars().count() + right.chars().count() + 1);
         out.push(format!("\x1b[0;30;47m {left}{}{right}", " ".repeat(pad)));
@@ -716,14 +717,14 @@ impl Browser {
                 if self.pos > 0 {
                     self.travel(self.pos - 1);
                 } else {
-                    self.message = "geçmişin başındasınız".to_string();
+                    self.message = dil!("geçmişin başındasınız", "you are at the start of the history").to_string();
                 }
             }
             Key::Char('o') => {
                 if self.pos + 1 < self.hist.len() {
                     self.travel(self.pos + 1);
                 } else {
-                    self.message = "ileride sayfa yok".to_string();
+                    self.message = dil!("ileride sayfa yok", "no page ahead").to_string();
                 }
             }
             Key::Char('j') => self.cur().top += 1,
@@ -734,15 +735,15 @@ impl Browser {
             Key::End => self.cur().top = usize::MAX / 2,
             Key::Char(c @ ('g' | 'e')) => {
                 let u = if c == 'e' { self.cur().url.to_string() } else { String::new() };
-                if let Some(u) = self.prompt("Adres ya da arama: ", &u, false).and_then(|s| address(&s)) {
+                if let Some(u) = self.prompt(dil!("Adres ya da arama: ", "Address or search: "), &u, false).and_then(|s| address(&s)) {
                     self.open(Request { url: u, body: None }, None, false);
                 }
             }
             Key::Char(c @ '0'..='9') => {
-                if let Some(n) = self.prompt("Bağlantı no: ", &c.to_string(), false).and_then(|s| s.trim().parse::<usize>().ok()) {
+                if let Some(n) = self.prompt(dil!("Bağlantı no: ", "Link no: "), &c.to_string(), false).and_then(|s| s.trim().parse::<usize>().ok()) {
                     match n.checked_sub(1).and_then(|i| self.doc().page.links.get(i)).cloned() {
                         Some(Some(u)) => self.follow(u),
-                        _ => self.message = format!("{n} numaralı bağlantı yok"),
+                        _ => self.message = dil!(format!("{n} numaralı bağlantı yok" => "there is no link number {n}")),
                     }
                 }
             }
@@ -757,7 +758,7 @@ impl Browser {
             }
             Key::Char('n') | Key::Char('N') => {
                 if self.search.is_empty() {
-                    self.message = "önce / ile arayın".to_string();
+                    self.message = dil!("önce / ile arayın", "search with / first").to_string();
                 } else {
                     self.find(k == Key::Char('n'), false);
                 }
@@ -767,12 +768,12 @@ impl Browser {
                 let (u, t) = (self.cur().url.to_string(), self.cur().title.clone());
                 let mut v = bookmarks();
                 self.message = if v.iter().any(|b| b.0 == u) {
-                    "bu sayfa zaten yer imlerinde".to_string()
+                    dil!("bu sayfa zaten yer imlerinde", "this page is already bookmarked").to_string()
                 } else if u.starts_with("gez:") {
-                    "iç sayfalar yer imi olamaz".to_string()
+                    dil!("iç sayfalar yer imi olamaz", "internal pages cannot be bookmarked").to_string()
                 } else {
                     v.push((u, t));
-                    save_bookmarks(&v).map(|_| "yer imi eklendi (y: yer imleri)".to_string()).unwrap_or_else(|e| e)
+                    save_bookmarks(&v).map(|_| dil!("yer imi eklendi (y: yer imleri)", "bookmark added (y: bookmarks)").to_string()).unwrap_or_else(|e| e)
                 };
             }
             Key::Char('y') => self.internal(pages::bookmark_page()),
@@ -784,7 +785,7 @@ impl Browser {
                 let d = self.doc();
                 let label = larp::web::charset::from_content_type(&d.content_type).map(|s| s.to_string());
                 let src = larp::web::charset::decode(&d.source, label.as_deref(), true);
-                let html = format!("<title>Kaynak: {}</title><pre>\n{}</pre>", escape(&d.title), escape(&src));
+                let html = dil!(format!("<title>Kaynak: {}</title><pre>\n{}</pre>" => "<title>Source: {}</title><pre>\n{}</pre>", escape(&d.title), escape(&src)));
                 self.internal(Raw { url: Url::parse("gez:kaynak").unwrap(), content_type: "text/html; charset=utf-8".to_string(), body: html.into_bytes(), info: Vec::new() });
             }
             Key::Char('s') => self.save_link(),
@@ -799,7 +800,7 @@ impl Browser {
                 }
                 self.relayout_keep();
                 if self.message.is_empty() {
-                    self.message = if self.view.images { "resimler açık" } else { "resimler kapalı" }.to_string();
+                    self.message = if self.view.images { dil!("resimler açık", "images on") } else { dil!("resimler kapalı", "images off") }.to_string();
                 }
             }
             Key::Char('#') => {
@@ -813,7 +814,7 @@ impl Browser {
             Key::Char('c') => {
                 self.view.styles = !self.view.styles;
                 self.relayout_keep();
-                self.message = if self.view.styles { "sayfa stilleri açık" } else { "sayfa stilleri kapalı" }.to_string();
+                self.message = if self.view.styles { dil!("sayfa stilleri açık", "page styles on") } else { dil!("sayfa stilleri kapalı", "page styles off") }.to_string();
             }
             _ => {}
         }
@@ -853,7 +854,7 @@ impl Browser {
 
 /// `-`: standart girişteki HTML
 fn from_stdin() -> Raw {
-    let body = cli::read_input(None).unwrap_or_else(|e| cli::fail(format!("standart giriş: {e}")));
+    let body = cli::read_input(None).unwrap_or_else(|e| cli::fail(dil!(format!("standart giriş: {e}" => "standard input: {e}"))));
     let dir = env::current_dir().unwrap_or_default();
     let url = Url::from_user(&fs::join(&dir, "-")).unwrap();
     Raw { url, content_type: "text/html".to_string(), body, info: Vec::new() }
@@ -872,12 +873,12 @@ fn dump(mut net: Net, target: Option<Url>, view: View, width: usize, list: bool,
     };
     let mut hops = 0;
     let (d, code) = loop {
-        let bad = raw.info.iter().any(|(k, v)| k == "Durum" && !v.starts_with('2'));
+        let bad = raw.info.iter().any(|(k, v)| k == dil!("Durum", "Status") && !v.starts_with('2'));
         if bad {
-            eprintln!("gez: sunucu yanıtı: {}", raw.info[0].1);
+            dil!(eprintln!("gez: sunucu yanıtı: {}" => "gez: server response: {}", raw.info[0].1));
         }
-        if raw.info.iter().any(|(k, _)| k == "Uyarı") {
-            eprintln!("gez: yanıt yarıda kesildi, sayfa eksik");
+        if raw.info.iter().any(|(k, _)| k == dil!("Uyarı", "Warning")) {
+            dil!(eprintln!("gez: yanıt yarıda kesildi, sayfa eksik" => "gez: the response was cut short, the page is incomplete"));
         }
         if source {
             let _ = io::write_bytes(1, &raw.body);
@@ -897,7 +898,7 @@ fn dump(mut net: Net, target: Option<Url>, view: View, width: usize, list: bool,
                 }
                 None => break (d, bad as i32),
             },
-            Err(r) => cli::fail(format!("{} metin olarak gösterilemiyor ({}); indirmek için fetch kullanın", r.url, r.content_type)),
+            Err(r) => cli::fail(dil!(format!("{} metin olarak gösterilemiyor ({}); indirmek için fetch kullanın" => "{} cannot be shown as text ({}); use fetch to download it", r.url, r.content_type))),
         }
     };
     net.close();
@@ -911,7 +912,7 @@ fn main() -> i32 {
     let a = cli::parse("wcx");
     if a.help_requested() || a.free.len() > 1 {
         cli::usage(
-            "[-d [-b] [-w SÜTUN] | -k | -m | -s] [-c KÖKLER.pem] [-x VEKİL] [ADRES | DOSYA | DİZİN | -]\n  Metin tabanlı web tarayıcısı; tuşlar için içindeyken h.\n  -d  sayfayı düz metin olarak yaz ve çık (çıktı terminal değilse kendiliğinden)\n  -b  -d ile: bağlantıları numarala, adreslerini sonda listele\n  -k  -d ile: HTML kaynağını yaz\n  -w  -d ile: satır genişliği\n  -m  resimleri göster\n  -s  sayfaların kendi stillerini uygulama\n  -c  ek güvenilen kök sertifikalar (PEM)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)",
+            dil!("[-d [-b] [-w SÜTUN] | -k | -m | -s] [-c KÖKLER.pem] [-x VEKİL] [ADRES | DOSYA | DİZİN | -]\n  Metin tabanlı web tarayıcısı; tuşlar için içindeyken h.\n  -d  sayfayı düz metin olarak yaz ve çık (çıktı terminal değilse kendiliğinden)\n  -b  -d ile: bağlantıları numarala, adreslerini sonda listele\n  -k  -d ile: HTML kaynağını yaz\n  -w  -d ile: satır genişliği\n  -m  resimleri göster\n  -s  sayfaların kendi stillerini uygulama\n  -c  ek güvenilen kök sertifikalar (PEM)\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)", "[-d [-b] [-w COLUMNS] | -k | -m | -s] [-c ROOTS.pem] [-x PROXY] [ADDRESS | FILE | DIRECTORY | -]\n  Text-mode web browser; press h inside for the keys.\n  -d  print the page as plain text and exit (automatic if the output is not a terminal)\n  -b  with -d: number the links and list their addresses at the end\n  -k  with -d: print the HTML source\n  -w  with -d: line width\n  -m  show images\n  -s  ignore the pages' own styles\n  -c  extra trusted root certificates (PEM)\n  -x  proxy server (http://name:port); https_proxy / http_proxy if not given\n  --guvensiz  do not verify certificates (for testing only)"),
         );
         return if a.help_requested() { 0 } else { 2 };
     }
@@ -924,7 +925,7 @@ fn main() -> i32 {
     let view = View { styles: !a.has('s'), numbers: a.has('b'), images: a.has('m'), wide: false };
     if text {
         if target.is_none() && !stdin {
-            cli::fail("adres gerekli");
+            cli::fail(dil!("adres gerekli", "address required"));
         }
         let auto = if tty::is_tty(1) { tty::size().0 } else { 80 };
         return dump(net, target, View { images: false, ..view }, a.num('w', auto as i64).clamp(1, 1000) as usize, a.has('b'), a.has('k'));

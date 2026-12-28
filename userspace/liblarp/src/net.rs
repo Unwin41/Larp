@@ -1,5 +1,6 @@
 //! Ağ: TCP/UDP/ICMP soketleri, ad çözümleme, arayüz bilgisi.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -46,9 +47,9 @@ pub fn resolve(name: &str) -> Result<Addr> {
 pub fn resolve_error(e: crate::Error) -> &'static str {
     use larp_abi::errno::*;
     match e.code() {
-        ENOENT => "böyle bir ana makine yok",
-        ETIMEDOUT => "DNS sunucusu yanıt vermedi",
-        ENETUNREACH => "ağ bağlantısı yok",
+        ENOENT => dil!("böyle bir ana makine yok", "no such host"),
+        ETIMEDOUT => dil!("DNS sunucusu yanıt vermedi", "the DNS server did not respond"),
+        ENETUNREACH => dil!("ağ bağlantısı yok", "no network connection"),
         _ => e.describe(),
     }
 }
@@ -83,25 +84,25 @@ impl IfaceConf {
     pub fn parse(words: &[&str]) -> core::result::Result<IfaceConf, alloc::string::String> {
         use alloc::format;
         let (Some(name), Some(what)) = (words.first(), words.get(1)) else {
-            return Err("arayüz ve ayar gerekli".into());
+            return Err(dil!("arayüz ve ayar gerekli", "interface and setting required").into());
         };
-        let index = name.strip_prefix("eth").and_then(|x| x.parse().ok()).ok_or_else(|| format!("{name}: bilinmeyen arayüz"))?;
+        let index = name.strip_prefix("eth").and_then(|x| x.parse().ok()).ok_or_else(|| dil!(format!("{name}: bilinmeyen arayüz" => "{name}: unknown interface")))?;
         if *what == "dhcp" {
             if words.len() > 2 {
-                return Err(format!("bilinmeyen seçenek: {}", words[2]));
+                return Err(dil!(format!("bilinmeyen seçenek: {}" => "unknown option: {}", words[2])));
             }
             return Ok(IfaceConf { index, fixed: None });
         }
         let (addr, prefix) = what.split_once('/').unwrap_or((what, "24"));
-        let ip = parse_ip(addr).ok_or_else(|| format!("{addr}: geçersiz adres"))?;
-        let bits: u32 = prefix.parse().ok().filter(|b| (1..=32).contains(b)).ok_or_else(|| format!("/{prefix}: geçersiz önek"))?;
+        let ip = parse_ip(addr).ok_or_else(|| dil!(format!("{addr}: geçersiz adres" => "{addr}: invalid address")))?;
+        let bits: u32 = prefix.parse().ok().filter(|b| (1..=32).contains(b)).ok_or_else(|| dil!(format!("/{prefix}: geçersiz önek" => "/{prefix}: invalid prefix")))?;
         let (mut gw, mut dns) = ([0u8; 4], [0u8; 4]);
         for pair in words[2..].chunks(2) {
-            let v = pair.get(1).and_then(|v| parse_ip(v)).ok_or_else(|| format!("{}: adres bekleniyordu", pair[0]))?;
+            let v = pair.get(1).and_then(|v| parse_ip(v)).ok_or_else(|| dil!(format!("{}: adres bekleniyordu" => "{}: address expected", pair[0])))?;
             match pair[0] {
                 "gw" | "ag-gecidi" => gw = v,
                 "dns" => dns = v,
-                o => return Err(format!("bilinmeyen seçenek: {o}")),
+                o => return Err(dil!(format!("bilinmeyen seçenek: {o}" => "unknown option: {o}"))),
             }
         }
         Ok(IfaceConf { index, fixed: Some((ip, bits, gw, dns)) })

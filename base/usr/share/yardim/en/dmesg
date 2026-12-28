@@ -1,0 +1,16 @@
+NAME
+    dmesg - shows the kernel log
+
+USAGE
+    dmesg
+
+DESCRIPTION
+    Shows the messages the kernel has written since it started. Kernel
+    messages are in Turkish.
+
+EXAMPLES
+    dmesg | grep -i usb
+    dmesg | less
+
+SEE ALSO
+    larp-rapor

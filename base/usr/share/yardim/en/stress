@@ -1,0 +1,25 @@
+NAME
+    stress - endurance test
+
+USAGE
+    stress [-q] [-v] [-r rounds] [-t tests] [--bellek MiB]
+
+DESCRIPTION
+    Runs tests that push the kernel: process creation, pipes, memory, threads,
+    priorities, FPU, TCP and UDP, and checks for memory leaks at the end.
+    `--bellek N` takes N MiB of memory, fills every page and verifies it (to
+    test swap). The report is in Turkish.
+
+OPTIONS
+    -q          print only errors and the summary
+    -v          print the memory state after each round
+    -r rounds   number of rounds
+    -t tests    only these (comma separated): fpu,thread,oncelik,surec,boru,bellek,tcp,udp
+    --bellek N  take N MiB and verify it
+
+EXAMPLES
+    stress -r 5 -q
+    stress --bellek 200
+
+SEE ALSO
+    systest, free

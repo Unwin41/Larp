@@ -1,0 +1,24 @@
+NAME
+    find - searches a directory tree for files
+
+USAGE
+    find [path...] [-name pattern] [-iname pattern] [-type f|d] [-maxdepth n]
+
+DESCRIPTION
+    Walks all subdirectories of the given paths (or the current directory) and
+    prints the paths that match. Patterns can use `*`, `?` and `[a-z]`; quote
+    them so that the shell does not expand them.
+
+OPTIONS
+    -name pattern   file name matches the pattern
+    -iname pattern  the same, ignoring case
+    -type f|d       only files (f) or directories (d)
+    -maxdepth n     go down at most n levels
+
+EXAMPLES
+    find / -name '*.wav'
+    find . -type d -maxdepth 2
+    find /mnt -iname 'report*'
+
+SEE ALSO
+    grep, ls, tree

@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs, println};
 
 larp::main!(main);
@@ -13,7 +14,7 @@ fn main() -> i32 {
         Err(e) => cli::fail(e),
     };
     let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
-    println!("\x1b[1m{:<12} {:>10}  {:<6} {:<20} {}\x1b[0m", "AD", "BOYUT", "TÜR", "BAĞLAMA", "MODEL");
+    println!("\x1b[1m{:<12} {:>10}  {:<6} {:<20} {}\x1b[0m", dil!("AD", "NAME"), dil!("BOYUT", "SIZE"), dil!("TÜR", "TYPE"), dil!("BAĞLAMA", "MOUNT"), "MODEL");
     let lines: larp::Vec<&str> = disks.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         let f: larp::Vec<&str> = l.split_whitespace().collect();

@@ -1,0 +1,19 @@
+NAME
+    echo - prints its arguments
+
+USAGE
+    echo [-n] [-e] [argument...]
+
+DESCRIPTION
+    Prints the arguments with one space between them.
+
+OPTIONS
+    -n    do not add a line end
+    -e    interpret escapes such as \n and \t
+
+EXAMPLES
+    echo Hello world
+    echo -n 'no line end'
+
+SEE ALSO
+    printf (lsh), cat

@@ -1,0 +1,28 @@
+NAME
+    test - checks a condition
+
+USAGE
+    test expression
+    [ expression ]
+
+DESCRIPTION
+    Exits with 0 if the condition is true and 1 if it is false; used with `if`
+    in scripts. The built-in `test`/`[` of lsh supports everything below;
+    /bin/test knows only -e -f -d -s -z -n and the comparisons.
+
+    Expressions:
+      -e path / -f path / -d path   exists / regular file / directory
+      -s path                       not empty      -r -w -x path   permissions
+      -L path                       symbolic link  -t fd           a terminal
+      a -nt b / a -ot b             a is newer / older than b
+      -z string / -n string         empty / not empty
+      a = b, a != b                 strings equal / different
+      a -eq b (-ne -lt -le -gt -ge)   compare numbers
+      ! expr, expr -a expr, expr -o expr, ( expr )
+
+EXAMPLES
+    if [ -f /etc/motd ]; then cat /etc/motd; fi
+    [ "$a" -gt 10 ] && echo big
+
+SEE ALSO
+    lsh

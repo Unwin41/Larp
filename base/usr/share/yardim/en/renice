@@ -1,0 +1,15 @@
+NAME
+    renice - changes the priority of a running process
+
+USAGE
+    renice N PID...
+    renice N -t TID...
+
+DESCRIPTION
+    Sets the priority of processes (or of threads with `-t`) to N.
+
+EXAMPLES
+    renice 5 42
+
+SEE ALSO
+    nice, top

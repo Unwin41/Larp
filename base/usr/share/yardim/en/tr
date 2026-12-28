@@ -1,0 +1,26 @@
+NAME
+    tr - translates or deletes characters
+
+USAGE
+    tr [-c] [-d] [-s] SET1 [SET2]
+
+DESCRIPTION
+    Replaces every character of standard input found in SET1 with the matching
+    one in SET2. Sets can use ranges (`a-z`), escapes (`\n`, `\t`) and classes
+    (`[:upper:]`, `[:lower:]`, `[:digit:]`, `[:space:]`, `[:alpha:]`,
+    `[:alnum:]`, `[:punct:]`). `[:lower:]` → `[:upper:]` handles Turkish
+    letters correctly (ı→I, i→İ).
+
+OPTIONS
+    -d    delete the characters in SET1
+    -s    squeeze repeated characters into one
+    -c    use the complement of SET1 (characters not in it)
+
+EXAMPLES
+    echo hello | tr a-z A-Z
+    tr -d '\r' < windows.txt > unix.txt
+    echo 'a   b    c' | tr -s ' '
+    tr -cd '0-9' < text.txt
+
+SEE ALSO
+    sed, cut

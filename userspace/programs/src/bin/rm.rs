@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs};
 
 larp::main!(main);
@@ -15,7 +16,7 @@ fn remove(path: &str, recursive: bool, verbose: bool) -> larp::Result<()> {
     }
     fs::remove(path)?;
     if verbose {
-        larp::println!("silindi: {path}");
+        dil!(larp::println!("silindi: {path}" => "deleted: {path}"));
     }
     Ok(())
 }
@@ -23,7 +24,7 @@ fn remove(path: &str, recursive: bool, verbose: bool) -> larp::Result<()> {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.is_empty() || a.help_requested() {
-        cli::usage("[-r (dizinlerle birlikte)] [-f (hataları yok say)] [-v] yol...");
+        cli::usage(dil!("[-r (dizinlerle birlikte)] [-f (hataları yok say)] [-v] yol...", "[-r (with directories)] [-f (ignore errors)] [-v] path..."));
         return 1;
     }
     let recursive = a.has('r') || a.has('R');
@@ -32,19 +33,19 @@ fn main() -> i32 {
     for p in &a.free {
         let p = p.trim_end_matches('/');
         if p.is_empty() || p == "." || p == ".." {
-            cli::error(larp::format_args!("'{p}' silinemez"));
+            cli::error(dil!(larp::format!("'{p}' silinemez" => "'{p}' cannot be deleted")));
             status = 1;
             continue;
         }
         if fs::symlink_metadata(p).is_err() {
             if !force {
-                cli::error(larp::format_args!("{p}: böyle bir dosya ya da dizin yok"));
+                cli::error(dil!(larp::format!("{p}: böyle bir dosya ya da dizin yok" => "{p}: no such file or directory")));
                 status = 1;
             }
             continue;
         }
         if fs::is_real_dir(p) && !recursive {
-            cli::error(larp::format_args!("{p}: bir dizin (-r kullanın)"));
+            cli::error(dil!(larp::format!("{p}: bir dizin (-r kullanın)" => "{p}: is a directory (use -r)")));
             status = 1;
             continue;
         }

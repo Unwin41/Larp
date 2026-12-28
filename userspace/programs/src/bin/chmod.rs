@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use larp::users;
 use larp::{cli, fs};
 
@@ -63,7 +64,7 @@ fn apply(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
 
 fn change(path: &str, spec: &str, recursive: bool, status: &mut i32) {
     let Ok(st) = fs::metadata(path) else {
-        cli::error(larp::format_args!("{path}: bulunamadı"));
+        cli::error(dil!(larp::format!("{path}: bulunamadı" => "{path}: not found")));
         *status = 1;
         return;
     };
@@ -76,7 +77,7 @@ fn change(path: &str, spec: &str, recursive: bool, status: &mut i32) {
             }
         }
         None => {
-            cli::error(larp::format_args!("geçersiz kip: {spec}"));
+            cli::error(dil!(larp::format!("geçersiz kip: {spec}" => "invalid mode: {spec}")));
             *status = 2;
             return;
         }
@@ -95,7 +96,7 @@ fn change(path: &str, spec: &str, recursive: bool, status: &mut i32) {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() || a.free.len() < 2 {
-        cli::usage("[-R] kip dosya...   (kip: 755, u+x, go-w, a=r...)");
+        cli::usage(dil!("[-R] kip dosya...   (kip: 755, u+x, go-w, a=r...)", "[-R] mode file...   (mode: 755, u+x, go-w, a=r...)"));
         return if a.help_requested() { 0 } else { 2 };
     }
     let mut status = 0;

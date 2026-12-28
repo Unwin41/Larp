@@ -1,0 +1,46 @@
+NAME
+    sed - stream editor
+
+USAGE
+    sed [-n] [-E] [-i[suffix]] [-s] [-z] [-e script | -f file | script] [file...]
+
+DESCRIPTION
+    Reads the input line by line, applies the commands in the script and prints
+    the result. A command can start with an address: a line number, `$` (the
+    last line), `/regular expression/`, `first~step`, or a range `a1,a2` or
+    `a1,+N`; `!` after the address inverts it. Commands are separated by `;` or
+    line ends and grouped with `{ }`.
+
+    Commands:
+      s/pattern/new/flags      replace (flags: g all, N the Nth, p print, I ignore
+                               case, w file); in the new text & is the match, \1-\9
+                               groups, \n a line end, \U \L \u \l \E change case
+      y/abc/xyz/   translate characters   d   delete          p   print
+      a text       append after           i text   insert before
+      c text       replace the line       =   print the line number
+      n / N        read the next line / append it to the pattern space
+      D / P        delete / print the first line
+      h H g G x    hold space: copy, append, get, get appended, exchange
+      :label  b label  t label  T label   branches
+      q / Q        quit (printing / not printing)
+      r file  w file   read / write a file   l   show invisible characters
+
+OPTIONS
+    -n           do not print lines by default (only those printed with p)
+    -E, -r       extended regular expressions (default: basic, BRE)
+    -e script    add a piece of script (can be repeated)
+    -f file      read the script from a file
+    -i[suffix]   edit the file in place; with a suffix keep the old one
+    -s           treat files separately ($ is the end of each)
+    -z           use NUL as the line separator
+
+EXAMPLES
+    sed 's/old/new/g' file
+    sed -n '10,20p' long.txt
+    sed '/^#/d' settings.conf
+    sed -i.bak 's/8080/80/' /etc/server.conf
+    sed -E 's/([0-9]+)-([0-9]+)/\2-\1/'
+    sed '$!N;s/\n/ /'           join pairs of lines
+
+SEE ALSO
+    grep, tr, cut, diff

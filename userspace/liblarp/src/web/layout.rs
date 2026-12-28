@@ -5,6 +5,7 @@
 //! yazılır. Sonuçtaki parçalar bağlantı, form alanı ve resim numaralarını taşır,
 //! çizim ve gezinme bunları kullanır.
 
+use crate::dil;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -89,9 +90,9 @@ impl Page {
             out.push('\n');
         }
         if links && !self.links.is_empty() {
-            out.push_str("\nBağlantılar:\n");
+            out.push_str(dil!("\nBağlantılar:\n", "\nLinks:\n"));
             for (i, u) in self.links.iter().enumerate() {
-                let u = u.as_ref().map(|u| u.to_string()).unwrap_or_else(|| "(geçersiz adres)".to_string());
+                let u = u.as_ref().map(|u| u.to_string()).unwrap_or_else(|| dil!("(geçersiz adres)", "(invalid address)").to_string());
                 out.push_str(&alloc::format!("{:>4}. {u}\n", i + 1));
             }
         }
@@ -1014,7 +1015,7 @@ impl Layout<'_> {
                 f.flush_word();
             }
             FieldKind::Select { .. } => f.atom(&alloc::format!("[{} ▾]", clip(&fd.display(), room.min(50))), &c),
-            FieldKind::File => f.atom("[dosya seçme desteklenmiyor]", &c),
+            FieldKind::File => f.atom(dil!("[dosya seçme desteklenmiyor]", "[choosing files is not supported]"), &c),
             _ => {
                 let size = fd.size.min(room);
                 let v = fd.display();
@@ -1042,8 +1043,8 @@ impl Layout<'_> {
         let kind = match tag {
             "video" => "video",
             "audio" => "ses",
-            "embed" => "gömülü",
-            _ => "çerçeve",
+            "embed" => dil!("gömülü", "embedded"),
+            _ => dil!("çerçeve", "frame"),
         };
         let id = self.link(src);
         let name = ["title", "aria-label", "name"].iter().find_map(|a| doc.attr(n, a)).map(squeeze).filter(|s| !s.is_empty());

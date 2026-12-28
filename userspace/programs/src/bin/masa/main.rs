@@ -24,6 +24,7 @@ extern crate alloc;
 
 mod remote;
 
+use larp::dil;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -101,7 +102,7 @@ fn battery_summary() -> String {
     if n == 0 {
         return String::new();
     }
-    alloc::format!("Pil %{}{}", total / n, if charging { " (şarjda)" } else { "" })
+    dil!(alloc::format!("Pil %{}{}" => "Battery {}%{}", total / n, if charging { dil!(" (şarjda)", " (charging)") } else { "" }))
 }
 
 fn vol_rect_at(right: i32) -> Rect {
@@ -137,7 +138,7 @@ fn draw_speaker(c: &mut Canvas, r: Rect, vol: u32, muted: bool) {
             }
         }
     }
-    let t = alloc::format!("%{vol}");
+    let t = dil!(alloc::format!("%{}" => "{}%", vol));
     c.text(x + 29, r.y + 4, &t, if vol == 0 { MUTED } else { TEXT_DIM }, Font::Regular);
 }
 
@@ -149,17 +150,19 @@ enum Launch {
     Readme,
 }
 
-const DESK_ICONS: [(Icon, &str, Launch); 9] = [
+fn desk_icons() -> [(Icon, &'static str, Launch); 9] {
+    [
     (Icon::Terminal, "Terminal", Launch::App(AppKind::Terminal)),
-    (Icon::Folder, "Dosyalar", Launch::App(AppKind::Files)),
-    (Icon::Notepad, "Not Defteri", Launch::App(AppKind::Notepad)),
-    (Icon::Image, "Resimler", Launch::App(AppKind::Images)),
-    (Icon::Settings, "Ayarlar", Launch::App(AppKind::Settings)),
-    (Icon::TextFile, "BENİOKU", Launch::Readme),
-    (Icon::About, "Larp Hakkında", Launch::App(AppKind::About)),
-    (Icon::Globe, "Tarayıcı", Launch::App(AppKind::Browser)),
+    (Icon::Folder, dil!("Dosyalar", "Files"), Launch::App(AppKind::Files)),
+    (Icon::Notepad, dil!("Not Defteri", "Notepad"), Launch::App(AppKind::Notepad)),
+    (Icon::Image, dil!("Resimler", "Pictures"), Launch::App(AppKind::Images)),
+    (Icon::Settings, dil!("Ayarlar", "Settings"), Launch::App(AppKind::Settings)),
+    (Icon::TextFile, dil!("BENİOKU", "READ ME"), Launch::Readme),
+    (Icon::About, dil!("Larp Hakkında", "About Larp"), Launch::App(AppKind::About)),
+    (Icon::Globe, dil!("Tarayıcı", "Browser"), Launch::App(AppKind::Browser)),
     (Icon::Doom, "DOOM", Launch::App(AppKind::Doom)),
-];
+]
+}
 
 /// Sanal masaüstü sayısı
 const DESKS: u8 = 4;
@@ -181,27 +184,29 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 19] = [
+fn menu() -> [MenuItem; 19] {
+    [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
-    MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
-    MenuItem::Launch(Icon::Globe, "Tarayıcı", AppKind::Browser),
-    MenuItem::Launch(Icon::Notepad, "Not Defteri", AppKind::Notepad),
-    MenuItem::Launch(Icon::Image, "Resim Görüntüleyici", AppKind::Images),
-    MenuItem::Launch(Icon::Music, "Müzik Çalar", AppKind::Music),
-    MenuItem::Launch(Icon::Clock, "Saat ve Takvim", AppKind::Clock),
-    MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
+    MenuItem::Launch(Icon::Folder, dil!("Dosyalar", "Files"), AppKind::Files),
+    MenuItem::Launch(Icon::Globe, dil!("Tarayıcı", "Browser"), AppKind::Browser),
+    MenuItem::Launch(Icon::Notepad, dil!("Not Defteri", "Notepad"), AppKind::Notepad),
+    MenuItem::Launch(Icon::Image, dil!("Resim Görüntüleyici", "Image Viewer"), AppKind::Images),
+    MenuItem::Launch(Icon::Music, dil!("Müzik Çalar", "Music Player"), AppKind::Music),
+    MenuItem::Launch(Icon::Clock, dil!("Saat ve Takvim", "Clock and Calendar"), AppKind::Clock),
+    MenuItem::Launch(Icon::Calculator, dil!("Hesap Makinesi", "Calculator"), AppKind::Calculator),
     MenuItem::Launch(Icon::Doom, "DOOM", AppKind::Doom),
-    MenuItem::Launch(Icon::Screenshot, "Ekran Görüntüsü", AppKind::Screenshot),
-    MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
-    MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
-    MenuItem::Launch(Icon::About, "Larp Hakkında", AppKind::About),
+    MenuItem::Launch(Icon::Screenshot, dil!("Ekran Görüntüsü", "Screenshot"), AppKind::Screenshot),
+    MenuItem::Launch(Icon::Monitor, dil!("Sistem İzleyici", "System Monitor"), AppKind::Monitor),
+    MenuItem::Launch(Icon::Settings, dil!("Ayarlar", "Settings"), AppKind::Settings),
+    MenuItem::Launch(Icon::About, dil!("Larp Hakkında", "About Larp"), AppKind::About),
     MenuItem::Sep,
     MenuItem::Lock,
     MenuItem::Sep,
-    MenuItem::Quit(Icon::Logout, "Oturumu kapat", Quit::Logout),
-    MenuItem::Quit(Icon::Reboot, "Yeniden başlat", Quit::Reboot),
-    MenuItem::Quit(Icon::Power, "Bilgisayarı kapat", Quit::Shutdown),
-];
+    MenuItem::Quit(Icon::Logout, dil!("Oturumu kapat", "Log out"), Quit::Logout),
+    MenuItem::Quit(Icon::Reboot, dil!("Yeniden başlat", "Restart"), Quit::Reboot),
+    MenuItem::Quit(Icon::Power, dil!("Bilgisayarı kapat", "Shut down"), Quit::Shutdown),
+]
+}
 const MENU_ITEM_H: i32 = 32;
 const MENU_SEP_H: i32 = 11;
 const MENU_W: i32 = 236;
@@ -514,6 +519,13 @@ impl Desk {
         if key.is_empty() || key.contains(['=', '\n']) || value.contains('\n') {
             return;
         }
+        if key == "dil" {
+            // Dil makine genelindedir (/etc/dil); burada yalnızca yeniden okunur.
+            larp::system::load_language();
+            self.update_status();
+            self.reload_wallpaper(); // simge adları duvar kâğıdına çizilidir
+            return;
+        }
         match self.config.iter_mut().find(|(k, _)| k == key) {
             Some(e) => e.1 = String::from(value),
             None => self.config.push((String::from(key), String::from(value))),
@@ -562,7 +574,7 @@ impl Desk {
                     c
                 }
                 Err(e) => {
-                    self.notify(String::from("Duvar kâğıdı açılamadı"), alloc::format!("{}: {e}", larp::fs::file_name(p)));
+                    self.notify(String::from(dil!("Duvar kâğıdı açılamadı", "Could not open the wallpaper")), alloc::format!("{}: {e}", larp::fs::file_name(p)));
                     gui::theme::default_wallpaper(self.sw, self.sh)
                 }
             },
@@ -599,8 +611,8 @@ impl Desk {
         match process::Command::new(&path).args(args.iter().copied()).spawn() {
             Ok(c) => reap_later(c.pid),
             Err(e) => {
-                let msg = alloc::format!("{prog} başlatılamadı: {}", e.describe());
-                self.notify(String::from("Hata"), msg);
+                let msg = dil!(alloc::format!("{prog} başlatılamadı: {}" => "could not start {prog}: {}", e.describe()));
+                self.notify(String::from(dil!("Hata", "Error")), msg);
             }
         }
     }
@@ -857,7 +869,7 @@ impl Desk {
     fn launch(&mut self, l: Launch) {
         match l {
             Launch::App(k) => self.open(k),
-            Launch::Readme => self.spawn("notdefteri", &["/home/larp/BENIOKU.txt"]),
+            Launch::Readme => self.spawn("notdefteri", &[dil!("/home/larp/BENIOKU.txt", "/home/larp/README.txt")]),
         }
     }
 
@@ -953,14 +965,14 @@ impl Desk {
 
     /// Alçak ekranlarda (800x600) menünün sonu taşmasın diye satırlar sıkışır.
     fn menu_item_h(&self) -> i32 {
-        let seps = MENU.iter().filter(|m| matches!(m, MenuItem::Sep)).count() as i32;
+        let seps = menu().iter().filter(|m| matches!(m, MenuItem::Sep)).count() as i32;
         let room = self.sh - PANEL_H - 6 - 12 - 6 - seps * MENU_SEP_H;
-        (room / (MENU.len() as i32 - seps)).clamp(20, MENU_ITEM_H)
+        (room / (menu().len() as i32 - seps)).clamp(20, MENU_ITEM_H)
     }
 
     fn menu_rect(&self) -> Rect {
         let item = self.menu_item_h();
-        let h: i32 = MENU.iter().map(|m| if matches!(m, MenuItem::Sep) { MENU_SEP_H } else { item }).sum();
+        let h: i32 = menu().iter().map(|m| if matches!(m, MenuItem::Sep) { MENU_SEP_H } else { item }).sum();
         Rect::new(6, PANEL_H + 6, MENU_W, h + 12)
     }
 
@@ -968,7 +980,7 @@ impl Desk {
         let m = self.menu_rect();
         let item = self.menu_item_h();
         let mut y = m.y + 6;
-        MENU.iter()
+        menu().iter()
             .map(|it| {
                 let h = if matches!(it, MenuItem::Sep) { MENU_SEP_H } else { item };
                 let r = Rect::new(m.x + 6, y, m.w - 12, h);
@@ -987,7 +999,7 @@ impl Desk {
             let m = self.menu_rect();
             if m.contains(x, y) {
                 let idx = self.menu_item_rects().iter().position(|r| r.contains(x, y));
-                let idx = idx.filter(|&i| !matches!(MENU[i], MenuItem::Sep));
+                let idx = idx.filter(|&i| !matches!(menu()[i], MenuItem::Sep));
                 return Hit::Menu(idx);
             }
         }
@@ -1064,7 +1076,7 @@ impl Desk {
             }
             return Hit::Client(w.id);
         }
-        for i in 0..DESK_ICONS.len() {
+        for i in 0..desk_icons().len() {
             if self.icon_rect(i).contains(x, y) {
                 return Hit::Icon(i);
             }
@@ -1280,7 +1292,7 @@ impl Desk {
 
     fn activate_menu(&mut self, i: usize) {
         self.set_menu(false);
-        match MENU[i] {
+        match menu()[i] {
             MenuItem::Launch(_, _, k) => self.open(k),
             MenuItem::Quit(_, _, q) => self.quit = Some(q),
             MenuItem::Lock => self.lock_screen(),
@@ -1344,7 +1356,7 @@ impl Desk {
                 let r = self.icon_rect(i);
                 self.damage(r);
                 if double {
-                    self.launch(DESK_ICONS[i].2);
+                    self.launch(desk_icons()[i].2);
                 }
             }
             Hit::Title(id) => {
@@ -1571,7 +1583,7 @@ impl Desk {
                 return;
             }
             if self.menu {
-                let items: Vec<usize> = (0..MENU.len()).filter(|&i| !matches!(MENU[i], MenuItem::Sep)).collect();
+                let items: Vec<usize> = (0..menu().len()).filter(|&i| !matches!(menu()[i], MenuItem::Sep)).collect();
                 let pos = self.menu_hover.and_then(|h| items.iter().position(|&i| i == h));
                 match ev.code {
                     key::ESC => self.set_menu(false),
@@ -1624,7 +1636,7 @@ impl Desk {
             };
             self.cpu_prev = (b, tt);
             let mem = if si.total_memory > 0 { si.total_memory.saturating_sub(si.free_memory + si.cache_memory) * 100 / si.total_memory } else { 0 };
-            stats = alloc::format!("İşlemci %{}   Bellek %{}", cpu.min(100), mem);
+            stats = dil!(alloc::format!("İşlemci %{}   Bellek %{}" => "CPU {}%   Memory {}%", cpu.min(100), mem));
         }
         // Pil (ACPI): 20 saniyede bir okunur.
         let now = larp::time::uptime_ms();
@@ -1908,7 +1920,7 @@ impl Desk {
         self.set_menu(false);
         self.drag = None;
         self.dnd = None;
-        let mut input = TextInput::new("Parola");
+        let mut input = TextInput::new(dil!("Parola", "Password"));
         input.password = true;
         input.focused = true;
         self.lock = Some(LockScreen { input, msg: String::new() });
@@ -1922,13 +1934,13 @@ impl Desk {
             gui::widgets::InputEvent::Submit => {
                 let pw = core::mem::take(&mut l.input.text);
                 l.input.set_text("");
-                l.msg = String::from("Denetleniyor…");
+                l.msg = String::from(dil!("Denetleniyor…", "Checking…"));
                 self.damage_all();
                 self.present();
                 if check_password(&pw) {
                     self.lock = None;
                 } else if let Some(l) = &mut self.lock {
-                    l.msg = String::from("Parola yanlış");
+                    l.msg = String::from(dil!("Parola yanlış", "Wrong password"));
                 }
             }
             gui::widgets::InputEvent::Cancel => {
@@ -1967,9 +1979,9 @@ impl Desk {
             l.input.rect = Rect::new(cx - 140, cy + 80, 280, 38);
             l.input.paint(c);
             let (msg, col) = if l.msg.is_empty() {
-                ("Kilidi açmak için parolanızı yazıp Enter'a basın", MUTED)
+                (dil!("Kilidi açmak için parolanızı yazıp Enter'a basın", "Type your password and press Enter to unlock"), MUTED)
             } else {
-                (l.msg.as_str(), if l.msg.starts_with("Parola") { RED } else { TEXT_DIM })
+                (l.msg.as_str(), if l.msg.starts_with(dil!("Parola", "Password")) { RED } else { TEXT_DIM })
             };
             let mw = Font::Small.width(msg);
             c.text(cx - mw / 2, cy + 130, msg, col, Font::Small);
@@ -2043,11 +2055,11 @@ impl Desk {
         match larp::fs::write(&path, &png) {
             Ok(()) => {
                 sound("deklansor", false);
-                self.notify(String::from("Ekran görüntüsü kaydedildi"), alloc::format!("Resimler/{name}"));
+                self.notify(String::from(dil!("Ekran görüntüsü kaydedildi", "Screenshot saved")), alloc::format!("Resimler/{name}"));
                 self.finish_capture(Some(path));
             }
             Err(e) => {
-                self.notify(String::from("Ekran görüntüsü kaydedilemedi"), alloc::format!("{e}"));
+                self.notify(String::from(dil!("Ekran görüntüsü kaydedilemedi", "Could not save the screenshot")), alloc::format!("{e}"));
                 self.finish_capture(None);
             }
         }
@@ -2093,7 +2105,7 @@ impl Desk {
             }
             None => {
                 b.blend(scr, 0x000000, 100);
-                let msg = "Kaydedilecek bölgeyi fareyle seçin — Esc ya da sağ tık iptal eder";
+                let msg = dil!("Kaydedilecek bölgeyi fareyle seçin — Esc ya da sağ tık iptal eder", "Drag to select the area to save — Esc or right-click cancels");
                 let w = Font::Regular.width(msg) + 32;
                 let r = Rect::new((self.sw - w) / 2, PANEL_H + 40, w, 40);
                 b.round_rect(r, 10, SURFACE_2);
@@ -2193,13 +2205,13 @@ impl Desk {
         shadow(c, m, 8);
         c.round_rect(m, 12, BORDER);
         c.round_rect(m.inset(1), 11, WIN_BG);
-        for (i, (it, r)) in MENU.iter().zip(items.iter()).enumerate() {
+        for (i, (it, r)) in menu().iter().zip(items.iter()).enumerate() {
             match *it {
                 MenuItem::Sep => c.hline(r.x + 8, r.y + r.h / 2, r.w - 16, HAIRLINE),
                 MenuItem::Launch(..) | MenuItem::Quit(..) | MenuItem::Lock => {
                     let (icon, label) = match *it {
                         MenuItem::Launch(i, l, _) | MenuItem::Quit(i, l, _) => (i, l),
-                        _ => (Icon::Lock, "Ekranı kilitle"),
+                        _ => (Icon::Lock, dil!("Ekranı kilitle", "Lock screen")),
                     };
                     if self.menu_hover == Some(i) {
                         c.round_rect(*r, 8, SELECTION);
@@ -2363,7 +2375,7 @@ fn icon_cell(i: usize, sh: i32) -> Rect {
 
 /// Masaüstü simgelerini duvar kâğıdının üstüne işler.
 fn draw_desk_icons(c: &mut Canvas, h: i32) {
-    for (i, (icon, label, _)) in DESK_ICONS.iter().enumerate() {
+    for (i, (icon, label, _)) in desk_icons().iter().enumerate() {
         let cell = icon_cell(i, h);
         icons::draw(c, *icon, cell.x + (cell.w - 48) / 2, cell.y + 6, 48);
         icons::label(c, Rect::new(cell.x, cell.y + 58, cell.w, 22), label, WHITE);
@@ -2441,18 +2453,18 @@ fn main() -> i32 {
     let fb = match Framebuffer::open() {
         Ok(fb) => fb,
         Err(e) => {
-            eprintln!("masa: ekran açılamadı: {}", e.describe());
+            dil!(eprintln!("masa: ekran açılamadı: {}" => "masa: could not open the display: {}", e.describe()));
             return 1;
         }
     };
     if fb.info.bpp < 24 {
-        eprintln!("masa: desteklenmeyen ekran biçimi ({} bit)", fb.info.bpp);
+        dil!(eprintln!("masa: desteklenmeyen ekran biçimi ({} bit)" => "masa: unsupported display format ({} bits)", fb.info.bpp));
         return 1;
     }
     let input = match Input::grab() {
         Ok(i) => i,
         Err(e) => {
-            eprintln!("masa: klavye/fare devralınamadı: {} (masaüstü zaten açık mı?)", e.describe());
+            dil!(eprintln!("masa: klavye/fare devralınamadı: {} (masaüstü zaten açık mı?)" => "masa: could not take over the keyboard and mouse: {} (is the desktop already running?)", e.describe()));
             return 1;
         }
     };
@@ -2462,7 +2474,7 @@ fn main() -> i32 {
     let listener = match larp::local::Listener::bind(gui::proto::SOCKET) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("masa: pencere soketi açılamadı: {} (masaüstü zaten açık mı?)", e.describe());
+            dil!(eprintln!("masa: pencere soketi açılamadı: {} (masaüstü zaten açık mı?)" => "masa: could not open the window socket: {} (is the desktop already running?)", e.describe()));
             return 1;
         }
     };

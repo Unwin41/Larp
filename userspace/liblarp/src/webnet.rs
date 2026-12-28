@@ -6,6 +6,7 @@
 //! [`Net::fetch_with`] ile başka iş parçacığından; kopan bağlantılarda zaman
 //! aşımı.
 
+use crate::dil;
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
@@ -188,7 +189,7 @@ fn proxy_addr(p: &str) -> Result<(String, u16), Fail> {
     let full = if p.contains("://") { p.to_string() } else { format!("http://{p}") };
     match Url::parse(&full) {
         Some(u) if u.scheme == "http" => Ok((u.host.clone(), u.port_or_default())),
-        _ => Err(format!("geçersiz vekil: {p} (http://ad:port bekleniyordu)").into()),
+        _ => Err(dil!(format!("geçersiz vekil: {p} (http://ad:port bekleniyordu)" => "invalid proxy: {p} (expected http://name:port)")).into()),
     }
 }
 
@@ -222,7 +223,7 @@ impl Net {
         if self.ctl.is_cancelled() {
             Fail::Cancelled
         } else if self.ctl.timed_out.get() {
-            Fail::Message("sunucu yanıt vermiyor (zaman aşımı)".to_string())
+            Fail::Message(dil!("sunucu yanıt vermiyor (zaman aşımı)", "the server is not responding (timed out)").to_string())
         } else {
             Fail::Message(msg)
         }
@@ -252,7 +253,7 @@ impl Net {
         let port = url.port_or_default();
         let proxy = self.proxy_for(https)?;
         let (h, p) = proxy.clone().unwrap_or((url.host.clone(), port));
-        ui(&format!("{h} adresine bağlanılıyor…"));
+        ui(&dil!(format!("{h} adresine bağlanılıyor…" => "connecting to {h}…")));
         let name = h.clone();
         let res = self.background(IDLE_MS, move || {
             let ips = crate::net::resolve_all(&name).map_err(|e| crate::net::resolve_error(e).to_string())?;
@@ -261,7 +262,7 @@ impl Net {
         let s = match res {
             Some(Ok(s)) => s,
             Some(Err(e)) => return Err(format!("{h}: {e}").into()),
-            None => return Err(format!("{h}: bağlantı zaman aşımına uğradı").into()),
+            None => return Err(dil!(format!("{h}: bağlantı zaman aşımına uğradı" => "{h}: connection timed out")).into()),
         };
         let mut sock = Sock { s, ctl: self.ctl.clone() };
         if !https {
@@ -271,12 +272,12 @@ impl Net {
         if proxy.is_some() {
             self.tunnel(&mut sock, url)?;
         }
-        ui(&format!("{}: güvenli bağlantı kuruluyor…", url.host));
+        ui(&dil!(format!("{}: güvenli bağlantı kuruluyor…" => "{}: setting up a secure connection…", url.host)));
         let t = self.handshake(sock, url)?;
         let revocation = if self.insecure || t.resumed { "" } else { self.revocation(&t, url)? };
-        self.security = format!("{}, {}, sertifika: {}{}{revocation}", t.version(), t.suite_name(), t.peer_name, if t.resumed { ", oturum sürdürüldü" } else { "" });
+        self.security = dil!(format!("{}, {}, sertifika: {}{}{revocation}" => "{}, {}, certificate: {}{}{revocation}", t.version(), t.suite_name(), t.peer_name, if t.resumed { dil!(", oturum sürdürüldü", ", session resumed") } else { "" }));
         if self.insecure {
-            self.security.push_str(" — SERTİFİKA DENETLENMEDİ (-k)");
+            self.security.push_str(dil!(" — SERTİFİKA DENETLENMEDİ (-k)", " — CERTIFICATE NOT VERIFIED (-k)"));
         }
         Ok(Conn::Tls(t))
     }
@@ -284,7 +285,7 @@ impl Net {
     /// Vekilden CONNECT tüneli ister.
     fn tunnel(&self, sock: &mut Sock, url: &Url) -> Result<(), Fail> {
         let at = format!("{}:{}", url.host, url.port_or_default());
-        let io_err = |_| self.failure("vekil bağlantıyı kapattı".to_string());
+        let io_err = |_| self.failure(dil!("vekil bağlantıyı kapattı", "the proxy closed the connection").to_string());
         Transport::write_all(sock, format!("CONNECT {at} HTTP/1.1\r\nHost: {at}\r\n\r\n").as_bytes()).map_err(io_err)?;
         let mut resp = Vec::new();
         let mut b = [0u8; 1];
@@ -295,10 +296,10 @@ impl Net {
             }
             resp.push(b[0]);
         }
-        let head = http::parse_head(&resp[..resp.len() - 4]).map_err(|e| Fail::Message(format!("vekil: {e}")))?;
+        let head = http::parse_head(&resp[..resp.len() - 4]).map_err(|e| Fail::Message(dil!(format!("vekil: {e}" => "proxy: {e}"))))?;
         match head.status_line() {
             Some((_, 200..=299, _)) => Ok(()),
-            _ => Err(format!("vekil tüneli reddetti: {}", head.first).into()),
+            _ => Err(dil!(format!("vekil tüneli reddetti: {}" => "the proxy refused the tunnel: {}", head.first)).into()),
         }
     }
 
@@ -309,11 +310,11 @@ impl Net {
         }
         let mut probe = [0u8; 8];
         if !crate::crypto::random_bytes(&mut probe) {
-            return Err("rastgele sayı üretilemedi".to_string().into());
+            return Err(dil!("rastgele sayı üretilemedi", "could not generate random numbers").to_string().into());
         }
         let mut rng = |b: &mut [u8]| {
             if !crate::crypto::random_bytes(b) {
-                panic!("/dev/random okunamadı");
+                dil!(panic!("/dev/random okunamadı" => "could not read /dev/random"));
             }
         };
         let session: Option<Session> = if self.insecure { None } else { tls::load_session(&url.host, url.port_or_default(), &self.trust) };
@@ -334,7 +335,7 @@ impl Net {
     /// Sertifika iptal denetimi; yanıtlayıcıya ulaşılamazsa bağlantı sürer.
     fn revocation(&mut self, t: &Client<Sock>, url: &Url) -> Result<&'static str, Fail> {
         if t.ocsp_good {
-            return Ok(", OCSP: geçerli");
+            return Ok(dil!(", OCSP: geçerli", ", OCSP: valid"));
         }
         let key = url.authority();
         if self.checked.contains(&key) {
@@ -345,14 +346,14 @@ impl Net {
         let proxy = self.proxy_for(false)?;
         let r = self.background(OCSP_MS, move || tls::check_revocation(&chain, roots, proxy.as_ref().map(|(h, p)| (h.as_str(), *p))))?;
         match r {
-            Some(tls::Revocation::Revoked) => Err(format!("{}: sertifika iptal edilmiş (OCSP)", url.host).into()),
+            Some(tls::Revocation::Revoked) => Err(dil!(format!("{}: sertifika iptal edilmiş (OCSP)" => "{}: the certificate has been revoked (OCSP)", url.host)).into()),
             Some(tls::Revocation::Good) => {
                 self.checked.push(key);
-                Ok(", OCSP: geçerli (sorgulandı)")
+                Ok(dil!(", OCSP: geçerli (sorgulandı)", ", OCSP: valid (queried)"))
             }
             _ => {
                 self.checked.push(key);
-                Ok(", OCSP: denetlenemedi")
+                Ok(dil!(", OCSP: denetlenemedi", ", OCSP: could not be checked"))
             }
         }
     }
@@ -389,19 +390,19 @@ impl Net {
             let r = r?;
             let target = r.header("location").filter(|_| matches!(r.status, 301 | 302 | 303 | 307 | 308));
             let Some(loc) = target else { return Ok(r) };
-            let mut next = url.join(loc).ok_or_else(|| Fail::Message(format!("geçersiz yönlendirme: {loc}")))?;
+            let mut next = url.join(loc).ok_or_else(|| Fail::Message(dil!(format!("geçersiz yönlendirme: {loc}" => "invalid redirect: {loc}"))))?;
             // Uzak sayfa yerel dosyalara ya da iç sayfalara yönlendiremez
             if !next.is_http() {
-                return Err(format!("izin verilmeyen yönlendirme: {next}").into());
+                return Err(dil!(format!("izin verilmeyen yönlendirme: {next}" => "redirect not allowed: {next}")).into());
             }
             next.fragment = next.fragment.or(url.fragment.take());
             if r.status == 303 || matches!(r.status, 301 | 302) {
                 body = None;
             }
-            ui(&format!("yönlendiriliyor: {next}"));
+            ui(&dil!(format!("yönlendiriliyor: {next}" => "redirecting: {next}")));
             url = next;
         }
-        Err("çok fazla yönlendirme".to_string().into())
+        Err(dil!("çok fazla yönlendirme", "too many redirects").to_string().into())
     }
 
     fn request(&mut self, url: &Url, body: Option<&(String, Vec<u8>)>, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
@@ -430,7 +431,7 @@ impl Net {
                 let conn = self.connect(url, ui)?;
                 self.pool = Some(Pool { key: key.clone(), port: url.port_or_default(), reader: Reader::new(conn) });
             }
-            ui(&format!("{}: yanıt bekleniyor…", url.host));
+            ui(&dil!(format!("{}: yanıt bekleniyor…" => "{}: waiting for a response…", url.host)));
             let r = &mut self.pool.as_mut().unwrap().reader;
             let sent = r.io.write_all(req.as_bytes()).is_ok() && body.is_none_or(|(_, b)| r.io.write_all(b).is_ok());
             // 1xx ara yanıtları atla
@@ -447,7 +448,7 @@ impl Net {
                     reuse = false;
                     self.pool = None;
                 }
-                Ok(None) => return Err(self.failure(if sent { "sunucu yanıt vermeden kapattı" } else { "istek gönderilemedi" }.to_string())),
+                Ok(None) => return Err(self.failure(if sent { dil!("sunucu yanıt vermeden kapattı", "the server closed the connection without responding") } else { dil!("istek gönderilemedi", "could not send the request") }.to_string())),
                 Err(e) => return Err(self.failure(e.to_string())),
             }
         };
@@ -456,7 +457,7 @@ impl Net {
 
     fn receive(&mut self, url: &Url, head: Head, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
         let Some((version, status, reason)) = head.status_line().map(|(v, s, r)| (v.to_string(), s, r.to_string())) else {
-            return Err("geçersiz HTTP yanıtı".to_string().into());
+            return Err(dil!("geçersiz HTTP yanıtı", "invalid HTTP response").to_string().into());
         };
         let now = time::unix_time();
         for (_, v) in head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")) {
@@ -472,7 +473,7 @@ impl Net {
             if t - last > 200 {
                 last = t;
                 let kb = data.len() / 1024;
-                ui(&if total > 0 { format!("{}: {kb} / {} KB (%{})  Esc: durdur", url.host, total / 1024, data.len() as u64 * 100 / total) } else { format!("{}: {kb} KB  Esc: durdur", url.host) });
+                ui(&if total > 0 { dil!(format!("{}: {kb} / {} KB (%{})  Esc: durdur" => "{}: {kb} / {} KB ({}%)  Esc: stop", url.host, total / 1024, data.len() as u64 * 100 / total)) } else { dil!(format!("{}: {kb} KB  Esc: durdur" => "{}: {kb} KB  Esc: stop", url.host)) });
             }
             true
         });
@@ -483,7 +484,7 @@ impl Net {
                     self.close();
                 }
             }
-            Err(http::Error::TooLarge) => return Err(format!("yanıt çok büyük (sınır {} MB); indirmek için: fetch -O {url}", MAX_BODY >> 20).into()),
+            Err(http::Error::TooLarge) => return Err(dil!(format!("yanıt çok büyük (sınır {} MB); indirmek için: fetch -O {url}" => "the response is too large (limit {} MB); to download it: fetch -O {url}", MAX_BODY >> 20)).into()),
             // Gelen kadarını göster
             Err(e) if data.is_empty() => return Err(self.failure(e.to_string())),
             Err(_) => {
@@ -500,9 +501,9 @@ impl Net {
             let out = match c {
                 "gzip" | "x-gzip" => deflate::gunzip_limit(&data, MAX_BODY),
                 "deflate" => deflate::zlib_decompress_limit(&data, MAX_BODY).or_else(|_| deflate::inflate_limit(&data, MAX_BODY).map(|r| r.0)),
-                _ => return Err(format!("desteklenmeyen sıkıştırma: {c}").into()),
+                _ => return Err(dil!(format!("desteklenmeyen sıkıştırma: {c}" => "unsupported compression: {c}")).into()),
             };
-            data = out.map_err(|e| self.failure(format!("sıkıştırılmış veri açılamadı: {e}")))?;
+            data = out.map_err(|e| self.failure(dil!(format!("sıkıştırılmış veri açılamadı: {e}" => "could not decompress the data: {e}"))))?;
         }
         Ok(Response { url: url.clone(), status, reason, headers: head.headers, body: data, security: self.security.clone(), partial })
     }
@@ -598,26 +599,26 @@ pub fn load(net: &mut Net, req: Request, cancel: Arc<AtomicBool>, ui: &dyn Fn(&s
         "http" | "https" => {
             let r = net.fetch_with(req, cancel, ui)?;
             let mut info = Vec::new();
-            info.push(("Durum".to_string(), format!("{} {}", r.status, r.reason)));
-            info.push(("Güvenlik".to_string(), if r.url.scheme == "https" { r.security.clone() } else { "yok (düz http)".to_string() }));
+            info.push((dil!("Durum", "Status").to_string(), format!("{} {}", r.status, r.reason)));
+            info.push((dil!("Güvenlik", "Security").to_string(), if r.url.scheme == "https" { r.security.clone() } else { dil!("yok (düz http)", "none (plain http)").to_string() }));
             if r.partial {
-                info.push(("Uyarı".to_string(), "yanıt yarıda kesildi, sayfa eksik".to_string()));
+                info.push((dil!("Uyarı", "Warning").to_string(), dil!("yanıt yarıda kesildi, sayfa eksik", "the response was cut short, the page is incomplete").to_string()));
             }
             info.extend(r.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("set-cookie")).cloned());
             let content_type = r.header("content-type").unwrap_or("").to_string();
             let mut body = r.body;
             if body.is_empty() {
-                body = format!("<title>{0} {1}</title><h1>{0} {1}</h1><p>Sunucu boş yanıt verdi.", r.status, escape(&r.reason)).into_bytes();
+                body = dil!(format!("<title>{0} {1}</title><h1>{0} {1}</h1><p>Sunucu boş yanıt verdi." => "<title>{0} {1}</title><h1>{0} {1}</h1><p>The server sent an empty response.", r.status, escape(&r.reason))).into_bytes();
                 return Ok(Raw { url: r.url, content_type: "text/html; charset=utf-8".to_string(), body, info });
             }
             Ok(Raw { url: r.url, content_type, body, info })
         }
         "file" => Ok(read_file(&url)?),
         "data" => {
-            let (content_type, body) = parse_data(&url.path).ok_or_else(|| "bozuk data: adresi".to_string())?;
+            let (content_type, body) = parse_data(&url.path).ok_or_else(|| dil!("bozuk data: adresi", "corrupt data: address").to_string())?;
             Ok(Raw { url, content_type, body, info: Vec::new() })
         }
-        s => Err(format!("desteklenmeyen adres türü: {s}:").into()),
+        s => Err(dil!(format!("desteklenmeyen adres türü: {s}:" => "unsupported address type: {s}:")).into()),
     }
 }
 
@@ -640,9 +641,9 @@ pub fn read_file(url: &Url) -> Result<Raw, String> {
         for e in &entries {
             let full = fs::join(&path, &e.name);
             if e.is_dir() {
-                row(&full, &format!("{}/", e.name), "dizin");
+                row(&full, &format!("{}/", e.name), dil!("dizin", "directory"));
             } else {
-                row(&full, &e.name, &fs::metadata(&full).map(|m| format!("{} bayt", m.size)).unwrap_or_default());
+                row(&full, &e.name, &fs::metadata(&full).map(|m| dil!(format!("{} bayt" => "{} bytes", m.size))).unwrap_or_default());
             }
         }
         h.push_str("</table>");
@@ -650,7 +651,7 @@ pub fn read_file(url: &Url) -> Result<Raw, String> {
     }
     let size = fs::metadata(&path).map_err(err)?.size;
     if size > 32 << 20 {
-        return Err(format!("{path}: dosya çok büyük"));
+        return Err(dil!(format!("{path}: dosya çok büyük" => "{path}: file too large")));
     }
     let body = fs::read(&path).map_err(err)?;
     Ok(Raw { url: url.clone(), content_type: type_by_name(&path).to_string(), body, info: Vec::new() })
@@ -669,7 +670,7 @@ pub fn bookmarks() -> Vec<(String, String)> {
 }
 
 pub fn save_bookmarks(v: &[(String, String)]) -> Result<(), String> {
-    let d = dir().ok_or("HOME tanımlı değil")?;
+    let d = dir().ok_or(dil!("HOME tanımlı değil", "HOME is not set"))?;
     if !fs::is_dir(&d) {
         fs::create_dir(&d).map_err(|e| format!("{d}: {e}"))?;
     }

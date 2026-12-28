@@ -8,7 +8,9 @@ and windowed graphical desktop. It is not built on an existing operating system
 kernel or framework. The parts that come from elsewhere are listed under
 [Third-party parts](#third-party-parts).
 
-The system's own interface, command help and source comments are in Turkish.
+The interface and the manual pages are available in Turkish and English: choose
+"Larp (English)" in the boot menu or change it in Settings. Some command names,
+the kernel log and the source comments are in Turkish.
 
 ![Larp demo: boot, desktop, compiling C and browser](docs/screenshots/larp-demo.gif)
 
@@ -84,6 +86,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 
 **Input**
 - PS/2 keyboard and mouse (wheel), HID keyboard/mouse over USB (xHCI and EHCI, hubs)
+- Turkish and English interface: the "Larp (English)" boot entry, Settings, `sistemayar dil en`, or `LANG=en command` for one program
 - Turkish Q and US keyboard layouts (`keymap tr` / `keymap us`)
 
 **Userspace**
@@ -91,7 +94,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Script language: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, functions (`local`, `return`), `$(...)`, `$((...))`, parameter expansion, heredocs, `read`, `printf`, `test`/`[`, `set -e/-x/-u`
 - `edit` (syntax highlighting, search/replace, undo), `less`, `top`
 - Tools: `ls`, `cat`, `cp`, `mv`, `rm`, `grep`, `find`, `sort`, `sed`, `diff`, `cut`, `tr`, `xargs`, `tar`, `gzip`/`gunzip`, `watch`, `ps`, `kill`, `nice`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`, ...
-- `yardim`: manual pages in Turkish (`yardim tar`, `yardim -k disk`)
+- `yardim`: manual pages in Turkish and English (`yardim tar`, `yardim -k disk`)
 - `liblarp`: Rust standard library for programs (files, processes, threads, terminal, network, sound, math)
 - C library (`liblarp-c`), the `tools/larp-cc` cross compiler, Lua 5.4 and TinyCC: C programs compile and run on Larp
 - `<larp/pencere.h>`: windows, keyboard, mouse and sound for C programs (example: `/usr/share/c/plazma.c`)

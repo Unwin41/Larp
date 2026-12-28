@@ -1,0 +1,24 @@
+NAME
+    httpd - HTTP/1.1 file server with CGI
+
+USAGE
+    httpd [-p PORT] [DIRECTORY]
+
+DESCRIPTION
+    Serves the directory (default /) over HTTP/1.1; without an index.html it
+    makes a listing. Every connection has its own thread and stays open
+    between requests. The default port is 80. Use `httpd &` to run it in the
+    background.
+
+    Programs and .sh / .lsh scripts under DIRECTORY/cgi-bin/ run as CGI: the
+    request comes in environment variables such as REQUEST_METHOD,
+    QUERY_STRING and PATH_INFO, the body on standard input.
+
+OPTIONS
+    -p PORT    port to listen on
+
+EXAMPLES
+    httpd -p 8080 /home/larp &
+
+SEE ALSO
+    fetch, gez, nc

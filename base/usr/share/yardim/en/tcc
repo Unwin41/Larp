@@ -1,0 +1,24 @@
+NAME
+    tcc - C compiler (TinyCC)
+
+USAGE
+    tcc [-o output] [-c] [-I directory] file.c...
+    tcc -run file.c [argument...]
+
+DESCRIPTION
+    Compiles C programs on Larp. The headers are in /usr/include and the C
+    library is /usr/lib/libc.a. With `-run` the program is compiled and run at
+    once. Examples are in /usr/share/c.
+
+OPTIONS
+    -o output  output file
+    -c         only make an object file
+    -run       compile and run at once
+    -Wall      all warnings
+
+EXAMPLES
+    tcc -o hello hello.c && ./hello
+    tcc -run /usr/share/c/tcctest.c
+
+SEE ALSO
+    lua

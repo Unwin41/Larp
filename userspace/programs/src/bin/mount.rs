@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs, print};
 
 larp::main!(main);
@@ -37,7 +38,7 @@ fn main() -> i32 {
             }
         }
         _ => {
-            cli::usage("[aygıt dizin]   ör: mount sda1 /mnt/disk");
+            cli::usage(dil!("[aygıt dizin]   ör: mount sda1 /mnt/disk", "[device directory]   e.g. mount sda1 /mnt/disk"));
             1
         }
     }

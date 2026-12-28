@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -151,7 +152,7 @@ fn print_columns(entries: &[Entry], color: bool, in_bin: bool) {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() {
-        cli::usage("[-l] [-a] [-d (dizinin kendisi)] [-1] [-H (okunabilir boyut)] [yol...]");
+        cli::usage(dil!("[-l] [-a] [-d (dizinin kendisi)] [-1] [-H (okunabilir boyut)] [yol...]", "[-l] [-a] [-d (the directory itself)] [-1] [-H (readable sizes)] [path...]"));
         return 0;
     }
     let long = a.has('l');

@@ -1,0 +1,12 @@
+NAME
+    hesap - desktop calculator
+
+USAGE
+    hesap
+
+DESCRIPTION
+    A calculator with the four operations and percent. Digits, + - * /, Enter
+    (=), Backspace and Esc (clear) work from the keyboard.
+
+SEE ALSO
+    masa, calc

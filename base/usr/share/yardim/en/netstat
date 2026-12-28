@@ -1,0 +1,14 @@
+NAME
+    netstat - lists network connections
+
+USAGE
+    netstat [-a]
+
+DESCRIPTION
+    Shows open TCP connections with their state, and UDP ports being listened on.
+
+OPTIONS
+    -a    also show those that are closing
+
+SEE ALSO
+    nc, httpd, ifconfig

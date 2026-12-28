@@ -1,0 +1,11 @@
+NAME
+    hello - example program
+
+USAGE
+    hello
+
+DESCRIPTION
+    The smallest example program written in Rust for Larp: prints a greeting.
+
+SEE ALSO
+    tcc, lua

@@ -5,6 +5,7 @@
 //! tekli `! ~ + - ++ --`, sonek `++ --`. Sayılar: `42`, `0x2a`, `052`, `2#101010`.
 //! Değişkenler adla (`x`) ya da `$x` ile kullanılır; boş ya da tanımsız 0'dır.
 
+use larp::dil;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -43,7 +44,7 @@ const OPS: &[&str] = &[
 ];
 
 fn parse_number(s: &str) -> Result<i64, String> {
-    let bad = || format!("{s}: geçersiz sayı");
+    let bad = || dil!(format!("{s}: geçersiz sayı" => "{s}: invalid number"));
     if let Some((base, digits)) = s.split_once('#') {
         let b: u32 = base.parse().map_err(|_| bad())?;
         if !(2..=36).contains(&b) {
@@ -97,7 +98,7 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
                 continue;
             }
             if !chars.get(i).is_some_and(|&c| c.is_alphabetic() || c == '_') {
-                return Err(String::from("`$` sonrasında ad bekleniyordu"));
+                return Err(String::from(dil!("`$` sonrasında ad bekleniyordu", "name expected after `$`")));
             }
         }
         if c.is_alphabetic() || c == '_' || c == '$' {
@@ -114,7 +115,7 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
                 out.push(T::Op(op));
                 i += op.chars().count();
             }
-            None => return Err(format!("`{c}`: beklenmeyen karakter")),
+            None => return Err(dil!(format!("`{c}`: beklenmeyen karakter" => "`{c}`: unexpected character"))),
         }
     }
     Ok(out)
@@ -182,7 +183,7 @@ impl P {
         if self.eat("?") {
             let a = self.assign()?;
             if !self.eat(":") {
-                return Err(String::from("`?` için `:` bekleniyordu"));
+                return Err(String::from(dil!("`?` için `:` bekleniyordu", "`:` expected for `?`")));
             }
             let b = self.assign()?;
             return Ok(Expr::Cond(Box::new(c), Box::new(a), Box::new(b)));
@@ -243,7 +244,7 @@ impl P {
                 "++" | "--" => {
                     self.i += 1;
                     let Some(T::Name(n)) = self.t.get(self.i).cloned() else {
-                        return Err(format!("`{op}` sonrasında değişken bekleniyordu"));
+                        return Err(dil!(format!("`{op}` sonrasında değişken bekleniyordu" => "variable expected after `{op}`")));
                     };
                     self.i += 1;
                     return Ok(Expr::Incr(n, if op == "++" { 1 } else { -1 }, false));
@@ -274,12 +275,12 @@ impl P {
                 self.i += 1;
                 let e = self.comma()?;
                 if !self.eat(")") {
-                    return Err(String::from("`)` bekleniyordu"));
+                    return Err(String::from(dil!("`)` bekleniyordu", "`)` expected")));
                 }
                 Ok(e)
             }
-            Some(T::Op(o)) => Err(format!("beklenmeyen `{o}`")),
-            None => Err(String::from("ifade eksik")),
+            Some(T::Op(o)) => Err(dil!(format!("beklenmeyen `{o}`" => "unexpected `{o}`"))),
+            None => Err(String::from(dil!("ifade eksik", "expression missing"))),
         }
     }
 }
@@ -295,7 +296,7 @@ fn var_value(env: &mut dyn Env, name: &str, depth: u32) -> Result<i64, String> {
     }
     // Değer bir ifade olabilir (x=y+1): sınırlı derinlikte değerlendirilir.
     if depth > 8 {
-        return Err(format!("{name}: ifade çok derin"));
+        return Err(dil!(format!("{name}: ifade çok derin" => "{name}: expression too deep")));
     }
     eval_depth(v, env, depth + 1)
 }
@@ -362,12 +363,12 @@ fn binop(op: &str, x: i64, y: i64) -> Result<i64, String> {
         "+" => x.wrapping_add(y),
         "-" => x.wrapping_sub(y),
         "*" => x.wrapping_mul(y),
-        "/" | "%" if y == 0 => return Err(String::from("sıfıra bölme")),
+        "/" | "%" if y == 0 => return Err(String::from(dil!("sıfıra bölme", "division by zero"))),
         "/" => x.wrapping_div(y),
         "%" => x.wrapping_rem(y),
         "**" => {
             if y < 0 {
-                return Err(String::from("negatif üs"));
+                return Err(String::from(dil!("negatif üs", "negative exponent")));
             }
             x.wrapping_pow(y.min(u32::MAX as i64) as u32)
         }
@@ -382,7 +383,7 @@ fn binop(op: &str, x: i64, y: i64) -> Result<i64, String> {
         "&" => x & y,
         "^" => x ^ y,
         "|" => x | y,
-        _ => return Err(format!("`{op}`: bilinmeyen işleç")),
+        _ => return Err(dil!(format!("`{op}`: bilinmeyen işleç" => "`{op}`: unknown operator"))),
     })
 }
 
@@ -399,7 +400,7 @@ fn eval_depth(src: &str, env: &mut dyn Env, depth: u32) -> Result<i64, String> {
             T::Name(n) => n.clone(),
             T::Op(o) => String::from(*o),
         };
-        return Err(format!("beklenmeyen `{rest}`"));
+        return Err(dil!(format!("beklenmeyen `{rest}`" => "unexpected `{rest}`")));
     }
     run(&e, env, depth)
 }

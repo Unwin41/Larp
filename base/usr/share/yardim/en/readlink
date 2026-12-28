@@ -1,0 +1,17 @@
+NAME
+    readlink - prints the target of a symbolic link
+
+USAGE
+    readlink [-f] path...
+
+DESCRIPTION
+    Prints the path stored in a symbolic link.
+
+OPTIONS
+    -f    follow all links and print the full (canonical) path
+
+EXAMPLES
+    readlink -f /bin/zcat
+
+SEE ALSO
+    ln, stat

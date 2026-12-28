@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{env, fs, println};
 
 larp::main!(main);
@@ -10,7 +11,7 @@ larp::main!(main);
 fn main() -> i32 {
     let args = env::args();
     let Some(p) = args.get(1) else {
-        larp::cli::usage("yol [sonek]");
+        larp::cli::usage(dil!("yol [sonek]", "path [suffix]"));
         return 1;
     };
     let mut name = fs::file_name(p);

@@ -1,0 +1,21 @@
+NAME
+    beep - plays a beep
+
+USAGE
+    beep [-f hz] [-l ms] [-r count] [-d ms]
+
+DESCRIPTION
+    Plays a short tone on the sound card.
+
+OPTIONS
+    -f hz     frequency (default 880)
+    -l ms     length (default 150)
+    -r count  repeat
+    -d ms     pause between repeats (default 100)
+
+EXAMPLES
+    beep -f 440 -l 500
+    beep -r 3
+
+SEE ALSO
+    play, volume

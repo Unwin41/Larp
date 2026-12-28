@@ -1,0 +1,21 @@
+NAME
+    cp - copies files and directories
+
+USAGE
+    cp [-r] [-v] source... destination
+
+DESCRIPTION
+    Copies the source to the destination. With several sources the destination
+    must be a directory. Directories are copied only with `-r`.
+
+OPTIONS
+    -r, -R    copy directories with their contents
+    -v        print every file copied
+
+EXAMPLES
+    cp notes.txt backup.txt
+    cp -r documents /mnt/usb0p1/
+    cp -v *.wav /tmp
+
+SEE ALSO
+    mv, rm, ln, tar

@@ -1,0 +1,8 @@
+NAME
+    clear - clears the screen
+
+USAGE
+    clear
+
+DESCRIPTION
+    Clears the terminal screen (shortcut: Ctrl+L).

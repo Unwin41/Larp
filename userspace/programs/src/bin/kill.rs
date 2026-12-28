@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::vec::Vec;
 use larp::signal::{self, NSIG};
 use larp::{cli, env, println, process};
@@ -25,7 +26,7 @@ fn list(arg: Option<&str>) -> i32 {
             Some(n) if n > 0 && n < NSIG && signal::name(n) != "?" => println!("{}", &signal::name(n)[3..]),
             None if signal::parse(a).is_some() => println!("{}", signal::parse(a).unwrap()),
             _ => {
-                cli::error(larp::format_args!("{a}: geçersiz sinyal"));
+                cli::error(dil!(larp::format!("{a}: geçersiz sinyal" => "{a}: invalid signal")));
                 return 1;
             }
         }
@@ -57,7 +58,7 @@ fn main() -> i32 {
             "--" => opts_done = true,
             "-l" | "-L" => return list(args.get(i).copied()),
             "-h" | "--help" | "--yardım" => {
-                println!("kullanım: kill [-SİNYAL | -s SİNYAL] pid|ad|-pgid...\n         kill -l [sinyal]");
+                dil!(println!("kullanım: kill [-SİNYAL | -s SİNYAL] pid|ad|-pgid...\n         kill -l [sinyal]" => "usage: kill [-SIGNAL | -s SIGNAL] pid|name|-pgid...\n       kill -l [signal]"));
                 return 0;
             }
             "-s" | "-n" => match args.get(i).and_then(|s| signal::parse(s)) {
@@ -66,7 +67,7 @@ fn main() -> i32 {
                     i += 1;
                 }
                 None => {
-                    cli::error("-s: geçersiz sinyal");
+                    cli::error(dil!("-s: geçersiz sinyal", "-s: invalid signal"));
                     return 1;
                 }
             },
@@ -78,7 +79,7 @@ fn main() -> i32 {
         }
     }
     if targets.is_empty() {
-        cli::usage("[-SİNYAL] pid...   (ya da süreç adı, -pgid; -l: sinyaller)");
+        cli::usage(dil!("[-SİNYAL] pid...   (ya da süreç adı, -pgid; -l: sinyaller)", "[-SIGNAL] pid...   (or a process name, -pgid; -l: signals)"));
         return 1;
     }
     let mut status = 0;
@@ -87,7 +88,7 @@ fn main() -> i32 {
             match g.parse::<u64>() {
                 Ok(g) if g > 1 => process::signal_group(g, sig),
                 _ => {
-                    cli::error(larp::format_args!("{t}: geçersiz süreç grubu"));
+                    cli::error(dil!(larp::format!("{t}: geçersiz süreç grubu" => "{t}: invalid process group")));
                     status = 1;
                     continue;
                 }
@@ -103,14 +104,14 @@ fn main() -> i32 {
                     .collect(),
             };
             if pids.is_empty() {
-                cli::error(larp::format_args!("{t}: süreç bulunamadı"));
+                cli::error(dil!(larp::format!("{t}: süreç bulunamadı" => "{t}: process not found")));
                 status = 1;
                 continue;
             }
             let mut r = Ok(());
             for pid in pids {
                 if pid == 1 && sig != 0 {
-                    cli::error("init (pid 1) sinyal almaz");
+                    cli::error(dil!("init (pid 1) sinyal almaz", "init (pid 1) does not take signals"));
                     status = 1;
                     continue;
                 }

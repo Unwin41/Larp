@@ -1,0 +1,22 @@
+NAME
+    play - plays WAV and FLAC files
+
+USAGE
+    play [-v volume] [-q] file...
+
+DESCRIPTION
+    Plays WAV (8/16/24/32-bit PCM and floating point) and FLAC (4-32 bit, any
+    compression level) files on the sound card; every sample rate is converted
+    to 48 kHz. The title and artist in the FLAC tags are shown. Several
+    programs can play sound at the same time.
+
+OPTIONS
+    -v volume volume for this playback (0-100)
+    -q        print nothing
+
+EXAMPLES
+    play /usr/share/sounds/acilis.wav
+    play ~/Müzik/*.flac
+
+SEE ALSO
+    volume, beep, muzik

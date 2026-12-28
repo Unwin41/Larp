@@ -1,0 +1,15 @@
+NAME
+    time - measures how long a command takes
+
+USAGE
+    time COMMAND [ARG...]
+
+DESCRIPTION
+    Prints the real (wall clock) and processor time of a command. The built-in
+    time of lsh prints only the real time; type /bin/time for this program.
+
+EXAMPLES
+    /bin/time sort big.txt
+
+SEE ALSO
+    watch

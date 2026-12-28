@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 
 use gui::app::{App, Ctx, KeyEv, MouseEv, MouseKind, key};
@@ -199,7 +200,7 @@ fn format(v: f64) -> String {
 
 impl App for Calc {
     fn title(&self) -> String {
-        String::from("Hesap Makinesi")
+        String::from(dil!("Hesap Makinesi", "Calculator"))
     }
 
     fn icon(&self) -> Icon {
@@ -231,7 +232,7 @@ impl App for Calc {
         c.round_rect(d, 8, INSET);
         let ew = Font::Regular.width(&self.expr);
         c.text_fit((d.right() - 12 - ew).max(d.x + 12), d.y + 10, &self.expr, MUTED, Font::Regular, d.w - 24);
-        let main = if self.error { "Hata" } else { self.input.as_str() };
+        let main = if self.error { dil!("Hata", "Error") } else { self.input.as_str() };
         let font = if Font::Large.width(main) <= d.w - 24 { Font::Large } else { Font::Regular };
         let mw = font.width(main);
         c.text((d.right() - 12 - mw).max(d.x + 12), d.bottom() - 12 - font.height(), main, if self.error { RED } else { TEXT }, font);

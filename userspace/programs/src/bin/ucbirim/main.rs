@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod vt;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -71,7 +72,7 @@ impl Terminal {
         match t.spawn(cmd.as_deref()) {
             Ok(()) => {}
             Err(e) => {
-                let msg = alloc::format!("\x1b[31mKabuk başlatılamadı: {}\x1b[0m\n", e.describe());
+                let msg = dil!(alloc::format!("\x1b[31mKabuk başlatılamadı: {}\x1b[0m\n" => "\x1b[31mCould not start the shell: {}\x1b[0m\n", e.describe()));
                 t.vt.feed(msg.as_bytes());
                 t.exited = Some(-1);
                 t.hold = true;
@@ -125,9 +126,9 @@ impl Terminal {
         let code = code.unwrap_or(-1);
         self.exited = Some(code);
         if self.hold {
-            let msg = alloc::format!(
-                "\n\x1b[90m[program bitti (çıkış kodu {code}) — kapatmak için bir tuşa basın]\x1b[0m"
-            );
+            let msg = dil!(alloc::format!(
+                "\n\x1b[90m[program bitti (çıkış kodu {code}) — kapatmak için bir tuşa basın]\x1b[0m" => "\n\x1b[90m[program finished (exit code {code}) — press a key to close]\x1b[0m"
+            ));
             self.vt.feed(msg.as_bytes());
         } else {
             ctx.actions.push(Action::Close);
@@ -494,15 +495,15 @@ impl App for Terminal {
             // Orta düğme: yapıştır
             MouseKind::Down if ev.button == 4 => ctx.actions.push(Action::RequestPaste),
             MouseKind::Down if ev.button == 2 => {
-                let mut copy = MenuItem::new(M_COPY, "Kopyala").key("Ctrl+Shift+C");
+                let mut copy = MenuItem::new(M_COPY, dil!("Kopyala", "Copy")).key("Ctrl+Shift+C");
                 if self.sel_range().is_none() {
-                    copy = MenuItem::new(M_COPY, "Ekranı kopyala").key("Ctrl+Shift+C");
+                    copy = MenuItem::new(M_COPY, dil!("Ekranı kopyala", "Copy screen")).key("Ctrl+Shift+C");
                 }
                 self.menu = Menu::new(alloc::vec![
                     copy,
-                    MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+Shift+V"),
+                    MenuItem::new(M_PASTE, dil!("Yapıştır", "Paste")).key("Ctrl+Shift+V"),
                     MenuItem::separator(),
-                    MenuItem::new(M_ALL, "Tümünü seç").key("Ctrl+Shift+A"),
+                    MenuItem::new(M_ALL, dil!("Tümünü seç", "Select all")).key("Ctrl+Shift+A"),
                 ]);
                 self.menu.open_at(ev.x, ev.y, Rect::new(0, 0, self.w, self.h));
                 self.vt.mark_all();
@@ -624,7 +625,7 @@ fn main() -> i32 {
             }
             "-k" => hold = true,
             "-h" | "--help" => {
-                larp::println!("kullanım: ucbirim [-t BAŞLIK] [-k] [-- KOMUT ...]\n  -k  komut bitince pencere açık kalsın");
+                dil!(larp::println!("kullanım: ucbirim [-t BAŞLIK] [-k] [-- KOMUT ...]\n  -k  komut bitince pencere açık kalsın" => "usage: ucbirim [-t TITLE] [-k] [-- COMMAND ...]\n  -k  keep the window open when the command ends"));
                 return 0;
             }
             "--" => {

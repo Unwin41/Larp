@@ -1,6 +1,7 @@
 //! Klavye ve fare: kısayollar, bağlantılar, form alanlarını düzenleme,
 //! metin seçme, sayfada arama, menüler.
 
+use larp::dil;
 use gui::app::{Action, Ctx, KeyEv, MouseEv, MouseKind, key};
 use gui::gfx::Rect;
 use gui::webview::{self, Caret, EditLayout, Point};
@@ -561,8 +562,8 @@ impl Browser {
                 self.sync_checked();
             }
             FieldKind::Submit => self.submit(f.form, Some(i)),
-            FieldKind::Button => self.say("Bu düğme JavaScript ister"),
-            FieldKind::File => self.say("Dosya gönderme desteklenmiyor"),
+            FieldKind::Button => self.say(dil!("Bu düğme JavaScript ister", "This button needs JavaScript")),
+            FieldKind::File => self.say(dil!("Dosya gönderme desteklenmiyor", "Uploading files is not supported")),
             FieldKind::Select { .. } => self.pick(i),
             FieldKind::Hidden => {}
             FieldKind::Text | FieldKind::Password | FieldKind::TextArea => self.focus_field(i, f.value.len(), if f.kind == FieldKind::TextArea { f.value.len() } else { 0 }),
@@ -594,7 +595,7 @@ impl Browser {
         match t {
             Target::Link(i) => match self.doc().and_then(|d| d.links.get(i as usize).cloned()).flatten() {
                 Some(u) => self.follow(u, new_tab),
-                None => self.say("Bağlantının adresi geçersiz ya da JavaScript ister"),
+                None => self.say(dil!("Bağlantının adresi geçersiz ya da JavaScript ister", "The link's address is invalid or needs JavaScript")),
             },
             Target::Field(i) => self.use_field(i as usize),
             Target::Toggle(n) => {
@@ -799,24 +800,24 @@ impl Browser {
     }
 
     fn main_menu(&mut self) {
-        let zoom = format!("Yakınlaştırma: %{}", (self.zoomed() * 100.0 + 0.5) as i32);
+        let zoom = dil!(format!("Yakınlaştırma: %{}" => "Zoom: {}%", (self.zoomed() * 100.0 + 0.5) as i32));
         let items = alloc::vec![
-            MenuItem::new(M_NEW, "Yeni sekme").key("Ctrl+T"),
+            MenuItem::new(M_NEW, dil!("Yeni sekme", "New tab")).key("Ctrl+T"),
             MenuItem::separator(),
-            MenuItem::new(M_BOOKMARKS, "Yer imleri").key("Ctrl+B"),
-            MenuItem::new(M_HISTORY, "Geçmiş").key("Ctrl+H"),
-            MenuItem::new(M_DOWNLOADS, "İndirilenler").key("Ctrl+J"),
+            MenuItem::new(M_BOOKMARKS, dil!("Yer imleri", "Bookmarks")).key("Ctrl+B"),
+            MenuItem::new(M_HISTORY, dil!("Geçmiş", "History")).key("Ctrl+H"),
+            MenuItem::new(M_DOWNLOADS, dil!("İndirilenler", "Downloads")).key("Ctrl+J"),
             MenuItem::separator(),
-            MenuItem::new(M_FIND, "Sayfada bul…").key("Ctrl+F"),
-            MenuItem::new(M_IN, "Yakınlaştır").key("Ctrl++"),
-            MenuItem::new(M_OUT, "Uzaklaştır").key("Ctrl+-"),
+            MenuItem::new(M_FIND, dil!("Sayfada bul…", "Find in page…")).key("Ctrl+F"),
+            MenuItem::new(M_IN, dil!("Yakınlaştır", "Zoom in")).key("Ctrl++"),
+            MenuItem::new(M_OUT, dil!("Uzaklaştır", "Zoom out")).key("Ctrl+-"),
             MenuItem::new(M_FULL, &zoom).key("Ctrl+0"),
             MenuItem::separator(),
-            MenuItem::new(M_SAVE, "Sayfayı kaydet…").key("Ctrl+S"),
-            MenuItem::new(M_SOURCE, "Sayfa kaynağı").key("Ctrl+U"),
-            MenuItem::new(M_INFO, "Sayfa bilgisi").key("Ctrl+I"),
+            MenuItem::new(M_SAVE, dil!("Sayfayı kaydet…", "Save page…")).key("Ctrl+S"),
+            MenuItem::new(M_SOURCE, dil!("Sayfa kaynağı", "Page source")).key("Ctrl+U"),
+            MenuItem::new(M_INFO, dil!("Sayfa bilgisi", "Page information")).key("Ctrl+I"),
             MenuItem::separator(),
-            MenuItem::new(M_HELP, "Yardım").key("F1"),
+            MenuItem::new(M_HELP, dil!("Yardım", "Help")).key("F1"),
         ];
         self.show_menu(items, self.w, crate::TABS_H + crate::BAR_H - 2);
     }
@@ -835,39 +836,39 @@ impl Browser {
                 self.use_field(i);
             }
             let sel = self.field_selection().is_some();
-            v.push(on(MenuItem::new(M_CUT, "Kes").key("Ctrl+X"), sel));
-            v.push(on(MenuItem::new(M_COPY, "Kopyala").key("Ctrl+C"), sel));
-            v.push(MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+V"));
+            v.push(on(MenuItem::new(M_CUT, dil!("Kes", "Cut")).key("Ctrl+X"), sel));
+            v.push(on(MenuItem::new(M_COPY, dil!("Kopyala", "Copy")).key("Ctrl+C"), sel));
+            v.push(MenuItem::new(M_PASTE, dil!("Yapıştır", "Paste")).key("Ctrl+V"));
             return self.show_menu(v, x, y);
         }
         let link = hit.and_then(|h| if let Some(Target::Link(i)) = h.target { d.links.get(i as usize).cloned().flatten() } else { None });
         let image = hit.and_then(|h| if let Item::Image { url, .. } = &h.item { larp::web::url::Url::parse(url).filter(|u| u.scheme != "svg") } else { None });
         let sel = selected_text(d).is_some();
         let (what, target) = match (link, image) {
-            (Some(u), _) => ("Bağlantıyı", Some(u)),
-            (None, Some(u)) => ("Resmi", Some(u)),
+            (Some(u), _) => (dil!("Bağlantıyı", "link"), Some(u)),
+            (None, Some(u)) => (dil!("Resmi", "image"), Some(u)),
             _ => ("", None),
         };
         if target.is_some() {
-            v.push(MenuItem::new(M_LINK_TAB, &format!("{what} yeni sekmede aç")));
-            v.push(MenuItem::new(M_LINK_SAVE, &format!("{what} kaydet…")));
-            v.push(MenuItem::new(M_LINK_COPY, "Adresi kopyala"));
+            v.push(MenuItem::new(M_LINK_TAB, &dil!(format!("{what} yeni sekmede aç" => "Open {what} in new tab"))));
+            v.push(MenuItem::new(M_LINK_SAVE, &dil!(format!("{what} kaydet…" => "Save {what}…"))));
+            v.push(MenuItem::new(M_LINK_COPY, dil!("Adresi kopyala", "Copy address")));
             v.push(MenuItem::separator());
         }
         if sel || target.is_none() {
-            v.push(on(MenuItem::new(M_COPY, "Kopyala").key("Ctrl+C"), sel));
+            v.push(on(MenuItem::new(M_COPY, dil!("Kopyala", "Copy")).key("Ctrl+C"), sel));
         }
         if target.is_none() {
             let t = self.tab();
-            v.push(MenuItem::new(M_ALL, "Tümünü seç").key("Ctrl+A"));
+            v.push(MenuItem::new(M_ALL, dil!("Tümünü seç", "Select all")).key("Ctrl+A"));
             v.push(MenuItem::separator());
-            v.push(on(MenuItem::new(M_BACK, "Geri").key("Alt+←"), t.pos > 0));
-            v.push(on(MenuItem::new(M_FORWARD, "İleri").key("Alt+→"), t.pos + 1 < t.hist.len()));
-            v.push(MenuItem::new(M_RELOAD, "Yenile").key("F5"));
+            v.push(on(MenuItem::new(M_BACK, dil!("Geri", "Back")).key("Alt+←"), t.pos > 0));
+            v.push(on(MenuItem::new(M_FORWARD, dil!("İleri", "Forward")).key("Alt+→"), t.pos + 1 < t.hist.len()));
+            v.push(MenuItem::new(M_RELOAD, dil!("Yenile", "Refresh")).key("F5"));
             v.push(MenuItem::separator());
         }
-        v.push(MenuItem::new(M_SOURCE, "Sayfa kaynağı").key("Ctrl+U"));
-        v.push(MenuItem::new(M_INFO, "Sayfa bilgisi").key("Ctrl+I"));
+        v.push(MenuItem::new(M_SOURCE, dil!("Sayfa kaynağı", "Page source")).key("Ctrl+U"));
+        v.push(MenuItem::new(M_INFO, dil!("Sayfa bilgisi", "Page information")).key("Ctrl+I"));
         self.menu_target = target;
         self.show_menu(v, x, y);
     }
@@ -966,8 +967,8 @@ impl Browser {
             DialogEvent::Done(p) => {
                 if let Modal::Save(_, data) = core::mem::replace(&mut self.modal, Modal::None) {
                     if larp::fs::exists(&p) {
-                        let text = format!("{p} zaten var. Üzerine yazılsın mı?");
-                        self.modal = Modal::Ask(MessageBox::new("Dosya var", &text, &["Üzerine yaz", "Vazgeç"]), After::Overwrite(p, data));
+                        let text = dil!(format!("{p} zaten var. Üzerine yazılsın mı?" => "{p} already exists. Overwrite it?"));
+                        self.modal = Modal::Ask(MessageBox::new(dil!("Dosya var", "File exists"), &text, &[dil!("Üzerine yaz", "Overwrite"), dil!("Vazgeç", "Cancel")]), After::Overwrite(p, data));
                     } else {
                         self.write_download(&p, &data);
                     }
@@ -1238,7 +1239,7 @@ impl Browser {
             Target::Link(i) => match self.doc().and_then(|d| d.links.get(i as usize)) {
                 Some(Some(u)) if u.scheme == SCHEME => String::new(),
                 Some(Some(u)) => u.to_string(),
-                _ => "geçersiz adres ya da JavaScript".to_string(),
+                _ => dil!("geçersiz adres ya da JavaScript", "invalid address or JavaScript").to_string(),
             },
             _ => String::new(),
         }

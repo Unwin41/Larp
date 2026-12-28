@@ -1,5 +1,6 @@
 //! Zaman: monoton saat, uyku ve takvim tarihi.
 
+use crate::dil;
 use larp_abi::clock;
 
 use crate::sys;
@@ -118,20 +119,20 @@ impl DateTime {
 
     pub fn weekday_name(&self) -> &'static str {
         [
-            "Pazartesi",
-            "Salı",
-            "Çarşamba",
-            "Perşembe",
-            "Cuma",
-            "Cumartesi",
-            "Pazar",
+            dil!("Pazartesi", "Monday"),
+            dil!("Salı", "Tuesday"),
+            dil!("Çarşamba", "Wednesday"),
+            dil!("Perşembe", "Thursday"),
+            dil!("Cuma", "Friday"),
+            dil!("Cumartesi", "Saturday"),
+            dil!("Pazar", "Sunday"),
         ][self.weekday as usize % 7]
     }
 
     pub fn month_name(&self) -> &'static str {
         [
-            "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül",
-            "Ekim", "Kasım", "Aralık",
+            dil!("Ocak", "January"), dil!("Şubat", "February"), dil!("Mart", "March"), dil!("Nisan", "April"), dil!("Mayıs", "May"), dil!("Haziran", "June"), dil!("Temmuz", "July"), dil!("Ağustos", "August"), dil!("Eylül", "September"),
+            dil!("Ekim", "October"), dil!("Kasım", "November"), dil!("Aralık", "December"),
         ][(self.month as usize).clamp(1, 12) - 1]
     }
 }
@@ -154,15 +155,15 @@ impl core::fmt::Display for Duration {
         let s = self.0;
         let (d, h, m, sec) = (s / 86400, s / 3600 % 24, s / 60 % 60, s % 60);
         if d > 0 {
-            write!(f, "{d} gün ")?;
+            dil!(write!(f, "{d} gün " => "{d} days "))?;
         }
         if d > 0 || h > 0 {
-            write!(f, "{h} sa ")?;
+            dil!(write!(f, "{h} sa " => "{h} h "))?;
         }
         if d > 0 || h > 0 || m > 0 {
-            write!(f, "{m} dk ")?;
+            dil!(write!(f, "{m} dk " => "{m} min "))?;
         }
-        write!(f, "{sec} sn")
+        dil!(write!(f, "{sec} sn" => "{sec} s"))
     }
 }
 

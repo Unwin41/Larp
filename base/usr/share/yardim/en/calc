@@ -1,0 +1,16 @@
+NAME
+    calc - calculator
+
+USAGE
+    calc [expression]
+
+DESCRIPTION
+    Evaluates the expression and prints the result; without an expression it
+    works interactively (and can also read from its input).
+
+    Operators: + - * / % ^ ( ). Constants: pi, e, ans (the last result).
+    Functions: sqrt abs floor ceil round sin cos tan ln log exp.
+
+EXAMPLES
+    calc '2^10 + sqrt(16)'
+    echo '3*(4+5)' | calc

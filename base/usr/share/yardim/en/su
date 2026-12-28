@@ -1,0 +1,23 @@
+NAME
+    su - runs as another user
+
+USAGE
+    su [-] [user]
+    su [user] -c 'command'
+
+DESCRIPTION
+    Asks for the password of the target user (root by default) and, if it is
+    right, starts a shell or a single command as that user. Root is not asked
+    for a password. On the live system the root password is `larp`.
+
+OPTIONS
+    -       login shell: go to the home directory of the target
+    -c      run a single command
+
+EXAMPLES
+    su
+    su -c 'mount vdb1 /mnt/data'
+    su - alice
+
+SEE ALSO
+    passwd, id, login

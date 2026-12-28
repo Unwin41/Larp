@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -25,11 +26,16 @@ larp::main!(main);
 
 const DIR: &str = "/usr/share/yardim";
 
+/// Sayfaların dizini: İngilizceleri `en` altındadır.
+fn dir() -> &'static str {
+    dil!(DIR, "/usr/share/yardim/en")
+}
+
 /// Sayfanın AD bölümündeki tek satırlık açıklama: "ls - dizin içeriğini listeler"
 fn summary(text: &str) -> String {
     let mut lines = text.lines();
     while let Some(l) = lines.next() {
-        if l.trim() == "AD" {
+        if matches!(l.trim(), "AD" | "NAME") {
             for l in lines.by_ref() {
                 if !l.trim().is_empty() {
                     return String::from(l.trim());
@@ -41,7 +47,7 @@ fn summary(text: &str) -> String {
 }
 
 fn pages() -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(DIR)
+    let mut v: Vec<String> = fs::read_dir(dir())
         .map(|es| es.into_iter().filter(|e| !e.is_dir()).map(|e| e.name).collect())
         .unwrap_or_default();
     v.sort();
@@ -52,7 +58,7 @@ fn read_page(name: &str) -> Option<String> {
     if name.contains('/') {
         return None;
     }
-    fs::read_to_string(&fs::join(DIR, name)).ok()
+    fs::read_to_string(&fs::join(dir(), name)).or_else(|_| fs::read_to_string(&fs::join(DIR, name))).ok()
 }
 
 /// Başlıkları kalın, `kod`u renkli yapar.
@@ -111,8 +117,8 @@ fn list(filter: Option<&str>, full_text: bool) -> i32 {
     let color = tty::is_tty(io::STDOUT);
     let mut out = String::new();
     if filter.is_none() {
-        out.push_str("Larp kılavuzu — bir sayfayı açmak için: yardim KOMUT\n");
-        out.push_str("Arama: yardim -k SÖZCÜK (ad ve açıklama), yardim -a SÖZCÜK (bütün metin)\n\n");
+        out.push_str(dil!("Larp kılavuzu — bir sayfayı açmak için: yardim KOMUT\n", "Larp manual — to open a page: yardim COMMAND\n"));
+        out.push_str(dil!("Arama: yardim -k SÖZCÜK (ad ve açıklama), yardim -a SÖZCÜK (bütün metin)\n\n", "Search: yardim -k WORD (names and descriptions), yardim -a WORD (full text)\n\n"));
     }
     for n in &names {
         let text = read_page(n).unwrap_or_default();
@@ -132,7 +138,7 @@ fn list(filter: Option<&str>, full_text: bool) -> i32 {
         }
     }
     if found == 0 {
-        larp::eprintln!("yardim: \"{}\" ile ilgili sayfa yok", filter.unwrap_or(""));
+        dil!(larp::eprintln!("yardim: \"{}\" ile ilgili sayfa yok" => "yardim: no page about \"{}\"", filter.unwrap_or("")));
         return 1;
     }
     show(&out);
@@ -144,7 +150,7 @@ fn main() -> i32 {
     match args {
         [] => list(None, false),
         ["-h" | "--help"] => {
-            cli::usage("[KOMUT | -k SÖZCÜK | -a SÖZCÜK]");
+            cli::usage(dil!("[KOMUT | -k SÖZCÜK | -a SÖZCÜK]", "[COMMAND | -k WORD | -a WORD]"));
             0
         }
         ["-k", k] => list(Some(k), false),
@@ -158,17 +164,17 @@ fn main() -> i32 {
                 // Sayfası yok: programın kendi yardımı
                 let path = larp::format!("/bin/{name}");
                 if !name.contains('/') && fs::exists(&path) {
-                    larp::eprintln!("yardim: {name} için kılavuz sayfası yok; programın kendi yardımı:\n");
+                    dil!(larp::eprintln!("yardim: {name} için kılavuz sayfası yok; programın kendi yardımı:\n" => "yardim: no manual page for {name}; the program's own help:\n"));
                     let _ = Command::new(&path).arg("--help").inherit_stdio().status();
                     0
                 } else {
-                    larp::eprintln!("yardim: \"{name}\" diye bir komut ya da sayfa yok (liste için: yardim)");
+                    dil!(larp::eprintln!("yardim: \"{name}\" diye bir komut ya da sayfa yok (liste için: yardim)" => "yardim: no command or page called \"{name}\" (for a list: yardim)"));
                     1
                 }
             }
         },
         _ => {
-            cli::usage("[KOMUT | -k SÖZCÜK | -a SÖZCÜK]");
+            cli::usage(dil!("[KOMUT | -k SÖZCÜK | -a SÖZCÜK]", "[COMMAND | -k WORD | -a WORD]"));
             2
         }
     }

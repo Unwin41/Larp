@@ -1,0 +1,21 @@
+NAME
+    login - starts a session
+
+USAGE
+    login [-f name]
+
+DESCRIPTION
+    Asks for a user name and password and starts the shell of the user. init
+    runs it at startup. If /etc/login.conf has `otomatik=larp`, that user is
+    logged in without a password (live system).
+
+    After login the graphical desktop (masa) opens. Leaving the desktop gives a
+    shell; leaving the shell (exit) opens the desktop again. If you do not want
+    the desktop, put `masaustu=hayir` in /etc/login.conf or choose
+    "metin konsolu" (text console) in the boot menu.
+
+OPTIONS
+    -f name  (root only) log in without a password
+
+SEE ALSO
+    su, passwd, init, masa

@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -125,13 +126,13 @@ impl Compiler<'_> {
     fn delimited(&mut self, d: char, keep_escapes: bool) -> R<String> {
         let mut s = String::new();
         loop {
-            let c = self.peek().ok_or_else(|| larp::format!("`{d}` ile kapanmamış ifade"))?;
+            let c = self.peek().ok_or_else(|| dil!(larp::format!("`{d}` ile kapanmamış ifade" => "expression not closed with `{d}`")))?;
             self.i += 1;
             if c == d {
                 return Ok(s);
             }
             if c == '\\' {
-                let n = self.peek().ok_or("ifade `\\` ile bitiyor")?;
+                let n = self.peek().ok_or(dil!("ifade `\\` ile bitiyor", "expression ends with `\\`"))?;
                 self.i += 1;
                 if n == d {
                     s.push(d);
@@ -144,7 +145,7 @@ impl Compiler<'_> {
                 continue;
             }
             if c == '\n' && !keep_escapes {
-                return Err(String::from("ifade içinde satır sonu"));
+                return Err(String::from(dil!("ifade içinde satır sonu", "newline inside the expression")));
             }
             s.push(c);
         }
@@ -178,7 +179,7 @@ impl Compiler<'_> {
             Some('/') | Some('\\') => {
                 let d = if self.peek() == Some('\\') {
                     self.i += 1;
-                    let d = self.peek().ok_or("`\\` sonrasında ayraç bekleniyordu")?;
+                    let d = self.peek().ok_or(dil!("`\\` sonrasında ayraç bekleniyordu", "delimiter expected after `\\`"))?;
                     self.i += 1;
                     d
                 } else {
@@ -327,17 +328,17 @@ impl Compiler<'_> {
                 a2 = Some(match self.peek() {
                     Some('+') => {
                         self.i += 1;
-                        Addr2::Plus(self.number().ok_or("`+` sonrasında sayı bekleniyordu")?)
+                        Addr2::Plus(self.number().ok_or(dil!("`+` sonrasında sayı bekleniyordu", "number expected after `+`"))?)
                     }
                     Some('~') => {
                         self.i += 1;
-                        Addr2::Multiple(self.number().ok_or("`~` sonrasında sayı bekleniyordu")?)
+                        Addr2::Multiple(self.number().ok_or(dil!("`~` sonrasında sayı bekleniyordu", "number expected after `~`"))?)
                     }
-                    _ => Addr2::A(self.addr()?.ok_or("ikinci adres eksik")?),
+                    _ => Addr2::A(self.addr()?.ok_or(dil!("ikinci adres eksik", "second address missing"))?),
                 });
             }
             if matches!(a1, Some(Addr::Zero)) && !matches!(a2, Some(Addr2::A(Addr::Re(_)))) {
-                return Err(String::from("0 adresi yalnızca 0,/desen/ biçiminde kullanılabilir"));
+                return Err(String::from(dil!("0 adresi yalnızca 0,/desen/ biçiminde kullanılabilir", "address 0 can only be used as 0,/pattern/")));
             }
             self.skip_ws();
             let mut neg = false;
@@ -346,7 +347,7 @@ impl Compiler<'_> {
                 self.i += 1;
                 self.skip_ws();
             }
-            let c = self.peek().ok_or("komut eksik")?;
+            let c = self.peek().ok_or(dil!("komut eksik", "command missing"))?;
             self.i += 1;
             let mut label = None;
             let kind = match c {
@@ -355,15 +356,15 @@ impl Compiler<'_> {
                     Kind::Block(0)
                 }
                 '}' => {
-                    let open = self.blocks.pop().ok_or("eşleşmeyen `}`")?;
+                    let open = self.blocks.pop().ok_or(dil!("eşleşmeyen `}`", "unmatched `}`"))?;
                     let end = self.cmds.len();
                     self.cmds[open].kind = Kind::Block(end);
                     Kind::EndBlock
                 }
                 's' => {
-                    let d = self.peek().ok_or("s: ayraç eksik")?;
+                    let d = self.peek().ok_or(dil!("s: ayraç eksik", "s: delimiter missing"))?;
                     if d == '\n' || d == '\\' {
-                        return Err(String::from("s: geçersiz ayraç"));
+                        return Err(String::from(dil!("s: geçersiz ayraç", "s: invalid delimiter")));
                     }
                     self.i += 1;
                     let pat = self.delimited(d, true)?;
@@ -394,12 +395,12 @@ impl Compiler<'_> {
                     Kind::Subst { re, repl, global, nth, print, wfile }
                 }
                 'y' => {
-                    let d = self.peek().ok_or("y: ayraç eksik")?;
+                    let d = self.peek().ok_or(dil!("y: ayraç eksik", "y: delimiter missing"))?;
                     self.i += 1;
                     let a: Vec<char> = self.delimited(d, false)?.replace("\\\\", "\\").chars().collect();
                     let b: Vec<char> = self.delimited(d, false)?.replace("\\\\", "\\").chars().collect();
                     if a.len() != b.len() {
-                        return Err(String::from("y: iki küme aynı uzunlukta olmalı"));
+                        return Err(String::from(dil!("y: iki küme aynı uzunlukta olmalı", "y: both sets must have the same length")));
                     }
                     Kind::Trans(a, b)
                 }
@@ -432,15 +433,15 @@ impl Compiler<'_> {
                 }
                 ':' => {
                     if a1.is_some() {
-                        return Err(String::from(":etiket adres alamaz"));
+                        return Err(String::from(dil!(":etiket adres alamaz", ":label cannot have an address")));
                     }
-                    label = Some(self.label_arg().ok_or("`:` sonrasında etiket bekleniyordu")?);
+                    label = Some(self.label_arg().ok_or(dil!("`:` sonrasında etiket bekleniyordu", "label expected after `:`"))?);
                     Kind::Label
                 }
                 'b' => Kind::Branch(self.label_arg(), None),
                 't' => Kind::BranchIfSub(self.label_arg(), None),
                 'T' => Kind::BranchIfNotSub(self.label_arg(), None),
-                other => return Err(larp::format!("`{other}`: bilinmeyen komut")),
+                other => return Err(dil!(larp::format!("`{other}`: bilinmeyen komut" => "`{other}`: unknown command"))),
             };
             self.cmds.push(Cmd { a1, a2, neg, kind, label });
             // Komuttan sonra yalnızca boşluk, `;`, `}` ya da satır sonu gelebilir
@@ -450,11 +451,11 @@ impl Compiler<'_> {
             }
             match self.peek() {
                 None | Some(';') | Some('\n') | Some('}') | Some('#') => {}
-                Some(o) => return Err(larp::format!("komuttan sonra beklenmeyen `{o}`")),
+                Some(o) => return Err(dil!(larp::format!("komuttan sonra beklenmeyen `{o}`" => "unexpected `{o}` after the command"))),
             }
         }
         if !self.blocks.is_empty() {
-            return Err(String::from("kapanmamış `{`"));
+            return Err(String::from(dil!("kapanmamış `{`", "unclosed `{`")));
         }
         // Dal hedeflerini çöz
         let labels: Vec<(String, usize)> =
@@ -464,7 +465,7 @@ impl Compiler<'_> {
                 && let Some(name) = l
             {
                 *t = Some(
-                    labels.iter().find(|(n, _)| n == name).map(|(_, i)| *i).ok_or_else(|| larp::format!("`{name}`: etiket yok"))?,
+                    labels.iter().find(|(n, _)| n == name).map(|(_, i)| *i).ok_or_else(|| dil!(larp::format!("`{name}`: etiket yok" => "`{name}`: no such label")))?,
                 );
             }
         }
@@ -585,7 +586,7 @@ impl Sed {
             }
             None => match &self.last_re {
                 Some(r) => r,
-                None => cli::fail("önceki düzenli ifade yok"),
+                None => cli::fail(dil!("önceki düzenli ifade yok", "no previous regular expression")),
             },
         };
         r.is_match(text)
@@ -688,7 +689,7 @@ impl Sed {
             }
             None => match &self.last_re {
                 Some(r) => r.clone(),
-                None => cli::fail("önceki düzenli ifade yok"),
+                None => cli::fail(dil!("önceki düzenli ifade yok", "no previous regular expression")),
             },
         };
         let chars: Vec<char> = ps.chars().collect();
@@ -949,7 +950,7 @@ fn main() -> i32 {
             "-s" | "--separate" => separate = true,
             "-z" | "--null-data" => zero = true,
             "-e" => {
-                let s = all.get(i).unwrap_or_else(|| cli::fail("-e bir betik ister"));
+                let s = all.get(i).unwrap_or_else(|| cli::fail(dil!("-e bir betik ister", "-e requires a script")));
                 i += 1;
                 if have_script {
                     script.push('\n');
@@ -958,7 +959,7 @@ fn main() -> i32 {
                 have_script = true;
             }
             "-f" => {
-                let f = all.get(i).unwrap_or_else(|| cli::fail("-f bir dosya ister"));
+                let f = all.get(i).unwrap_or_else(|| cli::fail(dil!("-f bir dosya ister", "-f requires a file")));
                 i += 1;
                 let d = fs::read(f).unwrap_or_else(|e| cli::fail(larp::format_args!("{f}: {e}")));
                 if have_script {
@@ -968,8 +969,8 @@ fn main() -> i32 {
                 have_script = true;
             }
             "-h" | "--help" => {
-                cli::usage("[-n] [-E] [-i[sonek]] [-s] [-z] [-e betik | -f dosya | betik] [dosya...]");
-                larp::println!("Örnekler: sed 's/eski/yeni/g'  ·  sed -n '10,20p'  ·  sed '/^#/d'  ·  sed -i 's/a/b/' dosya");
+                cli::usage(dil!("[-n] [-E] [-i[sonek]] [-s] [-z] [-e betik | -f dosya | betik] [dosya...]", "[-n] [-E] [-i[suffix]] [-s] [-z] [-e script | -f file | script] [file...]"));
+                dil!(larp::println!("Örnekler: sed 's/eski/yeni/g'  ·  sed -n '10,20p'  ·  sed '/^#/d'  ·  sed -i 's/a/b/' dosya" => "Examples: sed 's/old/new/g'  ·  sed -n '10,20p'  ·  sed '/^#/d'  ·  sed -i 's/a/b/' file"));
                 return 0;
             }
             o if o.starts_with("-i") => {
@@ -984,24 +985,24 @@ fn main() -> i32 {
                         'E' | 'r' => ere = true,
                         's' => separate = true,
                         'z' => zero = true,
-                        _ => cli::fail(larp::format_args!("-{c}: bilinmeyen seçenek")),
+                        _ => cli::fail(dil!(larp::format!("-{c}: bilinmeyen seçenek" => "-{c}: unknown option"))),
                     }
                 }
             }
-            o => cli::fail(larp::format_args!("{o}: bilinmeyen seçenek")),
+            o => cli::fail(dil!(larp::format!("{o}: bilinmeyen seçenek" => "{o}: unknown option"))),
         }
         let _ = &mut only_files;
     }
     if !have_script {
         if files.is_empty() {
-            cli::fail("betik gerekli (sed 's/eski/yeni/' dosya)");
+            cli::fail(dil!("betik gerekli (sed 's/eski/yeni/' dosya)", "a script is required (sed 's/old/new/' file)"));
         }
         script = files.remove(0);
     }
     let mut wfiles = Vec::new();
     let mut comp = Compiler { c: script.chars().collect(), i: 0, ere, cmds: Vec::new(), blocks: Vec::new(), wfiles: &mut wfiles };
     if let Err(e) = comp.compile() {
-        cli::fail(larp::format_args!("betik: {e}"));
+        cli::fail(dil!(larp::format!("betik: {e}" => "script: {e}")));
     }
     let cmds = core::mem::take(&mut comp.cmds);
     let n = cmds.len();
@@ -1018,7 +1019,7 @@ fn main() -> i32 {
     };
     if files.is_empty() {
         if in_place.is_some() {
-            cli::fail("-i için dosya gerekli");
+            cli::fail(dil!("-i için dosya gerekli", "-i requires a file"));
         }
         files.push(String::from("-"));
     }

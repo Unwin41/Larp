@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -70,7 +71,7 @@ fn expand(set: &str) -> Result<Vec<char>, String> {
                     "blank" => alloc::vec![' ', '\t'],
                     "punct" => ('!'..='~').filter(|c| c.is_ascii_punctuation()).collect(),
                     "xdigit" => ('0'..='9').chain('a'..='f').chain('A'..='F').collect(),
-                    _ => return Err(larp::format!("[:{name}:]: bilinmeyen sınıf")),
+                    _ => return Err(dil!(larp::format!("[:{name}:]: bilinmeyen sınıf" => "[:{name}:]: unknown class"))),
                 };
                 out.extend(class);
                 i += 2 + name.chars().count() + 2;
@@ -82,7 +83,7 @@ fn expand(set: &str) -> Result<Vec<char>, String> {
             i += 1;
             let hi = unescape(&c, &mut i);
             if hi < lo {
-                return Err(larp::format!("{lo}-{hi}: aralık ters"));
+                return Err(dil!(larp::format!("{lo}-{hi}: aralık ters" => "{lo}-{hi}: reversed range")));
             }
             out.extend((lo as u32..=hi as u32).filter_map(char::from_u32));
         } else {
@@ -95,8 +96,8 @@ fn expand(set: &str) -> Result<Vec<char>, String> {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() || a.free.is_empty() {
-        cli::usage("[-c] [-d] [-s] KÜME1 [KÜME2]");
-        larp::println!("  -d  KÜME1'deki karakterleri sil\n  -s  tekrarlanan karakterleri teke indir\n  -c  KÜME1'in tümleyenini kullan");
+        cli::usage(dil!("[-c] [-d] [-s] KÜME1 [KÜME2]", "[-c] [-d] [-s] SET1 [SET2]"));
+        dil!(larp::println!("  -d  KÜME1'deki karakterleri sil\n  -s  tekrarlanan karakterleri teke indir\n  -c  KÜME1'in tümleyenini kullan" => "  -d  delete the characters in SET1\n  -s  squeeze repeated characters into one\n  -c  use the complement of SET1"));
         return if a.free.is_empty() { 1 } else { 0 };
     }
     let delete = a.has('d');
@@ -108,7 +109,7 @@ fn main() -> i32 {
         None => Vec::new(),
     };
     if !delete && !squeeze && set2.is_empty() {
-        cli::fail("ikinci küme gerekli (silmek için -d)");
+        cli::fail(dil!("ikinci küme gerekli (silmek için -d)", "a second set is required (-d to delete)"));
     }
     let in1 = |c: char| set1.contains(&c) != complement;
     // Çeviri tablosu: KÜME2 kısaysa son karakteri yinelenir.

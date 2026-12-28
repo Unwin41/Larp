@@ -1,0 +1,33 @@
+NAME
+    diff - compares files line by line
+
+USAGE
+    diff [-u | -U N] [-q] [-r] [-N] [-i] [-w] [-b] [-B] [--color] old new
+
+DESCRIPTION
+    Prints the smallest difference between two files (Myers algorithm). Given
+    two directories it compares files with the same name and reports those
+    found in only one. If one path is a directory the other name is looked up
+    in it. The name `-` is standard input.
+
+    Exit code: 0 same, 1 different, 2 error.
+
+OPTIONS
+    -u           unified format (3 lines of context), as used by patch tools
+    -U N         unified format with N lines of context
+    -q           only say whether they differ
+    -r           compare subdirectories too
+    -N           compare a file present on one side only with an empty file
+    -i           ignore upper/lower case
+    -w           ignore all white space
+    -b           ignore changes in the amount of white space
+    -B           ignore changes that only add or remove blank lines
+    --color      show additions in green and deletions in red
+
+EXAMPLES
+    diff old.txt new.txt
+    diff -u settings.conf settings.conf.bak
+    diff -rq backup/ documents/
+
+SEE ALSO
+    sed, tar

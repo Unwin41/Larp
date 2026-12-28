@@ -1,0 +1,14 @@
+NAME
+    host - resolves a name to an IP address
+
+USAGE
+    host name...
+
+DESCRIPTION
+    Finds the IP addresses of names with DNS.
+
+EXAMPLES
+    host example.com
+
+SEE ALSO
+    ping, fetch

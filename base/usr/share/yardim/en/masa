@@ -1,0 +1,46 @@
+NAME
+    masa - the Larp desktop and window server
+
+USAGE
+    masa
+
+DESCRIPTION
+    Starts the graphical desktop (it opens by itself at startup): windows, the
+    top panel (clock, sound, network, battery), start menu, desktop icons and
+    notifications.
+
+    Each program is a separate process. Programs connect to the local socket
+    "masa" and speak the window protocol; window contents are in shared memory.
+    If a program crashes only its window closes. While the desktop is running,
+    graphical programs can also be started from the terminal ("hesap &").
+
+    Programs
+      ucbirim      Terminal
+      dosyalar     Files
+      izleyici     System Monitor
+      hesap        Calculator
+      notdefteri   Notepad
+      resim        Image Viewer
+      hakkinda     About Larp
+
+    Shortcuts
+      Ctrl+Alt+T          open a terminal
+      Alt+Tab             switch windows
+      Alt+F4              close the window
+      Super               start menu
+      Super+← / →         snap the window to the left / right
+      Super+↑ / ↓         maximize / restore or minimize
+      Super+1..4          go to a virtual desktop
+      Ctrl+Alt+← / →      previous / next desktop (Shift: move the window)
+      Super+L, Ctrl+Alt+L lock the screen
+      PrintScreen         screenshot (Alt: active window), saved as PNG in
+                          ~/Resimler
+      Ctrl+Alt+Backspace  log out (back to text mode)
+
+SETTINGS
+    Wallpaper, volume and automatic lock delay are kept in
+    ~/.config/masa.conf (duvar=, ses=, kilit_dk=). Wallpapers are in
+    /usr/share/duvar.
+
+SEE ALSO
+    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, hakkinda

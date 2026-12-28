@@ -1,0 +1,20 @@
+NAME
+    uniq - merges repeated adjacent lines
+
+USAGE
+    uniq [-c] [-d] [-u] [file]
+
+DESCRIPTION
+    Prints only one of identical lines that follow each other. To find repeats
+    in the whole file, sort it first with `sort`.
+
+OPTIONS
+    -c    put the number of repeats before each line
+    -d    print only repeated lines
+    -u    print only lines that are not repeated
+
+EXAMPLES
+    sort words.txt | uniq -c | sort -n -r | head
+
+SEE ALSO
+    sort

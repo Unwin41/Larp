@@ -1,0 +1,46 @@
+NAME
+    tarayici - graphical web browser
+
+USAGE
+    tarayici [-c ROOTS.pem] [--guvensiz] [ADDRESS | FILE | DIRECTORY]...
+
+DESCRIPTION
+    Shows web pages with their own fonts, colours and pictures in a desktop
+    window. Opens http, https (TLS 1.3 and 1.2), local files and directories;
+    words typed instead of an address are searched on the web. Every address
+    opens in a tab; without one the start page with the bookmarks appears.
+
+    Supported: CSS (flex, grid, tables, floated and positioned boxes,
+    variables, media queries), PNG, JPEG, GIF, BMP and SVG pictures, forms,
+    text selection, find in page, zoom, downloads.
+    Not supported: JavaScript, web fonts, WebP, sound and video, CSS rotation
+    and animation, uploading files with forms.
+
+    Cookies are kept only in memory and disappear when the window is closed.
+    Bookmarks are shared with gez (~/.gez/yerimleri).
+
+KEYS
+    Ctrl+L                address bar
+    Ctrl+T, Ctrl+W        new tab, close the tab
+    Ctrl+Tab, Ctrl+1..9   switch tabs
+    Ctrl+Shift+T          reopen a closed tab
+    Alt+Left, Alt+Right   back, forward
+    F5, Esc               reload, stop
+    Ctrl+F, F3            find in page, next
+    Ctrl+D, Ctrl+B        add/remove a bookmark, bookmarks
+    Ctrl+H, Ctrl+J        history, downloads
+    Ctrl++, Ctrl+-        zoom in, zoom out (Ctrl+0: 100%)
+    Ctrl+S, Ctrl+U        save the page, show its source
+    Tab, Enter            move between links and fields, open
+    Ctrl+click            open a link in a new tab (or the middle button)
+
+OPTIONS
+    -c FILE       additional trusted roots (PEM)
+    --guvensiz    do not check certificates (for testing only)
+
+EXAMPLES
+    tarayici lua.org
+    tarayici /usr/share/yardim/en
+
+SEE ALSO
+    gez, fetch, masa

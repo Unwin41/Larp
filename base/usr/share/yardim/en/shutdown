@@ -1,0 +1,16 @@
+NAME
+    shutdown - turns the computer off
+
+USAGE
+    shutdown [-r]
+    reboot
+
+DESCRIPTION
+    Tells processes to end, writes and unmounts the file systems and turns the
+    computer off (ACPI). The power button does the same.
+
+OPTIONS
+    -r    restart instead (same as `reboot`)
+
+SEE ALSO
+    reboot

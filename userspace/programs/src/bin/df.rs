@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::system::Bytes;
 use larp::{cli, fs, println};
 
@@ -13,7 +14,7 @@ fn main() -> i32 {
         Ok(s) => s,
         Err(e) => cli::fail(e),
     };
-    println!("\x1b[1m{:<12} {:<8} {:>10} {:>10} {:>10} {:>5}  BAĞLAMA NOKTASI\x1b[0m", "KAYNAK", "TÜR", "BOYUT", "KULLANILAN", "BOŞ", "KUL%");
+    dil!(println!("\x1b[1m{:<12} {:<8} {:>10} {:>10} {:>10} {:>5}  BAĞLAMA NOKTASI\x1b[0m" => "\x1b[1m{:<12} {:<8} {:>10} {:>10} {:>10} {:>5}  MOUNT POINT\x1b[0m", dil!("KAYNAK", "SOURCE"), dil!("TÜR", "TYPE"), dil!("BOYUT", "SIZE"), dil!("KULLANILAN", "USED"), dil!("BOŞ", "FREE"), dil!("KUL%", "USE%")));
     for line in text.lines() {
         let f: larp::Vec<&str> = line.split_whitespace().collect();
         if f.len() < 5 {

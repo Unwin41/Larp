@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -49,28 +50,28 @@ fn main() -> i32 {
 
         let mut out: Vec<String> = Vec::new();
         let d = DateTime::now();
-        out.push(format!(
-            "\x1b[1;34mtop\x1b[0m — {:02}:{:02}:{:02}  açık {}  \x1b[90m{}\x1b[0m",
+        out.push(dil!(format!(
+            "\x1b[1;34mtop\x1b[0m — {:02}:{:02}:{:02}  açık {}  \x1b[90m{}\x1b[0m" => "\x1b[1;34mtop\x1b[0m — {:02}:{:02}:{:02}  up {}  \x1b[90m{}\x1b[0m",
             d.hour,
             d.minute,
             d.second,
             Duration(si.uptime_ns / 1_000_000_000),
             cstr(&si.cpu_brand)
-        ));
+        )));
         let bw = cols.saturating_sub(40).clamp(10, 50);
-        out.push(format!("İşlemci [{}] %{:5.1}  ({} çekirdek)", bar(load, bw), load * 100.0, si.cpu_count));
-        out.push(format!("Bellek  [{}] {} / {}", bar(mem, bw), Bytes(used), Bytes(si.total_memory)));
-        out.push(format!("Süreç: {}   İş parçacığı: {}   Çekirdek yığını: {}", si.process_count, si.thread_count, Bytes(si.heap_used)));
+        out.push(dil!(format!("İşlemci [{}] %{:5.1}  ({} çekirdek)" => "CPU     [{}] {:5.1}%  ({} cores)", bar(load, bw), load * 100.0, si.cpu_count)));
+        out.push(dil!(format!("Bellek  [{}] {} / {}" => "Memory  [{}] {} / {}", bar(mem, bw), Bytes(used), Bytes(si.total_memory))));
+        out.push(dil!(format!("Süreç: {}   İş parçacığı: {}   Çekirdek yığını: {}" => "Processes: {}   Threads: {}   Kernel heap: {}", si.process_count, si.thread_count, Bytes(si.heap_used))));
         out.push(String::new());
         out.push(format!(
             "\x1b[7m{:>5} {:>5} {:<10} {:>4} {:>6} {:>10}  {:<w$}\x1b[0m",
             "PID",
             "PPID",
-            "DURUM",
-            "İŞP",
+            dil!("DURUM", "STATE"),
+            dil!("İŞP", "THR"),
             "CPU%",
-            "BELLEK",
-            "AD",
+            dil!("BELLEK", "MEMORY"),
+            dil!("AD", "NAME"),
             w = cols.saturating_sub(48)
         ));
         let mut list = process::list().unwrap_or_default();
@@ -102,16 +103,16 @@ fn main() -> i32 {
             out.push(String::new());
         }
         out.truncate(rows.saturating_sub(1));
-        out.push(format!(
-            "\x1b[90mq çık · m belleğe göre sırala ({}) · k süreç sonlandır\x1b[0m",
-            if sort_by_mem { "açık" } else { "kapalı" }
-        ));
+        out.push(dil!(format!(
+            "\x1b[90mq çık · m belleğe göre sırala ({}) · k süreç sonlandır\x1b[0m" => "\x1b[90mq quit · m sort by memory ({}) · k end process\x1b[0m",
+            if sort_by_mem { dil!("açık", "on") } else { dil!("kapalı", "off") }
+        )));
         screen.draw(&out, None);
         match term.read_key(Some(1000)) {
             Some(Key::Char('q') | Key::Esc | Key::Ctrl('c')) => break,
             Some(Key::Char('m')) => sort_by_mem = !sort_by_mem,
             Some(Key::Char('k')) => {
-                larp::term::write(&format!("\x1b[{rows};1H\x1b[K\x1b[0mSonlandırılacak PID: \x1b[?25h"));
+                larp::term::write(&dil!(format!("\x1b[{rows};1H\x1b[K\x1b[0mSonlandırılacak PID: \x1b[?25h" => "\x1b[{rows};1H\x1b[K\x1b[0mPID to end: \x1b[?25h")));
                 let mut s = String::new();
                 loop {
                     match term.read_key(None) {
@@ -126,7 +127,7 @@ fn main() -> i32 {
                         Some(Key::Char(c)) if c.is_ascii_digit() => s.push(c),
                         _ => continue,
                     }
-                    larp::term::write(&format!("\x1b[{rows};1H\x1b[KSonlandırılacak PID: {s}"));
+                    larp::term::write(&dil!(format!("\x1b[{rows};1H\x1b[KSonlandırılacak PID: {s}" => "\x1b[{rows};1H\x1b[KPID to end: {s}")));
                 }
                 if let Ok(pid) = s.parse::<u64>() {
                     if pid > 1 {

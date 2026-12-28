@@ -1,0 +1,23 @@
+NAME
+    env - shows the environment or runs a command with a changed one
+
+USAGE
+    env [-i] [-u NAME] [NAME=VALUE...] [command [argument...]]
+
+DESCRIPTION
+    Without a command it prints the environment variables; otherwise it runs
+    the command with the changed environment.
+
+    `LANG` chooses the language of a single program: `en` or `tr`.
+
+OPTIONS
+    -i       start with an empty environment
+    -u NAME  remove the variable NAME
+
+EXAMPLES
+    env
+    env LANG=tr ls /none
+    env -i /bin/lsh
+
+SEE ALSO
+    lsh

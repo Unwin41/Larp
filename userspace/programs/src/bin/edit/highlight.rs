@@ -1,5 +1,6 @@
 //! Basit, satır tabanlı sözdizimi renklendirme.
 
+use larp::dil;
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,7 +64,7 @@ impl Lang {
             Lang::Rust => "Rust",
             Lang::Shell => "kabuk",
             Lang::C => "C",
-            Lang::Config => "yapılandırma",
+            Lang::Config => dil!("yapılandırma", "configuration"),
             Lang::Markdown => "Markdown",
         }
     }

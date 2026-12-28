@@ -1,0 +1,23 @@
+NAME
+    notdefteri - desktop text editor (Notepad)
+
+USAGE
+    notdefteri [FILE]
+
+DESCRIPTION
+    Opens and edits plain text files on the desktop, with undo and redo, find,
+    line numbers and an optional fixed-width font. It asks before closing a
+    window with unsaved changes.
+
+    Shortcuts
+      Ctrl+N         new document
+      Ctrl+O         open a file
+      Ctrl+S         save (Ctrl+Shift+S: save as)
+      Ctrl+W         close the window
+      Ctrl+Z / Y     undo / redo
+      Ctrl+X / C / V cut / copy / paste
+      Ctrl+A         select all
+      Ctrl+F, F3     find, find next
+
+SEE ALSO
+    edit, masa, resim

@@ -1,0 +1,14 @@
+NAME
+    which - finds the path of a command
+
+USAGE
+    which command...
+
+DESCRIPTION
+    Prints the full path of the command in PATH.
+
+EXAMPLES
+    which lsh
+
+SEE ALSO
+    type (lsh)

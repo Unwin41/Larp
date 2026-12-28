@@ -1,0 +1,21 @@
+NAME
+    lua - interpreter of the Lua language
+
+USAGE
+    lua [script.lua [argument...]]
+    lua -e 'code'
+
+DESCRIPTION
+    Lua 5.4 built with Larp's C library. Without arguments it is interactive.
+    Examples are in /usr/share/lua.
+
+OPTIONS
+    -e code   run the code
+    -i        go interactive after the script
+
+EXAMPLES
+    lua -e 'print(2^10)'
+    lua /usr/share/lua/deneme.lua
+
+SEE ALSO
+    tcc

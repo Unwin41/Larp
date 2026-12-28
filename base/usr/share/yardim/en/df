@@ -1,0 +1,11 @@
+NAME
+    df - shows how full the file systems are
+
+USAGE
+    df
+
+DESCRIPTION
+    Shows the total, used and free space of every mounted file system.
+
+SEE ALSO
+    du, mount, lsblk

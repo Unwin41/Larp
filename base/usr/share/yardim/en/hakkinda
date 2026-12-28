@@ -1,0 +1,11 @@
+NAME
+    hakkinda - the About Larp window
+
+USAGE
+    hakkinda
+
+DESCRIPTION
+    Shows the version, processor, memory, display and uptime.
+
+SEE ALSO
+    masa, uname, larpfetch

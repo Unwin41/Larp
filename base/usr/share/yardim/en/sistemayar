@@ -1,0 +1,35 @@
+NAME
+    sistemayar - changes the language, time zone, computer name and network settings
+
+USAGE
+    sistemayar dil [tr|en]
+    sistemayar saatdilimi [VALUE]
+    sistemayar makineadi [NAME]
+    sistemayar ag ethN dhcp
+    sistemayar ag ethN ADDRESS/PREFIX [gw ADDRESS] [dns ADDRESS]
+
+DESCRIPTION
+    Without a value it prints the current setting; with one it checks the value
+    and writes it to /etc/dil, /etc/timezone or /etc/hostname. It is a setuid
+    root program; only root and users in the wheel group can change things.
+
+    `dil` is the interface language of all programs. Programs that are already
+    open change when they are opened again.
+
+    The time zone (`saatdilimi`) can be written as UTC+3, UTC-5, UTC+5:30 or
+    +03:00 (from -12:00 to +14:00). Running programs see the new value within
+    five seconds.
+
+    The computer name (`makineadi`) can have lowercase letters, digits and '-'
+    (at most 63 characters).
+
+    `ag` configures the interface at once and writes the setting to /etc/ag so
+    that it is used at startup too; dhcp removes that entry.
+
+EXAMPLES
+    sistemayar dil tr
+    sistemayar saatdilimi UTC+3
+    sistemayar makineadi my-desk
+
+SEE ALSO
+    ayarlar, date, ifconfig, ntp

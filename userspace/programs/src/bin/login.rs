@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use larp::process::Command;
 use larp::users::{self, User};
@@ -50,8 +51,8 @@ fn run_desktop() {
     });
     tty::set_foreground(larp::process::getpid());
     match result {
-        Ok(0) => println!("\x1b[90mMasaüstüne dönmek için `masa` yazın.\x1b[0m"),
-        Ok(_) => println!("\x1b[33mMasaüstü açılamadı ya da beklenmedik biçimde kapandı; metin konsoluyla devam ediliyor.\x1b[0m"),
+        Ok(0) => dil!(println!("\x1b[90mMasaüstüne dönmek için `masa` yazın.\x1b[0m" => "\x1b[90mType `masa` to return to the desktop.\x1b[0m")),
+        Ok(_) => dil!(println!("\x1b[33mMasaüstü açılamadı ya da beklenmedik biçimde kapandı; metin konsoluyla devam ediliyor.\x1b[0m" => "\x1b[33mThe desktop could not start or closed unexpectedly; continuing with the text console.\x1b[0m")),
         Err(e) => eprintln!("login: {DESKTOP}: {e}"),
     }
 }
@@ -59,7 +60,7 @@ fn run_desktop() {
 fn start_session(u: &User) -> i32 {
     let desktop = wants_desktop();
     if let Err(e) = users::become_user(u) {
-        eprintln!("login: {}: kimlik değiştirilemedi: {e}", u.name);
+        dil!(eprintln!("login: {}: kimlik değiştirilemedi: {e}" => "login: {}: could not change identity: {e}", u.name));
         return 1;
     }
     let _ = env::set_current_dir(&u.home).or_else(|_| env::set_current_dir("/"));
@@ -75,14 +76,14 @@ fn start_session(u: &User) -> i32 {
 fn main() -> i32 {
     let a = cli::parse("f");
     if !users::is_root() {
-        eprintln!("login: yalnızca kök çalıştırabilir (kullanıcı değiştirmek için: su)");
+        dil!(eprintln!("login: yalnızca kök çalıştırabilir (kullanıcı değiştirmek için: su)" => "login: only root can run this (to switch users: su)"));
         return 1;
     }
     if let Some(name) = a.value('f') {
         return match users::user_by_name(name) {
             Some(u) => start_session(&u),
             None => {
-                eprintln!("login: {name}: böyle bir kullanıcı yok");
+                dil!(eprintln!("login: {name}: böyle bir kullanıcı yok" => "login: {name}: no such user"));
                 1
             }
         };
@@ -95,14 +96,14 @@ fn main() -> i32 {
     let host = fs::read_to_string("/etc/hostname").map(|s| String::from(s.trim())).unwrap_or_else(|_| String::from("larp"));
     let mut failures = 0u32;
     loop {
-        print!("\n\x1b[1m{host}\x1b[0m giriş: ");
+        dil!(print!("\n\x1b[1m{host}\x1b[0m giriş: " => "\n\x1b[1m{host}\x1b[0m login: "));
         io::flush();
         let Some(name) = io::read_line() else { return 1 };
         let name = String::from(name.trim());
         if name.is_empty() {
             continue;
         }
-        let Some(pw) = tty::read_password("Parola: ") else { return 1 };
+        let Some(pw) = tty::read_password(dil!("Parola: ", "Password: ")) else { return 1 };
         // Kullanıcı yoksa da parola sorulur ve aynı süre beklenir:
         // hangi adların var olduğu dışarıdan anlaşılmasın.
         let user = users::user_by_name(&name);
@@ -114,11 +115,11 @@ fn main() -> i32 {
             }
         };
         if let (true, Some(u)) = (ok, user) {
-            println!("\x1b[90mHoş geldin, {}.\x1b[0m", if u.gecos.is_empty() { &u.name } else { &u.gecos });
+            dil!(println!("\x1b[90mHoş geldin, {}.\x1b[0m" => "\x1b[90mWelcome, {}.\x1b[0m", if u.gecos.is_empty() { &u.name } else { &u.gecos }));
             return start_session(&u);
         }
         failures += 1;
         time::sleep_ms(1000 * failures.min(5) as u64);
-        println!("\x1b[31mGiriş başarısız.\x1b[0m");
+        dil!(println!("\x1b[31mGiriş başarısız.\x1b[0m" => "\x1b[31mLogin failed.\x1b[0m"));
     }
 }

@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 use larp::users;
@@ -19,7 +20,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() {
-        println!("kullanım: id [-u | -g | -G] [-n] [kullanıcı]");
+        dil!(println!("kullanım: id [-u | -g | -G] [-n] [kullanıcı]" => "usage: id [-u | -g | -G] [-n] [user]"));
         return 0;
     }
     let (uid, euid, gid, egid, groups): (u32, u32, u32, u32, Vec<u32>) = match a.free.first() {
@@ -30,7 +31,7 @@ fn main() -> i32 {
                 (u.uid, u.uid, u.gid, u.gid, g)
             }
             None => {
-                eprintln!("id: {name}: böyle bir kullanıcı yok");
+                dil!(eprintln!("id: {name}: böyle bir kullanıcı yok" => "id: {name}: no such user"));
                 return 1;
             }
         },
@@ -59,7 +60,7 @@ fn main() -> i32 {
             s.push_str(&larp::format!(" egid={egid}({})", users::group_name(egid)));
         }
         let list: Vec<String> = groups.iter().map(|g| larp::format!("{g}({})", users::group_name(*g))).collect();
-        s.push_str(&larp::format!(" gruplar={}", list.join(",")));
+        s.push_str(&dil!(larp::format!(" gruplar={}" => " groups={}", list.join(","))));
         println!("{s}");
     }
     0

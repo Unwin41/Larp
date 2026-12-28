@@ -3,24 +3,25 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, println};
 
 larp::main!(main);
 
 fn main() -> i32 {
     let a = cli::parse("s");
-    let nums: larp::Vec<i64> = a.free.iter().map(|s| s.parse().unwrap_or_else(|_| cli::fail(larp::format_args!("geçersiz sayı: {s}")))).collect();
+    let nums: larp::Vec<i64> = a.free.iter().map(|s| s.parse().unwrap_or_else(|_| cli::fail(dil!(larp::format!("geçersiz sayı: {s}" => "invalid number: {s}"))))).collect();
     let (first, step, last) = match nums.as_slice() {
         [l] => (1, 1, *l),
         [f, l] => (*f, 1, *l),
         [f, s, l] => (*f, *s, *l),
         _ => {
-            cli::usage("[ilk [artış]] son");
+            cli::usage(dil!("[ilk [artış]] son", "[first [step]] last"));
             return 1;
         }
     };
     if step == 0 {
-        cli::fail("artış 0 olamaz");
+        cli::fail(dil!("artış 0 olamaz", "the step cannot be 0"));
     }
     let sep = a.value('s').unwrap_or("\n");
     let mut i = first;

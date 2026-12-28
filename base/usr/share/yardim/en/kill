@@ -1,0 +1,27 @@
+NAME
+    kill - sends signals to processes
+
+USAGE
+    kill [-SIGNAL | -s SIGNAL] pid|name|-pgid ...
+    kill -l [number]
+
+DESCRIPTION
+    Sends a signal to processes; the default is SIGTERM (a polite request to
+    end). A name instead of a number means every process with that name, a
+    negative number a process group. In lsh a job number such as `kill %1`
+    works too.
+
+    Common signals: TERM (15) end, KILL (9) end by force, INT (2) Ctrl+C,
+    STOP / CONT stop / continue, HUP (1).
+
+OPTIONS
+    -l    list the signals (with a number, print its name)
+
+EXAMPLES
+    kill 42
+    kill -9 42
+    kill -STOP -- -42
+    kill counter
+
+SEE ALSO
+    ps, top, jobs (lsh)

@@ -8,6 +8,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, eprintln, format, fs, net, println, time, users, String};
 
 larp::main!(main);
@@ -80,11 +81,11 @@ fn set_network(words: &[&str]) -> i32 {
 /// Setuid kökle ve yetkili bir kullanıcı tarafından mı çalıştırılıyor
 fn authorize() -> Result<(), i32> {
     if users::euid() != 0 {
-        eprintln!("sistemayar: setuid kök değil (kurulum hatası: chmod 4755 /bin/sistemayar)");
+        dil!(eprintln!("sistemayar: setuid kök değil (kurulum hatası: chmod 4755 /bin/sistemayar)" => "sistemayar: not setuid root (installation error: chmod 4755 /bin/sistemayar)"));
         return Err(2);
     }
     if !allowed() {
-        eprintln!("sistemayar: izin yok (yalnızca kök ve wheel grubu)");
+        dil!(eprintln!("sistemayar: izin yok (yalnızca kök ve wheel grubu)" => "sistemayar: permission denied (root and the wheel group only)"));
         return Err(1);
     }
     Ok(())
@@ -92,8 +93,12 @@ fn authorize() -> Result<(), i32> {
 
 fn main() -> i32 {
     let a = cli::parse("");
-    let usage = "saatdilimi [UTC±S[:DD]] | makineadi [AD] | ag ethN dhcp | ag ethN ADRES/ÖNEK [gw ADRES] [dns ADRES]";
+    let usage = dil!("saatdilimi [UTC±S[:DD]] | makineadi [AD] | dil [tr|en] | ag ethN dhcp | ag ethN ADRES/ÖNEK [gw ADRES] [dns ADRES]", "saatdilimi [UTC±H[:MM]] | makineadi [NAME] | dil [tr|en] | ag ethN dhcp | ag ethN ADDRESS/PREFIX [gw ADDRESS] [dns ADDRESS]");
     match (a.free.first().copied(), a.free.get(1).copied()) {
+        (Some("dil"), None) => {
+            println!("{}", dil!("tr", "en"));
+            0
+        }
         (Some("saatdilimi"), None) => {
             println!("{}", time::tz_name(time::tz_offset()));
             0
@@ -107,22 +112,28 @@ fn main() -> i32 {
             Ok(()) => set_network(&a.free[1..]),
             Err(code) => code,
         },
-        (Some(what), Some(value)) if what == "saatdilimi" || what == "makineadi" => {
+        (Some(what), Some(value)) if matches!(what, "saatdilimi" | "makineadi" | "dil") => {
             if let Err(code) = authorize() {
                 return code;
             }
-            let (file, text) = if what == "saatdilimi" {
+            let (file, text) = if what == "dil" {
+                if !matches!(value, "tr" | "en") {
+                    dil!(eprintln!("sistemayar: bilinmeyen dil: {value} (tr ya da en)" => "sistemayar: unknown language: {value} (tr or en)"));
+                    return 1;
+                }
+                (larp::system::LANGUAGE_FILE, String::from(value))
+            } else if what == "saatdilimi" {
                 match time::parse_tz(value) {
                     Some(off) => (TZ_FILE, time::tz_name(off)),
                     None => {
-                        eprintln!("sistemayar: geçersiz saat dilimi: {value} (örnek: UTC+3, UTC-5, UTC+5:30)");
+                        dil!(eprintln!("sistemayar: geçersiz saat dilimi: {value} (örnek: UTC+3, UTC-5, UTC+5:30)" => "sistemayar: invalid time zone: {value} (examples: UTC+3, UTC-5, UTC+5:30)"));
                         return 1;
                     }
                 }
             } else if valid_host(value) {
                 (HOST_FILE, String::from(value))
             } else {
-                eprintln!("sistemayar: geçersiz makine adı (küçük harf, rakam ve '-', en çok 63 karakter)");
+                dil!(eprintln!("sistemayar: geçersiz makine adı (küçük harf, rakam ve '-', en çok 63 karakter)" => "sistemayar: invalid computer name (lowercase letters, digits and '-', at most 63 characters)"));
                 return 1;
             };
             match replace_file(file, &format!("{text}\n")) {

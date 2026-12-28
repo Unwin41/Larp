@@ -1,0 +1,18 @@
+NAME
+    head - prints the first lines of files
+
+USAGE
+    head [-n count] [file...]
+
+DESCRIPTION
+    Prints the first lines of the files (or standard input); 10 by default.
+
+OPTIONS
+    -n count   number of lines (e.g. `-n 3` or `-3`)
+
+EXAMPLES
+    head -n 5 /etc/passwd
+    ps | head -3
+
+SEE ALSO
+    tail, cat

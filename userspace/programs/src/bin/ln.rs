@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use larp::{cli, fs};
 
 larp::main!(main);
@@ -12,7 +13,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.is_empty() || a.free.len() > 2 || a.help_requested() {
-        cli::usage("[-s (sembolik)] [-f (varsa üzerine yaz)] hedef [bağ]");
+        cli::usage(dil!("[-s (sembolik)] [-f (varsa üzerine yaz)] hedef [bağ]", "[-s (symbolic)] [-f (overwrite)] target [link]"));
         return 1;
     }
     let target = a.free[0];

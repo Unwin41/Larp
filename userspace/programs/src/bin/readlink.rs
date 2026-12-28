@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs, println};
 
 larp::main!(main);
@@ -10,7 +11,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.is_empty() || a.help_requested() {
-        cli::usage("[-f (bütün bağları çöz)] yol...");
+        cli::usage(dil!("[-f (bütün bağları çöz)] yol...", "[-f (resolve all links)] path..."));
         return 1;
     }
     let mut status = 0;

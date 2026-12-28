@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 use larp::disk::{self, Gpt, SECTOR};
@@ -23,7 +24,7 @@ larp::main!(main);
 
 fn usage() -> i32 {
     cli::usage(
-        "[disk [gpt | ekle <boyut|kalan> <tür> [ad] | sil <n>]]\n  türler: efi, linux, veri, takas, bios\n  ör: bolum vda ekle 64M efi && bolum vda ekle kalan linux",
+        dil!("[disk [gpt | ekle <boyut|kalan> <tür> [ad] | sil <n>]]\n  türler: efi, linux, veri, takas, bios\n  ör: bolum vda ekle 64M efi && bolum vda ekle kalan linux", "[disk [gpt | ekle <size|kalan> <type> [name] | sil <n>]]\n  ekle: add, kalan: remaining space, sil: delete\n  types: efi, linux, veri (data), takas (swap), bios\n  e.g. bolum vda ekle 64M efi && bolum vda ekle kalan linux"),
     );
     1
 }
@@ -44,13 +45,13 @@ fn parse_size(s: &str) -> Option<Option<u64>> {
 }
 
 fn confirm(msg: &str) -> bool {
-    print!("{msg} Devam edilsin mi? (evet/hayır) ");
-    io::read_line().is_some_and(|a| a.trim() == "evet")
+    dil!(print!("{msg} Devam edilsin mi? (evet/hayır) " => "{msg} Continue? (yes/no) "));
+    io::read_line().is_some_and(|a| cli::is_yes(&a))
 }
 
 fn list_disks() -> i32 {
     let disks = fs::read_to_string("/proc/disks").unwrap_or_default();
-    println!("\x1b[1m{:<10} {:>10}  {}\x1b[0m", "DİSK", "BOYUT", "TABLO");
+    println!("\x1b[1m{:<10} {:>10}  {}\x1b[0m", dil!("DİSK", "DISK"), dil!("BOYUT", "SIZE"), dil!("TABLO", "TABLE"));
     for l in disks.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         if f.len() < 4 || f[3] != "disk" {
@@ -58,17 +59,17 @@ fn list_disks() -> i32 {
         }
         let table = match fs::File::open(&larp::format!("/dev/{}", f[0])) {
             Ok(dev) => match Gpt::read(&dev) {
-                Ok(Some(g)) => larp::format!("GPT, {} bölüm", g.parts.len()),
+                Ok(Some(g)) => dil!(larp::format!("GPT, {} bölüm" => "GPT, {} partitions", g.parts.len())),
                 _ => {
                     let mut mbr = [0u8; 512];
                     if disk::pread(&dev, 0, &mut mbr).is_ok() && mbr[510] == 0x55 && mbr[511] == 0xAA {
-                        String::from("MBR (yalnızca okunur)")
+                        String::from(dil!("MBR (yalnızca okunur)", "MBR (read-only)"))
                     } else {
-                        String::from("yok")
+                        String::from(dil!("yok", "none"))
                     }
                 }
             },
-            Err(e) if e.0 == larp::abi::errno::EACCES => String::from("? (kök yetkisi gerekir)"),
+            Err(e) if e.0 == larp::abi::errno::EACCES => String::from(dil!("? (kök yetkisi gerekir)", "? (needs root)")),
             Err(_) => String::from("?"),
         };
         println!("{:<10} {:>10}  {table}", f[0], larp::format!("{} {}", f[1], f[2]));
@@ -77,18 +78,18 @@ fn list_disks() -> i32 {
 }
 
 fn show(name: &str, g: &Gpt) {
-    println!(
-        "\x1b[1m{name}\x1b[0m: GPT, {} ({} sektör), disk GUID {}",
+    dil!(println!(
+        "\x1b[1m{name}\x1b[0m: GPT, {} ({} sektör), disk GUID {}" => "\x1b[1m{name}\x1b[0m: GPT, {} ({} sectors), disk GUID {}",
         Bytes(g.sectors * SECTOR),
         g.sectors,
         disk::guid_to_string(&g.disk_guid)
-    );
+    ));
     if g.parts.is_empty() {
-        println!("  (bölüm yok)");
+        dil!(println!("  (bölüm yok)" => "  (no partitions)"));
     } else {
         println!(
             "\x1b[1m  {:<12} {:>10} {:>10}  {:<20} {:<12} {}\x1b[0m",
-            "AYGIT", "BAŞLANGIÇ", "BOYUT", "TÜR", "AD", "PARTUUID"
+            dil!("AYGIT", "DEVICE"), dil!("BAŞLANGIÇ", "START"), dil!("BOYUT", "SIZE"), dil!("TÜR", "TYPE"), "AD", "PARTUUID"
         );
     }
     for p in &g.parts {
@@ -103,20 +104,20 @@ fn show(name: &str, g: &Gpt) {
         );
     }
     let free: u64 = g.free_ranges().iter().map(|(f, l)| (l - f + 1) * SECTOR).sum();
-    println!("  boş alan: {}", Bytes(free));
+    dil!(println!("  boş alan: {}" => "  free space: {}", Bytes(free)));
 }
 
 fn commit(name: &str, dev: &fs::File, g: &Gpt) -> i32 {
     if let Err(e) = g.write(dev) {
-        cli::fail(larp::format_args!("{name}: tablo yazılamadı: {e}"));
+        cli::fail(dil!(larp::format!("{name}: tablo yazılamadı: {e}" => "{name}: could not write the table: {e}")));
     }
     fs::sync();
     match fs::rescan_partitions(name) {
-        Ok(n) => println!("{name}: tablo yazıldı, {n} bölüm"),
+        Ok(n) => dil!(println!("{name}: tablo yazıldı, {n} bölüm" => "{name}: table written, {n} partitions")),
         Err(e) if e.0 == larp::abi::errno::EBUSY => {
-            println!("{name}: tablo yazıldı; bölümleri bağlı olduğundan yeniden başlatınca etkinleşecek")
+            dil!(println!("{name}: tablo yazıldı; bölümleri bağlı olduğundan yeniden başlatınca etkinleşecek" => "{name}: table written; it takes effect after a restart because its partitions are mounted"))
         }
-        Err(e) => println!("{name}: tablo yazıldı, yeniden okunamadı ({e})"),
+        Err(e) => dil!(println!("{name}: tablo yazıldı, yeniden okunamadı ({e})" => "{name}: table written, could not be re-read ({e})")),
     }
     0
 }
@@ -139,22 +140,22 @@ fn main() -> i32 {
     };
     let sectors = disk::device_size(&dev).unwrap_or(0) / SECTOR;
     if sectors < 2048 * 4 {
-        cli::fail(larp::format_args!("{name}: disk çok küçük"));
+        cli::fail(dil!(larp::format!("{name}: disk çok küçük" => "{name}: disk too small")));
     }
     let current = Gpt::read(&dev).ok().flatten();
     match args.get(1).copied() {
         None => {
             match current {
                 Some(g) => show(name, &g),
-                None => println!("{name}: GPT yok (oluşturmak için: bolum {name} gpt)"),
+                None => dil!(println!("{name}: GPT yok (oluşturmak için: bolum {name} gpt)" => "{name}: no GPT (to create one: bolum {name} gpt)")),
             }
             0
         }
         Some("gpt") => {
             if !args.contains(&"-f")
-                && !confirm(&larp::format!("{name} üzerindeki BÜTÜN bölümler ve veriler silinecek."))
+                && !confirm(&dil!(larp::format!("{name} üzerindeki BÜTÜN bölümler ve veriler silinecek." => "ALL partitions and data on {name} will be erased.")))
             {
-                println!("vazgeçildi");
+                dil!(println!("vazgeçildi" => "canceled"));
                 return 1;
             }
             let g = Gpt::new(sectors);
@@ -168,13 +169,13 @@ fn main() -> i32 {
                 return usage();
             };
             let Some(size) = parse_size(size) else {
-                cli::fail(larp::format_args!("geçersiz boyut: {size}"));
+                cli::fail(dil!(larp::format!("geçersiz boyut: {size}" => "invalid size: {size}")));
             };
-            let Some(t) = disk::PART_TYPES.iter().find(|t| t.0 == *kind) else {
-                cli::fail(larp::format_args!("bilinmeyen tür: {kind} (efi, linux, veri, takas, bios)"));
+            let Some(t) = disk::part_types().into_iter().find(|t| t.0 == *kind) else {
+                cli::fail(dil!(larp::format!("bilinmeyen tür: {kind} (efi, linux, veri, takas, bios)" => "unknown type: {kind} (efi, linux, veri, takas, bios)")));
             };
             let Some(mut g) = current else {
-                cli::fail(larp::format_args!("{name}: GPT yok (önce: bolum {name} gpt)"));
+                cli::fail(dil!(larp::format!("{name}: GPT yok (önce: bolum {name} gpt)" => "{name}: no GPT (first: bolum {name} gpt)")));
             };
             let label = args.get(4).copied().unwrap_or(match t.0 {
                 "efi" => "EFI",
@@ -186,7 +187,7 @@ fn main() -> i32 {
                     let p = g.parts.iter().find(|p| p.index == i).unwrap();
                     println!("{}: {} {}", disk::part_name(name, i), Bytes(p.size()), t.2);
                 }
-                Err(_) => cli::fail("yeterli boş alan yok"),
+                Err(_) => cli::fail(dil!("yeterli boş alan yok", "not enough free space")),
             }
             commit(name, &dev, &g)
         }
@@ -195,14 +196,14 @@ fn main() -> i32 {
                 return usage();
             };
             let Some(mut g) = current else {
-                cli::fail(larp::format_args!("{name}: GPT yok"));
+                cli::fail(dil!(larp::format!("{name}: GPT yok" => "{name}: no GPT")));
             };
             let pname = disk::part_name(name, n);
             if !g.parts.iter().any(|p| p.index == n) {
-                cli::fail(larp::format_args!("{pname}: böyle bir bölüm yok"));
+                cli::fail(dil!(larp::format!("{pname}: böyle bir bölüm yok" => "{pname}: no such partition")));
             }
-            if !args.contains(&"-f") && !confirm(&larp::format!("{pname} silinecek.")) {
-                println!("vazgeçildi");
+            if !args.contains(&"-f") && !confirm(&dil!(larp::format!("{pname} silinecek." => "{pname} will be deleted."))) {
+                dil!(println!("vazgeçildi" => "canceled"));
                 return 1;
             }
             g.remove(n);

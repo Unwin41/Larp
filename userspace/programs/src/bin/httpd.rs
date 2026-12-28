@@ -17,6 +17,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::fs::{self, File};
 use larp::http::{self, Body, Head, Io, Reader};
 use larp::net::{TcpListener, TcpStream, HostPort};
@@ -153,11 +154,13 @@ fn listing(rel: &str, full: &str) -> Option<String> {
     let mut entries = fs::read_dir(full).ok()?;
     entries.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then(a.name.cmp(&b.name)));
     let title = escape(rel);
-    let mut h = larp::format!(
+    let mut h = dil!(larp::format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
 <style>body{{font-family:sans-serif;margin:2em;background:#f6f7fb}}a{{text-decoration:none;color:#2457c5}}\
-td{{padding:2px 16px 2px 0}}h1{{font-weight:500}}</style></head><body><h1>Dizin: {title}</h1><table>"
-    );
+td{{padding:2px 16px 2px 0}}h1{{font-weight:500}}</style></head><body><h1>Dizin: {title}</h1><table>" => "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
+<style>body{{font-family:sans-serif;margin:2em;background:#f6f7fb}}a{{text-decoration:none;color:#2457c5}}\
+td{{padding:2px 16px 2px 0}}h1{{font-weight:500}}</style></head><body><h1>Directory: {title}</h1><table>"
+    ));
     if rel != "/" {
         h.push_str("<tr><td><a href=\"../\">../</a></td><td></td></tr>");
     }
@@ -376,7 +379,7 @@ fn connection(stream: TcpStream, root: String, remote: String, port: u16) {
                 }
             }
         } else if method != "GET" && method != "HEAD" {
-            r.send(405, "Method Not Allowed", "text/plain; charset=utf-8", b"yalnizca GET ve HEAD\n", "Allow: GET, HEAD\r\n");
+            r.send(405, "Method Not Allowed", "text/plain; charset=utf-8", b"only GET and HEAD\n", "Allow: GET, HEAD\r\n");
             405
         } else {
             match fs::metadata(&full) {
@@ -413,19 +416,19 @@ fn connection(stream: TcpStream, root: String, remote: String, port: u16) {
 fn main() -> i32 {
     let args = cli::parse("p");
     if args.help_requested() {
-        cli::usage("httpd [-p PORT] [DİZİN]\n  DİZİN'i (varsayılan /) HTTP/1.1 ile sunar; DİZİN/cgi-bin/ altındakiler CGI. Varsayılan port 80.");
+        cli::usage(dil!("httpd [-p PORT] [DİZİN]\n  DİZİN'i (varsayılan /) HTTP/1.1 ile sunar; DİZİN/cgi-bin/ altındakiler CGI. Varsayılan port 80.", "httpd [-p PORT] [DIRECTORY]\n  Serves DIRECTORY (default /) over HTTP/1.1; files under DIRECTORY/cgi-bin/ are run as CGI. The default port is 80."));
         return 0;
     }
     let port = args.num('p', 80);
     if !(1..=65535).contains(&port) {
-        cli::fail("geçersiz port");
+        cli::fail(dil!("geçersiz port", "invalid port"));
     }
     let root = String::from(args.free.first().copied().unwrap_or("/"));
     if !fs::is_dir(&root) {
-        cli::fail(larp::format!("{root}: dizin değil"));
+        cli::fail(dil!(larp::format!("{root}: dizin değil" => "{root}: not a directory")));
     }
     let l = TcpListener::bind(port as u16).unwrap_or_else(|e| cli::fail(larp::format!("port {port}: {e}")));
-    println!("httpd: {root} dizini {port} portunda sunuluyor (Ctrl+C ile durdurun)");
+    dil!(println!("httpd: {root} dizini {port} portunda sunuluyor (Ctrl+C ile durdurun)" => "httpd: serving {root} on port {port} (stop with Ctrl+C)"));
     loop {
         let (s, from) = match l.accept() {
             Ok(x) => x,
@@ -437,7 +440,7 @@ fn main() -> i32 {
         // Bağlantı başına iş parçacığı (boşta bekleyen bağlantı diğerlerini tıkamaz)
         match thread::Builder::new().stack_size(128 * 1024).spawn(move || connection(s, root, remote, p)) {
             Ok(_) => {}
-            Err(e) => println!("httpd: iş parçacığı açılamadı: {e}"),
+            Err(e) => dil!(println!("httpd: iş parçacığı açılamadı: {e}" => "httpd: could not start a thread: {e}")),
         }
     }
 }

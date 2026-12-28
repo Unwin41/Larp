@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -29,7 +30,7 @@ fn split_args(text: &str) -> Result<Vec<String>, &'static str> {
                 any = true;
                 loop {
                     match it.next() {
-                        None => return Err("kapanmamış tırnak"),
+                        None => return Err(dil!("kapanmamış tırnak", "unclosed quote")),
                         Some(q) if q == c => break,
                         Some(o) => cur.push(o),
                     }
@@ -82,12 +83,12 @@ fn main() -> i32 {
                 i += 1;
                 all[i - 1]
             } else {
-                cli::fail(larp::format_args!("{name} bir değer ister"))
+                cli::fail(dil!(larp::format!("{name} bir değer ister" => "{name} requires a value")))
             }
         };
         match o {
             "--" => break,
-            "-n" => max_args = Some(val("-n").parse().unwrap_or_else(|_| cli::fail("-n: sayı bekleniyordu"))),
+            "-n" => max_args = Some(val("-n").parse().unwrap_or_else(|_| cli::fail(dil!("-n: sayı bekleniyordu", "-n: number expected")))),
             "-I" => replace = Some(val("-I")),
             "-0" => delim = Some('\0'),
             "-d" => delim = Some(unescape(val("-d"))),
@@ -95,10 +96,10 @@ fn main() -> i32 {
             "-r" => no_empty = true,
             "-P" => parallel = val("-P").parse::<usize>().unwrap_or(1).max(1),
             "-h" | "--help" => {
-                cli::usage("[-n N] [-I YER] [-0] [-d AYRAÇ] [-t] [-r] [-P N] [komut [argüman...]]");
+                cli::usage(dil!("[-n N] [-I YER] [-0] [-d AYRAÇ] [-t] [-r] [-P N] [komut [argüman...]]", "[-n N] [-I PLACEHOLDER] [-0] [-d DELIMITER] [-t] [-r] [-P N] [command [argument...]]"));
                 return 0;
             }
-            _ => cli::fail(larp::format_args!("{o}: bilinmeyen seçenek")),
+            _ => cli::fail(dil!(larp::format!("{o}: bilinmeyen seçenek" => "{o}: unknown option"))),
         }
     }
     let cmd: Vec<&str> = if i < all.len() { all[i..].to_vec() } else { alloc::vec!["echo"] };
@@ -120,7 +121,7 @@ fn main() -> i32 {
         return 0;
     }
     let Some(path) = resolve(cmd[0]) else {
-        eprintln!("xargs: {}: komut bulunamadı", cmd[0]);
+        dil!(eprintln!("xargs: {}: komut bulunamadı" => "xargs: {}: command not found", cmd[0]));
         return 127;
     };
     // Çağrı listesi

@@ -7,6 +7,7 @@
 //! dönen sonuca göre davranır. Hepsi `paint` ile tuvale çizilir; uygulama
 //! değişen bir şey olduğunda yeniden çizer.
 
+use larp::dil;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -2091,9 +2092,9 @@ impl FileDialog {
             dir: dir.to_string(),
             filter: filter.iter().map(|s| s.to_string()).collect(),
             list: ListView::new(),
-            name: TextInput::new("Dosya adı"),
-            ok: Button::new(if mode == FileMode::Open { "Aç" } else { "Kaydet" }).accent(),
-            cancel: Button::new("İptal"),
+            name: TextInput::new(dil!("Dosya adı", "File name")),
+            ok: Button::new(if mode == FileMode::Open { dil!("Aç", "Open") } else { dil!("Kaydet", "Save") }).accent(),
+            cancel: Button::new(dil!("İptal", "Cancel")),
             up: Button::new("").with_icon(Icon::Folder),
             rect: Rect::default(),
             entries: Vec::new(),
@@ -2166,7 +2167,7 @@ impl FileDialog {
         let r = self.rect;
         c.round_rect(r, 12, BORDER_ACTIVE);
         c.round_rect(r.inset(1), 11, SURFACE);
-        let title = if self.mode == FileMode::Open { "Dosya Aç" } else { "Farklı Kaydet" };
+        let title = if self.mode == FileMode::Open { dil!("Dosya Aç", "Open File") } else { dil!("Farklı Kaydet", "Save As") };
         c.text(r.x + 16, r.y + 14, title, WHITE, Font::Bold);
         self.up.paint(c);
         c.text(self.up.rect.right() + 10, self.up.rect.y + 7, "↑", MUTED, Font::Regular);
@@ -2191,7 +2192,7 @@ impl FileDialog {
                 self.enter(&name);
                 return DialogEvent::Redraw;
             }
-            self.error = "Bir dosya adı yazın".into();
+            self.error = dil!("Bir dosya adı yazın", "Type a file name").into();
             return DialogEvent::Redraw;
         }
         let path = if n.starts_with('/') { n } else { larp::fs::join(&self.dir, &n) };
@@ -2202,7 +2203,7 @@ impl FileDialog {
             return DialogEvent::Redraw;
         }
         if self.mode == FileMode::Open && !larp::fs::exists(&path) {
-            self.error = format!("Böyle bir dosya yok: {}", larp::fs::file_name(&path));
+            self.error = dil!(format!("Böyle bir dosya yok: {}" => "No such file: {}", larp::fs::file_name(&path)));
             return DialogEvent::Redraw;
         }
         DialogEvent::Done(path)

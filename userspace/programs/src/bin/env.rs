@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use larp::process::Command;
 use larp::{cli, env, fs, println};
 
@@ -30,7 +31,7 @@ fn main() -> i32 {
                 i += 1;
             }
             "-h" | "--help" | "--yardım" => {
-                println!("kullanım: env [-i] [-u AD] [AD=değer]... [komut [argüman]...]");
+                dil!(println!("kullanım: env [-i] [-u AD] [AD=değer]... [komut [argüman]...]" => "usage: env [-i] [-u NAME] [NAME=value]... [command [argument]...]"));
                 return 0;
             }
             a if a.contains('=') && !a.starts_with('=') => set.push(a.split_once('=').unwrap()),
@@ -64,7 +65,7 @@ fn main() -> i32 {
         match search.split(':').map(|d| fs::join(d, name)).find(|p| fs::exists(p) && !fs::is_dir(p)) {
             Some(p) => p,
             None => {
-                cli::error(larp::format_args!("{name}: komut bulunamadı"));
+                cli::error(dil!(larp::format!("{name}: komut bulunamadı" => "{name}: command not found")));
                 return 127;
             }
         }

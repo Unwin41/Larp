@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -164,7 +165,7 @@ pub struct Files {
 impl Files {
     pub fn new(path: &str) -> Files {
         let home = larp::env::var("HOME").filter(|h| !h.is_empty()).unwrap_or_else(|| String::from("/home/larp"));
-        let mut search = TextInput::new("Ara…");
+        let mut search = TextInput::new(dil!("Ara…", "Search…"));
         search.font = Font::Regular;
         let mut f = Files {
             path: String::new(),
@@ -190,7 +191,7 @@ impl Files {
             error: None,
             status_msg: None,
             search,
-            path_input: TextInput::new("Yol yazın ve Enter'a basın"),
+            path_input: TextInput::new(dil!("Yol yazın ve Enter'a basın", "Type a path and press Enter")),
             rename: TextInput::new(""),
             renaming: None,
             focus: Focus::List,
@@ -225,19 +226,19 @@ impl Files {
         let mut add = |label: &str, path: String, icon: Icon, header: bool| {
             p.push(Place { label: String::from(label), path, icon, header });
         };
-        add("Yerler", String::new(), Icon::Folder, true);
-        add("Ev", self.home.clone(), Icon::Folder, false);
-        for (label, sub, icon) in [("Müzik", "Müzik", Icon::Music), ("Resimler", "Resimler", Icon::Image), ("Belgeler", "Belgeler", Icon::TextFile)] {
+        add(dil!("Yerler", "Places"), String::new(), Icon::Folder, true);
+        add(dil!("Ev", "Home"), self.home.clone(), Icon::Folder, false);
+        for (label, sub, icon) in [(dil!("Müzik", "Music"), "Müzik", Icon::Music), (dil!("Resimler", "Pictures"), "Resimler", Icon::Image), (dil!("Belgeler", "Documents"), dil!("Belgeler", "Documents"), Icon::TextFile)] {
             let full = larp::fs::join(&self.home, sub);
             if larp::fs::is_dir(&full) {
                 add(label, full, icon, false);
             }
         }
-        add("Sistem", String::new(), Icon::Folder, true);
-        add("Kök klasör", String::from("/"), Icon::Monitor, false);
-        add("Programlar", String::from("/bin"), Icon::Program, false);
-        add("Duvar kâğıtları", String::from("/usr/share/duvar"), Icon::Image, false);
-        add("Geçici", String::from("/tmp"), Icon::Folder, false);
+        add(dil!("Sistem", "System"), String::new(), Icon::Folder, true);
+        add(dil!("Kök klasör", "Root folder"), String::from("/"), Icon::Monitor, false);
+        add(dil!("Programlar", "Programs"), String::from("/bin"), Icon::Program, false);
+        add(dil!("Duvar kâğıtları", "Wallpapers"), String::from("/usr/share/duvar"), Icon::Image, false);
+        add(dil!("Geçici", "Temporary"), String::from("/tmp"), Icon::Folder, false);
         // Bağlı diskler (/proc/mounts: kaynak yol dosya-sistemi toplam boş)
         let mut disks = Vec::new();
         if let Ok(text) = larp::fs::read_to_string("/proc/mounts") {
@@ -254,7 +255,7 @@ impl Files {
             }
         }
         if !disks.is_empty() {
-            add("Diskler", String::new(), Icon::Folder, true);
+            add(dil!("Diskler", "Disks"), String::new(), Icon::Folder, true);
             for (l, path) in disks {
                 add(&l, path, Icon::Monitor, false);
             }
@@ -480,9 +481,9 @@ impl Files {
         open_path(&full, e.mode, ctx, |p| {
             self.modal = Some((
                 MessageBox::new(
-                    "Nasıl açılsın?",
-                    &alloc::format!("\"{}\" türünü tanıyan bir uygulama yok.", e.name),
-                    &["Not Defteri ile aç", "İptal"],
+                    dil!("Nasıl açılsın?", "How should this be opened?"),
+                    &dil!(alloc::format!("\"{}\" türünü tanıyan bir uygulama yok." => "No application recognizes the type of \"{}\".", e.name)),
+                    &[dil!("Not Defteri ile aç", "Open with Notepad"), dil!("İptal", "Cancel")],
                 ),
                 Pending::OpenUnknown(p),
             ));
@@ -518,7 +519,7 @@ impl Files {
         ctx.actions.push(Action::CopyText(paths.join("\n")));
         let n = paths.len();
         self.clip = Some((paths, cut));
-        self.flash(alloc::format!("{n} öğe {}", if cut { "kesildi" } else { "kopyalandı" }));
+        self.flash(dil!(alloc::format!("{n} öğe {}" => "{n} items {}", if cut { dil!("kesildi", "interrupted") } else { dil!("kopyalandı", "copied") })));
     }
 
     fn paste_into(&mut self, dir: &str, paths: &[String], cut: bool) {
@@ -531,7 +532,7 @@ impl Files {
                 continue;
             }
             if larp::fs::is_real_dir(src) && (dir == src || dir.starts_with(&alloc::format!("{}/", src.trim_end_matches('/')))) {
-                err = Some(alloc::format!("{name}: klasör kendi içine taşınamaz"));
+                err = Some(dil!(alloc::format!("{name}: klasör kendi içine taşınamaz" => "{name}: a folder cannot be moved into itself")));
                 continue;
             }
             let same_dir = parent_of(src) == dir;
@@ -558,7 +559,7 @@ impl Files {
         }
         match err {
             Some(e) => self.flash(e),
-            None if ok > 0 => self.flash(alloc::format!("{ok} öğe {}", if cut { "taşındı" } else { "kopyalandı" })),
+            None if ok > 0 => self.flash(dil!(alloc::format!("{ok} öğe {}" => "{ok} items {}", if cut { dil!("taşındı", "moved") } else { dil!("kopyalandı", "copied") }))),
             None => {}
         }
     }
@@ -580,14 +581,14 @@ impl Files {
         let text = if paths.len() == 1 {
             let n = larp::fs::file_name(&paths[0]);
             if larp::fs::is_real_dir(&paths[0]) {
-                alloc::format!("\"{n}\" klasörü ve içindeki her şey kalıcı olarak silinecek.")
+                dil!(alloc::format!("\"{n}\" klasörü ve içindeki her şey kalıcı olarak silinecek." => "The folder \"{n}\" and everything in it will be permanently deleted."))
             } else {
-                alloc::format!("\"{n}\" kalıcı olarak silinecek.")
+                dil!(alloc::format!("\"{n}\" kalıcı olarak silinecek." => "\"{n}\" will be permanently deleted."))
             }
         } else {
-            alloc::format!("{} öğe kalıcı olarak silinecek.", paths.len())
+            dil!(alloc::format!("{} öğe kalıcı olarak silinecek." => "{} items will be permanently deleted.", paths.len()))
         };
-        self.modal = Some((MessageBox::new("Silinsin mi?", &text, &["Sil", "Vazgeç"]), Pending::Delete(paths)));
+        self.modal = Some((MessageBox::new(dil!("Silinsin mi?", "Delete?"), &text, &[dil!("Sil", "Delete"), dil!("Vazgeç", "Cancel")]), Pending::Delete(paths)));
         self.dirty = true;
     }
 
@@ -603,12 +604,12 @@ impl Files {
         self.refresh();
         match err {
             Some(e) => self.flash(e),
-            None => self.flash(alloc::format!("{n} öğe silindi")),
+            None => self.flash(dil!(alloc::format!("{n} öğe silindi" => "{n} items deleted"))),
         }
     }
 
     fn new_item(&mut self, dir: bool) {
-        let base = if dir { "Yeni klasör" } else { "Yeni belge.txt" };
+        let base = if dir { dil!("Yeni klasör", "New folder") } else { dil!("Yeni belge.txt", "New document.txt") };
         let dst = unique_name(&self.path, base);
         let r = if dir { larp::fs::create_dir(&dst) } else { larp::fs::write(&dst, b"") };
         match r {
@@ -619,7 +620,7 @@ impl Files {
                 self.select_only(&name);
                 self.start_rename();
             }
-            Err(e) => self.flash(alloc::format!("Oluşturulamadı: {}", e.describe())),
+            Err(e) => self.flash(dil!(alloc::format!("Oluşturulamadı: {}" => "Could not create: {}", e.describe()))),
         }
     }
 
@@ -651,12 +652,12 @@ impl Files {
             return;
         }
         if new.contains('/') || new == "." || new == ".." {
-            self.flash(String::from("Geçersiz ad: \"/\" içeremez"));
+            self.flash(String::from(dil!("Geçersiz ad: \"/\" içeremez", "Invalid name: cannot contain \"/\"")));
             return;
         }
         let dst = self.full(&new);
         if larp::fs::symlink_metadata(&dst).is_ok() {
-            self.flash(alloc::format!("\"{new}\" zaten var"));
+            self.flash(dil!(alloc::format!("\"{new}\" zaten var" => "\"{new}\" already exists")));
             return;
         }
         match larp::fs::rename(&self.full(&old), &dst) {
@@ -664,7 +665,7 @@ impl Files {
                 self.refresh();
                 self.select_only(&new);
             }
-            Err(e) => self.flash(alloc::format!("Yeniden adlandırılamadı: {}", e.describe())),
+            Err(e) => self.flash(dil!(alloc::format!("Yeniden adlandırılamadı: {}" => "Could not rename: {}", e.describe()))),
         }
     }
 
@@ -682,10 +683,10 @@ impl Files {
                 files += f;
                 bytes += b;
             }
-            alloc::format!("{} öğe seçili\nToplam: {} ({files} dosya)\nKonum: {}", paths.len(), human(bytes), self.path)
+            dil!(alloc::format!("{} öğe seçili\nToplam: {} ({files} dosya)\nKonum: {}" => "{} items selected\nTotal: {} ({files} files)\nLocation: {}", paths.len(), human(bytes), self.path))
         };
-        let title = if paths.len() == 1 { larp::fs::file_name(&paths[0]).to_string() } else { String::from("Özellikler") };
-        self.modal = Some((MessageBox::new(&title, &text, &["Tamam"]), Pending::Info));
+        let title = if paths.len() == 1 { larp::fs::file_name(&paths[0]).to_string() } else { String::from(dil!("Özellikler", "Properties")) };
+        self.modal = Some((MessageBox::new(&title, &text, &[dil!("Tamam", "OK")]), Pending::Info));
         self.dirty = true;
     }
 
@@ -957,10 +958,10 @@ impl Files {
                     tri(c, ax, hr.y + 13, self.ascending, color);
                 }
             };
-            col(c, "Ad", m.x + 44, false, SortBy::Name);
-            col(c, "Boyut", size_r, true, SortBy::Size);
+            col(c, dil!("Ad", "Name"), m.x + 44, false, SortBy::Name);
+            col(c, dil!("Boyut", "Size"), size_r, true, SortBy::Size);
             if show_date {
-                col(c, "Değiştirilme", date_x, false, SortBy::Date);
+                col(c, dil!("Değiştirilme", "Modified"), date_x, false, SortBy::Date);
             }
         }
         c.set_clip(r);
@@ -968,7 +969,7 @@ impl Files {
             c.text_fit(r.x + 16, r.y + 14, err, RED, Font::Regular, r.w - 32);
         }
         if self.view_idx.is_empty() && self.error.is_none() {
-            let msg = if !self.search.text.is_empty() { "Aramayla eşleşen öğe yok" } else { "Bu klasör boş" };
+            let msg = if !self.search.text.is_empty() { dil!("Aramayla eşleşen öğe yok", "Nothing matches the search") } else { dil!("Bu klasör boş", "This folder is empty") };
             c.text_center(r, msg, MUTED, Font::Regular);
         }
         let in_bin = self.path == "/bin";
@@ -1107,19 +1108,19 @@ impl Files {
         } else {
             let n = self.view_idx.len();
             let sc = self.sel_count();
-            let mut s = alloc::format!("{n} öğe");
+            let mut s = dil!(alloc::format!("{n} öğe" => "{n} items"));
             if sc > 0 {
                 let bytes: u64 = (0..n).filter(|&i| self.selected[i]).map(|i| self.entry(i).size).sum();
                 if bytes > 0 {
-                    s.push_str(&alloc::format!("  ·  {sc} seçili ({})", human(bytes)));
+                    s.push_str(&dil!(alloc::format!("  ·  {sc} seçili ({})" => "  ·  {sc} selected ({})", human(bytes))));
                 } else {
-                    s.push_str(&alloc::format!("  ·  {sc} seçili"));
+                    s.push_str(&dil!(alloc::format!("  ·  {sc} seçili" => "  ·  {sc} selected")));
                 }
             }
             if let Ok(fs) = larp::fs::statfs(&self.path)
                 && fs.total > 0
             {
-                s.push_str(&alloc::format!("  ·  boş alan {}", human(fs.free)));
+                s.push_str(&dil!(alloc::format!("  ·  boş alan {}" => "  ·  free space {}", human(fs.free))));
             }
             s
         };
@@ -1176,46 +1177,46 @@ fn mode_str(mode: u32, dir: bool) -> String {
 
 fn kind_name(path: &str, dir: bool, mode: u32) -> &'static str {
     if dir {
-        return "Klasör";
+        return dil!("Klasör", "Folder");
     }
     match program_for(path) {
-        Some("resim") => "Resim",
-        Some("tarayici") if path.to_lowercase().ends_with("html") || path.to_lowercase().ends_with("htm") => "Web sayfası",
-        Some("tarayici") => "Resim",
-        Some("muzik") => "Ses",
-        Some("notdefteri") => "Metin belgesi",
+        Some("resim") => dil!("Resim", "Image"),
+        Some("tarayici") if path.to_lowercase().ends_with("html") || path.to_lowercase().ends_with("htm") => dil!("Web sayfası", "Web page"),
+        Some("tarayici") => dil!("Resim", "Image"),
+        Some("muzik") => dil!("Ses", "Sound"),
+        Some("notdefteri") => dil!("Metin belgesi", "Text document"),
         _ if mode & 0o111 != 0 => "Program",
-        _ => "Dosya",
+        _ => dil!("Dosya", "File"),
     }
 }
 
 fn props_text(path: &str) -> String {
     let Ok(st) = larp::fs::metadata(path) else {
-        return alloc::format!("{path}: okunamadı");
+        return dil!(alloc::format!("{path}: okunamadı" => "could not read {path}"));
     };
     let dir = st.kind == 2;
     let mut s = String::new();
-    s.push_str(&alloc::format!("Tür: {}\n", kind_name(path, dir, st.mode)));
-    s.push_str(&alloc::format!("Konum: {}\n", parent_of(path)));
+    s.push_str(&dil!(alloc::format!("Tür: {}\n" => "Type: {}\n", kind_name(path, dir, st.mode))));
+    s.push_str(&dil!(alloc::format!("Konum: {}\n" => "Location: {}\n", parent_of(path))));
     if dir {
         let (files, bytes) = tree_size(path, 0);
-        s.push_str(&alloc::format!("Boyut: {} ({files} dosya)\n", human(bytes)));
+        s.push_str(&dil!(alloc::format!("Boyut: {} ({files} dosya)\n" => "Size: {} ({files} files)\n", human(bytes))));
     } else {
-        s.push_str(&alloc::format!("Boyut: {} ({} bayt)\n", human(st.size), st.size));
+        s.push_str(&dil!(alloc::format!("Boyut: {} ({} bayt)\n" => "Size: {} ({} bytes)\n", human(st.size), st.size)));
     }
     if larp::fs::is_symlink(path)
         && let Ok(t) = larp::fs::read_link(path)
     {
-        s.push_str(&alloc::format!("Bağlantı hedefi: {t}\n"));
+        s.push_str(&dil!(alloc::format!("Bağlantı hedefi: {t}\n" => "Link target: {t}\n")));
     }
-    s.push_str(&alloc::format!("İzinler: {} ({:o})\n", mode_str(st.mode, dir), st.mode & 0o7777));
-    s.push_str(&alloc::format!(
-        "Sahip: {} / {}\n",
+    s.push_str(&dil!(alloc::format!("İzinler: {} ({:o})\n" => "Permissions: {} ({:o})\n", mode_str(st.mode, dir), st.mode & 0o7777)));
+    s.push_str(&dil!(alloc::format!(
+        "Sahip: {} / {}\n" => "Owner: {} / {}\n",
         larp::users::user_name(st.uid),
         larp::users::group_name(st.gid)
-    ));
+    )));
     if st.mtime > 0 {
-        s.push_str(&alloc::format!("Değiştirilme: {}", fmt_time(st.mtime)));
+        s.push_str(&dil!(alloc::format!("Değiştirilme: {}" => "Modified: {}", fmt_time(st.mtime))));
     }
     s
 }
@@ -1384,43 +1385,43 @@ impl Files {
     fn item_menu(&self, vi: usize) -> Vec<MenuItem> {
         let e = self.entry(vi);
         let multi = self.sel_count() > 1;
-        let mut v = vec![MenuItem::new(M_OPEN, "Aç").key("Enter")];
+        let mut v = vec![MenuItem::new(M_OPEN, dil!("Aç", "Open")).key("Enter")];
         if !e.dir && !multi {
-            v.push(MenuItem::new(M_NOTEPAD, "Not Defteri ile aç"));
+            v.push(MenuItem::new(M_NOTEPAD, dil!("Not Defteri ile aç", "Open with Notepad")));
         }
         if e.dir && !multi {
-            v.push(MenuItem::new(M_TERMINAL, "Terminalde aç"));
+            v.push(MenuItem::new(M_TERMINAL, dil!("Terminalde aç", "Open in Terminal")));
         }
         v.push(MenuItem::separator());
-        v.push(MenuItem::new(M_CUT, "Kes").key("Ctrl+X"));
-        v.push(MenuItem::new(M_COPY, "Kopyala").key("Ctrl+C"));
-        let paste = MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+V");
+        v.push(MenuItem::new(M_CUT, dil!("Kes", "Cut")).key("Ctrl+X"));
+        v.push(MenuItem::new(M_COPY, dil!("Kopyala", "Copy")).key("Ctrl+C"));
+        let paste = MenuItem::new(M_PASTE, dil!("Yapıştır", "Paste")).key("Ctrl+V");
         v.push(if self.clip.is_some() { paste } else { paste.disabled() });
         v.push(MenuItem::separator());
-        let ren = MenuItem::new(M_RENAME, "Yeniden adlandır").key("F2");
+        let ren = MenuItem::new(M_RENAME, dil!("Yeniden adlandır", "Rename")).key("F2");
         v.push(if multi { ren.disabled() } else { ren });
-        v.push(MenuItem::new(M_DELETE, "Sil").key("Delete"));
+        v.push(MenuItem::new(M_DELETE, dil!("Sil", "Delete")).key("Delete"));
         v.push(MenuItem::separator());
-        v.push(MenuItem::new(M_COPY_PATH, "Yolu kopyala"));
-        v.push(MenuItem::new(M_PROPS, "Özellikler"));
+        v.push(MenuItem::new(M_COPY_PATH, dil!("Yolu kopyala", "Copy path")));
+        v.push(MenuItem::new(M_PROPS, dil!("Özellikler", "Properties")));
         v
     }
 
     fn folder_menu(&self) -> Vec<MenuItem> {
-        let paste = MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+V");
+        let paste = MenuItem::new(M_PASTE, dil!("Yapıştır", "Paste")).key("Ctrl+V");
         vec![
-            MenuItem::new(M_NEW_DIR, "Yeni klasör").key("Ctrl+Shift+N"),
-            MenuItem::new(M_NEW_FILE, "Yeni metin belgesi"),
+            MenuItem::new(M_NEW_DIR, dil!("Yeni klasör", "New folder")).key("Ctrl+Shift+N"),
+            MenuItem::new(M_NEW_FILE, dil!("Yeni metin belgesi", "New text document")),
             MenuItem::separator(),
             if self.clip.is_some() { paste } else { paste.disabled() },
-            MenuItem::new(M_SELECT_ALL, "Tümünü seç").key("Ctrl+A"),
+            MenuItem::new(M_SELECT_ALL, dil!("Tümünü seç", "Select all")).key("Ctrl+A"),
             MenuItem::separator(),
-            MenuItem::new(M_VIEW, "Liste görünümü").check(self.view == View::List),
-            MenuItem::new(M_HIDDEN, "Gizli dosyaları göster").key("Ctrl+H").check(self.show_hidden),
-            MenuItem::new(M_REFRESH, "Yenile").key("F5"),
+            MenuItem::new(M_VIEW, dil!("Liste görünümü", "List view")).check(self.view == View::List),
+            MenuItem::new(M_HIDDEN, dil!("Gizli dosyaları göster", "Show hidden files")).key("Ctrl+H").check(self.show_hidden),
+            MenuItem::new(M_REFRESH, dil!("Yenile", "Refresh")).key("F5"),
             MenuItem::separator(),
-            MenuItem::new(M_TERMINAL, "Burada terminal aç"),
-            MenuItem::new(M_PROPS, "Klasör özellikleri"),
+            MenuItem::new(M_TERMINAL, dil!("Burada terminal aç", "Open terminal here")),
+            MenuItem::new(M_PROPS, dil!("Klasör özellikleri", "Folder properties")),
         ]
     }
 
@@ -1448,7 +1449,7 @@ impl Files {
                 let p = self.selected_paths();
                 let text = if p.is_empty() { self.path.clone() } else { p.join("\n") };
                 ctx.actions.push(Action::CopyText(text));
-                self.flash(String::from("Yol panoya kopyalandı"));
+                self.flash(String::from(dil!("Yol panoya kopyalandı", "Path copied to the clipboard")));
             }
             M_PROPS => self.show_props(),
             M_NEW_DIR => self.new_item(true),
@@ -1457,7 +1458,7 @@ impl Files {
                 self.show_hidden = !self.show_hidden;
                 let keep = self.selected_names();
                 self.rebuild(&keep);
-                self.flash(String::from(if self.show_hidden { "Gizli dosyalar gösteriliyor" } else { "Gizli dosyalar gizlendi" }));
+                self.flash(String::from(if self.show_hidden { dil!("Gizli dosyalar gösteriliyor", "Showing hidden files") } else { dil!("Gizli dosyalar gizlendi", "Hidden files are hidden") }));
             }
             M_REFRESH => self.refresh(),
             M_VIEW => {
@@ -1535,7 +1536,7 @@ impl Files {
         let label = if paths.len() == 1 {
             String::from(larp::fs::file_name(&paths[0]))
         } else {
-            alloc::format!("{} öğe", paths.len())
+            dil!(alloc::format!("{} öğe" => "{} items", paths.len()))
         };
         ctx.actions.push(Action::DragStart { kind: String::from("dosya"), data: paths.join("\n"), label });
         self.dragging = true;
@@ -1573,7 +1574,7 @@ impl Files {
 impl App for Files {
     fn title(&self) -> String {
         let name = larp::fs::file_name(&self.path);
-        alloc::format!("Dosyalar — {}", if name.is_empty() { "/" } else { name })
+        dil!(alloc::format!("Dosyalar — {}" => "Files — {}", if name.is_empty() { "/" } else { name }))
     }
 
     fn icon(&self) -> Icon {
@@ -1705,7 +1706,7 @@ impl App for Files {
                             self.navigate(&parent_of(&p));
                             self.select_only(&name);
                         } else {
-                            self.flash(alloc::format!("{p}: böyle bir yer yok"));
+                            self.flash(dil!(alloc::format!("{p}: böyle bir yer yok" => "{p}: no such place")));
                         }
                     }
                     InputEvent::Cancel => {
@@ -1845,7 +1846,7 @@ impl App for Files {
                 let paths: Vec<String> =
                     text.lines().map(|l| l.trim()).filter(|l| l.starts_with('/') && larp::fs::exists(l)).map(String::from).collect();
                 if paths.is_empty() {
-                    self.flash(String::from("Panoda yapıştırılacak dosya yok"));
+                    self.flash(String::from(dil!("Panoda yapıştırılacak dosya yok", "There are no files to paste")));
                 } else {
                     let dir = self.path.clone();
                     self.paste_into(&dir, &paths, false);

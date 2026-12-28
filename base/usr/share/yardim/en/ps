@@ -1,0 +1,18 @@
+NAME
+    ps - lists processes
+
+USAGE
+    ps [-t]
+
+DESCRIPTION
+    Lists running processes with number (PID), parent, user, state, threads,
+    memory and processor time.
+
+OPTIONS
+    -t    also show kernel threads
+
+EXAMPLES
+    ps | grep lsh
+
+SEE ALSO
+    top, kill, nice

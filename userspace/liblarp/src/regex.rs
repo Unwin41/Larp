@@ -9,6 +9,7 @@
 //!
 //! Konumlar karakter indeksidir (bayt değil).
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -169,14 +170,14 @@ impl Parser<'_> {
                 };
                 if min.is_none() || !self.eat_op('}') {
                     if self.basic {
-                        return Err("geçersiz \\{…\\}");
+                        return Err(dil!("geçersiz \\{…\\}", "invalid \\{…\\}"));
                     }
                     // ERE'de `{` düz karakter olabilir
                     self.i = save;
                     return Ok(atom);
                 }
                 if max.is_some_and(|m| m < min.unwrap()) || min.unwrap() > 1000 {
-                    return Err("geçersiz tekrar aralığı");
+                    return Err(dil!("geçersiz tekrar aralığı", "invalid repetition range"));
                 }
                 (min.unwrap(), max)
             } else {
@@ -197,21 +198,21 @@ impl Parser<'_> {
             let g = self.groups;
             let inner = self.alt()?;
             if !self.eat_op(')') {
-                return Err("kapanmamış grup");
+                return Err(dil!("kapanmamış grup", "unclosed group"));
             }
             return Ok(Node::Group(Box::new(inner), Some(g)));
         }
-        let c = self.peek().ok_or("desen eksik")?;
+        let c = self.peek().ok_or(dil!("desen eksik", "incomplete pattern"))?;
         self.i += 1;
         Ok(match c {
             '.' => Node::Any,
             '^' if first || !self.basic => Node::Bol,
             '$' if !self.basic || self.i == self.c.len() || self.at_op(')') || self.at_op('|') => Node::Eol,
             '*' if first => Node::Char('*'),
-            '*' | '+' | '?' if !self.basic => return Err("tekrar işlecinden önce ifade yok"),
+            '*' | '+' | '?' if !self.basic => return Err(dil!("tekrar işlecinden önce ifade yok", "nothing before the repetition operator")),
             '[' => self.bracket()?,
             '\\' => {
-                let e = self.peek().ok_or("desen `\\` ile bitiyor")?;
+                let e = self.peek().ok_or(dil!("desen `\\` ile bitiyor", "pattern ends with `\\`"))?;
                 self.i += 1;
                 if let Some((r, neg)) = class_escape(e) {
                     return Ok(Node::Class(r, neg));
@@ -226,7 +227,7 @@ impl Parser<'_> {
                     '1'..='9' => {
                         let n = e as usize - '0' as usize;
                         if n > self.groups {
-                            return Err("geçersiz geri başvuru");
+                            return Err(dil!("geçersiz geri başvuru", "invalid back-reference"));
                         }
                         Node::Backref(n)
                     }
@@ -246,7 +247,7 @@ impl Parser<'_> {
         let mut ranges = Vec::new();
         let mut first = true;
         loop {
-            let c = self.peek().ok_or("kapanmamış `[`")?;
+            let c = self.peek().ok_or(dil!("kapanmamış `[`", "unclosed `[`"))?;
             self.i += 1;
             if c == ']' && !first {
                 break;
@@ -259,13 +260,13 @@ impl Parser<'_> {
                     j += 1;
                 }
                 let name: String = self.c[start..j.min(self.c.len())].iter().collect();
-                let r = posix_class(&name).ok_or("bilinmeyen [:sınıf:]")?;
+                let r = posix_class(&name).ok_or(dil!("bilinmeyen [:sınıf:]", "unknown [:class:]"))?;
                 ranges.extend(r);
                 self.i = j + 2;
                 continue;
             }
             let lo = if c == '\\' && !self.basic {
-                let e = self.peek().ok_or("kapanmamış `[`")?;
+                let e = self.peek().ok_or(dil!("kapanmamış `[`", "unclosed `[`"))?;
                 self.i += 1;
                 if let Some((r, false)) = class_escape(e) {
                     ranges.extend(r);
@@ -283,7 +284,7 @@ impl Parser<'_> {
                 let hi = self.c[self.i + 1];
                 self.i += 2;
                 if hi < lo {
-                    return Err("geçersiz aralık");
+                    return Err(dil!("geçersiz aralık", "invalid range"));
                 }
                 ranges.push((lo, hi));
             } else {
@@ -306,7 +307,7 @@ impl Compiler {
 
     fn node(&mut self, n: &Node) -> Result<(), &'static str> {
         if self.prog.len() > 50_000 {
-            return Err("desen çok büyük");
+            return Err(dil!("desen çok büyük", "pattern too large"));
         }
         match n {
             Node::Char(c) => {
@@ -432,7 +433,7 @@ impl Regex {
         let mut p = Parser { c: &chars, i: 0, basic, groups: 0 };
         let node = p.alt()?;
         if p.i < chars.len() {
-            return Err("eşleşmeyen `)`");
+            return Err(dil!("eşleşmeyen `)`", "unmatched `)`"));
         }
         let anchored = match &node {
             Node::Concat(items) => matches!(items.first(), Some(Node::Bol)),

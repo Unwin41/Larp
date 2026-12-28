@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use larp::users;
 use larp::{cli, fs};
 
@@ -33,7 +34,7 @@ fn change(path: &str, uid: Option<u32>, gid: Option<u32>, recursive: bool, statu
 fn main() -> i32 {
     let a = cli::parse("");
     if a.help_requested() || a.free.len() < 2 {
-        cli::usage("[-R] kullanıcı[:grup] dosya...");
+        cli::usage(dil!("[-R] kullanıcı[:grup] dosya...", "[-R] user[:group] file..."));
         return if a.help_requested() { 0 } else { 2 };
     }
     let (u, g) = match a.free[0].split_once(':') {
@@ -46,7 +47,7 @@ fn main() -> i32 {
         match users::parse_uid(u) {
             Some(x) => Some(x),
             None => {
-                cli::error(larp::format_args!("{u}: böyle bir kullanıcı yok"));
+                cli::error(dil!(larp::format!("{u}: böyle bir kullanıcı yok" => "{u}: no such user")));
                 return 1;
             }
         }
@@ -56,7 +57,7 @@ fn main() -> i32 {
         Some(g) => match users::parse_gid(g) {
             Some(x) => Some(x),
             None => {
-                cli::error(larp::format_args!("{g}: böyle bir grup yok"));
+                cli::error(dil!(larp::format!("{g}: böyle bir grup yok" => "{g}: no such group")));
                 return 1;
             }
         },

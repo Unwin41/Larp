@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, println};
 
 larp::main!(main);
@@ -48,7 +49,7 @@ fn main() -> i32 {
         print_row(lines, words, bytes, if *p == "-" { "" } else { p });
     }
     if inputs.len() > 1 {
-        print_row(total.0, total.1, total.2, "toplam");
+        print_row(total.0, total.1, total.2, dil!("toplam", "total"));
     }
     status
 }

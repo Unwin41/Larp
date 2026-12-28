@@ -5,6 +5,7 @@
 //! satır içi öğeler bloğun iki yanında bölünür. Tablolarda eksik satır ve
 //! hücreler tamamlanır. Yerleşim [`super::flow`] modülündedir.
 
+use crate::dil;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
@@ -477,8 +478,8 @@ impl Builder<'_> {
             if let Some(src) = src {
                 let label = match tag {
                     "video" => "▶ Video",
-                    "audio" => "♪ Ses",
-                    _ => "Gömülü sayfa",
+                    "audio" => dil!("♪ Ses", "♪ Audio"),
+                    _ => dil!("Gömülü sayfa", "Embedded page"),
                 };
                 let host = self.i.base.join(src).map(|u| if u.host.is_empty() { u.file_name() } else { u.host.clone() }).unwrap_or_default();
                 let ctx = Ctx { target: self.link(src), deco: Deco { under: Some(0xff00_00ee), ..Deco::default() } };

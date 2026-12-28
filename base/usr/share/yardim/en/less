@@ -1,0 +1,24 @@
+NAME
+    less - shows text page by page
+
+USAGE
+    less [file]
+    more [file]
+
+DESCRIPTION
+    Shows the file (or standard input) one screen at a time. Long lines are
+    wrapped and colour escapes are kept.
+
+    Keys:
+      ↑ ↓          one line
+      Space, PgDn  next page           b, PgUp  previous page
+      g / G        beginning / end
+      /pattern     search              n        next match
+      q            quit
+
+EXAMPLES
+    less /etc/motd
+    dmesg | less
+
+SEE ALSO
+    more, cat, head

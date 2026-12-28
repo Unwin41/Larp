@@ -1,0 +1,11 @@
+NAME
+    lspci - lists PCI devices
+
+USAGE
+    lspci
+
+DESCRIPTION
+    Lists the PCI devices with address, class, vendor/device number and, if known, name.
+
+SEE ALSO
+    lsblk, larp-rapor

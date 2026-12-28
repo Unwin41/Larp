@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 
 use larp::regex::Regex;
@@ -70,15 +71,15 @@ fn main() -> i32 {
         Some(p) => p,
         None if !free.is_empty() => free.remove(0),
         None => {
-            cli::usage("[-i] [-v] [-n] [-c] [-l] [-r] [-q] desen [dosya...]");
-            println!("  Desen: . * + ? ^ $ [a-z] [^0-9] \\d \\w \\s a|b");
+            cli::usage(dil!("[-i] [-v] [-n] [-c] [-l] [-r] [-q] desen [dosya...]", "[-i] [-v] [-n] [-c] [-l] [-r] [-q] pattern [file...]"));
+            dil!(println!("  Desen: . * + ? ^ $ [a-z] [^0-9] \\d \\w \\s a|b" => "  Pattern: . * + ? ^ $ [a-z] [^0-9] \\d \\w \\s a|b"));
             return 2;
         }
     };
     let re = match Regex::new(pattern, a.has('i')) {
         Ok(r) => r,
         Err(e) => {
-            cli::error(larp::format_args!("geçersiz desen: {e}"));
+            cli::error(dil!(larp::format!("geçersiz desen: {e}" => "invalid pattern: {e}")));
             return 2;
         }
     };

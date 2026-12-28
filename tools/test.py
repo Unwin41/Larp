@@ -932,6 +932,29 @@ def t_net(vm):
     ok_run(vm, "host localhost", contains=["127.0.0.1"])
 
 
+def t_language(vm):
+    """Arayüz dili: LANG tek programa, `sistemayar dil` bütün sisteme uygulanır."""
+    ok_run(vm, "sistemayar dil", contains=["tr"])
+    rc, out = vm.run("LANG=en ls /yok")
+    expect(rc != 0 and "no such file or directory" in out, "LANG=en etkisiz:\n" + out)
+    rc, out = vm.run("sistemayar dil xx")
+    expect(rc == 1 and "bilinmeyen dil" in out, "geçersiz dil kabul edildi:\n" + out)
+    ok_run(vm, "sistemayar dil en", contains=["en"])
+    try:
+        rc, out = vm.run("ls /yok")
+        expect("no such file or directory" in out, "sistem dili değişmedi:\n" + out)
+        ok_run(vm, "yardim ls | cat", contains=["NAME", "USAGE", "SEE ALSO"])
+        ok_run(vm, "yardim -k partition", contains=["partition table tool"])
+        ok_run(vm, "df", contains=["MOUNT POINT"])
+        ok_run(vm, "LANG=tr df", contains=["BAĞLAMA NOKTASI"])
+    finally:
+        vm.run("sistemayar dil tr")
+    ok_run(vm, "yardim ls | cat", contains=["KULLANIM"])
+    # Her Türkçe sayfanın İngilizcesi de olmalı
+    out = ok_run(vm, "cd /usr/share/yardim; for f in *; do [ -d $f ] || [ -f en/$f ] || echo yok: $f; done; cd")
+    expect("yok:" not in out, "İngilizcesi olmayan kılavuz sayfası:\n" + out)
+
+
 def t_net6(vm):
     """IPv6: yönlendirici ilanından adres (SLAAC), komşu bulma, ICMPv6, TCP/UDP, AAAA."""
     for _ in range(20):
@@ -2289,6 +2312,7 @@ TESTS = [
     ("calc", t_calc),
     ("ağ", t_net),
     ("ağ6", t_net6),
+    ("dil", t_language),
     ("ağ-ayarı", t_netconf),
     ("ntp", t_ntp),
     ("tcp-döngü", t_tcp_loopback),

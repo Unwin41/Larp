@@ -3,6 +3,7 @@
 //! işaretleri, gri tonlama, YCbCr, Adobe RGB/CMYK/YCCK. Aritmetik kodlama
 //! ve kayıpsız kip desteklenmez.
 
+use larp::dil;
 use alloc::vec::Vec;
 
 use crate::image::{Image, Result, check_size};
@@ -41,7 +42,7 @@ impl Huffman {
             k += n;
             h.maxcode[len] = if n > 0 { code - 1 } else { -1 };
             if code > (1 << len) {
-                return Err("bozuk JPEG: Huffman tablosu");
+                return Err(dil!("bozuk JPEG: Huffman tablosu", "corrupt JPEG: Huffman table"));
             }
             if len <= 9 {
                 for c in h.mincode[len]..code {
@@ -56,7 +57,7 @@ impl Huffman {
         }
         h.maxcode[17] = i32::MAX;
         if k as usize > vals.len() {
-            return Err("bozuk JPEG: Huffman tablosu");
+            return Err(dil!("bozuk JPEG: Huffman tablosu", "corrupt JPEG: Huffman table"));
         }
         Ok(h)
     }
@@ -110,7 +111,7 @@ impl Bits<'_> {
     }
     fn decode(&mut self, h: &Huffman) -> Result<u8> {
         if h.fast.is_empty() {
-            return Err("bozuk JPEG: tanımlanmamış Huffman tablosu");
+            return Err(dil!("bozuk JPEG: tanımlanmamış Huffman tablosu", "corrupt JPEG: undefined Huffman table"));
         }
         self.fill();
         let f = h.fast[(self.acc >> 23) as usize];
@@ -124,10 +125,10 @@ impl Bits<'_> {
         for len in 1..=16 {
             code = (code << 1) | self.bits(1) as i32;
             if code <= h.maxcode[len] {
-                return h.vals.get((h.valptr[len] + code - h.mincode[len]) as usize).copied().ok_or("bozuk JPEG: Huffman kodu");
+                return h.vals.get((h.valptr[len] + code - h.mincode[len]) as usize).copied().ok_or(dil!("bozuk JPEG: Huffman kodu", "corrupt JPEG: Huffman code"));
             }
         }
-        Err("bozuk JPEG: Huffman kodu")
+        Err(dil!("bozuk JPEG: Huffman kodu", "corrupt JPEG: Huffman code"))
     }
     /// İşaret öncesine hizala (yeniden başlatma)
     fn reset(&mut self) {
@@ -198,12 +199,12 @@ fn idct(block: &[i32; 64], out: &mut [u8; 64], table: &[[f32; 8]; 8]) {
 }
 
 fn be16(d: &[u8], i: usize) -> Result<usize> {
-    d.get(i..i + 2).map(|b| (b[0] as usize) << 8 | b[1] as usize).ok_or("bozuk JPEG: kesik")
+    d.get(i..i + 2).map(|b| (b[0] as usize) << 8 | b[1] as usize).ok_or(dil!("bozuk JPEG: kesik", "corrupt JPEG: truncated"))
 }
 
 pub fn decode(d: &[u8]) -> Result<Image> {
     if !d.starts_with(&[0xff, 0xd8]) {
-        return Err("JPEG değil");
+        return Err(dil!("JPEG değil", "not a JPEG"));
     }
     let mut qt = [[0u16; 64]; 4];
     let mut dc_tables: [Huffman; 4] = Default::default();
@@ -236,7 +237,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
             continue;
         }
         let len = be16(d, i)?;
-        let seg = d.get(i + 2..i + len).ok_or("bozuk JPEG: kesik bölüt")?;
+        let seg = d.get(i + 2..i + len).ok_or(dil!("bozuk JPEG: kesik bölüt", "corrupt JPEG: truncated segment"))?;
         i += len;
         match m {
             0xdb => {
@@ -248,7 +249,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                         qt[tq][k] = if pq == 1 {
                             be16(seg, j + 2 * k)? as u16
                         } else {
-                            *seg.get(j + k).ok_or("bozuk JPEG: DQT")? as u16
+                            *seg.get(j + k).ok_or(dil!("bozuk JPEG: DQT", "corrupt JPEG: DQT"))? as u16
                         };
                     }
                     j += if pq == 1 { 128 } else { 64 };
@@ -260,7 +261,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                     let (tc, th) = (seg[j] >> 4, (seg[j] & 3) as usize);
                     let counts: [u8; 16] = seg[j + 1..j + 17].try_into().unwrap();
                     let n: usize = counts.iter().map(|&c| c as usize).sum();
-                    let vals = seg.get(j + 17..j + 17 + n).ok_or("bozuk JPEG: DHT")?;
+                    let vals = seg.get(j + 17..j + 17 + n).ok_or(dil!("bozuk JPEG: DHT", "corrupt JPEG: DHT"))?;
                     let h = Huffman::new(&counts, vals)?;
                     if tc == 0 {
                         dc_tables[th] = h;
@@ -274,25 +275,25 @@ pub fn decode(d: &[u8]) -> Result<Image> {
             0xee if seg.starts_with(b"Adobe") && seg.len() >= 12 => adobe = Some(seg[11]),
             0xc0 | 0xc1 | 0xc2 => {
                 if frame {
-                    return Err("bozuk JPEG: birden çok çerçeve");
+                    return Err(dil!("bozuk JPEG: birden çok çerçeve", "corrupt JPEG: multiple frames"));
                 }
                 frame = true;
                 progressive = m == 0xc2;
                 if seg.first() != Some(&8) {
-                    return Err("JPEG desteklenmiyor: 8 bitten farklı örnek derinliği");
+                    return Err(dil!("JPEG desteklenmiyor: 8 bitten farklı örnek derinliği", "JPEG not supported: sample depth other than 8 bits"));
                 }
                 height = be16(seg, 1)?;
                 width = be16(seg, 3)?;
                 check_size(width as u64, height as u64)?;
-                let n = *seg.get(5).ok_or("bozuk JPEG: SOF")? as usize;
+                let n = *seg.get(5).ok_or(dil!("bozuk JPEG: SOF", "corrupt JPEG: SOF"))? as usize;
                 if !matches!(n, 1 | 3 | 4) {
-                    return Err("JPEG desteklenmiyor: bileşen sayısı");
+                    return Err(dil!("JPEG desteklenmiyor: bileşen sayısı", "JPEG not supported: component count"));
                 }
                 for c in 0..n {
-                    let b = seg.get(6 + 3 * c..9 + 3 * c).ok_or("bozuk JPEG: SOF")?;
+                    let b = seg.get(6 + 3 * c..9 + 3 * c).ok_or(dil!("bozuk JPEG: SOF", "corrupt JPEG: SOF"))?;
                     let (h, v) = ((b[1] >> 4) as usize, (b[1] & 15) as usize);
                     if !(1..=4).contains(&h) || !(1..=4).contains(&v) {
-                        return Err("bozuk JPEG: örnekleme çarpanı");
+                        return Err(dil!("bozuk JPEG: örnekleme çarpanı", "corrupt JPEG: sampling factor"));
                     }
                     comps.push(Comp { id: b[0], h, v, tq: (b[2] & 3) as usize, ..Default::default() });
                 }
@@ -306,24 +307,24 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                     c.coefs = alloc::vec![0; c.bw * c.bh * 64];
                 }
             }
-            0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err("JPEG desteklenmiyor: kayıpsız ya da aritmetik JPEG"),
+            0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(dil!("JPEG desteklenmiyor: kayıpsız ya da aritmetik JPEG", "JPEG not supported: lossless or arithmetic JPEG")),
             0xda => {
                 if !frame {
-                    return Err("bozuk JPEG: SOF'tan önce SOS");
+                    return Err(dil!("bozuk JPEG: SOF'tan önce SOS", "corrupt JPEG: SOS before SOF"));
                 }
-                let ns = *seg.first().ok_or("bozuk JPEG: SOS")? as usize;
+                let ns = *seg.first().ok_or(dil!("bozuk JPEG: SOS", "corrupt JPEG: SOS"))? as usize;
                 let mut sc: Vec<usize> = Vec::new();
                 for k in 0..ns {
-                    let b = seg.get(1 + 2 * k..3 + 2 * k).ok_or("bozuk JPEG: SOS")?;
-                    let ci = comps.iter().position(|c| c.id == b[0]).ok_or("bozuk JPEG: bilinmeyen bileşen")?;
+                    let b = seg.get(1 + 2 * k..3 + 2 * k).ok_or(dil!("bozuk JPEG: SOS", "corrupt JPEG: SOS"))?;
+                    let ci = comps.iter().position(|c| c.id == b[0]).ok_or(dil!("bozuk JPEG: bilinmeyen bileşen", "corrupt JPEG: unknown component"))?;
                     comps[ci].dc = (b[1] >> 4) as usize & 3;
                     comps[ci].ac = (b[1] & 15) as usize & 3;
                     sc.push(ci);
                 }
-                let p = seg.get(1 + 2 * ns..4 + 2 * ns).ok_or("bozuk JPEG: SOS")?;
+                let p = seg.get(1 + 2 * ns..4 + 2 * ns).ok_or(dil!("bozuk JPEG: SOS", "corrupt JPEG: SOS"))?;
                 let (ss, se, ah, al) = (p[0] as usize, (p[1] as usize).min(63), p[2] >> 4, (p[2] & 15).min(13) as u32);
                 if !progressive && (ss != 0 || se != 63) {
-                    return Err("bozuk JPEG: temel taramada spektral seçim");
+                    return Err(dil!("bozuk JPEG: temel taramada spektral seçim", "corrupt JPEG: spectral selection in baseline scan"));
                 }
                 // Entropi kodlu veri
                 let mut br = Bits { d, pos: i, acc: 0, n: 0, marker: false };
@@ -345,7 +346,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                     if !progressive {
                         let t = br.decode(&dc_tables[c.dc])? as u32;
                         if t > 16 {
-                            return Err("bozuk JPEG: DC");
+                            return Err(dil!("bozuk JPEG: DC", "corrupt JPEG: DC"));
                         }
                         c.pred = c.pred.wrapping_add(extend(br.bits(t), t));
                         blk[0] = c.pred as i16;
@@ -362,7 +363,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                             }
                             k += r;
                             if k > 63 {
-                                return Err("bozuk JPEG: AC");
+                                return Err(dil!("bozuk JPEG: AC", "corrupt JPEG: AC"));
                             }
                             blk[ZZ[k]] = extend(br.bits(s), s) as i16;
                             k += 1;
@@ -372,7 +373,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                         if ah == 0 {
                             let t = br.decode(&dc_tables[c.dc])? as u32;
                             if t > 16 {
-                                return Err("bozuk JPEG: DC");
+                                return Err(dil!("bozuk JPEG: DC", "corrupt JPEG: DC"));
                             }
                             c.pred = c.pred.wrapping_add(extend(br.bits(t), t));
                             blk[0] = (c.pred << al) as i16;
@@ -402,7 +403,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                             }
                             k += r;
                             if k > 63 {
-                                return Err("bozuk JPEG: AC");
+                                return Err(dil!("bozuk JPEG: AC", "corrupt JPEG: AC"));
                             }
                             blk[ZZ[k]] = extend(br.bits(s), s).wrapping_mul(1 << al) as i16;
                             k += 1;
@@ -498,7 +499,7 @@ pub fn decode(d: &[u8]) -> Result<Image> {
         }
     }
     if !frame {
-        return Err("bozuk JPEG: çerçeve yok");
+        return Err(dil!("bozuk JPEG: çerçeve yok", "corrupt JPEG: no frame"));
     }
     // Ters niceleme ve IDCT: her bileşen kendi çözünürlüğünde düzleme
     let mut table = [[0f32; 8]; 8];

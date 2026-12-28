@@ -1,0 +1,23 @@
+NAME
+    mkswap - prepares swap space
+
+USAGE
+    mkswap [-L label] [-f] device
+    mkswap -s size file
+
+DESCRIPTION
+    Prepares a partition or a file as swap space, which `swapon` then turns on.
+    A file is written from beginning to end (a sparse file cannot be swap).
+    With swap, rarely used pages move to disk when memory is full.
+
+OPTIONS
+    -s size     make a swap file (e.g. 64M, 1G)
+    -L label    label
+    -f          do not ask
+
+EXAMPLES
+    mkswap -s 256M /mnt/vdb/swap
+    swapon /mnt/vdb/swap
+
+SEE ALSO
+    swapon, swapoff, free

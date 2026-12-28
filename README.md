@@ -82,6 +82,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 
 **Giriş**
 - PS/2 klavye ve fare (tekerlek), USB (xHCI ve EHCI, hub'lar) üzerinden HID klavye/fare
+- Türkçe ve İngilizce arayüz: Ayarlar > Dil ve Klavye, `sistemayar dil en`, tek program için `LANG=en komut` ya da önyükleme menüsünden "Larp (English)"
 - Türkçe Q ve ABD klavye düzenleri (`keymap tr` / `keymap us`)
 
 **Kullanıcı alanı**
@@ -89,7 +90,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - Betik dili: `if`/`elif`/`else`, `while`/`until`, `for`, `case`, işlevler (`local`, `return`), `$(...)`, `$((...))`, parametre işlemleri, heredoc, `read`, `printf`, `test`/`[`, `set -e/-x/-u`
 - `edit` (sözdizimi renklendirme, arama/değiştirme, geri alma), `less`, `top`
 - Araçlar: `ls`, `cat`, `cp`, `mv`, `rm`, `grep`, `find`, `sort`, `sed`, `diff`, `cut`, `tr`, `xargs`, `tar`, `gzip`/`gunzip`, `watch`, `ps`, `kill`, `nice`, `df`, `mount`, `lspci`, `lsblk`, `dmesg`, `calc`, `larpfetch`...
-- `yardim`: Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
+- `yardim`: Türkçe ve İngilizce kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
 - `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, iş parçacığı, terminal, ağ, ses, matematik)
 - C kütüphanesi (`liblarp-c`), `tools/larp-cc` çapraz derleyicisi, Lua 5.4 ve TinyCC: C programları Larp üzerinde derlenip çalışır
 - `<larp/pencere.h>`: C programları için pencere, klavye, fare ve ses (örnek: `/usr/share/c/plazma.c`)

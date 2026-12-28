@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 
 use larp::{cli, fs};
@@ -14,14 +15,14 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.len() < 2 || a.help_requested() {
-        cli::usage("kaynak... hedef");
+        cli::usage(dil!("kaynak... hedef", "source... destination"));
         return 1;
     }
     let (srcs, dst) = a.free.split_at(a.free.len() - 1);
     let dst = dst[0];
     let dst_is_dir = fs::is_dir(dst);
     if srcs.len() > 1 && !dst_is_dir {
-        cli::error(larp::format_args!("{dst}: dizin değil"));
+        cli::error(dil!(larp::format!("{dst}: dizin değil" => "{dst}: not a directory")));
         return 1;
     }
     let mut status = 0;

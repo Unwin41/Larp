@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::vec::Vec;
 
 use larp::abi::FileType;
@@ -46,7 +47,7 @@ fn main() -> i32 {
         let next = args.get(i + 1).copied();
         match args[i] {
             "-name" | "-iname" => {
-                let Some(p) = next else { cli::fail("-name bir desen ister") };
+                let Some(p) = next else { cli::fail(dil!("-name bir desen ister", "-name requires a pattern")) };
                 f.iname = args[i] == "-iname";
                 f.name = Some(if f.iname { p.to_lowercase().chars().collect() } else { p.chars().collect() });
                 i += 2;
@@ -61,11 +62,11 @@ fn main() -> i32 {
                 i += 2;
             }
             "-maxdepth" => {
-                f.max_depth = next.and_then(|n| n.parse().ok()).unwrap_or_else(|| cli::fail("-maxdepth sayı ister"));
+                f.max_depth = next.and_then(|n| n.parse().ok()).unwrap_or_else(|| cli::fail(dil!("-maxdepth sayı ister", "-maxdepth requires a number")));
                 i += 2;
             }
             "-h" | "--help" => {
-                cli::usage("[yol...] [-name desen] [-iname desen] [-type f|d] [-maxdepth n]");
+                cli::usage(dil!("[yol...] [-name desen] [-iname desen] [-type f|d] [-maxdepth n]", "[path...] [-name pattern] [-iname pattern] [-type f|d] [-maxdepth n]"));
                 return 0;
             }
             p => {

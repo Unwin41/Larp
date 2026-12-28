@@ -11,6 +11,7 @@ extern crate alloc;
 
 mod highlight;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -132,9 +133,9 @@ impl Editor {
                     if e.lines.is_empty() {
                         e.lines.push(Vec::new());
                     }
-                    e.info(format!("{} satır okundu", e.lines.len()));
+                    e.info(dil!(format!("{} satır okundu" => "{} lines read", e.lines.len())));
                 }
-                Err(err) if err.0 == larp::abi::errno::ENOENT => e.info(String::from("Yeni dosya")),
+                Err(err) if err.0 == larp::abi::errno::ENOENT => e.info(String::from(dil!("Yeni dosya", "New file"))),
                 Err(err) => e.error(format!("{p}: {err}")),
             }
         }
@@ -182,7 +183,7 @@ impl Editor {
     fn undo_step(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         let Some(s) = from.pop() else {
-            self.info(String::from(if redo { "Yinelenecek bir şey yok" } else { "Geri alınacak bir şey yok" }));
+            self.info(String::from(if redo { dil!("Yinelenecek bir şey yok", "Nothing to redo") } else { dil!("Geri alınacak bir şey yok", "Nothing to undo") }));
             return;
         };
         to.push(Snapshot { lines: core::mem::replace(&mut self.lines, s.lines), cy: self.cy, cx: self.cx });
@@ -271,17 +272,17 @@ impl Editor {
         self.clipboard.push(line);
         self.cy = self.cy.min(self.lines.len() - 1);
         self.cx = 0;
-        self.info(format!("{} satır panoda", self.clipboard.len()));
+        self.info(dil!(format!("{} satır panoda" => "{} lines on the clipboard", self.clipboard.len())));
     }
 
     fn copy_line(&mut self) {
         self.clipboard = alloc::vec![self.lines[self.cy].clone()];
-        self.info(String::from("Satır kopyalandı"));
+        self.info(String::from(dil!("Satır kopyalandı", "Line copied")));
     }
 
     fn paste(&mut self) {
         if self.clipboard.is_empty() {
-            self.info(String::from("Pano boş"));
+            self.info(String::from(dil!("Pano boş", "The clipboard is empty")));
             return;
         }
         self.snapshot(EditKind::Other);
@@ -369,14 +370,14 @@ impl Editor {
     fn save(&mut self) -> bool {
         let path = match &self.path {
             Some(p) => p.clone(),
-            None => match self.prompt("Dosya adı: ", "") {
+            None => match self.prompt(dil!("Dosya adı: ", "File name: "), "") {
                 Some(p) if !p.is_empty() => {
                     self.lang = Lang::from_path(&p);
                     self.path = Some(p.clone());
                     p
                 }
                 _ => {
-                    self.info(String::from("Kaydetme iptal edildi"));
+                    self.info(String::from(dil!("Kaydetme iptal edildi", "Save canceled")));
                     return false;
                 }
             },
@@ -391,12 +392,12 @@ impl Editor {
         match fs::write(&path, out.as_bytes()) {
             Ok(()) => {
                 self.modified = false;
-                self.info(format!("{} satır yazıldı → {path}", self.lines.len()));
+                self.info(dil!(format!("{} satır yazıldı → {path}" => "{} lines written → {path}", self.lines.len())));
                 fs::sync();
                 true
             }
             Err(e) => {
-                self.error(format!("Kaydedilemedi: {path}: {e}"));
+                self.error(dil!(format!("Kaydedilemedi: {path}: {e}" => "Could not save: {path}: {e}")));
                 false
             }
         }
@@ -428,20 +429,20 @@ impl Editor {
             self.cx = x;
             self.want_col = display_col(&self.lines[y], x);
             if y < oy || (y == oy && step > 0) {
-                self.info(String::from("Aramada başa dönüldü"));
+                self.info(String::from(dil!("Aramada başa dönüldü", "Search wrapped to the start")));
             }
             return true;
         }
-        self.error(format!("Bulunamadı: {}", self.search));
+        self.error(dil!(format!("Bulunamadı: {}" => "Not found: {}", self.search)));
         false
     }
 
     fn replace_all(&mut self) {
-        let Some(from) = self.prompt("Değiştirilecek: ", &self.search.clone()) else { return };
+        let Some(from) = self.prompt(dil!("Değiştirilecek: ", "Replace: "), &self.search.clone()) else { return };
         if from.is_empty() {
             return;
         }
-        let Some(to) = self.prompt(&format!("'{from}' yerine: "), "") else { return };
+        let Some(to) = self.prompt(&dil!(format!("'{from}' yerine: " => "Replace '{from}' with: ")), "") else { return };
         self.snapshot(EditKind::Other);
         let mut count = 0;
         for l in self.lines.iter_mut() {
@@ -454,18 +455,18 @@ impl Editor {
         }
         self.cx = self.cx.min(self.lines[self.cy].len());
         self.search = from;
-        self.info(format!("{count} yer değiştirildi"));
+        self.info(dil!(format!("{count} yer değiştirildi" => "{count} replaced")));
     }
 
     fn goto_line(&mut self) {
-        let Some(s) = self.prompt("Satır: ", "") else { return };
+        let Some(s) = self.prompt(dil!("Satır: ", "Line: "), "") else { return };
         match s.trim().parse::<usize>() {
             Ok(n) if n > 0 => {
                 self.cy = (n - 1).min(self.lines.len() - 1);
                 self.cx = 0;
                 self.want_col = 0;
             }
-            _ => self.error(String::from("Geçersiz satır numarası")),
+            _ => self.error(String::from(dil!("Geçersiz satır numarası", "Invalid line number"))),
         }
     }
 
@@ -519,9 +520,9 @@ impl Editor {
         let mut out: Vec<String> = Vec::with_capacity(self.rows);
 
         // Başlık çubuğu
-        let name = self.path.clone().unwrap_or_else(|| String::from("[adsız]"));
+        let name = self.path.clone().unwrap_or_else(|| String::from(dil!("[adsız]", "[untitled]")));
         let left = format!(" edit  {}{}", name, if self.modified { " ●" } else { "" });
-        let right = format!("{}  satır {}/{}, sütun {} ", self.lang.name(), self.cy + 1, self.lines.len(), display_col(&self.lines[self.cy], self.cx) + 1);
+        let right = dil!(format!("{}  satır {}/{}, sütun {} " => "{}  line {}/{}, column {} ", self.lang.name(), self.cy + 1, self.lines.len(), display_col(&self.lines[self.cy], self.cx) + 1));
         let pad = self.cols.saturating_sub(left.chars().count() + right.chars().count());
         out.push(format!("\x1b[44;30;1m{left}{}{right}\x1b[0m", " ".repeat(pad)));
 
@@ -543,7 +544,7 @@ impl Editor {
         };
         out.push(msg);
         // Kısayol çubuğu
-        let keys = [("^S", "Kaydet"), ("^Q", "Çık"), ("^F", "Bul"), ("^R", "Değiştir"), ("^G", "Satır"), ("^K", "Kes"), ("^C", "Kopyala"), ("^U", "Yapıştır"), ("^Z", "Geri al"), ("^Y", "Yinele")];
+        let keys = [("^S", dil!("Kaydet", "Save")), ("^Q", dil!("Çık", "Quit")), ("^F", dil!("Bul", "Find")), ("^R", dil!("Değiştir", "Replace")), ("^G", dil!("Satır", "Line")), ("^K", dil!("Kes", "Cut")), ("^C", dil!("Kopyala", "Copy")), ("^U", dil!("Yapıştır", "Paste")), ("^Z", dil!("Geri al", "Undo")), ("^Y", dil!("Yinele", "Redo"))];
         let mut bar = String::new();
         let mut w = 0;
         for (k, d) in keys {
@@ -577,7 +578,7 @@ impl Editor {
                     return Some(text);
                 }
                 Key::Esc | Key::Ctrl('c') | Key::Ctrl('q') => {
-                    self.info(String::from("İptal edildi"));
+                    self.info(String::from(dil!("İptal edildi", "Canceled")));
                     return None;
                 }
                 Key::Backspace => {
@@ -594,7 +595,7 @@ impl Editor {
             self.quit = true;
             return;
         }
-        let Some(ans) = self.prompt("Değişiklikler kaydedilsin mi? (e/h) ", "") else { return };
+        let Some(ans) = self.prompt(dil!("Değişiklikler kaydedilsin mi? (e/h) ", "Save changes? (y/n) "), "") else { return };
         match ans.trim().to_lowercase().as_str() {
             "e" | "evet" | "y" | "yes" => {
                 if self.save() {
@@ -602,7 +603,7 @@ impl Editor {
                 }
             }
             "h" | "hayır" | "n" | "no" => self.quit = true,
-            _ => self.info(String::from("Çıkış iptal edildi")),
+            _ => self.info(String::from(dil!("Çıkış iptal edildi", "Quit canceled"))),
         }
     }
 
@@ -674,7 +675,7 @@ impl Editor {
             }
             Key::Ctrl('q') | Key::Ctrl('x') => self.confirm_quit(),
             Key::Ctrl('f') => {
-                if let Some(s) = self.prompt("Ara: ", &self.search.clone()) {
+                if let Some(s) = self.prompt(dil!("Ara: ", "Find: "), &self.search.clone()) {
                     if !s.is_empty() {
                         self.search = s;
                         self.find_next(false);
@@ -698,7 +699,7 @@ impl Editor {
             Key::Ctrl('y') => self.undo_step(true),
             Key::Ctrl('l') => self.screen.invalidate(),
             Key::F(1) => self.info(String::from(
-                "^S kaydet ^Q çık ^F bul ^N sonraki ^R değiştir ^G satıra git ^K kes ^C kopyala ^U yapıştır ^D çoğalt ^Z/^Y geri al/yinele",
+                dil!("^S kaydet ^Q çık ^F bul ^N sonraki ^R değiştir ^G satıra git ^K kes ^C kopyala ^U yapıştır ^D çoğalt ^Z/^Y geri al/yinele", "^S save ^Q quit ^F find ^N next ^R replace ^G go to line ^K cut ^C copy ^U paste ^D duplicate ^Z/^Y undo/redo"),
             )),
             _ => {}
         }
@@ -715,11 +716,11 @@ impl Editor {
 fn main() -> i32 {
     let args = env::args();
     if args.get(1).is_some_and(|a| *a == "-h" || *a == "--help") {
-        println!("Kullanım: edit [dosya]");
+        dil!(println!("Kullanım: edit [dosya]" => "Usage: edit [file]"));
         return 0;
     }
     if !larp::tty::is_tty(0) {
-        larp::eprintln!("edit: bir terminal gerekli");
+        dil!(larp::eprintln!("edit: bir terminal gerekli" => "edit: a terminal is required"));
         return 1;
     }
     let mut ed = Editor::new(args.get(1).copied());

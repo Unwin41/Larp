@@ -1,0 +1,29 @@
+NAME
+    muzik - music player (WAV and FLAC)
+
+USAGE
+    muzik [FILE | FOLDER ...]
+
+DESCRIPTION
+    Opens the music player on the desktop. Without arguments it lists the
+    tracks in ~/Müzik; otherwise the list is made from the arguments and the
+    first track starts playing.
+
+    The cover, title, artist and album come from FLAC tags (Vorbis comment,
+    embedded picture) or the WAV LIST/INFO section. Click or drag the progress
+    bar to move within the track. There are shuffle and repeat (off / list /
+    one track) modes, a volume of its own and a live spectrum. Files and
+    folders can be dropped from the Files window.
+
+    Shortcuts
+      Space          play / pause
+      Enter          play the selected track
+      ← / →          5 seconds back / forward
+      N / P          next / previous track
+      S / R          shuffle / repeat mode
+      + / -          volume
+      Delete         remove the selected track from the list
+      Ctrl+O         add files
+
+SEE ALSO
+    play, volume, masa

@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::vec::Vec;
 
 use larp::math::{cos, exp, floor, ln, powf, sin, sqrt};
@@ -46,9 +47,9 @@ impl P<'_> {
             let r = self.power()?;
             v = match c {
                 b'*' => v * r,
-                b'/' if r == 0.0 => return Err("sıfıra bölme"),
+                b'/' if r == 0.0 => return Err(dil!("sıfıra bölme", "division by zero")),
                 b'/' => v / r,
-                _ if r == 0.0 => return Err("sıfıra bölme"),
+                _ if r == 0.0 => return Err(dil!("sıfıra bölme", "division by zero")),
                 _ => v % r,
             };
         }
@@ -82,7 +83,7 @@ impl P<'_> {
                 self.i += 1;
                 let v = self.expr()?;
                 if self.peek() != Some(b')') {
-                    return Err("')' eksik");
+                    return Err(dil!("')' eksik", "')' missing"));
                 }
                 self.i += 1;
                 Ok(v)
@@ -92,7 +93,7 @@ impl P<'_> {
                 while self.i < self.s.len() && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.') {
                     self.i += 1;
                 }
-                core::str::from_utf8(&self.s[start..self.i]).unwrap().parse().map_err(|_| "geçersiz sayı")
+                core::str::from_utf8(&self.s[start..self.i]).unwrap().parse().map_err(|_| dil!("geçersiz sayı", "invalid number"))
             }
             Some(c) if c.is_ascii_alphabetic() => {
                 let start = self.i;
@@ -118,12 +119,12 @@ impl P<'_> {
                             "ln" => ln(v),
                             "log" => ln(v) / core::f64::consts::LN_10,
                             "exp" => exp(v),
-                            _ => return Err("bilinmeyen işlev"),
+                            _ => return Err(dil!("bilinmeyen işlev", "unknown function")),
                         })
                     }
                 }
             }
-            _ => Err("ifade bekleniyordu"),
+            _ => Err(dil!("ifade bekleniyordu", "expression expected")),
         }
     }
 }
@@ -141,7 +142,7 @@ fn eval(line: &str, ans: f64) -> Result<f64, &'static str> {
     let mut p = P { s: line.as_bytes(), i: 0, ans };
     let v = p.expr()?;
     if p.peek().is_some() {
-        return Err("fazladan karakter");
+        return Err(dil!("fazladan karakter", "extra character"));
     }
     Ok(v)
 }
@@ -160,7 +161,7 @@ fn main() -> i32 {
             }
         };
     }
-    println!("calc — çıkmak için boş satır ya da Ctrl+D. Örnek: 2^10, sqrt(2)*pi, ans/3");
+    dil!(println!("calc — çıkmak için boş satır ya da Ctrl+D. Örnek: 2^10, sqrt(2)*pi, ans/3" => "calc — empty line or Ctrl+D to quit. Example: 2^10, sqrt(2)*pi, ans/3"));
     let mut ans = 0.0;
     loop {
         print!("\x1b[1;36m›\x1b[0m ");
@@ -173,7 +174,7 @@ fn main() -> i32 {
                 ans = v;
                 println!("= \x1b[1m{}\x1b[0m", fmt(v));
             }
-            Err(e) => println!("\x1b[31mhata: {e}\x1b[0m"),
+            Err(e) => dil!(println!("\x1b[31mhata: {e}\x1b[0m" => "\x1b[31merror: {e}\x1b[0m")),
         }
     }
     0

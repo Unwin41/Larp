@@ -1,0 +1,35 @@
+NAME
+    fetch - downloads files over HTTP and HTTPS
+
+USAGE
+    fetch [-o FILE | -O] [-i] [-q] [-c ROOTS.pem] [-k] [-R] [-0] [-E CERTIFICATE [-K KEY]] [-x PROXY] [-d DATA] URL...
+
+DESCRIPTION
+    Downloads with HTTP/1.1 and follows redirects. https:// uses TLS 1.3, or
+    TLS 1.2 if the server does not know it.
+    The certificate chain is checked against the roots in /etc/ssl/certs.pem.
+    A stapled OCSP response is verified; without one, the OCSP responder named
+    in the certificate is asked (a revoked certificate ends the connection).
+    Session tickets are kept in ~/.tls-oturum and used for the next
+    connection with the same trust settings.
+
+OPTIONS
+    -o FILE            write to a file
+    -i                 show the response headers and TLS details
+    -q                 no progress display
+    -c FILE            additional trusted roots (PEM)
+    -k                 do not check the certificate (insecure)
+    -R                 refuse if the revocation status cannot be checked
+    -E FILE            client certificate to send if asked (PEM)
+    -K FILE            its private key (looked up in the -E file if not given)
+    -0                 if a saved session allows it, send GET as 0-RTT early data (can be replayed)
+    -O                 save each URL under its own name
+    -d DATA            send with POST
+    -x http://name:port  proxy; otherwise https_proxy / http_proxy
+
+EXAMPLES
+    fetch -o page.html https://www.lua.org/
+    fetch -i https://pypi.org/simple/
+
+SEE ALSO
+    gez, httpd, ntp

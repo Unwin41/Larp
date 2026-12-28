@@ -15,6 +15,7 @@ mod arith;
 mod edit;
 mod parse;
 
+use larp::dil;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -33,41 +34,43 @@ use parse::{AndOr, CmdKind, Command as Cmd, Connector, List, ParamOp, Part, Pipe
 
 larp::main!(main);
 
-const BUILTINS: &[(&str, &str)] = &[
-    ("cd", "dizin değiştir (cd -: önceki dizin)"),
-    ("pwd", "çalışma dizinini yaz"),
-    ("echo", "argümanları yaz (-n: satır sonu yok, -e: kaçışlar)"),
-    ("printf", "biçimli yaz (printf '%s=%d\\n' ad 42)"),
-    ("read", "bir satır oku (read -r -p 'istem' ad ...)"),
-    ("test", "koşul sına (kısaca: [ ... ])"),
-    ("exit", "kabuktan çık"),
-    ("return", "işlevden dön"),
-    ("break", "döngüden çık (break n)"),
-    ("continue", "döngünün sonraki turuna geç"),
-    ("shift", "konumsal parametreleri kaydır"),
-    ("local", "işleve yerel değişken"),
-    ("let", "aritmetik değerlendir (let 'x = x + 1')"),
-    ("eval", "argümanları komut olarak çalıştır"),
-    ("history", "komut geçmişi (-c: temizle)"),
-    ("set", "değişkenler; -e hatada çık, -x izle, -u tanımsız hata, -- parametreler"),
-    ("export", "değişkeni ortama aktar (AD=değer)"),
-    ("readonly", "salt okunur değişken"),
-    ("unset", "değişkeni (-f: işlevi) sil"),
-    ("type", "komutun ne olduğunu göster"),
-    ("source", "bir betiği bu kabukta çalıştır (kısaca: .)"),
-    ("jobs", "işleri listele (-l: pid'lerle)"),
-    ("fg", "işi ön plana al (fg %1)"),
-    ("bg", "durdurulan işi arka planda sürdür (bg %1)"),
-    ("kill", "sinyal gönder (kill %1, kill -STOP 42, kill -l)"),
-    ("wait", "arka plan işlerini bekle"),
-    ("exec", "kabuğu verilen programla değiştir"),
-    ("alias", "takma ad tanımla / listele (alias ll='ls -l')"),
-    ("unalias", "takma adı sil"),
-    ("time", "bir komutun süresini ölç"),
-    ("true", "başarı döner"),
-    ("false", "başarısızlık döner"),
-    ("help", "bu yardım"),
-];
+fn builtins() -> [(&'static str, &'static str); 33] {
+    [
+    ("cd", dil!("dizin değiştir (cd -: önceki dizin)", "change directory (cd -: previous directory)")),
+    ("pwd", dil!("çalışma dizinini yaz", "print the working directory")),
+    ("echo", dil!("argümanları yaz (-n: satır sonu yok, -e: kaçışlar)", "print the arguments (-n: no newline, -e: escapes)")),
+    ("printf", dil!("biçimli yaz (printf '%s=%d\\n' ad 42)", "formatted output (printf '%s=%d\\n' name 42)")),
+    ("read", dil!("bir satır oku (read -r -p 'istem' ad ...)", "read a line (read -r -p 'prompt' name ...)")),
+    ("test", dil!("koşul sına (kısaca: [ ... ])", "test a condition (short form: [ ... ])")),
+    ("exit", dil!("kabuktan çık", "exit the shell")),
+    ("return", dil!("işlevden dön", "return from a function")),
+    ("break", dil!("döngüden çık (break n)", "leave a loop (break n)")),
+    ("continue", dil!("döngünün sonraki turuna geç", "go to the next round of a loop")),
+    ("shift", dil!("konumsal parametreleri kaydır", "shift the positional parameters")),
+    ("local", dil!("işleve yerel değişken", "local variable of a function")),
+    ("let", dil!("aritmetik değerlendir (let 'x = x + 1')", "evaluate arithmetic (let 'x = x + 1')")),
+    ("eval", dil!("argümanları komut olarak çalıştır", "run the arguments as a command")),
+    ("history", dil!("komut geçmişi (-c: temizle)", "command history (-c: clear)")),
+    ("set", dil!("değişkenler; -e hatada çık, -x izle, -u tanımsız hata, -- parametreler", "variables; -e exit on error, -x trace, -u undefined is an error, -- parameters")),
+    ("export", dil!("değişkeni ortama aktar (AD=değer)", "export a variable to the environment (NAME=value)")),
+    ("readonly", dil!("salt okunur değişken", "read-only variable")),
+    ("unset", dil!("değişkeni (-f: işlevi) sil", "delete a variable (-f: a function)")),
+    ("type", dil!("komutun ne olduğunu göster", "show what a command is")),
+    ("source", dil!("bir betiği bu kabukta çalıştır (kısaca: .)", "run a script in this shell (short form: .)")),
+    ("jobs", dil!("işleri listele (-l: pid'lerle)", "list jobs (-l: with pids)")),
+    ("fg", dil!("işi ön plana al (fg %1)", "bring a job to the foreground (fg %1)")),
+    ("bg", dil!("durdurulan işi arka planda sürdür (bg %1)", "continue a stopped job in the background (bg %1)")),
+    ("kill", dil!("sinyal gönder (kill %1, kill -STOP 42, kill -l)", "send a signal (kill %1, kill -STOP 42, kill -l)")),
+    ("wait", dil!("arka plan işlerini bekle", "wait for background jobs")),
+    ("exec", dil!("kabuğu verilen programla değiştir", "replace the shell with the given program")),
+    ("alias", dil!("takma ad tanımla / listele (alias ll='ls -l')", "define / list aliases (alias ll='ls -l')")),
+    ("unalias", dil!("takma adı sil", "delete an alias")),
+    ("time", dil!("bir komutun süresini ölç", "measure how long a command takes")),
+    ("true", dil!("başarı döner", "return success")),
+    ("false", dil!("başarısızlık döner", "return failure")),
+    ("help", dil!("bu yardım", "this help")),
+]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JobState {
@@ -208,7 +211,7 @@ fn quote_if_needed(s: &str) -> String {
 
 fn syntax_text(e: &parse::Error) -> String {
     match e {
-        parse::Error::Incomplete => String::from("beklenmedik dosya sonu"),
+        parse::Error::Incomplete => String::from(dil!("beklenmedik dosya sonu", "unexpected end of file")),
         parse::Error::Syntax(s) => s.clone(),
     }
 }
@@ -267,7 +270,7 @@ impl arith::Env for Shell {
 
 impl Completer for Shell {
     fn commands(&self) -> Vec<String> {
-        let mut v: Vec<String> = BUILTINS.iter().map(|(n, _)| String::from(*n)).collect();
+        let mut v: Vec<String> = builtins().iter().map(|(n, _)| String::from(*n)).collect();
         v.extend(self.aliases.keys().cloned());
         if let Ok(entries) = fs::read_dir("/bin") {
             v.extend(entries.into_iter().map(|e| e.name));
@@ -277,7 +280,7 @@ impl Completer for Shell {
 }
 
 fn is_builtin(name: &str) -> bool {
-    BUILTINS.iter().any(|(n, _)| *n == name) || matches!(name, "." | "[" | ":")
+    builtins().iter().any(|(n, _)| *n == name) || matches!(name, "." | "[" | ":")
 }
 
 fn is_assignment(w: &str) -> Option<(&str, &str)> {
@@ -498,7 +501,7 @@ impl Shell {
     /// İş belirteci: %n, %%, %+, %-, n ya da boş (en son iş)
     fn find_job(&self, spec: Option<&str>) -> Result<usize, String> {
         if self.jobs.is_empty() {
-            return Err(String::from("iş yok"));
+            return Err(String::from(dil!("iş yok", "no job")));
         }
         let last = self.jobs.len() - 1;
         let idx = match spec.map(|s| s.strip_prefix('%').unwrap_or(s)) {
@@ -510,7 +513,7 @@ impl Shell {
                 Err(_) => self.jobs.iter().rposition(|j| j.line.starts_with(n)),
             },
         };
-        idx.ok_or_else(|| format!("{}: böyle bir iş yok", spec.unwrap_or("%")))
+        idx.ok_or_else(|| dil!(format!("{}: böyle bir iş yok" => "{}: no such job", spec.unwrap_or("%"))))
     }
 
     /// İşi ön planda bekler: bitene ya da durdurulana dek.
@@ -761,7 +764,7 @@ impl Shell {
         Ok(match op {
             ParamOp::None => {
                 if value.is_none() && self.nounset && !matches!(name, "@" | "*") {
-                    return Err(format!("{name}: tanımsız değişken"));
+                    return Err(dil!(format!("{name}: tanımsız değişken" => "{name}: undefined variable")));
                 }
                 value.unwrap_or_default()
             }
@@ -780,7 +783,7 @@ impl Shell {
                 if unset(*colon) {
                     let v = self.expand_str(w)?;
                     if !parse::is_name(name) {
-                        return Err(format!("${name}: atama yapılamaz"));
+                        return Err(dil!(format!("${name}: atama yapılamaz" => "${name}: cannot assign")));
                     }
                     self.set_var(name, &v);
                     v
@@ -798,7 +801,7 @@ impl Shell {
             ParamOp::Error(w, colon) => {
                 if unset(*colon) {
                     let msg = self.expand_str(w)?;
-                    let msg = if msg.is_empty() { String::from("parametre boş ya da tanımsız") } else { msg };
+                    let msg = if msg.is_empty() { String::from(dil!("parametre boş ya da tanımsız", "parameter empty or not set")) } else { msg };
                     return Err(format!("{name}: {msg}"));
                 }
                 value.unwrap_or_default()
@@ -888,7 +891,7 @@ impl Shell {
         let mut i = 0;
         while i < c.len() {
             if c[i] == '`' {
-                let end = c[i + 1..].iter().position(|&x| x == '`').ok_or("kapanmamış `")? + i + 1;
+                let end = c[i + 1..].iter().position(|&x| x == '`').ok_or(dil!("kapanmamış `", "unclosed `"))? + i + 1;
                 let inner: String = c[i + 1..end].iter().collect();
                 out.push_str(self.command_subst(&inner).trim());
                 i = end + 1;
@@ -913,7 +916,7 @@ impl Shell {
                     j += 1;
                 }
                 if j >= c.len() {
-                    return Err(String::from("kapanmamış `$(`"));
+                    return Err(String::from(dil!("kapanmamış `$(`", "unclosed `$(`")));
                 }
                 if arith {
                     // j: ikinci `)`; iç ifade start..j-1
@@ -947,7 +950,7 @@ impl Shell {
         let file = match File::open_with(&path, open::WRITE | open::CREATE | open::TRUNCATE) {
             Ok(f) => f,
             Err(e) => {
-                let _ = writeln!(FdWriter(self.io.stderr), "lsh: geçici dosya açılamadı: {e}");
+                let _ = dil!(writeln!(FdWriter(self.io.stderr), "lsh: geçici dosya açılamadı: {e}" => "lsh: could not open a temporary file: {e}"));
                 return String::new();
             }
         };
@@ -1199,7 +1202,7 @@ impl Shell {
         let mut temps = Vec::new();
         for r in redirs {
             if r.fd > 2 {
-                return Err(String::from("yalnızca 0, 1, 2 yönlendirilebilir"));
+                return Err(String::from(dil!("yalnızca 0, 1, 2 yönlendirilebilir", "only 0, 1 and 2 can be redirected")));
             }
             match r.op {
                 parse::RedirOp::HereDoc | parse::RedirOp::HereString => {
@@ -1208,8 +1211,8 @@ impl Shell {
                         body.push('\n');
                     }
                     let path = self.temp_path();
-                    fs::write(&path, body.as_bytes()).map_err(|e| format!("geçici dosya: {e}"))?;
-                    let f = File::open_with(&path, open::READ).map_err(|e| format!("geçici dosya: {e}"))?;
+                    fs::write(&path, body.as_bytes()).map_err(|e| dil!(format!("geçici dosya: {e}" => "temporary file: {e}")))?;
+                    let f = File::open_with(&path, open::READ).map_err(|e| dil!(format!("geçici dosya: {e}" => "temporary file: {e}")))?;
                     temps.push(path);
                     io.set(r.fd, f.fd());
                     files.push(f);
@@ -1220,14 +1223,14 @@ impl Shell {
                         Ok(0) => io.stdin,
                         Ok(1) => io.stdout,
                         Ok(2) => io.stderr,
-                        _ => return Err(format!("{target}: geçersiz tanımlayıcı")),
+                        _ => return Err(dil!(format!("{target}: geçersiz tanımlayıcı" => "{target}: invalid descriptor"))),
                     };
                     io.set(r.fd, src);
                 }
                 op => {
                     let fields = self.expand_fields(core::slice::from_ref(&r.target))?;
                     if fields.len() != 1 {
-                        return Err(String::from("belirsiz yönlendirme hedefi"));
+                        return Err(String::from(dil!("belirsiz yönlendirme hedefi", "ambiguous redirect target")));
                     }
                     let target = &fields[0];
                     let flags = match op {
@@ -1282,12 +1285,12 @@ impl Shell {
             let t0 = time::monotonic_ns();
             self.run_pipeline(&q, background);
             let dt = time::monotonic_ns() - t0;
-            let _ = writeln!(
+            let _ = dil!(writeln!(
                 FdWriter(self.io.stderr),
-                "\x1b[90mgeçen süre: {}.{:03} s\x1b[0m",
+                "\x1b[90mgeçen süre: {}.{:03} s\x1b[0m" => "\x1b[90melapsed: {}.{:03} s\x1b[0m",
                 dt / 1_000_000_000,
                 (dt / 1_000_000) % 1000
-            );
+            ));
             return;
         }
 
@@ -1298,7 +1301,7 @@ impl Shell {
             match fs::pipe() {
                 Ok((r, w)) => pipes.push((Some(r), Some(w))),
                 Err(e) => {
-                    self.report(&format!("boru oluşturulamadı: {e}"));
+                    self.report(&dil!(format!("boru oluşturulamadı: {e}" => "could not create a pipe: {e}")));
                     self.status = 1;
                     return;
                 }
@@ -1402,7 +1405,7 @@ impl Shell {
                 if n == 1 && !background {
                     for (k, v) in &env_assigns {
                         if self.readonly.contains(k) {
-                            self.report(&format!("{k}: salt okunur değişken"));
+                            self.report(&dil!(format!("{k}: salt okunur değişken" => "{k}: read-only variable")));
                             last_status = Some(1);
                             continue;
                         }
@@ -1441,7 +1444,7 @@ impl Shell {
                 continue;
             }
             let Some(path) = resolve_command(&name) else {
-                let _ = writeln!(FdWriter(cio.stderr), "lsh: {name}: komut bulunamadı");
+                let _ = dil!(writeln!(FdWriter(cio.stderr), "lsh: {name}: komut bulunamadı" => "lsh: {name}: command not found"));
                 if last {
                     last_status = Some(127);
                 }
@@ -1449,7 +1452,7 @@ impl Shell {
                 continue;
             };
             if fs::is_dir(&path) {
-                let _ = writeln!(FdWriter(cio.stderr), "lsh: {name}: bir dizin");
+                let _ = dil!(writeln!(FdWriter(cio.stderr), "lsh: {name}: bir dizin" => "lsh: {name}: is a directory"));
                 if last {
                     last_status = Some(126);
                 }
@@ -1582,7 +1585,7 @@ impl Shell {
     fn call_function(&mut self, args: &[String]) {
         let Some((body, _)) = self.funcs.get(&args[0]).cloned() else { return };
         if self.func_depth >= 200 {
-            self.report(&format!("{}: işlev çağrıları çok derin", args[0]));
+            self.report(&dil!(format!("{}: işlev çağrıları çok derin" => "{}: function calls nested too deeply", args[0])));
             self.status = 1;
             return;
         }
@@ -1832,7 +1835,7 @@ impl Shell {
             match parse::parse(&acc) {
                 Err(parse::Error::Incomplete) if lines.peek().is_some() => continue,
                 Err(e) => {
-                    self.report(&format!("sözdizimi hatası: {}", syntax_text(&e)));
+                    self.report(&dil!(format!("sözdizimi hatası: {}" => "syntax error: {}", syntax_text(&e))));
                     self.status = 2;
                     if !self.interactive {
                         self.exit_requested.get_or_insert(2);
@@ -1882,7 +1885,7 @@ impl Shell {
                             p.clone()
                         }
                         None => {
-                            let _ = writeln!(err, "cd: önceki dizin yok");
+                            let _ = dil!(writeln!(err, "cd: önceki dizin yok" => "cd: no previous directory"));
                             return 1;
                         }
                     },
@@ -1970,7 +1973,7 @@ impl Shell {
                             "xtrace" => self.xtrace = on,
                             "nounset" => self.nounset = on,
                             _ => {
-                                let _ = writeln!(err, "set: {opt}: bilinmeyen seçenek");
+                                let _ = dil!(writeln!(err, "set: {opt}: bilinmeyen seçenek" => "set: {opt}: unknown option"));
                                 return 2;
                             }
                         }
@@ -1983,7 +1986,7 @@ impl Shell {
                             'x' => self.xtrace = on,
                             'u' => self.nounset = on,
                             _ => {
-                                let _ = writeln!(err, "set: -{f}: bilinmeyen seçenek (e, x, u)");
+                                let _ = dil!(writeln!(err, "set: -{f}: bilinmeyen seçenek (e, x, u)" => "set: -{f}: unknown option (e, x, u)"));
                                 return 2;
                             }
                         }
@@ -1998,7 +2001,7 @@ impl Shell {
             }
             "set" | "export" | "readonly" | "local" => {
                 if args[0] == "local" && self.func_depth == 0 {
-                    let _ = writeln!(err, "local: yalnızca işlev içinde kullanılabilir");
+                    let _ = dil!(writeln!(err, "local: yalnızca işlev içinde kullanılabilir" => "local: can only be used inside a function"));
                     return 1;
                 }
                 let mut st = 0;
@@ -2007,13 +2010,13 @@ impl Shell {
                         Some((n, v)) => (n, Some(v)),
                         None if parse::is_name(a) && args[0] != "set" => (*a, None),
                         None => {
-                            let _ = writeln!(err, "{}: geçersiz atama: {a}", args[0]);
+                            let _ = dil!(writeln!(err, "{}: geçersiz atama: {a}" => "{}: invalid assignment: {a}", args[0]));
                             st = 1;
                             continue;
                         }
                     };
                     if self.readonly.contains(n) && v.is_some() {
-                        let _ = writeln!(err, "{}: {n}: salt okunur değişken", args[0]);
+                        let _ = dil!(writeln!(err, "{}: {n}: salt okunur değişken" => "{}: {n}: read-only variable", args[0]));
                         st = 1;
                         continue;
                     }
@@ -2053,7 +2056,7 @@ impl Shell {
                     if funcs {
                         self.funcs.remove(*a);
                     } else if self.readonly.contains(*a) {
-                        let _ = writeln!(err, "unset: {a}: salt okunur değişken");
+                        let _ = dil!(writeln!(err, "unset: {a}: salt okunur değişken" => "unset: {a}: read-only variable"));
                         st = 1;
                     } else {
                         self.vars.remove(*a);
@@ -2068,7 +2071,7 @@ impl Shell {
                     Some(s) => match s.parse() {
                         Ok(v) => Some(v),
                         Err(_) => {
-                            let _ = writeln!(err, "{}: {s}: sayı bekleniyordu", args[0]);
+                            let _ = dil!(writeln!(err, "{}: {s}: sayı bekleniyordu" => "{}: {s}: number expected", args[0]));
                             return 2;
                         }
                     },
@@ -2078,7 +2081,7 @@ impl Shell {
                     return n.map(|v| (v & 0xFF) as i32).unwrap_or(self.status);
                 }
                 if self.loop_depth == 0 {
-                    let _ = writeln!(err, "{}: yalnızca döngü içinde anlamlı", args[0]);
+                    let _ = dil!(writeln!(err, "{}: yalnızca döngü içinde anlamlı" => "{}: only meaningful inside a loop", args[0]));
                     return 1;
                 }
                 let n = n.unwrap_or(1).max(1) as u32;
@@ -2126,7 +2129,7 @@ impl Shell {
                 let mut a: Vec<&str> = rest.clone();
                 if args[0] == "[" {
                     if a.last() != Some(&"]") {
-                        let _ = writeln!(err, "[: eksik `]`");
+                        let _ = dil!(writeln!(err, "[: eksik `]`" => "[: missing `]`"));
                         return 2;
                     }
                     a.pop();
@@ -2159,7 +2162,7 @@ impl Shell {
                                 let _ = writeln!(out, "alias {a}='{v}'");
                             }
                             None => {
-                                let _ = writeln!(err, "alias: {a}: bulunamadı");
+                                let _ = dil!(writeln!(err, "alias: {a}: bulunamadı" => "alias: {a}: not found"));
                                 st = 1;
                             }
                         },
@@ -2177,15 +2180,15 @@ impl Shell {
                 let mut st = 0;
                 for a in &rest {
                     if let Some(v) = self.aliases.get(*a) {
-                        let _ = writeln!(out, "{a}: '{v}' için takma ad");
+                        let _ = dil!(writeln!(out, "{a}: '{v}' için takma ad" => "{a}: alias for '{v}'"));
                     } else if let Some((_, text)) = self.funcs.get(*a) {
-                        let _ = writeln!(out, "{a}: bir işlev\n{text}");
+                        let _ = dil!(writeln!(out, "{a}: bir işlev\n{text}" => "{a}: a function\n{text}"));
                     } else if is_builtin(a) {
-                        let _ = writeln!(out, "{a}: kabuğun yerleşik komutu");
+                        let _ = dil!(writeln!(out, "{a}: kabuğun yerleşik komutu" => "{a}: a shell builtin"));
                     } else if let Some(p) = resolve_command(a) {
                         let _ = writeln!(out, "{a}: {p}");
                     } else {
-                        let _ = writeln!(err, "{a}: bulunamadı");
+                        let _ = dil!(writeln!(err, "{a}: bulunamadı" => "{a}: not found"));
                         st = 1;
                     }
                 }
@@ -2214,7 +2217,7 @@ impl Shell {
                     }
                 },
                 None => {
-                    let _ = writeln!(err, "source: dosya adı gerekli");
+                    let _ = dil!(writeln!(err, "source: dosya adı gerekli" => "source: file name required"));
                     2
                 }
             },
@@ -2229,7 +2232,7 @@ impl Shell {
                 for j in sorted {
                     let mark = if Some(j.id) == cur { '+' } else if Some(j.id) == prev { '-' } else { ' ' };
                     let state = match j.state {
-                        JobState::Running => String::from("çalışıyor"),
+                        JobState::Running => String::from(dil!("çalışıyor", "running")),
                         JobState::Stopped(s) => String::from(stop_text(s)),
                     };
                     if long {
@@ -2266,7 +2269,7 @@ impl Shell {
                     Ok(i) => {
                         let job = &mut self.jobs[i];
                         if job.state == JobState::Running {
-                            let _ = writeln!(err, "bg: [{}] zaten arka planda çalışıyor", job.id);
+                            let _ = dil!(writeln!(err, "bg: [{}] zaten arka planda çalışıyor" => "bg: [{}] is already running in the background", job.id));
                             0
                         } else {
                             job.state = JobState::Running;
@@ -2285,7 +2288,7 @@ impl Shell {
                 }
                 match resolve_command(rest[0]) {
                     None => {
-                        let _ = writeln!(err, "exec: {}: komut bulunamadı", rest[0]);
+                        let _ = dil!(writeln!(err, "exec: {}: komut bulunamadı" => "exec: {}: command not found", rest[0]));
                         127
                     }
                     Some(path) => {
@@ -2339,28 +2342,33 @@ impl Shell {
             "true" | "time" => 0,
             "false" => 1,
             "help" => {
-                let _ = writeln!(out, "\x1b[1mlsh\x1b[0m — Larp kabuğu\n\nYerleşik komutlar:");
-                for (n, d) in BUILTINS {
+                let _ = dil!(writeln!(out, "\x1b[1mlsh\x1b[0m — Larp kabuğu\n\nYerleşik komutlar:" => "\x1b[1mlsh\x1b[0m — the Larp shell\n\nBuilt-in commands:"));
+                for (n, d) in builtins() {
                     let _ = writeln!(out, "  \x1b[1;32m{n:<9}\x1b[0m {d}");
                 }
-                let _ = writeln!(out, "\nProgramlar (/bin):");
+                let _ = dil!(writeln!(out, "\nProgramlar (/bin):" => "\nPrograms (/bin):"));
                 if let Ok(entries) = fs::read_dir("/bin") {
                     let names: Vec<String> = entries.into_iter().map(|e| e.name).collect();
                     let _ = writeln!(out, "  {}", names.join("  "));
                 }
-                let _ = writeln!(
+                let _ = dil!(writeln!(
                     out,
                     "\nSözdizimi: a | b, a > dosya, a >> dosya, a < dosya, a 2>&1, a <<SON, a && b, a || b, a; b, a &\n\
                      Betik: if/then/elif/else/fi, while/until … do … done, for x in …; do … done, case … esac,\n\
                      ad() {{ … }}, $(komut), $((1 + 2)), ${{AD:-varsayılan}}, ${{AD#önek}}, ${{#AD}}, $1 $# $@\n\
                      Değişkenler: AD=değer, $AD, $?, $$  ·  Joker: *.txt, [a-z]*  ·  Kısayollar: ↑/↓ geçmiş, Tab tamamla,\n\
                      Ctrl+A/E satır başı/sonu, Ctrl+U/K/W sil, Ctrl+L ekranı temizle, Ctrl+C iptal, Ctrl+D çık\n\
-                     İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır"
-                );
+                     İşler: Ctrl+Z durdur, fg/bg sürdür, jobs listele, kill %1 sonlandır" => "\nSyntax: a | b, a > file, a >> file, a < file, a 2>&1, a <<END, a && b, a || b, a; b, a &\n\
+                     Scripts: if/then/elif/else/fi, while/until … do … done, for x in …; do … done, case … esac,\n\
+                     name() {{ … }}, $(command), $((1 + 2)), ${{NAME:-default}}, ${{NAME#prefix}}, ${{#NAME}}, $1 $# $@\n\
+                     Variables: NAME=value, $NAME, $?, $$  ·  Wildcards: *.txt, [a-z]*  ·  Keys: ↑/↓ history, Tab complete,\n\
+                     Ctrl+A/E start/end of line, Ctrl+U/K/W delete, Ctrl+L clear screen, Ctrl+C cancel, Ctrl+D quit\n\
+                     Jobs: Ctrl+Z stop, fg/bg continue, jobs list, kill %1 end"
+                ));
                 0
             }
             other => {
-                let _ = writeln!(err, "lsh: {other}: bilinmeyen yerleşik komut");
+                let _ = dil!(writeln!(err, "lsh: {other}: bilinmeyen yerleşik komut" => "lsh: {other}: unknown builtin"));
                 1
             }
         };
@@ -2375,7 +2383,7 @@ impl Shell {
         self.reap_jobs();
         if self.jobs.iter().any(|j| matches!(j.state, JobState::Stopped(_))) && !self.warned_stopped {
             self.warned_stopped = true;
-            println!("lsh: durdurulmuş işler var (çıkmak için yeniden deneyin, görmek için: jobs)");
+            dil!(println!("lsh: durdurulmuş işler var (çıkmak için yeniden deneyin, görmek için: jobs)" => "lsh: there are stopped jobs (try again to exit, to see them: jobs)"));
             return false;
         }
         true
@@ -2426,7 +2434,7 @@ impl Shell {
                 match rest.get(i).and_then(|s| signal::parse(s)) {
                     Some(s) => sig = s,
                     None => {
-                        let _ = writeln!(err, "kill: geçersiz sinyal");
+                        let _ = dil!(writeln!(err, "kill: geçersiz sinyal" => "kill: invalid signal"));
                         return 1;
                     }
                 }
@@ -2443,7 +2451,7 @@ impl Shell {
             targets.push(a);
         }
         if targets.is_empty() {
-            let _ = writeln!(err, "kullanım: kill [-SİNYAL] %iş|pid|-pgid... (kill -l: sinyaller)");
+            let _ = dil!(writeln!(err, "kullanım: kill [-SİNYAL] %iş|pid|-pgid... (kill -l: sinyaller)" => "usage: kill [-SIGNAL] %job|pid|-pgid... (kill -l: signals)"));
             return 2;
         }
         let mut st = 0;
@@ -2476,7 +2484,7 @@ impl Shell {
                 match g.parse::<u64>() {
                     Ok(g) => process::signal_group(g, sig),
                     Err(_) => {
-                        let _ = writeln!(err, "kill: {t}: geçersiz hedef");
+                        let _ = dil!(writeln!(err, "kill: {t}: geçersiz hedef" => "kill: {t}: invalid target"));
                         st = 1;
                         continue;
                     }
@@ -2494,14 +2502,14 @@ impl Shell {
                             .map(|i| i.pid as u64)
                             .collect();
                         if pids.is_empty() {
-                            let _ = writeln!(err, "kill: {t}: böyle bir süreç yok");
+                            let _ = dil!(writeln!(err, "kill: {t}: böyle bir süreç yok" => "kill: {t}: no such process"));
                             st = 1;
                             continue;
                         }
                         pids.iter().try_for_each(|&p| process::signal(p, sig))
                     }
                     Err(_) => {
-                        let _ = writeln!(err, "kill: {t}: geçersiz hedef (pid, ad, %iş ya da -pgid)");
+                        let _ = dil!(writeln!(err, "kill: {t}: geçersiz hedef (pid, ad, %iş ya da -pgid)" => "kill: {t}: invalid target (pid, name, %job or -pgid)"));
                         st = 1;
                         continue;
                     }
@@ -2547,7 +2555,7 @@ impl Shell {
                     let list = match parse::parse(&acc) {
                         Err(parse::Error::Incomplete) => continue,
                         Err(e) => {
-                            self.report(&format!("sözdizimi hatası: {}", syntax_text(&e)));
+                            self.report(&dil!(format!("sözdizimi hatası: {}" => "syntax error: {}", syntax_text(&e))));
                             self.status = 2;
                             acc.clear();
                             continue;
@@ -2571,7 +2579,7 @@ impl Shell {
                     self.status = 130;
                 }
                 ReadResult::Eof if !acc.is_empty() => {
-                    self.report("sözdizimi hatası: beklenmedik dosya sonu");
+                    self.report(dil!("sözdizimi hatası: beklenmedik dosya sonu", "syntax error: unexpected end of file"));
                     acc.clear();
                     self.status = 2;
                 }
@@ -2640,7 +2648,7 @@ fn main() -> i32 {
                 match parse::parse(&acc) {
                     Err(parse::Error::Incomplete) => continue,
                     Err(e) => {
-                        sh.report(&format!("sözdizimi hatası: {}", syntax_text(&e)));
+                        sh.report(&dil!(format!("sözdizimi hatası: {}" => "syntax error: {}", syntax_text(&e))));
                         sh.status = 2;
                         break;
                     }
@@ -2655,7 +2663,7 @@ fn main() -> i32 {
                 }
             }
             if !acc.trim().is_empty() && sh.exit_requested.is_none() {
-                sh.report("sözdizimi hatası: beklenmedik dosya sonu");
+                sh.report(dil!("sözdizimi hatası: beklenmedik dosya sonu", "syntax error: unexpected end of file"));
                 sh.status = 2;
             }
             io::flush();
@@ -2667,10 +2675,10 @@ fn main() -> i32 {
 /// Durdurma sinyalinin kullanıcıya gösterimi
 fn stop_text(sig: u32) -> &'static str {
     match sig {
-        signal::SIGTTIN => "durdu (terminal girişi)",
-        signal::SIGTTOU => "durdu (terminal çıkışı)",
-        signal::SIGSTOP => "durdu (SIGSTOP)",
-        _ => "durdu",
+        signal::SIGTTIN => dil!("durdu (terminal girişi)", "stopped (terminal input)"),
+        signal::SIGTTOU => dil!("durdu (terminal çıkışı)", "stopped (terminal output)"),
+        signal::SIGSTOP => dil!("durdu (SIGSTOP)", "stopped (SIGSTOP)"),
+        _ => dil!("durdu", "stopped"),
     }
 }
 
@@ -2678,8 +2686,8 @@ fn stop_text(sig: u32) -> &'static str {
 fn exit_text(code: i32) -> String {
     match WaitStatus::Exited(code).signal() {
         Some(sig) => format!("{} ({})", signal::describe(sig), &signal::name(sig)[3..]),
-        None if code == 0 => String::from("bitti"),
-        None => format!("çıkış {code}"),
+        None if code == 0 => String::from(dil!("bitti", "done")),
+        None => dil!(format!("çıkış {code}" => "exit {code}")),
     }
 }
 
@@ -2703,7 +2711,7 @@ impl Shell {
                     i += 1;
                 }
                 a if a.starts_with('-') && names.is_empty() && a.len() > 1 => {
-                    let _ = writeln!(FdWriter(io.stderr), "read: {a}: bilinmeyen seçenek");
+                    let _ = dil!(writeln!(FdWriter(io.stderr), "read: {a}: bilinmeyen seçenek" => "read: {a}: unknown option"));
                     return 2;
                 }
                 a => names.push(a),
@@ -2802,7 +2810,7 @@ impl Shell {
                     }
                 }
                 if !parse::is_name(name) {
-                    let _ = writeln!(FdWriter(io.stderr), "read: `{name}`: geçersiz değişken adı");
+                    let _ = dil!(writeln!(FdWriter(io.stderr), "read: `{name}`: geçersiz değişken adı" => "read: `{name}`: invalid variable name"));
                     return 2;
                 }
                 self.set_var(name, &v);
@@ -2817,7 +2825,7 @@ fn test_eval(a: &[&str]) -> Result<bool, String> {
     let mut i = 0;
     let v = test_or(a, &mut i)?;
     if i != a.len() {
-        return Err(format!("`{}`: beklenmeyen argüman", a[i]));
+        return Err(dil!(format!("`{}`: beklenmeyen argüman" => "`{}`: unexpected argument", a[i])));
     }
     Ok(v)
 }
@@ -2863,7 +2871,7 @@ fn test_primary(a: &[&str], i: &mut usize) -> Result<bool, String> {
         && let Some(&y) = a.get(*i + 2)
     {
         *i += 3;
-        let num = |s: &str| -> Result<i64, String> { s.trim().parse().map_err(|_| format!("{s}: tamsayı bekleniyordu")) };
+        let num = |s: &str| -> Result<i64, String> { s.trim().parse().map_err(|_| dil!(format!("{s}: tamsayı bekleniyordu" => "{s}: integer expected"))) };
         let mtime = |p: &str| fs::metadata(p).ok().map(|m| m.mtime);
         return Ok(match op {
             "=" | "==" => x == y,
@@ -2885,7 +2893,7 @@ fn test_primary(a: &[&str], i: &mut usize) -> Result<bool, String> {
         *i += 1;
         let v = test_or(a, i)?;
         if a.get(*i) != Some(&")") {
-            return Err(String::from("`)` bekleniyordu"));
+            return Err(String::from(dil!("`)` bekleniyordu", "`)` expected")));
         }
         *i += 1;
         return Ok(v);
@@ -2931,7 +2939,7 @@ fn test_primary(a: &[&str], i: &mut usize) -> Result<bool, String> {
 
 /// `printf BİÇİM [arg...]`: biçim argümanlar bitene dek yinelenir.
 fn printf(rest: &[&str]) -> Result<String, String> {
-    let Some(fmt) = rest.first() else { return Err(String::from("kullanım: printf BİÇİM [argüman...]")) };
+    let Some(fmt) = rest.first() else { return Err(String::from(dil!("kullanım: printf BİÇİM [argüman...]", "usage: printf FORMAT [argument...]"))) };
     let fmt: Vec<char> = fmt.chars().collect();
     let args = &rest[1..];
     let mut ai = 0;
@@ -2979,7 +2987,7 @@ fn printf(rest: &[&str]) -> Result<String, String> {
                 }
                 prec = Some(p.parse().unwrap_or(0));
             }
-            let Some(&conv) = fmt.get(i) else { return Err(String::from("biçim yarım kaldı")) };
+            let Some(&conv) = fmt.get(i) else { return Err(String::from(dil!("biçim yarım kaldı", "incomplete format"))) };
             i += 1;
             let arg = args.get(ai).copied();
             if arg.is_some() {
@@ -2996,9 +3004,9 @@ fn printf(rest: &[&str]) -> Result<String, String> {
                     return Ok(c.chars().next().map(|c| c as i64).unwrap_or(0));
                 }
                 if let Some(h) = s.strip_prefix("0x") {
-                    return i64::from_str_radix(h, 16).map_err(|_| format!("{s}: sayı değil"));
+                    return i64::from_str_radix(h, 16).map_err(|_| dil!(format!("{s}: sayı değil" => "{s}: not a number")));
                 }
-                s.parse().map_err(|_| format!("{s}: sayı değil"))
+                s.parse().map_err(|_| dil!(format!("{s}: sayı değil" => "{s}: not a number")))
             };
             let body = match conv {
                 's' => {
@@ -3054,7 +3062,7 @@ fn printf(rest: &[&str]) -> Result<String, String> {
                         None => (false, a.trim()),
                     };
                     let (ip, fp) = s.split_once('.').unwrap_or((s, ""));
-                    let ip: i64 = if ip.is_empty() { 0 } else { ip.parse().map_err(|_| format!("{a}: sayı değil"))? };
+                    let ip: i64 = if ip.is_empty() { 0 } else { ip.parse().map_err(|_| dil!(format!("{a}: sayı değil" => "{a}: not a number")))? };
                     let mut frac: String = fp.chars().take(p).collect();
                     while frac.len() < p {
                         frac.push('0');
@@ -3065,7 +3073,7 @@ fn printf(rest: &[&str]) -> Result<String, String> {
                     }
                     s
                 }
-                other => return Err(format!("%{other}: desteklenmeyen biçim")),
+                other => return Err(dil!(format!("%{other}: desteklenmeyen biçim" => "%{other}: unsupported format"))),
             };
             let w: usize = width.parse().unwrap_or(0);
             let len = body.chars().count();

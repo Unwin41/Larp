@@ -1,0 +1,14 @@
+NAME
+    touch - makes a file or updates its time
+
+USAGE
+    touch file...
+
+DESCRIPTION
+    Makes an empty file if it does not exist; otherwise sets its modification time to now.
+
+EXAMPLES
+    touch new.txt
+
+SEE ALSO
+    stat, ls

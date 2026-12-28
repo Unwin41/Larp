@@ -1,0 +1,15 @@
+NAME
+    volume - shows or sets the volume
+
+USAGE
+    volume [level | +N | -N]
+
+DESCRIPTION
+    Shows or sets the main volume (0-100). The speaker icon on the desktop panel changes the same setting.
+
+EXAMPLES
+    volume 60
+    volume +10
+
+SEE ALSO
+    play, beep

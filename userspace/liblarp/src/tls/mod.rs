@@ -9,6 +9,7 @@ pub mod der;
 pub mod v12;
 pub mod x509;
 
+use crate::dil;
 use alloc::vec::Vec;
 
 pub use client::{Client, ClientAuth, Config, Error, Session, TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256};
@@ -88,11 +89,11 @@ pub fn connect(stream: TcpStream, host: &str, opts: &Options) -> Result<TlsStrea
     // Rastgelelik kaynağını baştan dene (yoksa el sıkışmaya başlamadan dur)
     let mut probe = [0u8; 8];
     if !crate::crypto::random_bytes(&mut probe) {
-        return Err(Error::Protocol("rastgele sayı üretilemedi"));
+        return Err(Error::Protocol(dil!("rastgele sayı üretilemedi", "could not generate random numbers")));
     }
     let mut rng = |buf: &mut [u8]| {
         if !crate::crypto::random_bytes(buf) {
-            panic!("tls: /dev/random okunamadı");
+            dil!(panic!("tls: /dev/random okunamadı" => "tls: could not read /dev/random"));
         }
     };
     let cfg = Config {
@@ -174,16 +175,16 @@ pub enum Revocation {
 pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Option<(&str, u16)>) -> Revocation {
     use alloc::string::ToString;
     let unknown = |s: &str| Revocation::Unknown(s.to_string());
-    let Some(leaf) = chain.first().and_then(|d| x509::Certificate::parse(d)) else { return unknown("sertifika yok") };
-    let Some(url) = leaf.ocsp_url else { return unknown("sertifikada OCSP adresi yok") };
+    let Some(leaf) = chain.first().and_then(|d| x509::Certificate::parse(d)) else { return unknown(dil!("sertifika yok", "no certificate")) };
+    let Some(url) = leaf.ocsp_url else { return unknown(dil!("sertifikada OCSP adresi yok", "the certificate has no OCSP address")) };
     let mut roots = load_roots(ROOTS_PATH);
     if let Some(p) = extra_roots {
         roots.extend(load_roots(p));
     }
     let refs: Vec<&[u8]> = chain.iter().map(|c| c.as_slice()).collect();
-    let Some(issuer_der) = x509::find_issuer(&leaf, &refs, &roots) else { return unknown("düzenleyici bulunamadı") };
-    let Some(issuer) = x509::Certificate::parse(&issuer_der) else { return unknown("düzenleyici çözümlenemedi") };
-    let Some(rest) = url.strip_prefix("http://") else { return unknown("OCSP adresi http değil") };
+    let Some(issuer_der) = x509::find_issuer(&leaf, &refs, &roots) else { return unknown(dil!("düzenleyici bulunamadı", "issuer not found")) };
+    let Some(issuer) = x509::Certificate::parse(&issuer_der) else { return unknown(dil!("düzenleyici çözümlenemedi", "could not parse the issuer")) };
+    let Some(rest) = url.strip_prefix("http://") else { return unknown(dil!("OCSP adresi http değil", "the OCSP address is not http")) };
     let (hostport, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
@@ -191,13 +192,13 @@ pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Opt
     let (host, port) = match hostport.rsplit_once(':') {
         Some((h, p)) => match p.parse() {
             Ok(p) => (h, p),
-            Err(_) => return unknown("OCSP adresi bozuk"),
+            Err(_) => return unknown(dil!("OCSP adresi bozuk", "malformed OCSP address")),
         },
         None => (hostport, 80u16),
     };
     let (ch, cp) = proxy.unwrap_or((host, port));
-    let Ok(ips) = crate::net::resolve_all(ch) else { return unknown("yanıtlayıcının adı çözülemedi") };
-    let Ok(stream) = TcpStream::connect_any(&ips, cp) else { return unknown("yanıtlayıcıya bağlanılamadı") };
+    let Ok(ips) = crate::net::resolve_all(ch) else { return unknown(dil!("yanıtlayıcının adı çözülemedi", "could not resolve the responder's name")) };
+    let Ok(stream) = TcpStream::connect_any(&ips, cp) else { return unknown(dil!("yanıtlayıcıya bağlanılamadı", "could not connect to the responder")) };
     let body = x509::ocsp_request(&leaf, &issuer);
     let target = if proxy.is_some() { alloc::format!("http://{hostport}{path}") } else { path.to_string() };
     let req = alloc::format!(
@@ -205,17 +206,17 @@ pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Opt
         body.len()
     );
     if stream.write_all(req.as_bytes()).is_err() || stream.write_all(&body).is_err() {
-        return unknown("istek gönderilemedi");
+        return unknown(dil!("istek gönderilemedi", "could not send the request"));
     }
     let mut r = crate::http::Reader::new(stream);
     let head = match r.head(16 * 1024) {
         Ok(Some(h)) => h,
-        _ => return unknown("yanıtlayıcı yanıt vermedi"),
+        _ => return unknown(dil!("yanıtlayıcı yanıt vermedi", "the responder did not answer")),
     };
     if head.status_line().map(|s| s.1) != Some(200) {
-        return unknown("yanıtlayıcı hata döndü");
+        return unknown(dil!("yanıtlayıcı hata döndü", "the responder returned an error"));
     }
-    let Ok(kind) = crate::http::response_body(&head, false) else { return unknown("yanıt bozuk") };
+    let Ok(kind) = crate::http::response_body(&head, false) else { return unknown(dil!("yanıt bozuk", "malformed response")) };
     let mut resp = Vec::new();
     if r.body(kind, 64 * 1024, &mut |d| {
         resp.extend_from_slice(d);
@@ -223,7 +224,7 @@ pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Opt
     })
     .is_err()
     {
-        return unknown("yanıt okunamadı");
+        return unknown(dil!("yanıt okunamadı", "could not read the response"));
     }
     match x509::verify_ocsp(&resp, &leaf, &issuer, crate::time::unix_time()) {
         Ok(()) => Revocation::Good,
@@ -239,12 +240,12 @@ pub fn load_client_auth(cert_path: &str, key_path: Option<&str>) -> Result<Clien
     let text = crate::fs::read_to_string(cert_path).map_err(|e| alloc::format!("{cert_path}: {e}"))?;
     let chain = x509::parse_pem(&text);
     if chain.is_empty() {
-        return Err(alloc::format!("{cert_path}: sertifika yok"));
+        return Err(dil!(alloc::format!("{cert_path}: sertifika yok" => "{cert_path}: no certificate")));
     }
     let key_text = match key_path {
         Some(p) => crate::fs::read_to_string(p).map_err(|e| alloc::format!("{p}: {e}"))?,
         None => text,
     };
-    let key = x509::parse_private_key(&key_text).ok_or_else(|| "gizli anahtar okunamadı (şifresiz PEM: EC, RSA ya da PKCS#8)".to_string())?;
+    let key = x509::parse_private_key(&key_text).ok_or_else(|| dil!("gizli anahtar okunamadı (şifresiz PEM: EC, RSA ya da PKCS#8)", "could not read the private key (unencrypted PEM: EC, RSA or PKCS#8)").to_string())?;
     Ok(ClientAuth { chain, key })
 }

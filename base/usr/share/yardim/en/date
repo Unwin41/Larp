@@ -1,0 +1,30 @@
+NAME
+    date - shows or sets the date and time
+
+USAGE
+    date [-u] [-s]
+    date -a TIME [-w]
+
+DESCRIPTION
+    Prints the local date and time. The time zone is read from /etc/timezone
+    (e.g. `Europe/Istanbul` or `+03:00`).
+
+    -a sets the system clock (root only). TIME is local time written as
+    "YYYY-MM-DD HH:MM[:ss]" or "DD.MM.YYYY HH:MM[:ss]", or a Unix time that
+    starts with "@". ntp is an easier way to set the clock from the network.
+
+OPTIONS
+    -u        print in UTC
+    -s        print the Unix time (seconds since 1970)
+    -a TIME   set the clock (root)
+    -w        with -a: also write the hardware clock (RTC), so the time is
+              still right after a restart
+
+EXAMPLES
+    date
+    date -u
+    su -c 'date -a "2026-12-10 21:30"'
+    su -c 'date -a @1797000000 -w'
+
+SEE ALSO
+    ntp, uptime

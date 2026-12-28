@@ -1,0 +1,11 @@
+NAME
+    sync - writes the cache to disk
+
+USAGE
+    sync
+
+DESCRIPTION
+    Immediately writes the pending (dirty) data of all file systems to disk.
+
+SEE ALSO
+    umount

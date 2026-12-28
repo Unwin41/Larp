@@ -1,0 +1,15 @@
+NAME
+    fstest - tests file system operations
+
+USAGE
+    fstest directory
+
+DESCRIPTION
+    Creates, writes, reads, renames and deletes files in the directory and
+    reports the result (for example for a new disk). The report is in Turkish.
+
+EXAMPLES
+    fstest /mnt/usb0p1
+
+SEE ALSO
+    systest, stress

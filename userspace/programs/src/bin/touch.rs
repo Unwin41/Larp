@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::abi::open;
 use larp::{cli, fs};
 
@@ -11,7 +12,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.is_empty() {
-        cli::usage("dosya...");
+        cli::usage(dil!("dosya...", "file..."));
         return 1;
     }
     let mut status = 0;

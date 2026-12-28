@@ -1720,7 +1720,7 @@ pub fn start_init() -> KResult<u64> {
     let tty = || fs::open_path("/dev/tty", open::READ | open::WRITE);
     let fds = alloc::vec![(0, tty()?), (1, tty()?), (2, tty()?)];
     let opts = SpawnOpts {
-        env: &["PATH=/bin", "HOME=/home/larp", "USER=larp", "SHELL=/bin/lsh", "TERM=larp", "LANG=tr_TR.UTF-8"],
+        env: &["PATH=/bin", "HOME=/home/larp", "USER=larp", "SHELL=/bin/lsh", "TERM=larp"],
         ..Default::default()
     };
     spawn_with("/bin/init", &["/bin/init"], fds, None, &opts)

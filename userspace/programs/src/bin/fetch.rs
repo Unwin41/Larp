@@ -7,6 +7,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::fs::File;
 use larp::http::{self, Body, Head, Io, Reader};
 use larp::net::TcpStream;
@@ -89,27 +90,27 @@ struct Opts<'a> {
 fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), String> {
     let (ch, cp) = o.proxy.clone().unwrap_or((url.host.clone(), url.port));
     if (o.info || !o.quiet) && o.proxy.is_some() {
-        eprintln!("vekil: {ch}:{cp}");
+        dil!(eprintln!("vekil: {ch}:{cp}" => "proxy: {ch}:{cp}"));
     }
     let ips = larp::net::resolve_all(&ch).map_err(|e| larp::format!("{ch}: {}", larp::net::resolve_error(e)))?;
     let stream = TcpStream::connect_any(&ips, cp).map_err(|e| larp::format!("{ch}: {e}"))?;
     if url.https && o.proxy.is_some() {
         let req = larp::format!("CONNECT {0}:{1} HTTP/1.1\r\nHost: {0}:{1}\r\n\r\n", url.host, url.port);
-        stream.write_all(req.as_bytes()).map_err(|e| larp::format!("vekil: {e}"))?;
+        stream.write_all(req.as_bytes()).map_err(|e| dil!(larp::format!("vekil: {e}" => "proxy: {e}")))?;
         let mut resp = Vec::new();
         let mut b = [0u8; 1];
         while !resp.ends_with(b"\r\n\r\n") {
             match stream.read(&mut b) {
                 Ok(1) => resp.push(b[0]),
-                _ => return Err(String::from("vekil bağlantıyı kapattı")),
+                _ => return Err(String::from(dil!("vekil bağlantıyı kapattı", "the proxy closed the connection"))),
             }
             if resp.len() > 8192 {
-                return Err(String::from("vekil yanıtı çok uzun"));
+                return Err(String::from(dil!("vekil yanıtı çok uzun", "the proxy's response is too long")));
             }
         }
         let first = String::from_utf8_lossy(&resp).lines().next().map(String::from).unwrap_or_default();
         if first.split(' ').nth(1) != Some("200") {
-            return Err(larp::format!("vekil tüneli reddetti: {first}"));
+            return Err(dil!(larp::format!("vekil tüneli reddetti: {first}" => "the proxy refused the tunnel: {first}")));
         }
     }
     if !url.https {
@@ -118,20 +119,20 @@ fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), St
     let saved = if o.insecure { None } else { tls::load_session(&url.host, url.port, &o.trust) };
     let opts = tls::Options { extra_roots: o.extra_roots, insecure: o.insecure, session: saved.as_ref(), alpn: Some("http/1.1"), client_auth: o.client_auth, early_data: early, ..Default::default() };
     if o.insecure {
-        eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)");
+        dil!(eprintln!("fetch: uyarı: sertifika denetlenmiyor (-k)" => "fetch: warning: the certificate is not verified (-k)"));
     }
     let t = tls::connect(stream, &url.host, &opts).map_err(|e| larp::format!("{}: {e}", url.host))?;
     let mut ocsp_note = "";
     if !o.insecure && !t.resumed && !t.ocsp_good {
         match tls::check_revocation(&t.chain, o.extra_roots, o.ocsp_proxy.as_ref().map(|(h, p)| (h.as_str(), *p))) {
-            tls::Revocation::Good => ocsp_note = ", OCSP: geçerli (sorgulandı)",
-            tls::Revocation::Revoked => return Err(larp::format!("{}: sertifika iptal edilmiş (OCSP)", url.host)),
+            tls::Revocation::Good => ocsp_note = dil!(", OCSP: geçerli (sorgulandı)", ", OCSP: valid (queried)"),
+            tls::Revocation::Revoked => return Err(dil!(larp::format!("{}: sertifika iptal edilmiş (OCSP)" => "{}: the certificate has been revoked (OCSP)", url.host))),
             tls::Revocation::Unknown(why) => {
                 if o.strict_revocation {
-                    return Err(larp::format!("{}: iptal durumu denetlenemedi: {why} (-R)", url.host));
+                    return Err(dil!(larp::format!("{}: iptal durumu denetlenemedi: {why} (-R)" => "{}: could not check the revocation status: {why} (-R)", url.host)));
                 }
                 if o.info {
-                    eprintln!("OCSP: denetlenemedi ({why})");
+                    dil!(eprintln!("OCSP: denetlenemedi ({why})" => "OCSP: could not be checked ({why})"));
                 }
             }
         }
@@ -140,18 +141,18 @@ fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), St
         let group = if t.group == tls::client::GROUP_P256 { "P-256" } else { "X25519" };
         let mut extra = String::new();
         if t.resumed {
-            extra.push_str(", oturum sürdürüldü");
+            extra.push_str(dil!(", oturum sürdürüldü", ", session resumed"));
         }
         if t.ocsp_good {
-            extra.push_str(", OCSP: geçerli");
+            extra.push_str(dil!(", OCSP: geçerli", ", OCSP: valid"));
         }
         if t.early_accepted {
-            extra.push_str(", 0-RTT kabul edildi");
+            extra.push_str(dil!(", 0-RTT kabul edildi", ", 0-RTT accepted"));
         } else if early.is_some() && t.resumed {
-            extra.push_str(", 0-RTT reddedildi");
+            extra.push_str(dil!(", 0-RTT reddedildi", ", 0-RTT rejected"));
         }
         extra.push_str(ocsp_note);
-        eprintln!("{}, {}, {group}, sertifika: {}{extra}", t.version(), t.suite_name(), t.peer_name);
+        dil!(eprintln!("{}, {}, {group}, sertifika: {}{extra}" => "{}, {}, {group}, certificate: {}{extra}", t.version(), t.suite_name(), t.peer_name));
     }
     let accepted = t.early_accepted;
     Ok((Conn::Tls(t), accepted))
@@ -209,7 +210,7 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
     } else {
         reused = true;
         if o.info {
-            eprintln!("(bağlantı yeniden kullanılıyor)");
+            dil!(eprintln!("(bağlantı yeniden kullanılıyor)" => "(reusing the connection)"));
         }
     }
     let r = pool.reader.as_mut().unwrap();
@@ -229,7 +230,7 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
             pool.reader = None;
             return request(pool, url, method, data, o, out, follow);
         }
-        return Err(String::from("istek gönderilemedi"));
+        return Err(String::from(dil!("istek gönderilemedi", "could not send the request")));
     }
     let r = pool.reader.as_mut().unwrap();
     let head: Head = match r.head(64 * 1024) {
@@ -238,10 +239,10 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
             pool.reader = None;
             return request(pool, url, method, data, o, out, follow);
         }
-        Ok(None) => return Err(String::from("sunucu yanıt vermeden kapattı")),
+        Ok(None) => return Err(String::from(dil!("sunucu yanıt vermeden kapattı", "the server closed the connection without responding"))),
         Err(e) => return Err(larp::format!("{e}")),
     };
-    let (version, status, _) = head.status_line().ok_or("geçersiz durum satırı")?;
+    let (version, status, _) = head.status_line().ok_or(dil!("geçersiz durum satırı", "invalid status line"))?;
     let version = String::from(version);
     if o.info {
         eprintln!("{}", head.first);
@@ -273,8 +274,8 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
         if !quiet && now - last_report >= 250_000_000 {
             last_report = now;
             match length {
-                Some(l) if l > 0 => eprint!("\r{} / {} bayt (%{})   ", total, l, total * 100 / l),
-                _ => eprint!("\r{} bayt   ", total),
+                Some(l) if l > 0 => dil!(eprint!("\r{} / {} bayt (%{})   " => "\r{} / {} bytes ({}%)   ", total, l, total * 100 / l)),
+                _ => dil!(eprint!("\r{} bayt   " => "\r{} bytes   ", total)),
             }
             reported = true;
         }
@@ -283,16 +284,16 @@ fn request(pool: &mut Pool, url: &Url, method: &str, data: Option<&[u8]>, o: &Op
     if reported {
         eprintln!();
     }
-    res.map_err(|e| larp::format!("okuma: {e}"))?;
+    res.map_err(|e| dil!(larp::format!("okuma: {e}" => "read: {e}")))?;
     if kind == Body::UntilClose || !http::keep_alive(&head, &version) {
         pool.close(&o.trust);
     }
     if !quiet && !redirect {
         let ms = ((time::monotonic_ns() - start) / 1_000_000).max(1);
-        eprintln!("{} bayt indirildi ({} ms, {} KB/s), durum {}", total, ms, total * 1000 / ms / 1024, status);
+        dil!(eprintln!("{} bayt indirildi ({} ms, {} KB/s), durum {}" => "{} bytes downloaded ({} ms, {} KB/s), status {}", total, ms, total * 1000 / ms / 1024, status));
     }
     if !(200..400).contains(&status) {
-        eprintln!("fetch: sunucu yanıtı: {}", head.first);
+        dil!(eprintln!("fetch: sunucu yanıtı: {}" => "fetch: server response: {}", head.first));
     }
     Ok(Outcome { status, bytes: total, location: if redirect { location } else { None } })
 }
@@ -301,12 +302,12 @@ fn main() -> i32 {
     let args = cli::parse("ocxdEK");
     if args.help_requested() || args.free.is_empty() {
         cli::usage(
-            "fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3 ya da 1.2) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -0  saklı oturumla GET isteğini 0-RTT (erken veri) olarak gönder\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme",
+            dil!("fetch [-o DOSYA | -O] [-i] [-q] [-c KÖKLER.pem] [-k] [-R] [-0] [-E SERTİFİKA [-K ANAHTAR]] [-x VEKİL] [-d VERİ] URL...\n  HTTP/1.1 ya da HTTPS (TLS 1.3 ya da 1.2) ile indirir; yönlendirmeleri izler.\n  -o  çıktıyı dosyaya yaz (tek URL)\n  -O  her URL'yi kendi adıyla kaydet (aynı sunucuya tek bağlantı)\n  -i  yanıt başlıklarını ve TLS bilgisini de göster\n  -q  ilerleme yazma\n  -c  ek güvenilen kök sertifikalar (PEM; sistem kökleri: /etc/ssl/certs.pem)\n  -k  sertifikayı denetleme (güvensiz; yalnızca deneme için)\n  -R  iptal durumu (OCSP) denetlenemezse reddet\n  -E  sunucu isterse gönderilecek istemci sertifikası (PEM)\n  -K  istemci sertifikasının gizli anahtarı (PEM; verilmezse -E dosyasında aranır)\n  -0  saklı oturumla GET isteğini 0-RTT (erken veri) olarak gönder\n  -x  vekil sunucu (http://ad:port); verilmezse https_proxy / http_proxy\n  -d  VERİ'yi POST ile gönder\n  -L  yönlendirmeleri izleme", "fetch [-o FILE | -O] [-i] [-q] [-c ROOTS.pem] [-k] [-R] [-0] [-E CERTIFICATE [-K KEY]] [-x PROXY] [-d DATA] URL...\n  Downloads over HTTP/1.1 or HTTPS (TLS 1.3 or 1.2); follows redirects.\n  -o  write the output to a file (single URL)\n  -O  save each URL under its own name (one connection per server)\n  -i  also show the response headers and TLS information\n  -q  do not show progress\n  -c  extra trusted root certificates (PEM; system roots: /etc/ssl/certs.pem)\n  -k  do not verify the certificate (insecure; for testing only)\n  -R  refuse if the revocation status (OCSP) cannot be checked\n  -E  client certificate to send if the server asks for one (PEM)\n  -K  private key of the client certificate (PEM; looked up in the -E file if not given)\n  -0  send the GET request as 0-RTT (early data) with a saved session\n  -x  proxy server (http://name:port); https_proxy / http_proxy if not given\n  -d  send DATA with POST\n  -L  do not follow redirects"),
         );
         return if args.free.is_empty() { 2 } else { 0 };
     }
     if args.value('o').is_some() && args.free.len() > 1 {
-        cli::fail("-o tek URL ile kullanılır; birden çok URL için -O");
+        cli::fail(dil!("-o tek URL ile kullanılır; birden çok URL için -O", "-o takes a single URL; use -O for several"));
     }
     let env_proxy = |names: &[&str]| names.iter().find_map(|n| larp::env::var(n).filter(|v| !v.is_empty()));
     let save_each = args.has('O');
@@ -321,7 +322,7 @@ fn main() -> i32 {
             }
             Err(e) => cli::fail(e),
         },
-        None if args.value('K').is_some() => cli::fail("-K yalnızca -E ile kullanılır"),
+        None if args.value('K').is_some() => cli::fail(dil!("-K yalnızca -E ile kullanılır", "-K can only be used with -E")),
         None => None,
     };
     let data = args.value('d').map(|d| d.as_bytes().to_vec());
@@ -335,12 +336,12 @@ fn main() -> i32 {
         let mut body = data.as_deref();
         loop {
             let Some(url) = parse_url(&url_s) else {
-                cli::fail(larp::format!("geçersiz ya da desteklenmeyen URL: {url_s}"));
+                cli::fail(dil!(larp::format!("geçersiz ya da desteklenmeyen URL: {url_s}" => "invalid or unsupported URL: {url_s}")));
             };
             let proxy = match args.value('x').map(String::from).or_else(|| if url.https { env_proxy(&["https_proxy", "HTTPS_PROXY"]) } else { env_proxy(&["http_proxy", "HTTP_PROXY"]) }) {
                 Some(p) => match parse_url(&p) {
                     Some(u) if !u.https => Some((u.host, u.port)),
-                    _ => cli::fail(larp::format!("geçersiz vekil: {p} (http://ad:port bekleniyordu)")),
+                    _ => cli::fail(dil!(larp::format!("geçersiz vekil: {p} (http://ad:port bekleniyordu)" => "invalid proxy: {p} (expected http://name:port)"))),
                 },
                 None => None,
             };
@@ -357,7 +358,7 @@ fn main() -> i32 {
                 early: args.has('0'),
             };
             if !o.quiet {
-                eprintln!("{}:{} adresine bağlanılıyor...", url.host, url.port);
+                dil!(eprintln!("{}:{} adresine bağlanılıyor..." => "connecting to {}:{}...", url.host, url.port));
             }
             let name = match args.value('o') {
                 Some(p) => Some(String::from(p)),
@@ -387,11 +388,11 @@ fn main() -> i32 {
             if let Some(loc) = outcome.location {
                 redirects += 1;
                 if redirects > 5 {
-                    cli::fail("çok fazla yönlendirme");
+                    cli::fail(dil!("çok fazla yönlendirme", "too many redirects"));
                 }
                 let next = http::resolve_location(&url_s, &loc);
                 if !o.quiet || o.info {
-                    eprintln!("yönlendirme ({}): {next}", outcome.status);
+                    dil!(eprintln!("yönlendirme ({}): {next}" => "redirect ({}): {next}", outcome.status));
                 }
                 // 303 ve (geleneksel olarak) 301/302 POST'u GET'e çevirir
                 if matches!(outcome.status, 301 | 302 | 303) {

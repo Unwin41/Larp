@@ -1,0 +1,23 @@
+NAME
+    mkfs - formats a partition
+
+USAGE
+    mkfs [-t ext2|fat] [-L label] [-f] device
+    mkfs.ext2 device
+    mkfs.fat device
+
+DESCRIPTION
+    Makes a new, empty file system on the device (ext2 by default). All data on
+    the device is erased; without `-f` you are asked first.
+
+OPTIONS
+    -t type     ext2 or fat (FAT32)
+    -L label    volume label
+    -f          format without asking
+
+EXAMPLES
+    mkfs -t ext2 -L data vdb1
+    mkfs.fat -L USB usb0p1
+
+SEE ALSO
+    bolum, mount

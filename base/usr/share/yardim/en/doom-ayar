@@ -1,0 +1,13 @@
+NAME
+    doom-ayar - DOOM settings and network game
+
+USAGE
+    doom-ayar
+
+DESCRIPTION
+    Changes display, sound, keyboard and mouse settings. Hosting a network
+    game and joining one on the local network are here too. Settings are
+    written to ~/.config/doom.
+
+SEE ALSO
+    doom

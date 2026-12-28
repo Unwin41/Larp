@@ -10,6 +10,7 @@
 //! Uygulama kendi tuvaline (süreç belleğinde) çizer; değişen bölge paylaşılan
 //! pencere tamponuna kopyalanıp masaüstüne bildirilir.
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -100,7 +101,7 @@ pub fn run<A: App>(mut app: A) -> i32 {
     let s = match Stream::connect(proto::SOCKET) {
         Ok(s) => s,
         Err(e) => {
-            larp::eprintln!("masaüstüne bağlanılamadı: {} (masa çalışıyor mu?)", e.describe());
+            dil!(larp::eprintln!("masaüstüne bağlanılamadı: {} (masa çalışıyor mu?)" => "could not connect to the desktop: {} (is masa running?)", e.describe()));
             return 1;
         }
     };

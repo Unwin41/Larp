@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -22,11 +23,13 @@ use gui::image::{self, Image};
 use gui::theme::*;
 use gui::widgets::{Button, DialogEvent, FileDialog, FileMode, Tabs};
 
-const MODES: [(&str, &str); 3] = [
-    ("Tüm ekran", "Bütün masaüstü"),
-    ("Etkin pencere", "Bu araçtan önce kullandığınız pencere"),
-    ("Bölge seç", "Fareyle bir dikdörtgen çizin (Esc: vazgeç)"),
-];
+fn modes() -> [(&'static str, &'static str); 3] {
+    [
+    (dil!("Tüm ekran", "Whole screen"), dil!("Bütün masaüstü", "The entire desktop")),
+    (dil!("Etkin pencere", "Active window"), dil!("Bu araçtan önce kullandığınız pencere", "The window you used before this tool")),
+    (dil!("Bölge seç", "Select area"), dil!("Fareyle bir dikdörtgen çizin (Esc: vazgeç)", "Draw a rectangle with the mouse (Esc: cancel)")),
+]
+}
 const DELAYS: [u8; 4] = [0, 3, 5, 10];
 
 struct Shot {
@@ -58,16 +61,16 @@ impl Shot {
             mode: 0,
             mode_rects: [Rect::default(); 3],
             hover: None,
-            delay: Tabs::new(&["Hemen", "3 sn", "5 sn", "10 sn"]),
-            b_take: Button::new("Ekran görüntüsü al").accent().with_icon(Icon::Screenshot),
+            delay: Tabs::new(&[dil!("Hemen", "Now"), dil!("3 sn", "3 s"), dil!("5 sn", "5 s"), dil!("10 sn", "10 s")]),
+            b_take: Button::new(dil!("Ekran görüntüsü al", "Take screenshot")).accent().with_icon(Icon::Screenshot),
             path: None,
             preview: None,
             info: String::new(),
-            b_save: Button::new("Farklı kaydet…"),
-            b_open: Button::new("Resim'de aç").with_icon(Icon::Image),
-            b_copy: Button::new("Yolu kopyala"),
-            b_delete: Button::new("Sil"),
-            b_new: Button::new("Yeni çekim").accent(),
+            b_save: Button::new(dil!("Farklı kaydet…", "Save as…")),
+            b_open: Button::new(dil!("Resim'de aç", "Open in Image Viewer")).with_icon(Icon::Image),
+            b_copy: Button::new(dil!("Yolu kopyala", "Copy path")),
+            b_delete: Button::new(dil!("Sil", "Delete")),
+            b_new: Button::new(dil!("Yeni çekim", "New capture")).accent(),
             dialog: None,
             msg: String::new(),
             waiting: false,
@@ -100,7 +103,7 @@ impl Shot {
                 let (w, h) = img.fit(pr.w - 16, pr.h - 16);
                 self.preview = Some(if (w, h) == (img.w, img.h) { img } else { img.scaled(w, h) });
             }
-            Err(e) => self.msg = format!("Önizleme açılamadı: {e}"),
+            Err(e) => self.msg = dil!(format!("Önizleme açılamadı: {e}" => "Could not open the preview: {e}")),
         }
     }
 
@@ -114,7 +117,7 @@ impl Shot {
 
 impl App for Shot {
     fn title(&self) -> String {
-        String::from("Ekran Görüntüsü")
+        String::from(dil!("Ekran Görüntüsü", "Screenshot"))
     }
 
     fn icon(&self) -> Icon {
@@ -173,7 +176,7 @@ impl App for Shot {
                 c.text_fit(24, ty + 18, &self.msg, GREEN, Font::Small, self.w - 48);
             }
         } else {
-            c.text(24, 20, "Ne çekilsin?", WHITE, Font::LargeBold);
+            c.text(24, 20, dil!("Ne çekilsin?", "What should be captured?"), WHITE, Font::LargeBold);
             let mut y = 62;
             let icons_ = [Icon::Monitor, Icon::Program, Icon::Screenshot];
             for i in 0..3 {
@@ -187,8 +190,8 @@ impl App for Shot {
                     c.round_rect(r, 10, if self.hover == Some(i) { HOVER } else { SURFACE });
                 }
                 icons::draw(c, icons_[i], r.x + 16, r.y + 15, 32);
-                c.text(r.x + 64, r.y + 12, MODES[i].0, if sel { WHITE } else { TEXT }, Font::Bold);
-                c.text(r.x + 64, r.y + 34, MODES[i].1, MUTED, Font::Small);
+                c.text(r.x + 64, r.y + 12, modes()[i].0, if sel { WHITE } else { TEXT }, Font::Bold);
+                c.text(r.x + 64, r.y + 34, modes()[i].1, MUTED, Font::Small);
                 // Seçim düğmesi
                 let (cx, cy) = (r.right() - 26, r.y + 31);
                 c.circle(cx, cy, 9, if sel { ACCENT } else { BORDER_ACTIVE });
@@ -196,14 +199,14 @@ impl App for Shot {
                 y += 72;
             }
             y += 6;
-            c.text(24, y + 8, "Gecikme", TEXT_DIM, Font::Regular);
+            c.text(24, y + 8, dil!("Gecikme", "Delay"), TEXT_DIM, Font::Regular);
             self.delay.rect = Rect::new(110, y, self.w - 134, 34);
             self.delay.paint(c);
             let bw = self.b_take.pref_w();
             self.b_take.rect = Rect::new((self.w - bw) / 2, self.h - 56, bw, 38);
             self.b_take.enabled = !self.waiting;
             self.b_take.paint(c);
-            let hint = "Kısayol: PrintScreen (Alt+PrintScreen: etkin pencere)";
+            let hint = dil!("Kısayol: PrintScreen (Alt+PrintScreen: etkin pencere)", "Shortcut: PrintScreen (Alt+PrintScreen: active window)");
             if !self.msg.is_empty() {
                 c.text_fit(24, self.h - 84, &self.msg, RED, Font::Small, self.w - 48);
             } else {
@@ -223,10 +226,10 @@ impl App for Shot {
         match path {
             Some(p) => {
                 self.path = Some(p.to_string());
-                self.msg = String::from("Kaydedildi.");
+                self.msg = String::from(dil!("Kaydedildi.", "Saved."));
                 self.load_preview();
             }
-            None => self.msg = String::from("Çekim iptal edildi."),
+            None => self.msg = String::from(dil!("Çekim iptal edildi.", "Capture canceled.")),
         }
         self.dirty = true;
     }
@@ -370,11 +373,11 @@ impl Shot {
         }
         match larp::fs::read(&src).and_then(|d| larp::fs::write(&dest, &d)) {
             Ok(()) => {
-                self.msg = format!("{} olarak kaydedildi.", dest);
+                self.msg = dil!(format!("{} olarak kaydedildi." => "Saved as {}.", dest));
                 self.path = Some(dest);
                 self.load_preview();
             }
-            Err(e) => self.msg = format!("Kaydedilemedi: {e}"),
+            Err(e) => self.msg = dil!(format!("Kaydedilemedi: {e}" => "Could not save: {e}")),
         }
         self.dirty = true;
     }
@@ -382,7 +385,7 @@ impl Shot {
     fn copy_path(&mut self, ctx: &mut Ctx) {
         if let Some(p) = &self.path {
             ctx.actions.push(Action::CopyText(p.clone()));
-            self.msg = String::from("Dosya yolu panoya kopyalandı.");
+            self.msg = String::from(dil!("Dosya yolu panoya kopyalandı.", "File path copied to the clipboard."));
             self.dirty = true;
         }
     }
@@ -391,7 +394,7 @@ impl Shot {
         if let Some(p) = self.path.take() {
             let _ = larp::fs::remove(&p);
             self.preview = None;
-            self.msg = format!("{} silindi.", larp::fs::file_name(&p));
+            self.msg = dil!(format!("{} silindi." => "{} deleted.", larp::fs::file_name(&p)));
             self.dirty = true;
         }
     }

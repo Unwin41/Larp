@@ -1,0 +1,21 @@
+NAME
+    limine - helper tool of the Limine boot loader
+
+USAGE
+    limine bios-install device
+    limine --version
+
+DESCRIPTION
+    The command line tool of the Limine boot loader, built with Larp's C
+    library. Larp starts with UEFI by itself; this tool only writes boot code
+    to the first sector of a disk so that old BIOS computers can start from
+    it. kur calls it during installation; you do not need to use it yourself.
+
+    Careful: bios-install writes to the boot area of the disk. Do not use it on
+    the wrong device.
+
+EXAMPLES
+    limine --version
+
+SEE ALSO
+    kur, bolum

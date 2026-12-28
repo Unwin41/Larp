@@ -1,0 +1,20 @@
+NAME
+    cat - concatenates and prints files
+
+USAGE
+    cat [-n] [file...]
+
+DESCRIPTION
+    Writes the files to standard output in order. Without a file, or when the
+    name is `-`, it reads standard input.
+
+OPTIONS
+    -n    number the lines
+
+EXAMPLES
+    cat /etc/motd
+    cat a.txt b.txt > both.txt
+    echo hello | cat -n
+
+SEE ALSO
+    less, head, tail, tee

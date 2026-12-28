@@ -44,3 +44,22 @@ impl core::fmt::Display for Bytes {
         }
     }
 }
+
+/// Dil ayarının dosyası: "tr" ya da "en"
+pub const LANGUAGE_FILE: &str = "/etc/dil";
+
+/// Dili ortamdan (`LANG`), yoksa `/etc/dil` dosyasından alır. Program başlarken
+/// çağrılır; ayar değişince açık programlar yeniden çağırabilir.
+pub fn load_language() {
+    let en = match crate::env::var("LANG") {
+        Some(v) if !v.is_empty() => v.starts_with("en"),
+        _ => crate::fs::read_to_string(LANGUAGE_FILE).is_ok_and(|s| s.trim() == "en"),
+    };
+    crate::dil::set_en(en);
+}
+
+/// Dile göre dosya: İngilizcede `yol.en` varsa o, yoksa `yol`
+pub fn localized(path: &str) -> crate::String {
+    let en = crate::format!("{path}.en");
+    if crate::dil::en() && crate::fs::exists(&en) { en } else { crate::String::from(path) }
+}

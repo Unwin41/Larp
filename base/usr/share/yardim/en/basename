@@ -1,0 +1,15 @@
+NAME
+    basename - prints the last component of a path
+
+USAGE
+    basename path [suffix]
+
+DESCRIPTION
+    Prints the last component of the path; if a suffix is given it is removed.
+
+EXAMPLES
+    basename /usr/share/yardim/ls
+    basename report.txt .txt
+
+SEE ALSO
+    dirname

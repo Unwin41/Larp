@@ -51,6 +51,7 @@ pub use alloc::{
 };
 pub use core::format_args;
 pub use larp_abi as abi;
+pub use larp_abi::dil;
 
 /// Sistem çağrısı hatası (errno).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +94,7 @@ unsafe extern "Rust" {
 #[unsafe(link_section = ".text._start")]
 extern "C" fn _start(argc: usize, argv: *const [u64; 2], envc: usize, envp: *const [u64; 2]) -> ! {
     unsafe { env::init(argc, argv, envc, envp) };
+    system::load_language();
     let code = unsafe { __larp_main() };
     io::flush();
     sys::exit(code)
@@ -101,13 +103,11 @@ extern "C" fn _start(argc: usize, argv: *const [u64; 2], envc: usize, envp: *con
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     io::flush();
-    let _ = io::write_fmt_to(
-        2,
-        format_args!(
-            "\x1b[1;31m{}: panik: {}\x1b[0m\n",
-            env::program_name(),
-            info
-        ),
-    );
+    let name = env::program_name();
+    if dil::en() {
+        let _ = io::write_fmt_to(2, format_args!("\x1b[1;31m{name}: panic: {info}\x1b[0m\n"));
+    } else {
+        let _ = io::write_fmt_to(2, format_args!("\x1b[1;31m{name}: panik: {info}\x1b[0m\n"));
+    }
     sys::exit(101)
 }

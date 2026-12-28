@@ -1,0 +1,21 @@
+NAME
+    ln - makes a link to a file
+
+USAGE
+    ln [-s] [-f] target [link]
+
+DESCRIPTION
+    Makes a hard link (a second name for the same file) or, with `-s`, a
+    symbolic link (a special file holding the path of the target). Without a
+    link name, the last name of the target is used in the current directory.
+
+OPTIONS
+    -s    make a symbolic link
+    -f    overwrite an existing file
+
+EXAMPLES
+    ln -s /mnt/vdb/documents documents
+    ln data.txt second-name.txt
+
+SEE ALSO
+    readlink, ls, stat

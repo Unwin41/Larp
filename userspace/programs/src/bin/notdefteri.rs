@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -74,43 +75,43 @@ impl Notepad {
     fn new(path: Option<&str>) -> Notepad {
         let menu = MenuBar::new(vec![
             (
-                "Dosya",
+                dil!("Dosya", "File"),
                 vec![
-                    MenuItem::new(M_NEW, "Yeni").key("Ctrl+N"),
-                    MenuItem::new(M_OPEN, "Aç…").key("Ctrl+O"),
-                    MenuItem::new(M_SAVE, "Kaydet").key("Ctrl+S"),
-                    MenuItem::new(M_SAVE_AS, "Farklı kaydet…").key("Ctrl+Shift+S"),
+                    MenuItem::new(M_NEW, dil!("Yeni", "New")).key("Ctrl+N"),
+                    MenuItem::new(M_OPEN, dil!("Aç…", "Open…")).key("Ctrl+O"),
+                    MenuItem::new(M_SAVE, dil!("Kaydet", "Save")).key("Ctrl+S"),
+                    MenuItem::new(M_SAVE_AS, dil!("Farklı kaydet…", "Save as…")).key("Ctrl+Shift+S"),
                     MenuItem::separator(),
-                    MenuItem::new(M_CLOSE, "Kapat").key("Ctrl+W"),
+                    MenuItem::new(M_CLOSE, dil!("Kapat", "Close")).key("Ctrl+W"),
                 ],
             ),
             (
-                "Düzen",
+                dil!("Düzen", "Edit"),
                 vec![
-                    MenuItem::new(M_UNDO, "Geri al").key("Ctrl+Z"),
-                    MenuItem::new(M_REDO, "Yinele").key("Ctrl+Y"),
+                    MenuItem::new(M_UNDO, dil!("Geri al", "Undo")).key("Ctrl+Z"),
+                    MenuItem::new(M_REDO, dil!("Yinele", "Redo")).key("Ctrl+Y"),
                     MenuItem::separator(),
-                    MenuItem::new(M_CUT, "Kes").key("Ctrl+X"),
-                    MenuItem::new(M_COPY, "Kopyala").key("Ctrl+C"),
-                    MenuItem::new(M_PASTE, "Yapıştır").key("Ctrl+V"),
-                    MenuItem::new(M_ALL, "Tümünü seç").key("Ctrl+A"),
+                    MenuItem::new(M_CUT, dil!("Kes", "Cut")).key("Ctrl+X"),
+                    MenuItem::new(M_COPY, dil!("Kopyala", "Copy")).key("Ctrl+C"),
+                    MenuItem::new(M_PASTE, dil!("Yapıştır", "Paste")).key("Ctrl+V"),
+                    MenuItem::new(M_ALL, dil!("Tümünü seç", "Select all")).key("Ctrl+A"),
                     MenuItem::separator(),
-                    MenuItem::new(M_FIND, "Bul…").key("Ctrl+F"),
-                    MenuItem::new(M_FIND_NEXT, "Sonrakini bul").key("F3"),
+                    MenuItem::new(M_FIND, dil!("Bul…", "Find…")).key("Ctrl+F"),
+                    MenuItem::new(M_FIND_NEXT, dil!("Sonrakini bul", "Find next")).key("F3"),
                 ],
             ),
             (
-                "Görünüm",
-                vec![MenuItem::new(M_LINES, "Satır numaraları").check(true), MenuItem::new(M_MONO, "Eşaralıklı yazı").check(true)],
+                dil!("Görünüm", "Appearance"),
+                vec![MenuItem::new(M_LINES, dil!("Satır numaraları", "Line numbers")).check(true), MenuItem::new(M_MONO, dil!("Eşaralıklı yazı", "Monospace font")).check(true)],
             ),
         ]);
         let mut n = Notepad {
             path: None,
             area: TextArea::new(),
             menu,
-            find: TextInput::new("Aranacak metin"),
-            find_next: Button::new("Sonraki"),
-            find_close: Button::new("Kapat"),
+            find: TextInput::new(dil!("Aranacak metin", "Text to find")),
+            find_next: Button::new(dil!("Sonraki", "Next")),
+            find_close: Button::new(dil!("Kapat", "Close")),
             finding: false,
             status: String::new(),
             modal: Modal::None,
@@ -125,7 +126,7 @@ impl Notepad {
     }
 
     fn name(&self) -> &str {
-        self.path.as_deref().map(larp::fs::file_name).unwrap_or("Adsız")
+        self.path.as_deref().map(larp::fs::file_name).unwrap_or(dil!("Adsız", "Untitled"))
     }
 
     fn load(&mut self, p: &str) {
@@ -134,24 +135,24 @@ impl Notepad {
                 Ok(s) => {
                     self.area.set_text(s);
                     self.path = Some(p.to_string());
-                    self.status = format!("{} satır okundu", self.area.lines.len());
+                    self.status = dil!(format!("{} satır okundu" => "{} lines read", self.area.lines.len()));
                 }
                 Err(_) => {
                     self.modal = Modal::Info(MessageBox::new(
-                        "Açılamadı",
-                        &format!("{} metin dosyası değil (UTF-8 olarak okunamadı).", larp::fs::file_name(p)),
-                        &["Tamam"],
+                        dil!("Açılamadı", "Could not open"),
+                        &dil!(format!("{} metin dosyası değil (UTF-8 olarak okunamadı)." => "{} is not a text file (it is not valid UTF-8).", larp::fs::file_name(p))),
+                        &[dil!("Tamam", "OK")],
                     ));
                 }
             },
             Err(e) if larp::fs::exists(p) => {
-                self.modal = Modal::Info(MessageBox::new("Açılamadı", &format!("{p}: {e}"), &["Tamam"]));
+                self.modal = Modal::Info(MessageBox::new(dil!("Açılamadı", "Could not open"), &format!("{p}: {e}"), &[dil!("Tamam", "OK")]));
             }
             Err(_) => {
                 // Yeni dosya: kaydedilince oluşturulur
                 self.area.set_text("");
                 self.path = Some(p.to_string());
-                self.status = "Yeni dosya".to_string();
+                self.status = dil!("Yeni dosya", "New file").to_string();
             }
         }
         self.dirty = true;
@@ -170,11 +171,11 @@ impl Notepad {
         match larp::fs::write(&p, text.as_bytes()) {
             Ok(()) => {
                 self.area.modified = false;
-                self.status = format!("Kaydedildi: {p}");
+                self.status = dil!(format!("Kaydedildi: {p}" => "Saved: {p}"));
                 true
             }
             Err(e) => {
-                self.modal = Modal::Info(MessageBox::new("Kaydedilemedi", &format!("{p}: {e}"), &["Tamam"]));
+                self.modal = Modal::Info(MessageBox::new(dil!("Kaydedilemedi", "Could not save"), &format!("{p}: {e}"), &[dil!("Tamam", "OK")]));
                 false
             }
         }
@@ -193,7 +194,7 @@ impl Notepad {
 
     fn save_as(&mut self, after: Option<After>) {
         let mut d = FileDialog::new(FileMode::Save, &self.start_dir(), &[]);
-        d.set_name(if self.path.is_some() { self.name() } else { "adsız.txt" });
+        d.set_name(if self.path.is_some() { self.name() } else { dil!("adsız.txt", "untitled.txt") });
         self.modal = Modal::File(d, after);
     }
 
@@ -202,9 +203,9 @@ impl Notepad {
         if self.area.modified {
             self.modal = Modal::Ask(
                 MessageBox::new(
-                    "Kaydedilmemiş değişiklikler",
-                    &format!("\"{}\" dosyasındaki değişiklikler kaydedilsin mi?", self.name()),
-                    &["Kaydet", "Kaydetme", "İptal"],
+                    dil!("Kaydedilmemiş değişiklikler", "Unsaved changes"),
+                    &dil!(format!("\"{}\" dosyasındaki değişiklikler kaydedilsin mi?" => "Save the changes to \"{}\"?", self.name())),
+                    &[dil!("Kaydet", "Save"), dil!("Kaydetme", "Don't save"), dil!("İptal", "Cancel")],
                 ),
                 after,
             );
@@ -219,7 +220,7 @@ impl Notepad {
             After::New => {
                 self.area.set_text("");
                 self.path = None;
-                self.status = "Yeni belge".into();
+                self.status = dil!("Yeni belge", "New document").into();
             }
             After::Open => {
                 let filter: &[&str] = &[];
@@ -297,7 +298,7 @@ impl Notepad {
             self.command_find_open();
             return;
         }
-        self.status = if self.area.find_next(&q) { String::new() } else { format!("\"{q}\" bulunamadı") };
+        self.status = if self.area.find_next(&q) { String::new() } else { dil!(format!("\"{q}\" bulunamadı" => "\"{q}\" not found")) };
         self.dirty = true;
     }
 
@@ -327,7 +328,7 @@ impl Notepad {
 
 impl App for Notepad {
     fn title(&self) -> String {
-        format!("{}{} — Not Defteri", if self.area.modified { "• " } else { "" }, self.name())
+        dil!(format!("{}{} — Not Defteri" => "{}{} — Notepad", if self.area.modified { "• " } else { "" }, self.name()))
     }
 
     fn icon(&self) -> Icon {
@@ -371,14 +372,14 @@ impl App for Notepad {
         c.hline(0, sy, self.w, BORDER);
         let cur = self.area.cursor;
         let col = self.area.lines[cur.line][..cur.col].chars().count() + 1;
-        let right = format!("Satır {}, Sütun {}   ·   {} satır   ·   UTF-8", cur.line + 1, col, self.area.lines.len());
+        let right = dil!(format!("Satır {}, Sütun {}   ·   {} satır   ·   UTF-8" => "Line {}, Column {}   ·   {} lines   ·   UTF-8", cur.line + 1, col, self.area.lines.len()));
         let rw = Font::Small.width(&right);
         let th = Font::Small.height();
         c.text(self.w - rw - 12, sy + (STATUS_H - th) / 2, &right, MUTED, Font::Small);
         let left = if !self.status.is_empty() {
             self.status.clone()
         } else if self.area.modified {
-            "Değiştirildi".into()
+            dil!("Değiştirildi", "Modified").into()
         } else {
             String::new()
         };

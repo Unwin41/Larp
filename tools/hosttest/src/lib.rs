@@ -10,6 +10,8 @@ extern crate alloc;
 // gui modülleri liblarp'a `larp::` adıyla ulaşır; burada bu kasanın kendisi.
 extern crate self as larp;
 
+/// Test edilen modüller metinleri `crate::dil` ile seçer.
+pub use larp_abi::dil;
 #[path = "../../../kernel/src/net/frag.rs"]
 pub mod frag;
 #[path = "../../../kernel/src/net/dhcpwire.rs"]

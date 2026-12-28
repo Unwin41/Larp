@@ -1,0 +1,12 @@
+NAME
+    free - shows memory usage
+
+USAGE
+    free
+
+DESCRIPTION
+    Shows total, used and free memory, the page cache, swap and the size of
+    the kernel heap.
+
+SEE ALSO
+    top, swapon

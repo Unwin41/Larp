@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -33,27 +34,27 @@ impl About {
         if let Ok(si) = larp::system::info() {
             let up = si.uptime_ns / 1_000_000_000;
             let uptime = if up >= 3600 {
-                alloc::format!("{} sa {} dk", up / 3600, (up % 3600) / 60)
+                dil!(alloc::format!("{} sa {} dk" => "{} h {} min", up / 3600, (up % 3600) / 60))
             } else {
-                alloc::format!("{} dk {} sn", up / 60, up % 60)
+                dil!(alloc::format!("{} dk {} sn" => "{} min {} s", up / 60, up % 60))
             };
             let l = &mut self.lines;
-            l.push(("Sürüm".into(), alloc::format!("Larp {}", larp::system::cstr(&si.kernel_version))));
-            l.push(("İşlemci".into(), alloc::format!("{} ({} çekirdek)", larp::system::cstr(&si.cpu_brand), si.cpu_count)));
-            l.push(("Bellek".into(), alloc::format!("{} / {}", human(si.total_memory.saturating_sub(si.free_memory + si.cache_memory)), human(si.total_memory))));
-            l.push(("Ekran".into(), alloc::format!("{} × {}", self.screen.0, self.screen.1)));
-            l.push(("Süreçler".into(), alloc::format!("{} süreç, {} iş parçacığı", si.process_count, si.thread_count)));
-            l.push(("Açık kalma".into(), uptime));
+            l.push((dil!("Sürüm", "Version").into(), alloc::format!("Larp {}", larp::system::cstr(&si.kernel_version))));
+            l.push((dil!("İşlemci", "Processor").into(), dil!(alloc::format!("{} ({} çekirdek)" => "{} ({} cores)", larp::system::cstr(&si.cpu_brand), si.cpu_count))));
+            l.push((dil!("Bellek", "Memory").into(), alloc::format!("{} / {}", human(si.total_memory.saturating_sub(si.free_memory + si.cache_memory)), human(si.total_memory))));
+            l.push((dil!("Ekran", "Display").into(), alloc::format!("{} × {}", self.screen.0, self.screen.1)));
+            l.push((dil!("Süreçler", "Processes").into(), dil!(alloc::format!("{} süreç, {} iş parçacığı" => "{} processes, {} threads", si.process_count, si.thread_count))));
+            l.push((dil!("Açık kalma", "Uptime").into(), uptime));
         }
         let net = match larp::net::interface(0) {
             Ok(n) if n.ip != [0; 4] => alloc::format!("eth0 {}", larp::net::fmt_ip(&n.ip)),
-            Ok(_) => String::from("eth0 (adres yok)"),
-            Err(_) => String::from("ağ kartı yok"),
+            Ok(_) => String::from(dil!("eth0 (adres yok)", "eth0 (no address)")),
+            Err(_) => String::from(dil!("ağ kartı yok", "no network card")),
         };
-        self.lines.push(("Ağ".into(), net));
+        self.lines.push((dil!("Ağ", "Network").into(), net));
         let sound = larp::fs::read_to_string("/proc/sound").unwrap_or_default();
         let sound = sound.split(" · ").next().unwrap_or("").trim();
-        self.lines.push(("Ses".into(), String::from(if sound.is_empty() { "yok" } else { sound })));
+        self.lines.push((dil!("Ses", "Sound").into(), String::from(if sound.is_empty() { dil!("yok", "none") } else { sound })));
         self.dirty = true;
     }
 }
@@ -66,7 +67,7 @@ impl App for About {
     }
 
     fn title(&self) -> String {
-        String::from("Larp Hakkında")
+        String::from(dil!("Larp Hakkında", "About Larp"))
     }
 
     fn icon(&self) -> Icon {
@@ -105,15 +106,15 @@ impl App for About {
         c.text_center(Rect::new(0, 180, 152, 20), "x86_64", MUTED, Font::Regular);
 
         let x = 172;
-        c.text(x, 24, "Larp İşletim Sistemi", TEXT, Font::Large);
-        c.text(x, 54, "Rust ile sıfırdan yazılmış bir PC işletim sistemi", TEXT_DIM, Font::Regular);
+        c.text(x, 24, dil!("Larp İşletim Sistemi", "Larp Operating System"), TEXT, Font::Large);
+        c.text(x, 54, dil!("Rust ile sıfırdan yazılmış bir PC işletim sistemi", "A PC operating system written from scratch in Rust"), TEXT_DIM, Font::Regular);
         let mut y = 92;
         for (k, v) in &self.lines {
             c.text(x, y, k, MUTED, Font::Regular);
             c.text_fit(x + 96, y, v, TEXT, Font::Regular, self.w - x - 96 - 12);
             y += 24;
         }
-        c.text(x, self.h - 30, "Çekirdek, sürücüler, kabuk ve masaüstü: Larp", MUTED, Font::Regular);
+        c.text(x, self.h - 30, dil!("Çekirdek, sürücüler, kabuk ve masaüstü: Larp", "Kernel, drivers, shell and desktop: Larp"), MUTED, Font::Regular);
         Some(c.bounds())
     }
 }

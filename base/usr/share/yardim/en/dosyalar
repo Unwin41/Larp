@@ -1,0 +1,59 @@
+NAME
+    dosyalar - desktop file manager
+
+USAGE
+    dosyalar [DIRECTORY | FILE]
+
+DESCRIPTION
+    Shows files and folders as a grid (with thumbnails for pictures) or as a
+    list with columns. Given a file, it opens its folder with the file
+    selected.
+
+    The side bar has Home, Music, Pictures, the root folder, programs,
+    wallpapers, /tmp and the mounted disks. Click the parts of the path at the
+    top to jump to parent folders, or click the empty area (or press Ctrl+L)
+    to type a path. The box in the upper right filters the folder by name.
+
+    Double-clicking or Enter opens a folder, or a file with the right program:
+    pictures in Image Viewer, WAV/FLAC in Music, text in Notepad; programs and
+    scripts run in a terminal. Notepad is offered for unknown types.
+
+    In list view the column headings (Name, Size, Modified) sort; clicking the
+    same heading again reverses the order.
+
+SELECTING AND MOVING
+    Click                selects one item
+    Ctrl+click           adds to or removes from the selection
+    Shift+click          selects a range
+    Dragging empty space selects with a rectangle
+    Drag and drop        onto a folder or a place in the side bar moves; onto
+                         another window opens there (adds to the Music
+                         playlist, opens in Notepad); onto the desktop opens
+                         the file with its program
+    From other windows   files dropped here are copied into this folder
+
+    Right-click menu: Open, Open with Notepad, Open in terminal, Cut, Copy,
+    Paste, Rename, Delete, Copy path, Properties; on empty space New folder,
+    New text file, List view, Hidden files.
+
+KEYS
+    Arrows, Home, End     move (with Shift, extend the selection)
+    Enter                 open
+    Backspace, Alt+↑      parent folder
+    Alt+← / Alt+→         back / forward
+    Ctrl+C / Ctrl+X       copy / cut (paths also go to the clipboard as text)
+    Ctrl+V                paste (copies the path on the clipboard, if any)
+    F2                    rename
+    Delete                delete (asks first; permanent)
+    Ctrl+Shift+N          new folder
+    Ctrl+A                select all
+    Ctrl+H                show/hide hidden files
+    Ctrl+F                search box
+    Ctrl+L                type a path
+    F5                    refresh (changes also show up by themselves)
+    Typing letters        jumps to the item starting with them
+
+    If the name is already taken, a pasted copy becomes "name (2).ext".
+
+SEE ALSO
+    masa, ls, cp, mv, rm

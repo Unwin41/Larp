@@ -11,6 +11,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::net::{self, fmt_ip, fmt_mac};
 use larp::system::Bytes;
 use larp::{cli, fs, println};
@@ -21,7 +22,7 @@ larp::main!(main);
 fn apply(words: &[&str]) -> Result<(), larp::String> {
     net::IfaceConf::parse(words)?.apply().map_err(|e| {
         if e.code() == larp::abi::errno::EPERM {
-            larp::String::from("ağ ayarını yalnızca kök değiştirebilir (su -c ...)")
+            larp::String::from(dil!("ağ ayarını yalnızca kök değiştirebilir (su -c ...)", "only root can change the network settings (su -c ...)"))
         } else {
             larp::format!("{}: {e}", words[0])
         }
@@ -31,7 +32,7 @@ fn apply(words: &[&str]) -> Result<(), larp::String> {
 fn main() -> i32 {
     let args = cli::parse("");
     if args.help_requested() {
-        cli::usage("ifconfig | ifconfig ethN dhcp | ifconfig ethN ADRES/ÖNEK [gw AĞ_GEÇİDİ] [dns DNS] | ifconfig --acilis\n  Ağ arayüzlerini gösterir ya da yapılandırır (yapılandırma kök ister).\n  /etc/ag açılışta uygulanır.");
+        cli::usage(dil!("ifconfig | ifconfig ethN dhcp | ifconfig ethN ADRES/ÖNEK [gw AĞ_GEÇİDİ] [dns DNS] | ifconfig --acilis\n  Ağ arayüzlerini gösterir ya da yapılandırır (yapılandırma kök ister).\n  /etc/ag açılışta uygulanır.", "ifconfig | ifconfig ethN dhcp | ifconfig ethN ADDRESS/PREFIX [gw GATEWAY] [dns DNS] | ifconfig --acilis\n  Shows or configures network interfaces (configuring needs root).\n  /etc/ag is applied at startup."));
         return 0;
     }
     if args.has_long("acilis") {
@@ -55,36 +56,36 @@ fn main() -> i32 {
     let mut n = 0;
     while let Ok(i) = net::interface(n) {
         let state = if i.ip != [0; 4] {
-            "\x1b[32mbağlı\x1b[0m"
+            dil!("\x1b[32mbağlı\x1b[0m", "\x1b[32mconnected\x1b[0m")
         } else if i.up != 0 {
-            "\x1b[33madres bekleniyor\x1b[0m"
+            dil!("\x1b[33madres bekleniyor\x1b[0m", "\x1b[33mwaiting for an address\x1b[0m")
         } else {
-            "\x1b[31mkapalı\x1b[0m"
+            dil!("\x1b[31mkapalı\x1b[0m", "\x1b[31mdown\x1b[0m")
         };
         println!("\x1b[1meth{n}\x1b[0m  {state}");
-        println!("    donanım  {}", fmt_mac(&i.mac));
-        println!("    inet     {}  maske {}", fmt_ip(&i.ip), fmt_ip(&i.netmask));
-        println!("    ağ geçidi {}  dns {}", fmt_ip(&i.gateway), fmt_ip(&i.dns));
+        dil!(println!("    donanım  {}" => "    hardware {}", fmt_mac(&i.mac)));
+        dil!(println!("    inet     {}  maske {}" => "    inet     {}  netmask {}", fmt_ip(&i.ip), fmt_ip(&i.netmask)));
+        dil!(println!("    ağ geçidi {}  dns {}" => "    gateway   {}  dns {}", fmt_ip(&i.gateway), fmt_ip(&i.dns)));
         for a in i.addr6.iter().filter(|a| a.state != 0) {
             let note = match a.state {
-                1 => "  (denetleniyor)",
-                3 => "  (başka aygıtta da var, kullanılmıyor)",
-                _ if a.addr.is_link_local() => "  (yalnızca bu ağda)",
+                1 => dil!("  (denetleniyor)", "  (being checked)"),
+                3 => dil!("  (başka aygıtta da var, kullanılmıyor)", "  (also used by another device, disabled)"),
+                _ if a.addr.is_link_local() => dil!("  (yalnızca bu ağda)", "  (this network only)"),
                 _ => "",
             };
             println!("    inet6    {}/{}{note}", a.addr, a.prefix);
         }
         if !i.gateway6.is_any() {
-            println!("    ağ geçidi {}  dns {}", i.gateway6, if i.dns6.is_any() { larp::String::from("—") } else { larp::format!("{}", i.dns6) });
+            dil!(println!("    ağ geçidi {}  dns {}" => "    gateway   {}  dns {}", i.gateway6, if i.dns6.is_any() { larp::String::from("—") } else { larp::format!("{}", i.dns6) }));
         }
-        println!("    RX {} paket ({})  TX {} paket ({})", i.rx_packets, Bytes(i.rx_bytes), i.tx_packets, Bytes(i.tx_bytes));
+        dil!(println!("    RX {} paket ({})  TX {} paket ({})" => "    RX {} packets ({})  TX {} packets ({})", i.rx_packets, Bytes(i.rx_bytes), i.tx_packets, Bytes(i.tx_bytes)));
         n += 1;
     }
-    println!("\x1b[1mlo\x1b[0m    \x1b[32mbağlı\x1b[0m");
-    println!("    inet     127.0.0.1  maske 255.0.0.0");
+    dil!(println!("\x1b[1mlo\x1b[0m    \x1b[32mbağlı\x1b[0m" => "\x1b[1mlo\x1b[0m    \x1b[32mconnected\x1b[0m"));
+    dil!(println!("    inet     127.0.0.1  maske 255.0.0.0" => "    inet     127.0.0.1  netmask 255.0.0.0"));
     println!("    inet6    ::1/128");
     if n == 0 {
-        println!("(ağ kartı bulunamadı)");
+        dil!(println!("(ağ kartı bulunamadı)" => "(no network card found)"));
     }
     0
 }

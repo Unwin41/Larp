@@ -1,0 +1,62 @@
+NAME
+    lsh - the Larp shell
+
+USAGE
+    lsh
+    lsh script.sh [argument...]
+    lsh -c 'commands' [name [argument...]]
+
+DESCRIPTION
+    Larp's command interpreter. Interactive use has line editing (←/→,
+    Home/End, Ctrl+A/E/U/K/W), history (↑/↓) and Tab completion of commands
+    and file names; /etc/lshrc and ~/.lshrc are read at startup.
+
+    Command line
+      a | b          pipeline                a ; b     one after the other
+      a && b         b if a succeeds         a || b    b if a fails
+      a &            in the background       ! a       invert the exit code
+      > file  >> file  < file  2> file  2>&1  &> file   redirections
+      <<END ... END  text in the script      <<< text  one line of input
+      { a; b; }      group                   ( a; b )  subshell
+
+    Expansions
+      $NAME ${NAME}  variable                $1 $@ $# $? $$ $!   special ones
+      ~              home directory          * ? [a-z]   file name wildcards
+      $(command)     output of a command     $((expr))   arithmetic (as in C)
+      "..." '...'    quotes: $ expands inside "", nothing inside ''
+      ${NAME:-default} ${NAME:=assigned} ${NAME:+if set} ${NAME:?error}
+      ${#NAME} length   ${NAME#prefix} ${NAME##prefix} ${NAME%suffix} ${NAME%%suffix}
+      ${NAME/old/new} ${NAME//old/new}   ${NAME:start:length}
+
+    Control structures
+      if condition; then ...; elif condition; then ...; else ...; fi
+      while condition; do ...; done    until condition; do ...; done
+      for x in a b c; do ...; done     for ((i=0; i<10; i++)); do ...; done
+      case $x in a|b) ...;; *.txt) ...;; *) ...;; esac
+      name() { commands; }             function; with local, return, $1...
+      break [n], continue [n], (( expr )), [ condition ] / test condition
+
+    Built-in commands
+      cd, pwd, echo, printf, read, test/[, exit, return, break, continue,
+      shift, local, let, eval, history, set, export, readonly, unset, type,
+      source (.), jobs, fg, bg, kill, wait, exec, alias, unalias, time,
+      true, false, :, help
+
+    Job control: Ctrl+Z stops the foreground job, `bg` continues it in the
+    background, `fg %1` brings it back, `jobs` lists. Ctrl+C interrupts the
+    foreground job.
+
+OPTIONS
+    -c commands    run the commands and exit
+    set -e         leave the script when a command fails
+    set -x         print each command before running it
+    set -u         an undefined variable is an error
+
+EXAMPLES
+    for f in *.txt; do wc -l "$f"; done
+    ls /bin | while read p; do echo "program: $p"; done
+    fact() { [ $1 -le 1 ] && echo 1 && return; echo $(( $1 * $(fact $(($1-1))) )); }
+    backup=$(date -s).tar.gz; tar -czf "$backup" documents/
+
+SEE ALSO
+    test, sed, xargs, edit

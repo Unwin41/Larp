@@ -6,6 +6,7 @@
 //! Çıktı her zaman 16 bit stereo çerçevelerdir; tek kanallı ses iki kanala
 //! kopyalanır, ikiden fazla kanalın yalnızca ilk ikisi kullanılır.
 
+use crate::dil;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -72,10 +73,10 @@ pub fn open(data: Vec<u8>) -> Result<Track, &'static str> {
         if data.len() > 10 + size + 4 && &data[10 + size..14 + size] == b"fLaC" {
             flac_open(data[10 + size..].to_vec())
         } else {
-            Err("desteklenmeyen biçim (yalnızca WAV ve FLAC)")
+            Err(dil!("desteklenmeyen biçim (yalnızca WAV ve FLAC)", "unsupported format (only WAV and FLAC)"))
         }
     } else {
-        Err("desteklenmeyen biçim (yalnızca WAV ve FLAC)")
+        Err(dil!("desteklenmeyen biçim (yalnızca WAV ve FLAC)", "unsupported format (only WAV and FLAC)"))
     }
 }
 
@@ -194,14 +195,14 @@ fn wav_open(data: Vec<u8>) -> Result<Track, &'static str> {
         }
         i += 8 + len + (len & 1);
     }
-    let (format, channels, rate, bits) = fmt.ok_or("WAV biçim bilgisi yok")?;
-    let (start, len) = found.ok_or("WAV veri bölümü yok")?;
+    let (format, channels, rate, bits) = fmt.ok_or(dil!("WAV biçim bilgisi yok", "WAV format information missing"))?;
+    let (start, len) = found.ok_or(dil!("WAV veri bölümü yok", "WAV data chunk missing"))?;
     if channels == 0 || rate == 0 {
-        return Err("geçersiz WAV biçimi");
+        return Err(dil!("geçersiz WAV biçimi", "invalid WAV format"));
     }
     match (format, bits) {
         (1, 8 | 16 | 24 | 32) | (3, 32) => {}
-        _ => return Err("desteklenmeyen WAV kodlaması"),
+        _ => return Err(dil!("desteklenmeyen WAV kodlaması", "unsupported WAV encoding")),
     }
     let frames = (len / (channels * bits / 8)) as u64;
     Ok(Track {
@@ -290,7 +291,7 @@ impl<'a> Bits<'a> {
             return Ok(0);
         }
         if self.pos + n as usize > self.data.len() * 8 {
-            return Err("FLAC: beklenmedik dosya sonu");
+            return Err(dil!("FLAC: beklenmedik dosya sonu", "FLAC: unexpected end of file"));
         }
         let v = (self.peek64() >> (64 - n)) as u32;
         self.pos += n as usize;
@@ -312,7 +313,7 @@ impl<'a> Bits<'a> {
         let mut count = 0u32;
         loop {
             if self.pos >= self.data.len() * 8 {
-                return Err("FLAC: beklenmedik dosya sonu");
+                return Err(dil!("FLAC: beklenmedik dosya sonu", "FLAC: unexpected end of file"));
             }
             let v = self.peek64();
             // Sondaki sıfırlar dosya sonundan gelebilir; kullanılabilir bit sayısı
@@ -325,7 +326,7 @@ impl<'a> Bits<'a> {
             self.pos += avail as usize;
             count += avail;
             if count > 1 << 20 {
-                return Err("FLAC: bozuk Rice kodu");
+                return Err(dil!("FLAC: bozuk Rice kodu", "FLAC: corrupt Rice code"));
             }
         }
     }
@@ -387,12 +388,12 @@ fn flac_open(data: Vec<u8>) -> Result<Track, &'static str> {
     let (mut title, mut artist, mut album, mut cover) = (None, None, None, None);
     loop {
         if i + 4 > data.len() {
-            return Err("FLAC: üst veri bozuk");
+            return Err(dil!("FLAC: üst veri bozuk", "FLAC: corrupt metadata"));
         }
         let last = data[i] & 0x80 != 0;
         let typ = data[i] & 0x7f;
         let len = ((data[i + 1] as usize) << 16) | ((data[i + 2] as usize) << 8) | data[i + 3] as usize;
-        let body = data.get(i + 4..i + 4 + len).ok_or("FLAC: üst veri bozuk")?;
+        let body = data.get(i + 4..i + 4 + len).ok_or(dil!("FLAC: üst veri bozuk", "FLAC: corrupt metadata"))?;
         match typ {
             0 if len >= 34 => {
                 let mut b = Bits::new(body, 0);
@@ -453,9 +454,9 @@ fn flac_open(data: Vec<u8>) -> Result<Track, &'static str> {
             break;
         }
     }
-    let (min_block, max_block, rate, channels, bps, total) = info.ok_or("FLAC: STREAMINFO yok")?;
+    let (min_block, max_block, rate, channels, bps, total) = info.ok_or(dil!("FLAC: STREAMINFO yok", "FLAC: STREAMINFO missing"))?;
     if rate == 0 || bps < 4 || bps > 32 {
-        return Err("FLAC: desteklenmeyen biçim");
+        return Err(dil!("FLAC: desteklenmeyen biçim", "FLAC: unsupported format"));
     }
     let f = Flac {
         data,
@@ -492,7 +493,7 @@ impl Flac {
     fn header_at(&self, pos: usize) -> Result<(FrameHeader, usize), &'static str> {
         let d = &self.data;
         if pos + 6 > d.len() || d[pos] != 0xFF || d[pos + 1] & 0xFE != 0xF8 {
-            return Err("FLAC: çerçeve eşlemesi yok");
+            return Err(dil!("FLAC: çerçeve eşlemesi yok", "FLAC: frame sync missing"));
         }
         let variable = d[pos + 1] & 1 != 0;
         let mut b = Bits::new(d, pos + 2);
@@ -501,7 +502,7 @@ impl Flac {
         let chan = b.read(4)? as u8;
         let ss_code = b.read(3)?;
         if b.read(1)? != 0 || sr_code == 15 || chan > 10 || ss_code == 3 || bs_code == 0 {
-            return Err("FLAC: geçersiz çerçeve başlığı");
+            return Err(dil!("FLAC: geçersiz çerçeve başlığı", "FLAC: invalid frame header"));
         }
         // UTF-8 benzeri sayı
         let first = b.read(8)?;
@@ -513,12 +514,12 @@ impl Flac {
             0xF8..=0xFB => ((first & 0x03) as u64, 4),
             0xFC..=0xFD => ((first & 0x01) as u64, 5),
             0xFE => (0, 6),
-            _ => return Err("FLAC: geçersiz çerçeve numarası"),
+            _ => return Err(dil!("FLAC: geçersiz çerçeve numarası", "FLAC: invalid frame number")),
         };
         for _ in 0..extra {
             let c = b.read(8)?;
             if c & 0xC0 != 0x80 {
-                return Err("FLAC: geçersiz çerçeve numarası");
+                return Err(dil!("FLAC: geçersiz çerçeve numarası", "FLAC: invalid frame number"));
             }
             num = (num << 6) | (c & 0x3F) as u64;
         }
@@ -550,7 +551,7 @@ impl Flac {
         let crc = b.read(8)? as u8;
         let end = b.byte_pos();
         if crc8(&d[pos..end - 1]) != crc {
-            return Err("FLAC: başlık sağlaması tutmuyor");
+            return Err(dil!("FLAC: başlık sağlaması tutmuyor", "FLAC: header checksum mismatch"));
         }
         let bps = match ss_code {
             0 => self.bps,
@@ -677,14 +678,14 @@ impl Flac {
 
 fn decode_subframe(b: &mut Bits, out: &mut Vec<i32>, n: usize, mut bps: u32) -> Result<(), &'static str> {
     if b.read(1)? != 0 {
-        return Err("FLAC: alt çerçeve dolgusu sıfır değil");
+        return Err(dil!("FLAC: alt çerçeve dolgusu sıfır değil", "FLAC: subframe padding is not zero"));
     }
     let typ = b.read(6)?;
     let mut wasted = 0;
     if b.read(1)? == 1 {
         wasted = b.unary()? + 1;
         if wasted >= bps {
-            return Err("FLAC: geçersiz boşa bit sayısı");
+            return Err(dil!("FLAC: geçersiz boşa bit sayısı", "FLAC: invalid wasted bit count"));
         }
         bps -= wasted;
     }
@@ -703,7 +704,7 @@ fn decode_subframe(b: &mut Bits, out: &mut Vec<i32>, n: usize, mut bps: u32) -> 
         8..=12 => {
             let order = (typ - 8) as usize;
             if order > n {
-                return Err("FLAC: geçersiz öngörü derecesi");
+                return Err(dil!("FLAC: geçersiz öngörü derecesi", "FLAC: invalid predictor order"));
             }
             for s in out.iter_mut().take(order) {
                 *s = b.read_signed(bps)?;
@@ -738,18 +739,18 @@ fn decode_subframe(b: &mut Bits, out: &mut Vec<i32>, n: usize, mut bps: u32) -> 
         32..=63 => {
             let order = (typ - 31) as usize;
             if order > n {
-                return Err("FLAC: geçersiz öngörü derecesi");
+                return Err(dil!("FLAC: geçersiz öngörü derecesi", "FLAC: invalid predictor order"));
             }
             for s in out.iter_mut().take(order) {
                 *s = b.read_signed(bps)?;
             }
             let prec = b.read(4)? + 1;
             if prec == 16 {
-                return Err("FLAC: geçersiz katsayı duyarlığı");
+                return Err(dil!("FLAC: geçersiz katsayı duyarlığı", "FLAC: invalid coefficient precision"));
             }
             let shift = b.read_signed(5)?;
             if shift < 0 {
-                return Err("FLAC: negatif kaydırma");
+                return Err(dil!("FLAC: negatif kaydırma", "FLAC: negative shift"));
             }
             let mut coefs = [0i64; 32];
             for c in coefs.iter_mut().take(order) {
@@ -764,7 +765,7 @@ fn decode_subframe(b: &mut Bits, out: &mut Vec<i32>, n: usize, mut bps: u32) -> 
                 out[i] = (out[i] as i64 + (sum >> shift)) as i32;
             }
         }
-        _ => return Err("FLAC: ayrılmış alt çerçeve türü"),
+        _ => return Err(dil!("FLAC: ayrılmış alt çerçeve türü", "FLAC: reserved subframe type")),
     }
     if wasted > 0 {
         out.iter_mut().for_each(|s| *s <<= wasted);
@@ -776,13 +777,13 @@ fn decode_subframe(b: &mut Bits, out: &mut Vec<i32>, n: usize, mut bps: u32) -> 
 fn residual(b: &mut Bits, out: &mut [i32], n: usize, order: usize) -> Result<(), &'static str> {
     let method = b.read(2)?;
     if method > 1 {
-        return Err("FLAC: ayrılmış artık kodlaması");
+        return Err(dil!("FLAC: ayrılmış artık kodlaması", "FLAC: reserved residual coding"));
     }
     let (pbits, escape) = if method == 0 { (4, 15) } else { (5, 31) };
     let porder = b.read(4)?;
     let parts = 1usize << porder;
     if n % parts != 0 || (n >> porder) < order {
-        return Err("FLAC: geçersiz bölüm derecesi");
+        return Err(dil!("FLAC: geçersiz bölüm derecesi", "FLAC: invalid partition order"));
     }
     let mut i = order;
     for p in 0..parts {

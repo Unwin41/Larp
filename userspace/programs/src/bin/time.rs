@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::process::{self, Command};
 use larp::{cli, eprintln, time};
 
@@ -14,7 +15,7 @@ larp::main!(main);
 fn main() -> i32 {
     let args = larp::env::args();
     if args.len() < 2 || args[1] == "-h" || args[1] == "--help" {
-        cli::usage("time KOMUT [ARG...]");
+        cli::usage(dil!("time KOMUT [ARG...]", "time COMMAND [ARG...]"));
         return 2;
     }
     let prog = if args[1].contains('/') { larp::String::from(args[1]) } else { larp::format!("/bin/{}", args[1]) };
@@ -40,12 +41,12 @@ fn main() -> i32 {
         }
     };
     let dt = time::monotonic_ns() - t0;
-    eprintln!(
-        "\ngerçek   {}.{:03} s\nişlemci  {}.{:03} s",
+    dil!(eprintln!(
+        "\ngerçek   {}.{:03} s\nişlemci  {}.{:03} s" => "\nreal  {}.{:03} s\ncpu   {}.{:03} s",
         dt / 1_000_000_000,
         dt / 1_000_000 % 1000,
         cpu_ms / 1000,
         cpu_ms % 1000
-    );
+    ));
     code
 }

@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -60,15 +61,15 @@ impl Viewer {
             zoom: None,
             pan: (0, 0),
             drag: None,
-            b_open: Button::new("Aç").with_icon(Icon::Folder),
+            b_open: Button::new(dil!("Aç", "Open")).with_icon(Icon::Folder),
             b_prev: Button::new("‹"),
             b_next: Button::new("›"),
             b_out: Button::new("−"),
             b_in: Button::new("+"),
-            b_fit: Button::new("Sığdır"),
+            b_fit: Button::new(dil!("Sığdır", "Fit")),
             b_one: Button::new("1:1"),
-            b_rot: Button::new("Döndür"),
-            b_wall: Button::new("Duvar kâğıdı yap"),
+            b_rot: Button::new(dil!("Döndür", "Rotate")),
+            b_wall: Button::new(dil!("Duvar kâğıdı yap", "Set as wallpaper")),
             dialog: None,
             w: 0,
             h: 0,
@@ -276,8 +277,8 @@ impl Viewer {
 impl App for Viewer {
     fn title(&self) -> String {
         match &self.path {
-            Some(p) => format!("{} — Resim Görüntüleyici", larp::fs::file_name(p)),
-            None => "Resim Görüntüleyici".to_string(),
+            Some(p) => dil!(format!("{} — Resim Görüntüleyici" => "{} — Image Viewer", larp::fs::file_name(p))),
+            None => dil!("Resim Görüntüleyici", "Image Viewer").to_string(),
         }
     }
 
@@ -318,7 +319,7 @@ impl App for Viewer {
         for b in self.buttons() {
             b.paint(c);
         }
-        let zt = format!("%{}", (self.scale() * 100.0 + 0.5) as i32);
+        let zt = dil!(format!("%{}" => "{}%", (self.scale() * 100.0 + 0.5) as i32));
         let zr = Rect::new(self.b_out.rect.right(), self.b_out.rect.y, self.b_in.rect.x - self.b_out.rect.right(), 32);
         c.text_center(zr, &zt, if has { TEXT } else { MUTED }, Font::Small);
         // Resim
@@ -327,9 +328,9 @@ impl App for Viewer {
             self.draw_image(c);
         } else {
             let msg = if !self.error.is_empty() {
-                format!("Açılamadı: {}", self.error)
+                dil!(format!("Açılamadı: {}" => "Could not open: {}", self.error))
             } else {
-                "Bir resim açın ya da buraya sürükleyip bırakın".to_string()
+                dil!("Bir resim açın ya da buraya sürükleyip bırakın", "Open an image or drop one here").to_string()
             };
             icons_center(c, v, &msg, !self.error.is_empty());
         }
@@ -344,7 +345,7 @@ impl App for Viewer {
             let size = larp::fs::metadata(p).map(|m| gui::app::human(m.size)).unwrap_or_default();
             let list = self.siblings();
             let pos = list.iter().position(|x| x == p).map(|i| format!("   ·   {}/{}", i + 1, list.len())).unwrap_or_default();
-            format!("{}   ·   {} × {} piksel   ·   {}{}", larp::fs::file_name(p), img.w, img.h, size, pos)
+            dil!(format!("{}   ·   {} × {} piksel   ·   {}{}" => "{}   ·   {} × {} pixels   ·   {}{}", larp::fs::file_name(p), img.w, img.h, size, pos))
         } else {
             String::new()
         };
@@ -457,7 +458,7 @@ impl App for Viewer {
             Some(8) => {
                 if let Some(p) = &self.path {
                     ctx.actions.push(Action::Setting { key: "duvar".into(), value: p.clone() });
-                    self.status = "Duvar kâğıdı değiştirildi".into();
+                    self.status = dil!("Duvar kâğıdı değiştirildi", "Wallpaper changed").into();
                 }
             }
             _ => {}
@@ -557,7 +558,7 @@ fn convert(a: &larp::cli::Args) -> i32 {
                 .split_once('x')
                 .and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)))
                 .filter(|&(w, h)| w > 0 && h > 0)
-                .unwrap_or_else(|| cli::fail("-b GENxYÜK bekleniyordu (ör. 640x480)"));
+                .unwrap_or_else(|| cli::fail(dil!("-b GENxYÜK bekleniyordu (ör. 640x480)", "-b expects WIDTHxHEIGHT (e.g. 640x480)")));
             if img.w > w || img.h > h {
                 let (fw, fh) = img.fit(w, h);
                 img = img.scaled(fw, fh);
@@ -574,7 +575,7 @@ fn main() -> i32 {
     let a = larp::cli::parse("ob");
     let cli_mode = a.has('i') || a.value('o').is_some();
     if a.help_requested() || (cli_mode && a.free.is_empty()) || (a.value('o').is_some() && a.free.len() != 1) {
-        larp::cli::usage("resim [DOSYA] | resim -i DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ\n  Resmi masaüstünde açar; -i bilgi yazar, -o PNG'ye dönüştürür, -b oranı koruyarak küçültür.");
+        larp::cli::usage(dil!("resim [DOSYA] | resim -i DOSYA... | resim -o ÇIKTI.png [-b GENxYÜK] GİRDİ\n  Resmi masaüstünde açar; -i bilgi yazar, -o PNG'ye dönüştürür, -b oranı koruyarak küçültür.", "resim [FILE] | resim -i FILE... | resim -o OUTPUT.png [-b WIDTHxHEIGHT] INPUT\n  Opens the image on the desktop; -i prints information, -o converts to PNG, -b shrinks it keeping the aspect ratio."));
         return if a.help_requested() { 0 } else { 2 };
     }
     if cli_mode {

@@ -1,0 +1,11 @@
+NAME
+    lsblk - lists disks and partitions
+
+USAGE
+    lsblk
+
+DESCRIPTION
+    Shows disks, partitions, sizes, file system types and mount points as a tree.
+
+SEE ALSO
+    bolum, mount, df

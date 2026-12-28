@@ -1,0 +1,35 @@
+NAME
+    saat - clock, calendar, alarm, stopwatch and timer
+
+USAGE
+    saat [-t | -a | -k | -z TIME]
+
+DESCRIPTION
+    Opens the Clock program on the desktop. It has five tabs:
+
+      Clock         analog and digital clock, world clocks
+      Calendar      month view, Turkish public holidays, distance in days
+      Alarm         alarms that ring every day (with snooze)
+      Stopwatch     with laps (fastest in green, slowest in red)
+      Timer         counts down; ends with a sound and a notification
+
+    Alarms are kept in ~/.config/saat.conf and ring while the program is open
+    (also when minimized).
+
+OPTIONS
+    -t          open the calendar
+    -a          open the alarms
+    -k          open the stopwatch
+    -z TIME     set and start the timer: minutes ("-z 5") or seconds ("-z 90s")
+
+    Shortcuts
+      1..5, Ctrl+Tab   tabs
+      Space            start or stop the stopwatch/timer
+      T                lap (while the stopwatch runs)
+      R                reset
+      + / -            add / remove a minute on the timer
+      PgUp / PgDn      previous / next month; arrows choose a day
+      Home             back to today
+
+SEE ALSO
+    masa, date, ayarlar

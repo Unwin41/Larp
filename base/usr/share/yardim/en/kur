@@ -1,0 +1,22 @@
+NAME
+    kur - installs Larp on a disk
+
+USAGE
+    kur disk
+
+DESCRIPTION
+    Installs Larp on the given disk. The disk is partitioned from scratch
+    (GPT): a 64 MiB EFI system partition (FAT32: boot loader and kernel), a
+    1 MiB BIOS boot partition and an ext2 root partition in the rest. The
+    files of the running system are copied to it; from then on the root is
+    mounted from the disk and your changes are permanent. It starts with UEFI;
+    where possible a boot loader for old BIOS computers is installed too.
+
+    EVERYTHING ON THE DISK IS ERASED: you are asked to type "yes".
+
+EXAMPLES
+    lsblk
+    kur nvme0
+
+SEE ALSO
+    bolum, lsblk

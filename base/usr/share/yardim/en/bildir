@@ -1,0 +1,18 @@
+NAME
+    bildir - shows a notification on the desktop
+
+USAGE
+    bildir [-b TITLE] MESSAGE...
+
+DESCRIPTION
+    Connects to the running desktop and shows the message in the upper right
+    corner for a few seconds. Fails if the desktop is not running.
+
+OPTIONS
+    -b TITLE    title of the notification
+
+EXAMPLES
+    long-job ; bildir -b Build 'Finished'
+
+SEE ALSO
+    masa, saat

@@ -1,0 +1,14 @@
+NAME
+    rmdir - deletes empty directories
+
+USAGE
+    rmdir directory...
+
+DESCRIPTION
+    Deletes empty directories and fails if one is not empty; use `rm -r` to delete the contents too.
+
+EXAMPLES
+    rmdir old-directory
+
+SEE ALSO
+    rm, mkdir

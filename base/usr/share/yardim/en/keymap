@@ -1,0 +1,11 @@
+NAME
+    keymap - changes the keyboard layout
+
+USAGE
+    keymap [tr|us]
+
+DESCRIPTION
+    Sets the keyboard to Turkish Q (tr) or US (us); without an argument it prints the current layout.
+
+EXAMPLES
+    keymap us

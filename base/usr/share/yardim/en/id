@@ -1,0 +1,17 @@
+NAME
+    id - shows user and group ids
+
+USAGE
+    id [-u | -g | -G] [-n]
+
+DESCRIPTION
+    Prints the number, group and extra groups of the current user.
+
+OPTIONS
+    -u    only the user number
+    -g    only the group number
+    -G    all groups
+    -n    names instead of numbers
+
+SEE ALSO
+    whoami, su

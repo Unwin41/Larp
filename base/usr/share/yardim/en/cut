@@ -1,0 +1,26 @@
+NAME
+    cut - selects fields or characters from lines
+
+USAGE
+    cut -f LIST [-d DELIMITER] [-s] [file...]
+    cut -c LIST [file...]
+    cut -b LIST [file...]
+
+DESCRIPTION
+    Prints the selected fields, characters or bytes of each line. LIST is
+    numbers and ranges separated by commas: `1,3`, `2-4`, `-3`, `5-`.
+
+OPTIONS
+    -f LIST               fields (the default delimiter is a tab)
+    -d DELIMITER          field delimiter
+    -s                    skip lines without the delimiter
+    -c LIST               characters
+    -b LIST               bytes
+    --output-delimiter=D  put D between fields in the output
+
+EXAMPLES
+    cut -d: -f1,7 /etc/passwd
+    echo hello | cut -c1-3
+
+SEE ALSO
+    tr, sed, sort

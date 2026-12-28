@@ -1,0 +1,23 @@
+NAME
+    useradd - adds a user
+
+USAGE
+    useradd [-c comment] [-G group,...] [-s shell] [-p password] name
+
+DESCRIPTION
+    Adds a user (root only): entries in /etc/passwd and /etc/shadow, the home
+    directory /home/name and the shell /bin/lsh. Without a password the account
+    stays locked; set one later with `passwd name`.
+
+OPTIONS
+    -c comment     full name etc.
+    -G groups      extra groups (comma separated; e.g. wheel)
+    -s shell       login shell
+    -p password    password
+
+EXAMPLES
+    useradd -c 'Alice Smith' -G wheel alice
+    passwd alice
+
+SEE ALSO
+    passwd, id

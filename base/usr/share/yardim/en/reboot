@@ -1,0 +1,11 @@
+NAME
+    reboot - restarts the computer
+
+USAGE
+    reboot
+
+DESCRIPTION
+    The same as `shutdown -r`: writes everything to disk and restarts the computer.
+
+SEE ALSO
+    shutdown

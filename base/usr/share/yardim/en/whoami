@@ -1,0 +1,11 @@
+NAME
+    whoami - prints the name of the current user
+
+USAGE
+    whoami
+
+DESCRIPTION
+    Prints the name of the current user.
+
+SEE ALSO
+    id

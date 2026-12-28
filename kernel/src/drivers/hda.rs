@@ -866,7 +866,7 @@ fn init_controller(dev: &crate::drivers::pci::Device) -> Option<Hda> {
         }),
         sd,
         ring,
-        name: alloc::format!("Intel HDA {} (sürüm {vmaj}.{vmin})", dev.addr),
+        name: alloc::format!("Intel HDA {} (v{vmaj}.{vmin})", dev.addr),
     };
 
     // Akışı sıfırla ve yapılandır.

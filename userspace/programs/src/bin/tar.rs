@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -211,7 +212,7 @@ fn add(out: &mut Vec<u8>, path: &str, arc: &str, o: &Opts, status: &mut i32) {
             }
         }
     } else {
-        cli::error(larp::format_args!("{path}: özel dosya; atlandı"));
+        cli::error(dil!(larp::format!("{path}: özel dosya; atlandı" => "{path}: special file; skipped")));
     }
 }
 
@@ -261,17 +262,17 @@ fn members(data: &[u8]) -> Result<Vec<Member>, String> {
         if h.iter().all(|&b| b == 0) {
             break;
         }
-        let stored: u32 = parse_num(&h[148..156]).ok_or("bozuk sağlama alanı")? as u32;
+        let stored: u32 = parse_num(&h[148..156]).ok_or(dil!("bozuk sağlama alanı", "corrupt checksum field"))? as u32;
         let sum: u32 = h.iter().enumerate().map(|(i, &b)| if (148..156).contains(&i) { b' ' as u32 } else { b as u32 }).sum();
         if sum != stored {
-            return Err(larp::format!("{p}. baytta başlık sağlaması tutmuyor (tar arşivi değil mi?)"));
+            return Err(dil!(larp::format!("{p}. baytta başlık sağlaması tutmuyor (tar arşivi değil mi?)" => "header checksum mismatch at byte {p} (not a tar archive?)")));
         }
-        let size = parse_num(&h[124..136]).ok_or("bozuk boyut")? as usize;
+        let size = parse_num(&h[124..136]).ok_or(dil!("bozuk boyut", "corrupt size"))? as usize;
         let kind = h[156];
         let data_off = p + 512;
         let next = data_off + size.div_ceil(512) * 512;
         if data_off + size > data.len() {
-            return Err(String::from("arşiv yarıda kesilmiş"));
+            return Err(String::from(dil!("arşiv yarıda kesilmiş", "the archive is truncated")));
         }
         let body = &data[data_off..data_off + size];
         match kind {
@@ -381,7 +382,7 @@ fn extract(data: &[u8], list: &[Member], filters: &[&str], o: &Opts, mode: Mode)
                 );
                 match m.kind {
                     b'2' => line.push_str(&larp::format!(" -> {}", m.link)),
-                    b'1' => line.push_str(&larp::format!(" bağlantı: {}", m.link)),
+                    b'1' => line.push_str(&dil!(larp::format!(" bağlantı: {}" => " link: {}", m.link))),
                     _ => {}
                 }
                 larp::println!("{line}");
@@ -399,7 +400,7 @@ fn extract(data: &[u8], list: &[Member], filters: &[&str], o: &Opts, mode: Mode)
         }
         let Some(path) = safe_path(&m.name, o.strip) else {
             if o.strip == 0 || m.name.split('/').any(|p| p == "..") {
-                cli::error(larp::format_args!("{}: güvensiz yol; atlandı", m.name));
+                cli::error(dil!(larp::format!("{}: güvensiz yol; atlandı" => "{}: unsafe path; skipped", m.name)));
                 status = 2;
             }
             continue;
@@ -431,7 +432,7 @@ fn extract(data: &[u8], list: &[Member], filters: &[&str], o: &Opts, mode: Mode)
             }
             b'0' | b'7' => {
                 if o.keep && fs::exists(&path) {
-                    larp::eprintln!("tar: {path}: zaten var; atlandı");
+                    dil!(larp::eprintln!("tar: {path}: zaten var; atlandı" => "tar: {path}: already exists; skipped"));
                     continue;
                 }
                 if fs::symlink_metadata(&path).is_ok_and(|s| s.kind == FileType::Symlink as u8) {
@@ -440,7 +441,7 @@ fn extract(data: &[u8], list: &[Member], filters: &[&str], o: &Opts, mode: Mode)
                 fs::write(&path, body)
             }
             k => {
-                cli::error(larp::format_args!("{}: desteklenmeyen tür `{}`; atlandı", m.name, k as char));
+                cli::error(dil!(larp::format!("{}: desteklenmeyen tür `{}`; atlandı" => "{}: unsupported type `{}`; skipped", m.name, k as char)));
                 continue;
             }
         };
@@ -464,14 +465,16 @@ fn extract(data: &[u8], list: &[Member], filters: &[&str], o: &Opts, mode: Mode)
     }
     for (i, f) in filters.iter().enumerate() {
         if !matched[i] {
-            cli::error(larp::format_args!("{f}: arşivde yok"));
+            cli::error(dil!(larp::format!("{f}: arşivde yok" => "{f}: not in the archive")));
             status = 2;
         }
     }
     status
 }
 
-const USAGE: &str = "-c|-x|-t [-v] [-z] [-f arşiv] [-C dizin] [-k] [-O] [--strip-components=N] [--exclude=desen] [dosya...]";
+fn usage() -> &'static str {
+    dil!("-c|-x|-t [-v] [-z] [-f arşiv] [-C dizin] [-k] [-O] [--strip-components=N] [--exclude=desen] [dosya...]", "-c|-x|-t [-v] [-z] [-f archive] [-C directory] [-k] [-O] [--strip-components=N] [--exclude=pattern] [file...]")
+}
 
 fn main() -> i32 {
     let all = env::args();
@@ -483,7 +486,7 @@ fn main() -> i32 {
     let mut i = 1;
     let set_mode = |m: Mode, mode: &mut Option<Mode>| {
         if mode.is_some_and(|x| x != m) {
-            cli::fail("-c, -x ve -t birlikte kullanılamaz");
+            cli::fail(dil!("-c, -x ve -t birlikte kullanılamaz", "-c, -x and -t cannot be combined"));
         }
         *mode = Some(m);
     };
@@ -507,15 +510,15 @@ fn main() -> i32 {
                 "file" => file = v,
                 "directory" => dir = v,
                 "strip-components" => {
-                    o.strip = v.and_then(|v| v.parse().ok()).unwrap_or_else(|| cli::fail("--strip-components=N bekleniyordu"))
+                    o.strip = v.and_then(|v| v.parse().ok()).unwrap_or_else(|| cli::fail(dil!("--strip-components=N bekleniyordu", "expected --strip-components=N")))
                 }
-                "exclude" => o.exclude.push(String::from(v.unwrap_or_else(|| cli::fail("--exclude=desen bekleniyordu")))),
+                "exclude" => o.exclude.push(String::from(v.unwrap_or_else(|| cli::fail(dil!("--exclude=desen bekleniyordu", "expected --exclude=pattern"))))),
                 "help" => {
-                    cli::usage(USAGE);
-                    larp::println!("Örnekler: tar -czf yedek.tar.gz belgeler/  ·  tar -xf yedek.tar.gz -C /tmp  ·  tar -tvf yedek.tar");
+                    cli::usage(usage());
+                    dil!(larp::println!("Örnekler: tar -czf yedek.tar.gz belgeler/  ·  tar -xf yedek.tar.gz -C /tmp  ·  tar -tvf yedek.tar" => "Examples: tar -czf backup.tar.gz documents/  ·  tar -xf backup.tar.gz -C /tmp  ·  tar -tvf backup.tar"));
                     return 0;
                 }
-                _ => cli::fail(larp::format_args!("--{k}: bilinmeyen seçenek")),
+                _ => cli::fail(dil!(larp::format!("--{k}: bilinmeyen seçenek" => "--{k}: unknown option"))),
             }
             continue;
         }
@@ -539,30 +542,30 @@ fn main() -> i32 {
                 'O' => o.to_stdout = true,
                 'p' => {}
                 'f' | 'C' => {
-                    let v = *all.get(i).unwrap_or_else(|| cli::fail(larp::format_args!("-{c} bir değer ister")));
+                    let v = *all.get(i).unwrap_or_else(|| cli::fail(dil!(larp::format!("-{c} bir değer ister" => "-{c} requires a value"))));
                     i += 1;
                     if c == 'f' { file = Some(v) } else { dir = Some(v) }
                 }
                 'h' => {
-                    cli::usage(USAGE);
+                    cli::usage(usage());
                     return 0;
                 }
-                _ => cli::fail(larp::format_args!("-{c}: bilinmeyen seçenek")),
+                _ => cli::fail(dil!(larp::format!("-{c}: bilinmeyen seçenek" => "-{c}: unknown option"))),
             }
         }
     }
     let Some(mode) = mode else {
-        cli::usage(USAGE);
+        cli::usage(usage());
         return 2;
     };
     let file = file.filter(|f| *f != "-");
 
     if mode == Mode::Create {
         if rest.is_empty() {
-            cli::fail("arşivlenecek dosya verilmedi (boş arşiv oluşturulmaz)");
+            cli::fail(dil!("arşivlenecek dosya verilmedi (boş arşiv oluşturulmaz)", "no files to archive (an empty archive is not created)"));
         }
         if file.is_none() && larp::tty::is_tty(io::STDOUT) {
-            cli::fail("arşiv uçbirime yazılmaz (-f arşiv kullanın)");
+            cli::fail(dil!("arşiv uçbirime yazılmaz (-f arşiv kullanın)", "the archive is not written to a terminal (use -f archive)"));
         }
         let gz = o.gzip || file.is_some_and(|f| f.ends_with(".gz") || f.ends_with(".tgz"));
         let mut out = Vec::new();
@@ -600,7 +603,7 @@ fn main() -> i32 {
         deflate::gunzip(&raw).unwrap_or_else(|e| cli::fail(larp::format_args!("{}: {e}", file.unwrap_or("stdin"))))
     } else {
         if o.gzip {
-            cli::fail(larp::format_args!("{}: gzip biçiminde değil", file.unwrap_or("stdin")));
+            cli::fail(dil!(larp::format!("{}: gzip biçiminde değil" => "{}: not in gzip format", file.unwrap_or("stdin"))));
         }
         raw
     };

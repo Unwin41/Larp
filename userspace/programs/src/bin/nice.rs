@@ -6,13 +6,14 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::process::{self, Command};
 use larp::{env, eprintln, fs, println};
 
 larp::main!(main);
 
 fn usage() -> i32 {
-    eprintln!("kullanım: nice [-n N] komut [arg...]\n  N: -20 (en yüksek) .. 19 (en düşük), varsayılan 10");
+    dil!(eprintln!("kullanım: nice [-n N] komut [arg...]\n  N: -20 (en yüksek) .. 19 (en düşük), varsayılan 10" => "usage: nice [-n N] command [arg...]\n  N: -20 (highest) .. 19 (lowest), default 10"));
     2
 }
 
@@ -42,12 +43,12 @@ fn main() -> i32 {
     let name = args[i];
     let path = if name.contains('/') { larp::String::from(name) } else { fs::join("/bin", name) };
     if !fs::exists(&path) {
-        eprintln!("nice: {name}: komut bulunamadı");
+        dil!(eprintln!("nice: {name}: komut bulunamadı" => "nice: {name}: command not found"));
         return 127;
     }
     // Önce kendi önceliğimizi değiştir: alt süreç onu devralır.
     if let Err(e) = process::set_priority(0, (cur + adj).clamp(-20, 19)) {
-        eprintln!("nice: öncelik ayarlanamadı: {e}");
+        dil!(eprintln!("nice: öncelik ayarlanamadı: {e}" => "nice: could not set the priority: {e}"));
     }
     match Command::new(&path).args(args[i + 1..].iter().copied()).spawn() {
         Ok(c) => c.wait().unwrap_or(1),

@@ -4,6 +4,7 @@
 //! aygıt dosyası (`/dev/vda`, `/dev/vda1`...) üzerinden yapılır; sektör
 //! boyutu 512 bayt kabul edilir.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -148,16 +149,18 @@ pub const TYPE_SWAP: Guid = guid(0x0657FD6D, 0xA4AB, 0x43C4, [0x84, 0xE5, 0x09, 
 pub const TYPE_BIOS_BOOT: Guid = guid(0x21686148, 0x6449, 0x6E6F, [0x74, 0x4E, 0x65, 0x65, 0x64, 0x45, 0x46, 0x49]);
 
 /// Bölüm türü adları (`bolum ekle ... <tür>`).
-pub const PART_TYPES: &[(&str, Guid, &str)] = &[
-    ("efi", TYPE_EFI, "EFI sistem bölümü"),
-    ("linux", TYPE_LINUX, "Linux / Larp kökü"),
-    ("veri", TYPE_BASIC_DATA, "temel veri (FAT, NTFS)"),
-    ("takas", TYPE_SWAP, "takas alanı"),
-    ("bios", TYPE_BIOS_BOOT, "BIOS önyükleme"),
-];
+pub fn part_types() -> [(&'static str, Guid, &'static str); 5] {
+    [
+    ("efi", TYPE_EFI, dil!("EFI sistem bölümü", "EFI system partition")),
+    ("linux", TYPE_LINUX, dil!("Linux / Larp kökü", "Linux / Larp root")),
+    ("veri", TYPE_BASIC_DATA, dil!("temel veri (FAT, NTFS)", "basic data (FAT, NTFS)")),
+    ("takas", TYPE_SWAP, dil!("takas alanı", "swap")),
+    ("bios", TYPE_BIOS_BOOT, dil!("BIOS önyükleme", "BIOS boot")),
+]
+}
 
 pub fn type_name(g: &Guid) -> &'static str {
-    PART_TYPES.iter().find(|t| t.1 == *g).map(|t| t.2).unwrap_or("bilinmeyen")
+    part_types().iter().find(|t| t.1 == *g).map(|t| t.2).unwrap_or(dil!("bilinmeyen", "unknown"))
 }
 
 // ───────────────────────────── GPT ─────────────────────────────

@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -37,18 +38,18 @@ fn main() -> i32 {
     info.push(format!("\x1b[1;34mlarp\x1b[0m@\x1b[1;34m{host}\x1b[0m"));
     info.push(String::from("\x1b[90m─────────────────\x1b[0m"));
     let field = |k: &str, v: String| format!("\x1b[34m{k:<10}\x1b[0m {v}");
-    info.push(field("Sistem", format!("Larp {} x86_64", cstr(&si.kernel_version))));
-    info.push(field("Çekirdek", String::from("Rust, no_std, SMP")));
-    info.push(field("Açık", format!("{}", Duration(si.uptime_ns / 1_000_000_000))));
-    info.push(field("Kabuk", String::from("lsh")));
-    info.push(field("Ekran", format!("{cols}×{rows} karakter")));
-    info.push(field("İşlemci", format!("{} ({} çekirdek)", cstr(&si.cpu_brand), si.cpu_count)));
-    info.push(field("Bellek", format!("{} / {}", Bytes(used), Bytes(si.total_memory))));
-    info.push(field("Diskler", format!("{disks}")));
-    info.push(field("Süreçler", format!("{shell_procs}")));
+    info.push(field(dil!("Sistem", "System"), format!("Larp {} x86_64", cstr(&si.kernel_version))));
+    info.push(field(dil!("Çekirdek", "Kernel"), String::from("Rust, no_std, SMP")));
+    info.push(field(dil!("Açık", "Uptime"), format!("{}", Duration(si.uptime_ns / 1_000_000_000))));
+    info.push(field(dil!("Kabuk", "Shell"), String::from("lsh")));
+    info.push(field(dil!("Ekran", "Display"), dil!(format!("{cols}×{rows} karakter" => "{cols}×{rows} characters"))));
+    info.push(field(dil!("İşlemci", "Processor"), dil!(format!("{} ({} çekirdek)" => "{} ({} cores)", cstr(&si.cpu_brand), si.cpu_count))));
+    info.push(field(dil!("Bellek", "Memory"), format!("{} / {}", Bytes(used), Bytes(si.total_memory))));
+    info.push(field(dil!("Diskler", "Disks"), format!("{disks}")));
+    info.push(field(dil!("Süreçler", "Processes"), format!("{shell_procs}")));
     if let Ok(n) = larp::net::interface(0) {
-        let addr = if n.ip != [0; 4] { larp::net::fmt_ip(&n.ip) } else { String::from("adres yok") };
-        info.push(field("Ağ", format!("eth0 {addr}")));
+        let addr = if n.ip != [0; 4] { larp::net::fmt_ip(&n.ip) } else { String::from(dil!("adres yok", "no address")) };
+        info.push(field(dil!("Ağ", "Network"), format!("eth0 {addr}")));
     }
     let mut palette = String::new();
     for c in 0..8 {

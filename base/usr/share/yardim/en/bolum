@@ -1,0 +1,29 @@
+NAME
+    bolum - partition table tool (GPT)
+
+USAGE
+    bolum
+    bolum disk
+    bolum disk gpt
+    bolum disk ekle size type [name]
+    bolum disk sil number
+
+DESCRIPTION
+    Shows and edits the GPT partition tables of disks. The kernel rereads the
+    table after a change; new partitions appear under /dev immediately.
+    `ekle` adds a partition, `sil` deletes one.
+
+    The size is like `64M` or `2G`, or `kalan` (the largest free area).
+    Types: `linux` (ext2, Larp root), `efi` (EFI system partition), `veri`
+    (data: FAT, NTFS), `takas` (swap), `bios` (BIOS boot).
+
+EXAMPLES
+    bolum                       list the disks
+    bolum vdb                   partitions of vdb
+    bolum vdb gpt               new, empty table (EVERYTHING is erased)
+    bolum vdb ekle 2G linux data
+    bolum vdb ekle kalan takas
+    bolum vdb sil 2
+
+SEE ALSO
+    mkfs, mkswap, lsblk, kur

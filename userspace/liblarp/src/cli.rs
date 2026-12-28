@@ -5,6 +5,7 @@
 //! başına `-` serbest argümandır. `-5` gibi sayılar, `n` değer alıyorsa `-n 5`
 //! kabul edilir.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Display;
@@ -36,7 +37,7 @@ impl Args {
     pub fn num(&self, c: char, default: i64) -> i64 {
         match self.value(c) {
             None => default,
-            Some(v) => v.parse().unwrap_or_else(|_| fail(format_args!("geçersiz sayı: {v}"))),
+            Some(v) => v.parse().unwrap_or_else(|_| fail(dil!(crate::format!("geçersiz sayı: {v}" => "invalid number: {v}")))),
         }
     }
 
@@ -80,7 +81,7 @@ pub fn parse(with_value: &str) -> Args {
                     a.values.push((c, all[i]));
                     i += 1;
                 } else {
-                    fail(format_args!("-{c} seçeneği bir değer ister"));
+                    fail(dil!(crate::format!("-{c} seçeneği bir değer ister" => "option -{c} requires a value")));
                 }
                 break;
             }
@@ -104,7 +105,7 @@ pub fn fail(msg: impl Display) -> ! {
 
 /// Basit kullanım metni yazar.
 pub fn usage(text: &str) {
-    crate::println!("Kullanım: {} {text}", env::program_name());
+    dil!(crate::println!("Kullanım: {} {text}" => "Usage: {} {text}", env::program_name()));
 }
 
 /// Bir dosyanın içeriği ya da `-`/boşsa standart giriş.
@@ -118,4 +119,9 @@ pub fn read_input(path: Option<&str>) -> crate::Result<Vec<u8>> {
 /// UTF-8'e kayıplı çeviri.
 pub fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+
+/// Kullanıcı açıkça onayladı mı (iki dilde de; geri alınamaz işler için tam sözcük)
+pub fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim(), "evet" | "Evet" | "yes" | "Yes")
 }

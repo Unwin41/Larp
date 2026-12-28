@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use larp::abi::FileType;
 use larp::disk::{self, Gpt, SECTOR};
@@ -46,7 +47,7 @@ fn die(msg: impl core::fmt::Display) -> ! {
     // Yarım kalan bağlamaları bırak.
     let _ = fs::unmount(EFI_MNT);
     let _ = fs::unmount(ROOT_MNT);
-    cli::fail(larp::format_args!("kurulum başarısız: {msg}"))
+    cli::fail(dil!(larp::format!("kurulum başarısız: {msg}" => "installation failed: {msg}")))
 }
 
 fn disk_of_partition(part: &str) -> String {
@@ -109,7 +110,7 @@ fn copy_tree(src: &str, dst: &str, top: bool, stats: &mut Stats) -> larp::Result
                 copy_attrs(&d, &st)?;
                 stats.files += 1;
                 if stats.files % 50 == 0 {
-                    print!("\r    {} dosya, {}   ", stats.files, Bytes(stats.bytes));
+                    dil!(print!("\r    {} dosya, {}   " => "\r    {} files, {}   ", stats.files, Bytes(stats.bytes)));
                 }
             }
             _ => {}
@@ -155,12 +156,12 @@ fn limine_conf(partuuid: &str) -> String {
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.len() != 1 || a.help_requested() {
-        cli::usage("disk   ör: kur vda   (diskteki HER ŞEY silinir)");
-        println!("Diskleri görmek için: bolum");
+        cli::usage(dil!("disk   ör: kur vda   (diskteki HER ŞEY silinir)", "disk   e.g. kur vda   (EVERYTHING on the disk is erased)"));
+        dil!(println!("Diskleri görmek için: bolum" => "To list the disks: bolum"));
         return 1;
     }
     if !users::is_root() {
-        cli::fail("kurulum için kök yetkisi gerekir (su -c 'kur …')");
+        cli::fail(dil!("kurulum için kök yetkisi gerekir (su -c 'kur …')", "installing needs root (su -c 'kur …')"));
     }
     let name = a.free[0].trim_start_matches("/dev/");
     let path = larp::format!("/dev/{name}");
@@ -170,7 +171,7 @@ fn main() -> i32 {
     };
     let size = disk::device_size(&dev).unwrap_or(0);
     if size < ESP_SIZE + 256 * 1024 * 1024 {
-        cli::fail(larp::format_args!("{name}: disk çok küçük ({}); en az 320 MiB gerekir", Bytes(size)));
+        cli::fail(dil!(larp::format!("{name}: disk çok küçük ({}); en az 320 MiB gerekir" => "{name}: disk too small ({}); at least 320 MiB is required", Bytes(size))));
     }
     // Disk bölüm değil, bütün disk olmalı; bağlı bölümü olmamalı.
     let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
@@ -179,30 +180,30 @@ fn main() -> i32 {
         let (Some(src), Some(mp)) = (f.next(), f.next()) else { continue };
         if src == name || disk_of_partition(src) == name {
             if mp == "/" {
-                cli::fail(larp::format_args!("{name}: çalışan sistemin kökü bu diskte"));
+                cli::fail(dil!(larp::format!("{name}: çalışan sistemin kökü bu diskte" => "{name}: the running system's root is on this disk")));
             }
-            cli::fail(larp::format_args!("{src} {mp} noktasına bağlı; önce: umount {mp}"));
+            cli::fail(dil!(larp::format!("{src} {mp} noktasına bağlı; önce: umount {mp}" => "{src} is mounted on {mp}; first: umount {mp}")));
         }
     }
     let kernel = fs::read("/proc/cekirdek").unwrap_or_default();
     if kernel.len() < 4096 || &kernel[..4] != b"\x7fELF" {
-        cli::fail("çekirdek dosyası okunamadı (/proc/cekirdek)");
+        cli::fail(dil!("çekirdek dosyası okunamadı (/proc/cekirdek)", "could not read the kernel file (/proc/cekirdek)"));
     }
     let efi = fs::read("/usr/share/larp/BOOTX64.EFI").unwrap_or_else(|e| cli::fail(larp::format_args!("BOOTX64.EFI: {e}")));
 
     println!();
-    println!("\x1b[1mLarp kurulumu\x1b[0m");
-    println!("  Hedef disk : /dev/{name} ({})", Bytes(size));
-    println!("  Bölümler   : {} EFI (FAT32) + {} Larp kökü (ext2)", Bytes(ESP_SIZE), Bytes(size - ESP_SIZE - 2 * 1024 * 1024));
-    println!("\x1b[1;31m  UYARI: /dev/{name} üzerindeki BÜTÜN veriler silinecek!\x1b[0m");
-    print!("Devam etmek için 'evet' yazın: ");
-    if io::read_line().map(|s| String::from(s.trim())) != Some(String::from("evet")) {
-        println!("vazgeçildi, diske dokunulmadı");
+    dil!(println!("\x1b[1mLarp kurulumu\x1b[0m" => "\x1b[1mLarp installation\x1b[0m"));
+    dil!(println!("  Hedef disk : /dev/{name} ({})" => "  Target disk: /dev/{name} ({})", Bytes(size)));
+    dil!(println!("  Bölümler   : {} EFI (FAT32) + {} Larp kökü (ext2)" => "  Partitions : {} EFI (FAT32) + {} Larp root (ext2)", Bytes(ESP_SIZE), Bytes(size - ESP_SIZE - 2 * 1024 * 1024)));
+    dil!(println!("\x1b[1;31m  UYARI: /dev/{name} üzerindeki BÜTÜN veriler silinecek!\x1b[0m" => "\x1b[1;31m  WARNING: ALL data on /dev/{name} will be erased!\x1b[0m"));
+    dil!(print!("Devam etmek için 'evet' yazın: " => "Type 'yes' to continue: "));
+    if !io::read_line().is_some_and(|s| cli::is_yes(&s)) {
+        dil!(println!("vazgeçildi, diske dokunulmadı" => "canceled, the disk was not touched"));
         return 1;
     }
 
     // 1) Bölümleme
-    step("Disk bölümleniyor (GPT)");
+    step(dil!("Disk bölümleniyor (GPT)", "Partitioning the disk (GPT)"));
     let sectors = size / SECTOR;
     let mut g = Gpt::new(sectors);
     if let Err(e) = disk::zero_range(&dev, 0, 1024 * 1024).and(disk::zero_range(&dev, (sectors - 2048) * SECTOR, 2048 * SECTOR)) {
@@ -217,16 +218,16 @@ fn main() -> i32 {
     }
     fs::sync();
     if let Err(e) = fs::rescan_partitions(name) {
-        die(larp::format_args!("bölüm tablosu yeniden okunamadı: {e}"));
+        die(dil!(larp::format!("bölüm tablosu yeniden okunamadı: {e}" => "could not re-read the partition table: {e}")));
     }
     let esp = disk::part_name(name, esp_idx);
     let root = disk::part_name(name, root_idx);
     let esp_part = g.parts.iter().find(|p| p.index == esp_idx).unwrap().clone();
     let root_uuid = disk::guid_to_string(&g.parts.iter().find(|p| p.index == root_idx).unwrap().uuid);
-    println!("    /dev/{esp}: EFI, /dev/{root}: kök (PARTUUID={root_uuid})");
+    dil!(println!("    /dev/{esp}: EFI, /dev/{root}: kök (PARTUUID={root_uuid})" => "    /dev/{esp}: EFI, /dev/{root}: root (PARTUUID={root_uuid})"));
 
     // 2) Biçimlendirme
-    step("Dosya sistemleri oluşturuluyor");
+    step(dil!("Dosya sistemleri oluşturuluyor", "Creating the file systems"));
     let open_rw = |p: &str| {
         fs::File::open_with(&larp::format!("/dev/{p}"), fs::flags::READ | fs::flags::WRITE)
             .unwrap_or_else(|e| die(larp::format_args!("/dev/{p}: {e}")))
@@ -235,17 +236,17 @@ fn main() -> i32 {
         die(larp::format_args!("FAT32: {e}"));
     }
     match disk::mkfs_ext2(&open_rw(&root), "larp", (0, 0)) {
-        Ok(i) => println!("    ext2: {} blok × {}, {} inode", i.blocks, Bytes(i.block_size as u64), i.inodes),
+        Ok(i) => dil!(println!("    ext2: {} blok × {}, {} inode" => "    ext2: {} blocks × {}, {} inodes", i.blocks, Bytes(i.block_size as u64), i.inodes)),
         Err(e) => die(larp::format_args!("ext2: {e}")),
     }
     for m in [EFI_MNT, ROOT_MNT] {
         let _ = fs::create_dir(m);
     }
     if let Err(e) = fs::mount(&esp, EFI_MNT) {
-        die(larp::format_args!("{esp} bağlanamadı: {e}"));
+        die(dil!(larp::format!("{esp} bağlanamadı: {e}" => "could not mount {esp}: {e}")));
     }
     if let Err(e) = fs::mount(&root, ROOT_MNT) {
-        die(larp::format_args!("{root} bağlanamadı: {e}"));
+        die(dil!(larp::format!("{root} bağlanamadı: {e}" => "could not mount {root}: {e}")));
     }
     // Kopyalanan dosyalar (ör. /etc/shadow) kendi izinlerini içerikten sonra
     // alır: o arada kimse okuyamasın diye kök dizin iş bitene dek kapalı.
@@ -254,7 +255,7 @@ fn main() -> i32 {
     }
 
     // 3) Önyükleyici ve çekirdek
-    step("Önyükleyici ve çekirdek kopyalanıyor");
+    step(dil!("Önyükleyici ve çekirdek kopyalanıyor", "Copying the boot loader and the kernel"));
     for d in ["EFI", "EFI/BOOT", "boot", "boot/limine"] {
         let _ = fs::create_dir(&fs::join(EFI_MNT, d));
     }
@@ -264,22 +265,22 @@ fn main() -> i32 {
     if let Ok(sys) = fs::read("/usr/share/larp/limine-bios.sys") {
         write_file(&fs::join(EFI_MNT, "boot/limine/limine-bios.sys"), &sys);
     }
-    println!("    çekirdek {}, Limine (UEFI)", Bytes(kernel.len() as u64));
+    dil!(println!("    çekirdek {}, Limine (UEFI)" => "    kernel {}, Limine (UEFI)", Bytes(kernel.len() as u64)));
 
     // 4) Kök dosya sistemi
-    step("Sistem dosyaları kopyalanıyor");
+    step(dil!("Sistem dosyaları kopyalanıyor", "Copying the system files"));
     let mut stats = Stats::default();
     if let Err(e) = copy_tree("/", ROOT_MNT, true, &mut stats) {
         println!();
         die(e);
     }
-    println!(
-        "\r    {} dosya, {} dizin, {} bağ, toplam {}",
+    dil!(println!(
+        "\r    {} dosya, {} dizin, {} bağ, toplam {}" => "\r    {} files, {} directories, {} links, {} in total",
         stats.files,
         stats.dirs,
         stats.links,
         Bytes(stats.bytes)
-    );
+    ));
     for d in ["dev", "proc", "mnt", "tmp"] {
         let _ = fs::create_dir(&fs::join(ROOT_MNT, d));
     }
@@ -294,7 +295,7 @@ fn main() -> i32 {
     }
 
     // 5) Bitir
-    step("Diske yazılıyor");
+    step(dil!("Diske yazılıyor", "Writing to disk"));
     if let Err(e) = users::chmod(ROOT_MNT, 0o755) {
         die(larp::format_args!("{ROOT_MNT}: {e}"));
     }
@@ -317,10 +318,10 @@ fn main() -> i32 {
             .is_ok_and(|c| c == 0);
     fs::sync();
     println!();
-    println!("\x1b[1;32mKurulum tamamlandı.\x1b[0m");
-    println!(
-        "Bilgisayarı yeniden başlatın ve /dev/{name} diskinden açın ({}).",
-        if bios { "UEFI ya da BIOS" } else { "UEFI" }
-    );
+    dil!(println!("\x1b[1;32mKurulum tamamlandı.\x1b[0m" => "\x1b[1;32mInstallation complete.\x1b[0m"));
+    dil!(println!(
+        "Bilgisayarı yeniden başlatın ve /dev/{name} diskinden açın ({})." => "Restart the computer and boot from /dev/{name} ({}).",
+        if bios { dil!("UEFI ya da BIOS", "UEFI or BIOS") } else { "UEFI" }
+    ));
     0
 }

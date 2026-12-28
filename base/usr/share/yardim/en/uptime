@@ -1,0 +1,11 @@
+NAME
+    uptime - shows how long the system has been running
+
+USAGE
+    uptime
+
+DESCRIPTION
+    Prints the uptime, the number of processes and the processor load.
+
+SEE ALSO
+    top, free

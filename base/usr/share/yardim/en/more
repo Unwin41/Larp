@@ -1,0 +1,11 @@
+NAME
+    more - shows text page by page
+
+USAGE
+    more [file]
+
+DESCRIPTION
+    The same program as `less`; see `yardim less`.
+
+SEE ALSO
+    less

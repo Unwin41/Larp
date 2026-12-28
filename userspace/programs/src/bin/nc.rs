@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::abi::{POLL_HUP, POLL_IN, PollFd};
 use larp::net::{TcpListener, TcpStream, HostPort};
 use larp::{cli, eprintln, io};
@@ -14,28 +15,28 @@ fn main() -> i32 {
     let listen = args.has('l');
     if args.help_requested() || (listen && args.free.len() != 1) || (!listen && args.free.len() != 2) {
         cli::usage(
-            "nc ANA_MAKİNE PORT    bağlanır\nnc -l PORT            bir bağlantı bekler\n  Standart girdi karşıya gönderilir, gelen veri standart çıktıya yazılır.\n  -v  bağlantı bilgisi yaz",
+            dil!("nc ANA_MAKİNE PORT    bağlanır\nnc -l PORT            bir bağlantı bekler\n  Standart girdi karşıya gönderilir, gelen veri standart çıktıya yazılır.\n  -v  bağlantı bilgisi yaz", "nc HOST PORT          connects\nnc -l PORT            waits for a connection\n  Standard input is sent to the other side, received data goes to standard output.\n  -v  print connection information"),
         );
         return 2;
     }
     let verbose = args.has('v');
     let stream = if listen {
-        let port: u16 = args.free[0].parse().unwrap_or_else(|_| cli::fail("geçersiz port"));
+        let port: u16 = args.free[0].parse().unwrap_or_else(|_| cli::fail(dil!("geçersiz port", "invalid port")));
         let l = TcpListener::bind(port).unwrap_or_else(|e| cli::fail(larp::format!("port {port}: {e}")));
         if verbose {
-            eprintln!("{port} portu dinleniyor...");
+            dil!(eprintln!("{port} portu dinleniyor..." => "listening on port {port}..."));
         }
         let (s, from) = l.accept().unwrap_or_else(|e| cli::fail(e));
         if verbose {
-            eprintln!("bağlantı: {}", HostPort(from.ip, from.port));
+            dil!(eprintln!("bağlantı: {}" => "connection: {}", HostPort(from.ip, from.port)));
         }
         s
     } else {
         let host = args.free[0];
-        let port: u16 = args.free[1].parse().unwrap_or_else(|_| cli::fail("geçersiz port"));
+        let port: u16 = args.free[1].parse().unwrap_or_else(|_| cli::fail(dil!("geçersiz port", "invalid port")));
         let s = TcpStream::connect(host, port).unwrap_or_else(|e| cli::fail(larp::format!("{host}:{port}: {e}")));
         if verbose {
-            eprintln!("{host}:{port} bağlandı");
+            dil!(eprintln!("{host}:{port} bağlandı" => "connected to {host}:{port}"));
         }
         s
     };
@@ -73,7 +74,7 @@ fn main() -> i32 {
         }
     }
     if verbose {
-        eprintln!("bağlantı kapandı");
+        dil!(eprintln!("bağlantı kapandı" => "connection closed"));
     }
     0
 }

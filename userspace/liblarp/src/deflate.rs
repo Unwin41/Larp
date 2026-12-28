@@ -6,6 +6,7 @@
 //! her blok için en ucuz kodlamayı (saklanan / sabit / dinamik) seçer;
 //! Huffman kod uzunlukları 15 bitle (kod uzunluğu kodları 7 bitle) sınırlıdır.
 
+use crate::dil;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -26,11 +27,11 @@ pub enum Error {
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         match self {
-            Error::Truncated => f.write_str("veri yarıda kesilmiş"),
-            Error::Corrupt(w) => write!(f, "bozuk sıkıştırılmış veri ({w})"),
-            Error::BadHeader => f.write_str("tanınmayan başlık (gzip değil)"),
-            Error::TooLarge => f.write_str("açılan veri çok büyük"),
-            Error::Checksum => f.write_str("sağlama toplamı tutmuyor"),
+            Error::Truncated => f.write_str(dil!("veri yarıda kesilmiş", "the data is truncated")),
+            Error::Corrupt(w) => dil!(write!(f, "bozuk sıkıştırılmış veri ({w})" => "corrupt compressed data ({w})")),
+            Error::BadHeader => f.write_str(dil!("tanınmayan başlık (gzip değil)", "unrecognized header (not gzip)")),
+            Error::TooLarge => f.write_str(dil!("açılan veri çok büyük", "the decompressed data is too large")),
+            Error::Checksum => f.write_str(dil!("sağlama toplamı tutmuyor", "checksum mismatch")),
         }
     }
 }
@@ -177,7 +178,7 @@ impl Table {
         for c in count.iter().skip(1) {
             left = left * 2 - *c as i64;
             if left < 0 {
-                return Err(Error::Corrupt("fazla dolu Huffman kodu"));
+                return Err(Error::Corrupt(dil!("fazla dolu Huffman kodu", "oversubscribed Huffman code")));
             }
         }
         let codes = canonical(lens);
@@ -201,7 +202,7 @@ impl Table {
     fn decode(&self, b: &mut Bits) -> Result<u32> {
         let e = self.t[b.peek(self.bits) as usize];
         if e == 0 {
-            return Err(Error::Corrupt("geçersiz Huffman kodu"));
+            return Err(Error::Corrupt(dil!("geçersiz Huffman kodu", "invalid Huffman code")));
         }
         b.consume(e & 15)?;
         Ok(e >> 4)
@@ -230,16 +231,16 @@ fn inflate_block(b: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table, lim
         } else {
             let i = (sym - 257) as usize;
             if i >= 29 {
-                return Err(Error::Corrupt("geçersiz uzunluk kodu"));
+                return Err(Error::Corrupt(dil!("geçersiz uzunluk kodu", "invalid length code")));
             }
             let len = LEN_BASE[i] as usize + b.bits(LEN_EXTRA[i] as u32)? as usize;
             let d = dist.decode(b)? as usize;
             if d >= 30 {
-                return Err(Error::Corrupt("geçersiz uzaklık kodu"));
+                return Err(Error::Corrupt(dil!("geçersiz uzaklık kodu", "invalid distance code")));
             }
             let dist = DIST_BASE[d] as usize + b.bits(DIST_EXTRA[d] as u32)? as usize;
             if dist > out.len() {
-                return Err(Error::Corrupt("uzaklık verinin başını aşıyor"));
+                return Err(Error::Corrupt(dil!("uzaklık verinin başını aşıyor", "distance reaches before the start of the data")));
             }
             let start = out.len() - dist;
             if dist >= len {
@@ -276,7 +277,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
                 let len = u16::from_le_bytes([data[p], data[p + 1]]) as usize;
                 let nlen = u16::from_le_bytes([data[p + 2], data[p + 3]]) as usize;
                 if len != !nlen & 0xFFFF {
-                    return Err(Error::Corrupt("saklanan blok uzunluğu"));
+                    return Err(Error::Corrupt(dil!("saklanan blok uzunluğu", "stored block length")));
                 }
                 if p + 4 + len > data.len() {
                     return Err(Error::Truncated);
@@ -293,7 +294,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
                 let hdist = b.bits(5)? as usize + 1;
                 let hclen = b.bits(4)? as usize + 4;
                 if hlit > 286 || hdist > 30 {
-                    return Err(Error::Corrupt("kod sayısı"));
+                    return Err(Error::Corrupt(dil!("kod sayısı", "code count")));
                 }
                 let mut cl = [0u8; 19];
                 for &i in CL_ORDER.iter().take(hclen) {
@@ -308,7 +309,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
                         0..=15 => (s as u8, 1),
                         16 => {
                             if i == 0 {
-                                return Err(Error::Corrupt("önceki uzunluk yok"));
+                                return Err(Error::Corrupt(dil!("önceki uzunluk yok", "no previous length")));
                             }
                             (lens[i - 1], 3 + b.bits(2)? as usize)
                         }
@@ -316,19 +317,19 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
                         _ => (0, 11 + b.bits(7)? as usize),
                     };
                     if i + rep > lens.len() {
-                        return Err(Error::Corrupt("kod uzunlukları taşıyor"));
+                        return Err(Error::Corrupt(dil!("kod uzunlukları taşıyor", "code lengths overflow")));
                     }
                     lens[i..i + rep].fill(val);
                     i += rep;
                 }
                 if lens[256] == 0 {
-                    return Err(Error::Corrupt("blok sonu kodu yok"));
+                    return Err(Error::Corrupt(dil!("blok sonu kodu yok", "end-of-block code missing")));
                 }
                 let lt = Table::new(&lens[..hlit])?;
                 let dt = Table::new(&lens[hlit..])?;
                 inflate_block(&mut b, &mut out, &lt, &dt, limit)?;
             }
-            _ => return Err(Error::Corrupt("geçersiz blok türü")),
+            _ => return Err(Error::Corrupt(dil!("geçersiz blok türü", "invalid block type"))),
         }
         if last == 1 {
             break;

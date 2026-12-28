@@ -8,6 +8,7 @@
 //! - sunucu 1.3'ü bildiği hâlde 1.2 seçerse (sürüm düşürme) bağlantı kesilir
 //! - yeniden el sıkışma ve oturum sürdürme yok
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -97,31 +98,31 @@ struct Hello {
 }
 
 fn parse_hello(body: &[u8], session_id: &[u8; 32], cfg: &Config) -> Result<Hello, Error> {
-    let bad = Error::Protocol("ServerHello çözümlenemedi");
+    let bad = Error::Protocol(dil!("ServerHello çözümlenemedi", "could not parse ServerHello"));
     let random: [u8; 32] = body.get(2..34).ok_or(bad.clone())?.try_into().unwrap();
     // TLS 1.3 bilen sunucu daha eskiye düştüyse araya giren biri var (RFC 8446 §4.1.3)
     let offered_13 = cfg.suites.iter().any(|&s| !is_v12(s));
     if offered_13 && matches!(&random[24..], b"DOWNGRD\x01" | b"DOWNGRD\x00") {
-        return Err(Error::Protocol("sürüm düşürme saldırısı algılandı"));
+        return Err(Error::Protocol(dil!("sürüm düşürme saldırısı algılandı", "downgrade attack detected")));
     }
     let sl = body[34] as usize;
     let sid = body.get(35..35 + sl).ok_or(bad.clone())?;
     if sid == session_id {
-        return Err(Error::Protocol("sunucu sunulmayan bir oturumu sürdürdü"));
+        return Err(Error::Protocol(dil!("sunucu sunulmayan bir oturumu sürdürdü", "the server resumed a session that was not offered")));
     }
     let suite = u16be(body, 35 + sl).ok_or(bad.clone())? as u16;
     if !is_v12(suite) || !cfg.suites.contains(&suite) {
-        return Err(Error::Protocol("sunucu sunulmayan bir şifre takımı seçti"));
+        return Err(Error::Protocol(dil!("sunucu sunulmayan bir şifre takımı seçti", "the server chose a cipher suite that was not offered")));
     }
     if body.get(37 + sl) != Some(&0) {
-        return Err(Error::Protocol("sunucu sıkıştırma istedi"));
+        return Err(Error::Protocol(dil!("sunucu sıkıştırma istedi", "the server asked for compression")));
     }
     let mut h = Hello { suite, random, ems: false, alpn: None };
     for (ty, d) in hello_exts(body).ok_or(bad)? {
         match ty {
             23 => h.ems = true,
             16 if d.len() > 3 => h.alpn = core::str::from_utf8(&d[3..]).ok().map(String::from),
-            0xff01 if d != [0] => return Err(Error::Protocol("renegotiation_info geçersiz")),
+            0xff01 if d != [0] => return Err(Error::Protocol(dil!("renegotiation_info geçersiz", "invalid renegotiation_info"))),
             _ => {}
         }
     }
@@ -214,15 +215,15 @@ pub(super) fn handshake<T: Transport>(
     };
     let mut msg = next(&mut transcript, rd)?;
     if msg[0] != HS_CERTIFICATE {
-        return Err(perr("sunucu sertifikası bekleniyordu"));
+        return Err(perr(dil!("sunucu sertifikası bekleniyordu", "server certificate expected")));
     }
-    let certs = parse_certs(&msg[4..]).ok_or(perr("Certificate çözümlenemedi"))?;
+    let certs = parse_certs(&msg[4..]).ok_or(perr(dil!("Certificate çözümlenemedi", "could not parse Certificate")))?;
     msg = next(&mut transcript, rd)?;
     let mut ocsp = None;
     if msg[0] == HS_CERTIFICATE_STATUS {
         let b = &msg[4..];
         if b.first() != Some(&1) || u24be(b, 1) != Some(b.len().saturating_sub(4)) {
-            return Err(perr("OCSP çözümlenemedi"));
+            return Err(perr(dil!("OCSP çözümlenemedi", "could not parse OCSP")));
         }
         ocsp = Some(b[4..].to_vec());
         msg = next(&mut transcript, rd)?;
@@ -231,9 +232,9 @@ pub(super) fn handshake<T: Transport>(
 
     // ServerKeyExchange: eğri türü (3: adlandırılmış), grup, nokta, imza
     if msg[0] != HS_SERVER_KEY_EXCHANGE {
-        return Err(perr("ServerKeyExchange bekleniyordu"));
+        return Err(perr(dil!("ServerKeyExchange bekleniyordu", "ServerKeyExchange expected")));
     }
-    let bad = perr("ServerKeyExchange çözümlenemedi");
+    let bad = perr(dil!("ServerKeyExchange çözümlenemedi", "could not parse ServerKeyExchange"));
     let b = &msg[4..];
     if b.first() != Some(&3) {
         return Err(bad);
@@ -248,9 +249,9 @@ pub(super) fn handshake<T: Transport>(
         let mut signed = client_random.to_vec();
         signed.extend_from_slice(&h.random);
         signed.extend_from_slice(&b[..4 + pl]);
-        let leaf = Certificate::parse(&certs[0]).ok_or(perr("sertifika yok"))?;
+        let leaf = Certificate::parse(&certs[0]).ok_or(perr(dil!("sertifika yok", "no certificate")))?;
         if !verify_params(&leaf, h.suite, scheme, &signed, sig) {
-            return Err(perr("sunucunun ServerKeyExchange imzası geçersiz"));
+            return Err(perr(dil!("sunucunun ServerKeyExchange imzası geçersiz", "the server's ServerKeyExchange signature is invalid")));
         }
     }
     let kx = match group {
@@ -258,23 +259,23 @@ pub(super) fn handshake<T: Transport>(
         GROUP_P256 => {
             let mut seed = [0u8; 40];
             rng(&mut seed);
-            KeyExchange::P256(ecdsa::ecdh_secret(Curve::P256, &seed).ok_or(perr("P-256 anahtarı üretilemedi"))?)
+            KeyExchange::P256(ecdsa::ecdh_secret(Curve::P256, &seed).ok_or(perr(dil!("P-256 anahtarı üretilemedi", "could not generate a P-256 key")))?)
         }
-        _ => return Err(perr("sunucu desteklenmeyen bir anahtar grubu istedi")),
+        _ => return Err(perr(dil!("sunucu desteklenmeyen bir anahtar grubu istedi", "the server asked for an unsupported key group"))),
     };
-    let premaster = kx.shared(point).ok_or(perr("geçersiz anahtar paylaşımı"))?;
+    let premaster = kx.shared(point).ok_or(perr(dil!("geçersiz anahtar paylaşımı", "invalid key share")))?;
 
     msg = next(&mut transcript, rd)?;
     let mut request = None;
     if msg[0] == HS_CERTIFICATE_REQUEST {
-        request = Some(parse_request(&msg[4..]).ok_or(perr("CertificateRequest çözümlenemedi"))?);
+        request = Some(parse_request(&msg[4..]).ok_or(perr(dil!("CertificateRequest çözümlenemedi", "could not parse CertificateRequest")))?);
         msg = next(&mut transcript, rd)?;
     }
     if msg[0] != HS_SERVER_HELLO_DONE || msg.len() != 4 {
-        return Err(perr("ServerHelloDone bekleniyordu"));
+        return Err(perr(dil!("ServerHelloDone bekleniyordu", "ServerHelloDone expected")));
     }
     if !hs.is_empty() {
-        return Err(perr("ServerHelloDone'dan sonra beklenmeyen veri"));
+        return Err(perr(dil!("ServerHelloDone'dan sonra beklenmeyen veri", "unexpected data after ServerHelloDone")));
     }
 
     // İstemci: [Certificate], ClientKeyExchange, [CertificateVerify], CCS, Finished
@@ -312,7 +313,7 @@ pub(super) fn handshake<T: Transport>(
         prf(hk, &premaster, "master secret", &randoms, 48)
     };
     if let Some(a) = auth {
-        let sig = a.sign_msg(&transcript, rng).ok_or(perr("istemci imzası üretilemedi"))?;
+        let sig = a.sign_msg(&transcript, rng).ok_or(perr(dil!("istemci imzası üretilemedi", "could not create the client signature")))?;
         let mut cv = a.scheme().to_be_bytes().to_vec();
         push_u16(&mut cv, sig.len());
         cv.extend_from_slice(&sig);
@@ -338,7 +339,7 @@ pub(super) fn handshake<T: Transport>(
     match rd.record()? {
         (CT_CCS, b) if b == [1] => {}
         (CT_ALERT, b) => return Err(Error::Alert(*b.get(1).unwrap_or(&0))),
-        _ => return Err(perr("ChangeCipherSpec bekleniyordu")),
+        _ => return Err(perr(dil!("ChangeCipherSpec bekleniyordu", "ChangeCipherSpec expected"))),
     }
     let mut got = Vec::new();
     while got.len() < 16 {
@@ -346,11 +347,11 @@ pub(super) fn handshake<T: Transport>(
         match decrypt(&mut read, ty, &b)? {
             (CT_HANDSHAKE, d) if !d.is_empty() => got.extend_from_slice(&d),
             (CT_ALERT, d) => return Err(Error::Alert(*d.get(1).unwrap_or(&0))),
-            _ => return Err(perr("sunucu Finished bekleniyordu")),
+            _ => return Err(perr(dil!("sunucu Finished bekleniyordu", "server Finished expected"))),
         }
     }
     if got != handshake_msg(HS_FINISHED, &prf(hk, &master, "server finished", &hk.digest(&transcript), 12)) {
-        return Err(perr("sunucu Finished doğrulanamadı"));
+        return Err(perr(dil!("sunucu Finished doğrulanamadı", "could not verify the server's Finished")));
     }
     Ok(Done {
         suite: h.suite,
@@ -372,7 +373,7 @@ fn read_message<T: Transport>(rd: &mut Reader<T>, hs: &mut Vec<u8>) -> Result<Ve
         if hs.len() >= 4 {
             let len = u24be(hs, 1).unwrap();
             if len > 1 << 18 {
-                return Err(Error::Protocol("el sıkışma iletisi çok büyük"));
+                return Err(Error::Protocol(dil!("el sıkışma iletisi çok büyük", "handshake message too large")));
             }
             if hs.len() >= 4 + len {
                 let m: Vec<u8> = hs.drain(..4 + len).collect();
@@ -386,7 +387,7 @@ fn read_message<T: Transport>(rd: &mut Reader<T>, hs: &mut Vec<u8>) -> Result<Ve
         match rd.record()? {
             (CT_HANDSHAKE, b) if !b.is_empty() => hs.extend_from_slice(&b),
             (CT_ALERT, b) => return Err(Error::Alert(*b.get(1).unwrap_or(&0))),
-            _ => return Err(Error::Protocol("el sıkışma sırasında beklenmeyen kayıt")),
+            _ => return Err(Error::Protocol(dil!("el sıkışma sırasında beklenmeyen kayıt", "unexpected record during the handshake"))),
         }
     }
 }

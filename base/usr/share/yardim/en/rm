@@ -1,0 +1,21 @@
+NAME
+    rm - deletes files and directories
+
+USAGE
+    rm [-r] [-f] [-v] path...
+
+DESCRIPTION
+    Deletes files. Directories are deleted only with `-r`, together with their
+    contents. Deleted files cannot be recovered.
+
+OPTIONS
+    -r, -R    delete directories with their contents
+    -f        no error for missing files
+    -v        print every path deleted
+
+EXAMPLES
+    rm old.txt
+    rm -rf /tmp/test
+
+SEE ALSO
+    rmdir, mv

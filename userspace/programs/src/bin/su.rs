@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use larp::process::Command;
 use larp::users;
@@ -34,11 +35,11 @@ fn main() -> i32 {
                 cmd = args.get(i).map(|s| String::from(*s));
             }
             "-h" | "--help" | "--yardım" => {
-                println!("kullanım: su [-] [kullanıcı] [-c komut]");
+                dil!(println!("kullanım: su [-] [kullanıcı] [-c komut]" => "usage: su [-] [user] [-c command]"));
                 return 0;
             }
             a if a.starts_with('-') => {
-                eprintln!("su: bilinmeyen seçenek: {a}");
+                dil!(eprintln!("su: bilinmeyen seçenek: {a}" => "su: unknown option: {a}"));
                 return 2;
             }
             a => target = String::from(a),
@@ -46,20 +47,20 @@ fn main() -> i32 {
         i += 1;
     }
     let Some(u) = users::user_by_name(&target) else {
-        eprintln!("su: {target}: böyle bir kullanıcı yok");
+        dil!(eprintln!("su: {target}: böyle bir kullanıcı yok" => "su: {target}: no such user"));
         return 1;
     };
     let c = users::creds();
     if c.euid != 0 {
-        eprintln!("su: setuid kök değil (kurulum hatası: chmod 4755 /bin/su)");
+        dil!(eprintln!("su: setuid kök değil (kurulum hatası: chmod 4755 /bin/su)" => "su: not setuid root (installation error: chmod 4755 /bin/su)"));
         return 1;
     }
     // Gerçek kimlik kök değilse hedefin parolası gerekir.
     if c.uid != 0 {
-        let Some(pw) = tty::read_password("Parola: ") else { return 1 };
+        let Some(pw) = tty::read_password(dil!("Parola: ", "Password: ")) else { return 1 };
         if !users::check_password(&u.name, &pw) {
             time::sleep_ms(1500);
-            eprintln!("su: kimlik doğrulama başarısız");
+            dil!(eprintln!("su: kimlik doğrulama başarısız" => "su: authentication failed"));
             return 1;
         }
     }

@@ -1,0 +1,17 @@
+NAME
+    hexdump - prints a file in hexadecimal
+
+USAGE
+    hexdump [-n bytes] [file]
+
+DESCRIPTION
+    Shows the bytes in hexadecimal with the printable characters beside them.
+
+OPTIONS
+    -n bytes   only the first N bytes
+
+EXAMPLES
+    hexdump -n 64 /bin/hello
+
+SEE ALSO
+    cat

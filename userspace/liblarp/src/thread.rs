@@ -9,6 +9,7 @@
 //! yığını çekirdek bırakır. `join` için çekirdek, iş parçacığı tamamen
 //! bittiğinde durum sözcüğünü sıfırlayıp futex ile uyandırır.
 
+use crate::dil;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::cell::UnsafeCell;
@@ -60,7 +61,7 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    Builder::new().spawn(f).expect("iş parçacığı başlatılamadı")
+    Builder::new().spawn(f).expect(dil!("iş parçacığı başlatılamadı", "could not start the thread"))
 }
 
 /// Yığın boyutu ayarlanabilen başlatıcı
@@ -138,7 +139,7 @@ impl<T> JoinHandle<T> {
         }
         // İş parçacığının bıraktığı başvuru
         unsafe { drop(Arc::from_raw(self.thread_ref)) };
-        unsafe { (*p.result.get()).take().expect("iş parçacığı sonuç üretmedi") }
+        unsafe { (*p.result.get()).take().expect(dil!("iş parçacığı sonuç üretmedi", "the thread produced no result")) }
     }
 
     /// İş parçacığı bitti mi?

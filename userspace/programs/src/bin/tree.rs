@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, fs, println};
 
 larp::main!(main);
@@ -34,6 +35,6 @@ fn main() -> i32 {
     println!("\x1b[1;34m{root}\x1b[0m");
     let mut counts = (0, 0);
     walk(root, "", a.has('a'), 0, max, &mut counts);
-    println!("\n{} dizin, {} dosya", counts.0, counts.1);
+    dil!(println!("\n{} dizin, {} dosya" => "\n{} directories, {} files", counts.0, counts.1));
     0
 }

@@ -1,5 +1,6 @@
 //! X.509 sertifikaları: ayrıştırma, imza zinciri, geçerlilik ve ad denetimi.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -284,16 +285,16 @@ pub enum ChainError {
 impl core::fmt::Display for ChainError {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         match self {
-            ChainError::Empty => write!(f, "sunucu sertifika göndermedi"),
-            ChainError::Parse => write!(f, "sertifika çözümlenemedi"),
-            ChainError::Expired(n) => write!(f, "sertifikanın süresi dolmuş: {n}"),
-            ChainError::NotYetValid(n) => write!(f, "sertifika henüz geçerli değil: {n} (saat doğru mu?)"),
-            ChainError::NameMismatch(n) => write!(f, "sertifika bu ad için değil: {n}"),
-            ChainError::UnknownIssuer(n) => write!(f, "güvenilmeyen düzenleyici: {n}"),
-            ChainError::BadSignature(n) => write!(f, "sertifika imzası geçersiz: {n}"),
-            ChainError::TooLong => write!(f, "sertifika zinciri çok uzun"),
-            ChainError::Revoked(n) => write!(f, "sertifika iptal edilmiş (OCSP): {n}"),
-            ChainError::BadOcsp(m) => write!(f, "OCSP yanıtı geçersiz: {m}"),
+            ChainError::Empty => dil!(write!(f, "sunucu sertifika göndermedi" => "the server sent no certificate")),
+            ChainError::Parse => dil!(write!(f, "sertifika çözümlenemedi" => "could not parse the certificate")),
+            ChainError::Expired(n) => dil!(write!(f, "sertifikanın süresi dolmuş: {n}" => "the certificate has expired: {n}")),
+            ChainError::NotYetValid(n) => dil!(write!(f, "sertifika henüz geçerli değil: {n} (saat doğru mu?)" => "the certificate is not valid yet: {n} (is the clock right?)")),
+            ChainError::NameMismatch(n) => dil!(write!(f, "sertifika bu ad için değil: {n}" => "the certificate is not for this name: {n}")),
+            ChainError::UnknownIssuer(n) => dil!(write!(f, "güvenilmeyen düzenleyici: {n}" => "untrusted issuer: {n}")),
+            ChainError::BadSignature(n) => dil!(write!(f, "sertifika imzası geçersiz: {n}" => "invalid certificate signature: {n}")),
+            ChainError::TooLong => dil!(write!(f, "sertifika zinciri çok uzun" => "the certificate chain is too long")),
+            ChainError::Revoked(n) => dil!(write!(f, "sertifika iptal edilmiş (OCSP): {n}" => "the certificate has been revoked (OCSP): {n}")),
+            ChainError::BadOcsp(m) => dil!(write!(f, "OCSP yanıtı geçersiz: {m}" => "invalid OCSP response: {m}")),
         }
     }
 }
@@ -409,24 +410,24 @@ pub fn find_issuer(leaf: &Certificate, chain: &[&[u8]], roots: &[Vec<u8>]) -> Op
 /// denetlenmez: imzayı düzenleyici attığı için seri numarası yeterlidir.)
 pub fn verify_ocsp(resp: &[u8], leaf: &Certificate, issuer: &Certificate, now: u64) -> Result<(), ChainError> {
     let bad = ChainError::BadOcsp;
-    let mut top = Reader::new(resp).expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
-    let status = top.expect(0x0a).ok_or(bad("çözümlenemedi"))?;
+    let mut top = Reader::new(resp).expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
+    let status = top.expect(0x0a).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
     if status.value != [0] {
-        return Err(bad("yanıtlayıcı başarısız durum döndü"));
+        return Err(bad(dil!("yanıtlayıcı başarısız durum döndü", "the responder returned a failure status")));
     }
-    let rb = top.expect(0xa0).ok_or(bad("yanıt gövdesi yok"))?;
-    let mut rb = rb.reader().expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
-    rb.expect(der::OID).ok_or(bad("çözümlenemedi"))?;
-    let basic = rb.expect(der::OCTET_STRING).ok_or(bad("çözümlenemedi"))?;
-    let mut b = Reader::new(basic.value).expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
-    let tbs = b.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?;
-    let alg_oid = b.expect(der::SEQUENCE).and_then(|a| a.reader().expect(der::OID)).ok_or(bad("çözümlenemedi"))?;
-    let sig = b.expect(der::BIT_STRING).and_then(|s| s.bit_string()).ok_or(bad("çözümlenemedi"))?;
-    let alg = sig_alg(alg_oid.value).ok_or(bad("desteklenmeyen imza algoritması"))?;
+    let rb = top.expect(0xa0).ok_or(bad(dil!("yanıt gövdesi yok", "no response body")))?;
+    let mut rb = rb.reader().expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
+    rb.expect(der::OID).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+    let basic = rb.expect(der::OCTET_STRING).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+    let mut b = Reader::new(basic.value).expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
+    let tbs = b.expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+    let alg_oid = b.expect(der::SEQUENCE).and_then(|a| a.reader().expect(der::OID)).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+    let sig = b.expect(der::BIT_STRING).and_then(|s| s.bit_string()).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+    let alg = sig_alg(alg_oid.value).ok_or(bad(dil!("desteklenmeyen imza algoritması", "unsupported signature algorithm")))?;
     // İmzalayan: düzenleyicinin kendisi ya da yanıttaki yetkili yanıtlayıcı sertifikası
     let mut signed = issuer.key.as_ref().is_some_and(|k| verify_sig(k, alg, tbs.raw, sig));
     if !signed && let Some(certs) = b.optional(0xa0) {
-        let mut list = certs.reader().expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+        let mut list = certs.reader().expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
         while let Some(c) = list.next() {
             if let Some(rc) = Certificate::parse(c.raw)
                 && rc.ocsp_signing
@@ -442,42 +443,42 @@ pub fn verify_ocsp(resp: &[u8], leaf: &Certificate, issuer: &Certificate, now: u
         }
     }
     if !signed {
-        return Err(bad("imza doğrulanamadı"));
+        return Err(bad(dil!("imza doğrulanamadı", "could not verify the signature")));
     }
     let mut t = tbs.reader();
     t.optional(0xa0); // sürüm
-    t.next().ok_or(bad("çözümlenemedi"))?; // responderID
-    t.expect(der::GEN_TIME).ok_or(bad("çözümlenemedi"))?; // producedAt
-    let mut responses = t.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+    t.next().ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?; // responderID
+    t.expect(der::GEN_TIME).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?; // producedAt
+    let mut responses = t.expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
     while let Some(single) = responses.next() {
         let mut sr = single.reader();
-        let mut cert_id = sr.expect(der::SEQUENCE).ok_or(bad("çözümlenemedi"))?.reader();
+        let mut cert_id = sr.expect(der::SEQUENCE).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?.reader();
         cert_id.next();
         cert_id.next();
         cert_id.next();
-        let serial = cert_id.expect(der::INTEGER).ok_or(bad("çözümlenemedi"))?;
+        let serial = cert_id.expect(der::INTEGER).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
         if serial.value != leaf.serial {
             continue;
         }
-        let status = sr.next().ok_or(bad("çözümlenemedi"))?;
-        let this_update = sr.expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad("çözümlenemedi"))?;
+        let status = sr.next().ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
+        let this_update = sr.expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
         // Saat kaymasına 5 dakika pay
         if this_update > now + 300 {
-            return Err(bad("yanıt gelecekten"));
+            return Err(bad(dil!("yanıt gelecekten", "the response is from the future")));
         }
         if let Some(next) = sr.optional(0xa0) {
-            let nu = next.reader().expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad("çözümlenemedi"))?;
+            let nu = next.reader().expect(der::GEN_TIME).and_then(|t| der::time(&t)).ok_or(bad(dil!("çözümlenemedi", "could not be parsed")))?;
             if nu + 300 < now {
-                return Err(bad("yanıtın süresi dolmuş"));
+                return Err(bad(dil!("yanıtın süresi dolmuş", "the response has expired")));
             }
         }
         return match status.tag {
             0x80 => Ok(()),
             0xa1 => Err(ChainError::Revoked(leaf.subject_name())),
-            _ => Err(bad("durum bilinmiyor")),
+            _ => Err(bad(dil!("durum bilinmiyor", "unknown status"))),
         };
     }
-    Err(bad("yanıtta bu sertifika yok"))
+    Err(bad(dil!("yanıtta bu sertifika yok", "the response does not cover this certificate")))
 }
 
 /// DER öğesi: etiket, uzunluk, içerik

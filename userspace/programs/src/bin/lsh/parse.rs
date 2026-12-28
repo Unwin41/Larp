@@ -16,6 +16,7 @@
 //!   (`ad() { … }`, `function ad { … }`)
 //! - `#` yorumları, `*`, `?`, `[a-z]` jokerleri
 
+use larp::dil;
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -530,7 +531,7 @@ impl Lexer {
                 // Belge içi metnin ayracı
                 here_next = false;
                 if is_op_char(c) {
-                    return Err(Error::Syntax(String::from("`<<` sonrasında ayraç bekleniyordu")));
+                    return Err(Error::Syntax(String::from(dil!("`<<` sonrasında ayraç bekleniyordu", "delimiter expected after `<<`"))));
                 }
                 let w = self.word()?;
                 let quoted = w.parts.iter().any(|p| matches!(p, Part::Lit(_, true)));
@@ -630,7 +631,7 @@ impl Lexer {
             out.push((tok, start, self.i));
         }
         if here_next {
-            return Err(Error::Syntax(String::from("`<<` sonrasında ayraç bekleniyordu")));
+            return Err(Error::Syntax(String::from(dil!("`<<` sonrasında ayraç bekleniyordu", "delimiter expected after `<<`"))));
         }
         if !self.pending_here.is_empty() {
             return Err(Error::Incomplete);
@@ -764,7 +765,7 @@ fn heredoc_word(body: &str) -> Result<Word, Error> {
 /// `${…}` içeriğini çözümler.
 fn parse_param(body: &str, quoted: bool) -> Result<Part, Error> {
     let chars: Vec<char> = body.chars().collect();
-    let bad = || Error::Syntax(format!("${{{body}}}: geçersiz genişletme"));
+    let bad = || Error::Syntax(dil!(format!("${{{body}}}: geçersiz genişletme" => "${{{body}}}: invalid expansion")));
     let sub_word = |s: &[char]| -> Result<Word, Error> {
         let text: String = s.iter().collect();
         let mut lx = Lexer::new(&text);
@@ -904,7 +905,7 @@ impl Parser {
     fn unexpected(&self) -> Error {
         match self.peek() {
             None => Error::Incomplete,
-            Some(t) => Error::Syntax(format!("beklenmeyen {}", describe(t))),
+            Some(t) => Error::Syntax(dil!(format!("beklenmeyen {}" => "unexpected {}", describe(t)))),
         }
     }
 
@@ -915,7 +916,7 @@ impl Parser {
         } else if self.peek().is_none() {
             Err(Error::Incomplete)
         } else {
-            Err(Error::Syntax(format!("`{kw}` bekleniyordu, {} geldi", describe(self.peek().unwrap()))))
+            Err(Error::Syntax(dil!(format!("`{kw}` bekleniyordu, {} geldi" => "expected `{kw}`, got {}", describe(self.peek().unwrap())))))
         }
     }
 
@@ -926,7 +927,7 @@ impl Parser {
         } else if self.peek().is_none() {
             Err(Error::Incomplete)
         } else {
-            Err(Error::Syntax(format!("`{op}` bekleniyordu, {} geldi", describe(self.peek().unwrap()))))
+            Err(Error::Syntax(dil!(format!("`{op}` bekleniyordu, {} geldi" => "expected `{op}`, got {}", describe(self.peek().unwrap())))))
         }
     }
 
@@ -1008,7 +1009,7 @@ impl Parser {
                     out.push(Redir { fd, op, target });
                 }
                 None => return Err(Error::Incomplete),
-                Some(_) => return Err(Error::Syntax(String::from("yönlendirmeden sonra dosya adı bekleniyordu"))),
+                Some(_) => return Err(Error::Syntax(String::from(dil!("yönlendirmeden sonra dosya adı bekleniyordu", "file name expected after a redirection")))),
             }
         }
         Ok(())
@@ -1063,7 +1064,7 @@ impl Parser {
                     self.func_body(name, start)?
                 }
                 Some(k) if matches!(k, "then" | "elif" | "else" | "fi" | "do" | "done" | "esac" | "}" | "in") => {
-                    return Err(Error::Syntax(format!("beklenmeyen `{k}`")));
+                    return Err(Error::Syntax(dil!(format!("beklenmeyen `{k}`" => "unexpected `{k}`"))));
                 }
                 Some(name)
                     if matches!(self.peek_at(1), Some(Tok::Op("(")))
@@ -1071,7 +1072,7 @@ impl Parser {
                 {
                     let name = String::from(name);
                     if !is_name(&name) && name.contains(['/', '=']) {
-                        return Err(Error::Syntax(format!("`{name}`: geçersiz işlev adı")));
+                        return Err(Error::Syntax(dil!(format!("`{name}`: geçersiz işlev adı" => "`{name}`: invalid function name"))));
                     }
                     self.i += 3;
                     self.func_body(name, start)?
@@ -1079,7 +1080,7 @@ impl Parser {
                 _ => return self.simple(start),
             },
             Some(Tok::Redir(..)) => return self.simple(start),
-            Some(t) => return Err(Error::Syntax(format!("beklenmeyen {}", describe(&t)))),
+            Some(t) => return Err(Error::Syntax(dil!(format!("beklenmeyen {}" => "unexpected {}", describe(&t))))),
         };
         let mut redirs = Vec::new();
         if !matches!(kind, CmdKind::Func { .. }) {
@@ -1092,7 +1093,7 @@ impl Parser {
         self.skip_newlines();
         let body = self.command()?;
         if matches!(body.kind, CmdKind::Simple { .. } | CmdKind::Func { .. }) {
-            return Err(Error::Syntax(String::from("işlev gövdesi bileşik komut olmalı ({ … })")));
+            return Err(Error::Syntax(String::from(dil!("işlev gövdesi bileşik komut olmalı ({ … })", "a function body must be a compound command ({ … })"))));
         }
         let _ = start;
         Ok(CmdKind::Func { name, body: Rc::new(body) })
@@ -1127,7 +1128,7 @@ impl Parser {
             self.i += 1;
             let parts: Vec<&str> = s.split(';').collect();
             if parts.len() != 3 {
-                return Err(Error::Syntax(String::from("for ((başlangıç; koşul; adım)) bekleniyordu")));
+                return Err(Error::Syntax(String::from(dil!("for ((başlangıç; koşul; adım)) bekleniyordu", "expected for ((start; condition; step))"))));
             }
             if self.is_op(";") {
                 self.i += 1;
@@ -1146,7 +1147,7 @@ impl Parser {
         let var = match self.peek() {
             Some(Tok::Word(w)) if w.bare().is_some_and(is_name) => String::from(w.bare().unwrap()),
             None => return Err(Error::Incomplete),
-            _ => return Err(Error::Syntax(String::from("for: değişken adı bekleniyordu"))),
+            _ => return Err(Error::Syntax(String::from(dil!("for: değişken adı bekleniyordu", "for: variable name expected")))),
         };
         self.i += 1;
         self.skip_newlines();
@@ -1270,11 +1271,11 @@ fn describe(t: &Tok) -> String {
     match t {
         Tok::Word(w) => match w.plain() {
             Some(p) => format!("`{p}`"),
-            None => String::from("sözcük"),
+            None => String::from(dil!("sözcük", "word")),
         },
         Tok::Op(o) => format!("`{o}`"),
-        Tok::Newline => String::from("satır sonu"),
-        Tok::Redir(..) => String::from("yönlendirme"),
+        Tok::Newline => String::from(dil!("satır sonu", "end of line")),
+        Tok::Redir(..) => String::from(dil!("yönlendirme", "redirection")),
         Tok::Arith(_) => String::from("`((`"),
     }
 }

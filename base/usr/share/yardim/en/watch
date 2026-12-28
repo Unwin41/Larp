@@ -1,0 +1,22 @@
+NAME
+    watch - runs a command repeatedly
+
+USAGE
+    watch [-n seconds] [-t] [-d] [-g] command...
+
+DESCRIPTION
+    Runs the command at intervals and refreshes its output on the screen; quit
+    with Ctrl+C. The top line shows the interval, the command and the time.
+
+OPTIONS
+    -n seconds  interval (default 2, decimals allowed: 0.5)
+    -t          no title line
+    -d          highlight characters that changed
+    -g          exit when the output changes
+
+EXAMPLES
+    watch -n 1 free
+    watch -d 'ls -l /tmp'
+
+SEE ALSO
+    top

@@ -1,0 +1,14 @@
+NAME
+    sleep - waits
+
+USAGE
+    sleep seconds
+
+DESCRIPTION
+    Waits for the given time, which can have decimals.
+
+EXAMPLES
+    sleep 1.5
+
+SEE ALSO
+    watch

@@ -1,0 +1,15 @@
+NAME
+    stat - shows information about a file
+
+USAGE
+    stat path...
+
+DESCRIPTION
+    Shows the type, size, permissions, owner, inode number, number of links and
+    time stamps of a file.
+
+EXAMPLES
+    stat /etc/passwd
+
+SEE ALSO
+    ls, du

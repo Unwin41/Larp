@@ -18,6 +18,7 @@ mod girdi;
 mod icsayfa;
 mod sayfa;
 
+use larp::dil;
 use alloc::collections::BTreeMap;
 use core::sync::atomic::Ordering;
 
@@ -110,7 +111,7 @@ impl Tab {
         match (self.entry(), &self.load) {
             (Some(e), _) => &e.title,
             (None, Some(l)) => &l.url.host,
-            _ => "Yeni sekme",
+            _ => dil!("Yeni sekme", "New tab"),
         }
     }
 
@@ -216,13 +217,13 @@ struct Browser {
 fn allowed(from: Option<&Url>, to: &Url) -> Result<(), String> {
     let internal = from.is_none_or(|f| f.scheme == SCHEME);
     if to.scheme == SCHEME && !internal {
-        return Err("Web sayfaları tarayıcının iç sayfalarını açamaz.".to_string());
+        return Err(dil!("Web sayfaları tarayıcının iç sayfalarını açamaz.", "Web pages cannot open the browser's internal pages.").to_string());
     }
     if to.scheme == "file" && !internal && from.is_some_and(|f| f.scheme != "file") {
-        return Err("Web sayfaları yerel dosyalara bağlanamaz; adresi adres çubuğuna yazabilirsiniz.".to_string());
+        return Err(dil!("Web sayfaları yerel dosyalara bağlanamaz; adresi adres çubuğuna yazabilirsiniz.", "Web pages cannot link to local files; you can type the address into the address bar.").to_string());
     }
     if !to.is_http() && !matches!(to.scheme.as_str(), "file" | "data" | SCHEME) {
-        return Err(format!("Desteklenmeyen adres türü: {}:", to.scheme));
+        return Err(dil!(format!("Desteklenmeyen adres türü: {}:" => "Unsupported address type: {}:", to.scheme)));
     }
     Ok(())
 }
@@ -240,10 +241,10 @@ impl Browser {
             downloads: Vec::new(),
             marks: bookmarks(),
             next_doc: 1,
-            addr: TextInput::new("Adres ya da aranacak sözcükler"),
+            addr: TextInput::new(dil!("Adres ya da aranacak sözcükler", "Address or words to search for")),
             suggest: None,
             suggested: Vec::new(),
-            find: TextInput::new("Sayfada bul"),
+            find: TextInput::new(dil!("Sayfada bul", "Find in page")),
             finding: false,
             bar: ScrollBar::new(),
             menu: Menu::new(Vec::new()),
@@ -453,7 +454,7 @@ impl Browser {
 
     fn write_marks(&mut self) {
         if let Err(e) = save_bookmarks(&self.marks) {
-            self.say(format!("Yer imleri yazılamadı: {e}"));
+            self.say(dil!(format!("Yer imleri yazılamadı: {e}" => "Could not write the bookmarks: {e}")));
         }
     }
 
@@ -565,7 +566,7 @@ impl Browser {
         let t = self.cur;
         let Some(e) = self.tab().entry() else { return };
         if e.body.is_some() && !sure {
-            self.modal = Modal::Ask(MessageBox::new("Form yeniden gönderilsin mi?", "Bu sayfa bir form gönderilerek açıldı. Yenilemek aynı bilgileri bir kez daha gönderir.", &["Gönder", "Vazgeç"]), After::Reload);
+            self.modal = Modal::Ask(MessageBox::new(dil!("Form yeniden gönderilsin mi?", "Submit the form again?"), dil!("Bu sayfa bir form gönderilerek açıldı. Yenilemek aynı bilgileri bir kez daha gönderir.", "This page was opened by submitting a form. Reloading sends the same information once more."), &[dil!("Gönder", "Send"), dil!("Vazgeç", "Cancel")]), After::Reload);
             self.dirty = true;
             return;
         }
@@ -604,11 +605,11 @@ impl Browser {
         match self.marks.iter().position(|(m, _)| *m == u) {
             Some(i) => {
                 self.marks.remove(i);
-                self.say("Yer imi silindi");
+                self.say(dil!("Yer imi silindi", "Bookmark removed"));
             }
             None => {
                 self.marks.push((u, t));
-                self.say("Yer imlerine eklendi");
+                self.say(dil!("Yer imlerine eklendi", "Added to bookmarks"));
             }
         }
         self.write_marks();
@@ -630,9 +631,9 @@ impl Browser {
             Ok(()) => {
                 self.downloads.retain(|(p, _)| p != path);
                 self.downloads.push((path.to_string(), data.len()));
-                self.say(format!("Kaydedildi: {path} ({})", gui::app::human(data.len() as u64)));
+                self.say(dil!(format!("Kaydedildi: {path} ({})" => "Saved: {path} ({})", gui::app::human(data.len() as u64))));
             }
-            Err(e) => self.modal = Modal::Info(MessageBox::new("Kaydedilemedi", &format!("{path}: {e}"), &["Tamam"])),
+            Err(e) => self.modal = Modal::Info(MessageBox::new(dil!("Kaydedilemedi", "Could not save"), &format!("{path}: {e}"), &[dil!("Tamam", "OK")])),
         }
     }
 
@@ -646,7 +647,7 @@ impl Browser {
     fn download(&mut self, url: Url) {
         let from = self.doc().map(|d| d.url.clone());
         if url.scheme == SCHEME {
-            return self.say("İç sayfalar kaydedilemez");
+            return self.say(dil!("İç sayfalar kaydedilemez", "Internal pages cannot be saved"));
         }
         if let Err(e) = allowed(from.as_ref(), &url) {
             return self.say(e);
@@ -839,22 +840,22 @@ impl Browser {
         self.store.forget_scaled();
         self.relayout();
         self.tabs[t].goal = None;
-        self.say(format!("Yakınlaştırma: %{}", ZOOMS[self.zoom]));
+        self.say(dil!(format!("Yakınlaştırma: %{}" => "Zoom: {}%", ZOOMS[self.zoom])));
     }
 
     // ───────────────────────────── Formlar ─────────────────────────────
 
     fn submit(&mut self, form: Option<usize>, button: Option<usize>) {
-        let Some(id) = form else { return self.say("Bu düğme bir forma bağlı değil") };
+        let Some(id) = form else { return self.say(dil!("Bu düğme bir forma bağlı değil", "This button does not belong to a form")) };
         let Some(page) = self.tab().entry().map(|e| e.url.clone()) else { return };
         let Some(d) = self.doc() else { return };
         let Some(s) = larp::web::form::submit(&d.tree, &d.fields, id, button, &d.base, &page) else {
-            return self.say("Formun adresi geçersiz");
+            return self.say(dil!("Formun adresi geçersiz", "The form's address is invalid"));
         };
         let secret = d.fields.iter().any(|f| f.form == form && f.kind == FieldKind::Password && !f.value.is_empty());
         if secret && s.url.scheme == "http" {
-            let text = format!("Parola {} sunucusuna şifrelenmeden gidecek; aradaki herkes okuyabilir.", s.url.host);
-            self.modal = Modal::Ask(MessageBox::new("Parola şifresiz gönderilsin mi?", &text, &["Vazgeç", "Yine de gönder"]), After::Submit(s));
+            let text = dil!(format!("Parola {} sunucusuna şifrelenmeden gidecek; aradaki herkes okuyabilir." => "The password will be sent to {} without encryption; anyone in between can read it.", s.url.host));
+            self.modal = Modal::Ask(MessageBox::new(dil!("Parola şifresiz gönderilsin mi?", "Send the password unencrypted?"), &text, &[dil!("Vazgeç", "Cancel"), dil!("Yine de gönder", "Send anyway")]), After::Submit(s));
             self.dirty = true;
             return;
         }
@@ -874,7 +875,7 @@ impl Browser {
         l.set_items(
             f.choices
                 .iter()
-                .map(|c| ListItem::new(&format!("{}{}", if multiple && c.selected { "✓ " } else { "" }, c.label)).detail(if c.disabled { "kapalı" } else { "" }))
+                .map(|c| ListItem::new(&format!("{}{}", if multiple && c.selected { "✓ " } else { "" }, c.label)).detail(if c.disabled { dil!("kapalı", "off") } else { "" }))
                 .collect(),
         );
         l.focused = true;
@@ -886,7 +887,7 @@ impl Browser {
 
 impl App for Browser {
     fn title(&self) -> String {
-        format!("{} — Tarayıcı", self.tab().title())
+        dil!(format!("{} — Tarayıcı" => "{} — Browser", self.tab().title()))
     }
 
     fn icon(&self) -> Icon {
@@ -989,7 +990,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("c");
     if a.help_requested() {
-        cli::usage("[-c KÖKLER.pem] [ADRES | DOSYA | DİZİN]…\n  Grafik web tarayıcısı; her adres bir sekmede açılır.\n  -c  ek güvenilen kök sertifikalar (PEM)\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)");
+        cli::usage(dil!("[-c KÖKLER.pem] [ADRES | DOSYA | DİZİN]…\n  Grafik web tarayıcısı; her adres bir sekmede açılır.\n  -c  ek güvenilen kök sertifikalar (PEM)\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)", "[-c ROOTS.pem] [ADDRESS | FILE | DIRECTORY]…\n  Graphical web browser; each address opens in a tab.\n  -c  extra trusted root certificates (PEM)\n  --guvensiz  do not verify certificates (for testing only)"));
         return 0;
     }
     let loader = match Loader::new(a.has_long("guvensiz"), a.value('c')) {

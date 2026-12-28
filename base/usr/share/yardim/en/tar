@@ -1,0 +1,38 @@
+NAME
+    tar - makes, extracts and lists archives
+
+USAGE
+    tar -c|-x|-t [-v] [-z] [-f archive] [-C directory] [-k] [-O] [--strip-components=N] [--exclude=pattern] [file...]
+
+DESCRIPTION
+    Works with archives in ustar format. Directories are added with their
+    contents, symbolic links are stored as links, and permissions, ownership
+    and times are kept. Archives compressed with gzip (`.tar.gz`, `.tgz`) are
+    recognized when extracting and listing; a new archive whose name ends in
+    `.gz` is compressed automatically.
+
+    For safety a leading `/` is removed from paths in the archive and entries
+    with `..` are not extracted. The dash of the first argument is optional:
+    `tar xzf a.tgz`.
+
+OPTIONS
+    -c           make a new archive
+    -x           extract
+    -t           list the contents
+    -v           print the files (with -t: detailed list)
+    -z           compress / expand with gzip
+    -f archive   archive file (missing or -: standard input/output)
+    -C directory extract into, or take files from, this directory
+    -k           do not overwrite existing files
+    -O           extract to standard output instead of the disk
+    --strip-components=N   drop the first N parts of the paths
+    --exclude=pattern      skip files matching the pattern
+
+EXAMPLES
+    tar -czf backup.tar.gz documents/
+    tar -tvf backup.tar.gz
+    tar -xzf backup.tar.gz -C /tmp
+    tar -xf archive.tar documents/notes.txt
+
+SEE ALSO
+    gzip, cp

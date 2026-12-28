@@ -1,0 +1,14 @@
+NAME
+    swapoff - turns swap space off
+
+USAGE
+    swapoff device|file ...
+
+DESCRIPTION
+    Turns swap space off; its pages are read back into memory first (enough free memory is needed).
+
+EXAMPLES
+    swapoff /mnt/vdb/swap
+
+SEE ALSO
+    swapon

@@ -1,0 +1,12 @@
+NAME
+    izleyici - desktop system monitor
+
+USAGE
+    izleyici
+
+DESCRIPTION
+    Shows processor and memory usage as graphs and the processes as a table.
+    The selected process can be ended.
+
+SEE ALSO
+    masa, top, ps, kill

@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -61,7 +62,7 @@ fn process(path: Option<&str>, o: &Opts) -> i32 {
         None => io::read_to_end(io::STDIN),
         Some(p) => {
             if fs::is_dir(p) {
-                cli::error(larp::format_args!("{p}: bir dizin; atlandı"));
+                cli::error(dil!(larp::format!("{p}: bir dizin; atlandı" => "{p}: is a directory; skipped")));
                 return 1;
             }
             fs::read(p)
@@ -77,7 +78,7 @@ fn process(path: Option<&str>, o: &Opts) -> i32 {
 
     if o.list {
         if !deflate::is_gzip(&data) || data.len() < 18 {
-            cli::error(larp::format_args!("{shown}: gzip biçiminde değil"));
+            cli::error(dil!(larp::format!("{shown}: gzip biçiminde değil" => "{shown}: not in gzip format")));
             return 1;
         }
         let n = data.len();
@@ -97,7 +98,7 @@ fn process(path: Option<&str>, o: &Opts) -> i32 {
         };
         if o.test {
             if o.verbose {
-                larp::eprintln!("{shown}: tamam");
+                dil!(larp::eprintln!("{shown}: tamam" => "{shown}: OK"));
             }
             return 0;
         }
@@ -105,7 +106,7 @@ fn process(path: Option<&str>, o: &Opts) -> i32 {
             Some(p) if !o.stdout => match strip_suffix(p) {
                 Some(t) => Some(t),
                 None => {
-                    cli::error(larp::format_args!("{p}: bilinmeyen sonek; atlandı"));
+                    cli::error(dil!(larp::format!("{p}: bilinmeyen sonek; atlandı" => "{p}: unknown suffix; skipped")));
                     return 1;
                 }
             },
@@ -115,7 +116,7 @@ fn process(path: Option<&str>, o: &Opts) -> i32 {
     }
 
     if path.is_some() && !o.force && !o.stdout && strip_suffix(path.unwrap()).is_some() {
-        cli::error(larp::format_args!("{shown}: zaten .gz soneki var; atlandı"));
+        cli::error(dil!(larp::format!("{shown}: zaten .gz soneki var; atlandı" => "{shown}: already has a .gz suffix; skipped")));
         return 1;
     }
     let (name, mtime) = match path {
@@ -138,13 +139,13 @@ fn finish(src: Option<&str>, target: Option<String>, out: &[u8], before: usize, 
     match target {
         None => {
             if let Err(e) = io::write_all(io::STDOUT, out) {
-                cli::error(larp::format_args!("yazılamadı: {e}"));
+                cli::error(dil!(larp::format!("yazılamadı: {e}" => "could not write: {e}")));
                 return 1;
             }
         }
         Some(t) => {
             if fs::exists(&t) && !o.force {
-                cli::error(larp::format_args!("{t}: zaten var; atlandı (üzerine yazmak için -f)"));
+                cli::error(dil!(larp::format!("{t}: zaten var; atlandı (üzerine yazmak için -f)" => "{t}: already exists; skipped (use -f to overwrite)")));
                 return 1;
             }
             if let Err(e) = fs::write(&t, out) {
@@ -162,7 +163,7 @@ fn finish(src: Option<&str>, target: Option<String>, out: &[u8], before: usize, 
             }
             if o.verbose {
                 let (orig, comp) = if compress { (before, after) } else { (after, before) };
-                larp::eprintln!("{shown}:\t{} -- {} olarak değiştirildi", ratio(orig, comp), t);
+                dil!(larp::eprintln!("{shown}:\t{} -- {} olarak değiştirildi" => "{shown}:\t{} -- replaced with {}", ratio(orig, comp), t));
             }
         }
     }
@@ -202,8 +203,8 @@ fn main() -> i32 {
             "--best" => o.level = 9,
             "--no-name" => o.no_name = true,
             "--help" => {
-                cli::usage("[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [dosya...]");
-                larp::println!("Ayrıca: gunzip (= gzip -d), zcat (= gzip -dc)");
+                cli::usage(dil!("[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [dosya...]", "[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [file...]"));
+                dil!(larp::println!("Ayrıca: gunzip (= gzip -d), zcat (= gzip -dc)" => "Also: gunzip (= gzip -d), zcat (= gzip -dc)"));
                 return 0;
             }
             _ => {
@@ -220,22 +221,22 @@ fn main() -> i32 {
                         'N' => o.no_name = false,
                         'q' => o.verbose = false,
                         'h' => {
-                            cli::usage("[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [dosya...]");
+                            cli::usage(dil!("[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [dosya...]", "[-d] [-c] [-k] [-f] [-t] [-l] [-v] [-1..-9] [file...]"));
                             return 0;
                         }
                         d @ '0'..='9' => o.level = d as u32 - '0' as u32,
-                        _ => cli::fail(larp::format_args!("-{c}: bilinmeyen seçenek")),
+                        _ => cli::fail(dil!(larp::format!("-{c}: bilinmeyen seçenek" => "-{c}: unknown option"))),
                     }
                 }
             }
         }
     }
     if o.list {
-        larp::println!("{:>12} {:>12} {:>7} {}", "sıkışık", "özgün", "oran", "ad");
+        larp::println!("{:>12} {:>12} {:>7} {}", dil!("sıkışık", "compressed"), dil!("özgün", "original"), dil!("oran", "ratio"), dil!("ad", "name"));
     }
     if files.is_empty() {
         if !o.decompress && !o.test && !o.list && larp::tty::is_tty(io::STDOUT) && !o.force {
-            cli::fail("sıkıştırılmış veri uçbirime yazılmaz (-f ile zorlayın)");
+            cli::fail(dil!("sıkıştırılmış veri uçbirime yazılmaz (-f ile zorlayın)", "compressed data is not written to a terminal (force with -f)"));
         }
         return process(None, &o);
     }

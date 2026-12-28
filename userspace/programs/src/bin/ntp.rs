@@ -16,6 +16,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -94,17 +95,17 @@ fn query(sock: &UdpSocket, ip: Addr, port: u16, timeout_ms: u64) -> Result<Sampl
     let t1 = time::unix_time_ns();
     let t1_ntp = to_ntp(t1);
     req[40..48].copy_from_slice(&t1_ntp.to_be_bytes());
-    sock.send_to(&req, ip, port).map_err(|e| alloc::format!("gönderilemedi: {e}"))?;
+    sock.send_to(&req, ip, port).map_err(|e| dil!(alloc::format!("gönderilemedi: {e}" => "could not send: {e}")))?;
     let deadline = time::uptime_ms() + timeout_ms;
     let mut buf = [0u8; 128];
     loop {
         let left = deadline.saturating_sub(time::uptime_ms());
         if left == 0 {
-            return Err("yanıt yok (zaman aşımı)".into());
+            return Err(dil!("yanıt yok (zaman aşımı)", "no response (timed out)").into());
         }
         let (n, from) = match sock.recv_from(&mut buf, Some(left)) {
             Ok(r) => r,
-            Err(_) => return Err("yanıt yok (zaman aşımı)".into()),
+            Err(_) => return Err(dil!("yanıt yok (zaman aşımı)", "no response (timed out)").into()),
         };
         let t4 = time::unix_time_ns();
         // Başka yerden ya da eski istekten gelen datagramları yok say.
@@ -119,15 +120,15 @@ fn query(sock: &UdpSocket, ip: Addr, port: u16, timeout_ms: u64) -> Result<Sampl
         }
         if stratum == 0 {
             let code = core::str::from_utf8(&buf[12..16]).unwrap_or("?");
-            return Err(alloc::format!("sunucu reddetti (kod {code})"));
+            return Err(dil!(alloc::format!("sunucu reddetti (kod {code})" => "the server refused (code {code})")));
         }
         if li == 3 || stratum > 15 {
-            return Err("sunucunun saati eşitlenmemiş".into());
+            return Err(dil!("sunucunun saati eşitlenmemiş", "the server's clock is not synchronized").into());
         }
         let t2 = from_ntp(be64(&buf[32..]));
         let t3 = from_ntp(be64(&buf[40..]));
         if be64(&buf[40..]) == 0 {
-            return Err("geçersiz yanıt".into());
+            return Err(dil!("geçersiz yanıt", "invalid response").into());
         }
         let (t1, t4) = (t1 as i128, t4 as i128);
         let offset = ((t2 - t1) + (t3 - t4)) / 2;
@@ -145,7 +146,7 @@ fn fmt_ms(ns: i128) -> String {
 
 fn usage() {
     cli::usage(
-        "ntp [-q] [-w] [-v] [-p PORT] [-n SAYI] [SUNUCU...]\n\
+        dil!("ntp [-q] [-w] [-v] [-p PORT] [-n SAYI] [SUNUCU...]\n\
          \x20 Saati ağdaki bir NTP sunucusuyla eşitler (kök gerekir).\n\
          \x20 -q       yalnızca sorgula, saati değiştirme\n\
          \x20 -w       donanım saatine (RTC) de yaz\n\
@@ -153,7 +154,15 @@ fn usage() {
          \x20 -p PORT  sunucu portu (öntanımlı 123)\n\
          \x20 -n SAYI  sorgu sayısı (öntanımlı 4)\n\
          \x20 -a       açılış kipi (init kullanır)\n\
-         \x20 Sunucu verilmezse /etc/ntp.conf'taki `sunucu` satırları denenir.",
+         \x20 Sunucu verilmezse /etc/ntp.conf'taki `sunucu` satırları denenir.", "ntp [-q] [-w] [-v] [-p PORT] [-n COUNT] [SERVER...]\n\
+         \x20 Synchronizes the clock with an NTP server (needs root).\n\
+         \x20 -q       only query, do not change the clock\n\
+         \x20 -w       also write the hardware clock (RTC)\n\
+         \x20 -v       print every response in detail\n\
+         \x20 -p PORT  server port (default 123)\n\
+         \x20 -n COUNT number of queries (default 4)\n\
+         \x20 -a       startup mode (used by init)\n\
+         \x20 Without a server, the `sunucu` lines in /etc/ntp.conf are tried."),
     );
 }
 
@@ -175,7 +184,7 @@ fn main() -> i32 {
         None => 123,
         Some(Ok(p)) if p > 0 => p,
         _ => {
-            cli::error("geçersiz port");
+            cli::error(dil!("geçersiz port", "invalid port"));
             return 2;
         }
     };
@@ -183,7 +192,7 @@ fn main() -> i32 {
         None => 4,
         Some(Ok(n)) if (1..=16).contains(&n) => n,
         _ => {
-            cli::error("sorgu sayısı 1 ile 16 arasında olmalı");
+            cli::error(dil!("sorgu sayısı 1 ile 16 arasında olmalı", "the number of queries must be between 1 and 16"));
             return 2;
         }
     };
@@ -202,7 +211,7 @@ fn main() -> i32 {
 
     let Ok(sock) = UdpSocket::bind(0) else {
         if !boot {
-            cli::error("UDP soketi açılamadı");
+            cli::error(dil!("UDP soketi açılamadı", "could not open a UDP socket"));
         }
         return 1;
     };
@@ -220,14 +229,14 @@ fn main() -> i32 {
             match query(&sock, ip, port, 1500) {
                 Ok(s) => {
                     if verbose {
-                        println!(
-                            "{} ({}): fark {}, gecikme {}, katman {}",
+                        dil!(println!(
+                            "{} ({}): fark {}, gecikme {}, katman {}" => "{} ({}): offset {}, delay {}, stratum {}",
                             name,
                             ip,
                             fmt_ms(s.offset),
                             fmt_ms(s.delay),
                             s.stratum
-                        );
+                        ));
                     }
                     if best.as_ref().is_none_or(|b| s.delay < b.delay) {
                         best = Some(s);
@@ -239,7 +248,7 @@ fn main() -> i32 {
                         eprintln!("{last_err}");
                     }
                     // Hiç yanıt yoksa aynı sunucuyu daha fazla bekleme.
-                    if i == 0 && e.starts_with("yanıt yok") {
+                    if i == 0 && e.starts_with(dil!("yanıt yok", "no response")) {
                         break;
                     }
                 }
@@ -254,35 +263,35 @@ fn main() -> i32 {
     }
     let Some(s) = best else {
         if !boot {
-            cli::error(if last_err.is_empty() { String::from("sunucu yok") } else { last_err });
+            cli::error(if last_err.is_empty() { String::from(dil!("sunucu yok", "no server")) } else { last_err });
         }
         return 1;
     };
     let target = (time::unix_time_ns() as i128 + s.offset).max(0) as u64;
     if query_only {
-        println!(
-            "sunucu {} (katman {}): fark {}, gecikme {}",
+        dil!(println!(
+            "sunucu {} (katman {}): fark {}, gecikme {}" => "server {} (stratum {}): offset {}, delay {}",
             s.server,
             s.stratum,
             fmt_ms(s.offset),
             fmt_ms(s.delay)
-        );
+        ));
         return 0;
     }
     if let Err(e) = time::set_unix_time_ns(target, rtc) {
         if !boot {
             cli::error(if e == larp::Error(larp::abi::errno::EPERM) {
-                String::from("saati yalnızca kök ayarlayabilir (su -c ntp)")
+                String::from(dil!("saati yalnızca kök ayarlayabilir (su -c ntp)", "only root can set the clock (su -c ntp)"))
             } else {
-                alloc::format!("saat ayarlanamadı: {e}")
+                dil!(alloc::format!("saat ayarlanamadı: {e}" => "could not set the clock: {e}"))
             });
         }
         return 1;
     }
     if !boot {
         let d = DateTime::from_unix_local(target / 1_000_000_000);
-        println!(
-            "saat eşitlendi: {}.{:02}.{} {:02}:{:02}:{:02} (fark {}, sunucu {}{})",
+        dil!(println!(
+            "saat eşitlendi: {}.{:02}.{} {:02}:{:02}:{:02} (fark {}, sunucu {}{})" => "clock synchronized: {}.{:02}.{} {:02}:{:02}:{:02} (offset {}, server {}{})",
             d.day,
             d.month,
             d.year,
@@ -291,8 +300,8 @@ fn main() -> i32 {
             d.second,
             fmt_ms(s.offset),
             s.server,
-            if rtc { ", donanım saatine yazıldı" } else { "" }
-        );
+            if rtc { dil!(", donanım saatine yazıldı", ", hardware clock updated") } else { "" }
+        ));
     }
     0
 }

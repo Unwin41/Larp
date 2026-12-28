@@ -1,0 +1,14 @@
+NAME
+    kilitac - password checker of the lock screen
+
+USAGE
+    kilitac
+
+DESCRIPTION
+    Reads one line with a password from standard input and compares it with the
+    password of the calling user. Exits with 0 if it is right; otherwise waits
+    a second and exits with 1. It is the setuid helper used by the masa lock
+    screen; there is no need to run it by hand.
+
+SEE ALSO
+    masa, passwd, login

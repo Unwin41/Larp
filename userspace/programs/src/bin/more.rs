@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -91,9 +92,9 @@ fn main() -> i32 {
             }
         }
         let pct = if lines.len() <= h { 100 } else { (top + h) * 100 / lines.len() };
-        let name = path.unwrap_or("(standart giriş)");
+        let name = path.unwrap_or(dil!("(standart giriş)", "(standard input)"));
         let status = if message.is_empty() {
-            format!(" {name}  satır {}-{}/{}  %{pct}  (q: çık, /: ara, h: yardım)", top + 1, (top + h).min(lines.len()), lines.len())
+            dil!(format!(" {name}  satır {}-{}/{}  %{pct}  (q: çık, /: ara, h: yardım)" => " {name}  lines {}-{}/{}  {pct}%  (q: quit, /: search, h: help)", top + 1, (top + h).min(lines.len()), lines.len()))
         } else {
             format!(" {message}")
         };
@@ -132,15 +133,15 @@ fn main() -> i32 {
                     search = q.to_lowercase();
                     match lines.iter().skip(top + 1).position(|l| l.to_lowercase().contains(&search)) {
                         Some(p) => top = top + 1 + p,
-                        None => message = format!("Bulunamadı: {search}"),
+                        None => message = dil!(format!("Bulunamadı: {search}" => "Not found: {search}")),
                     }
                 }
             }
             Key::Char('n') if !search.is_empty() => match lines.iter().skip(top + 1).position(|l| l.to_lowercase().contains(&search)) {
                 Some(p) => top = top + 1 + p,
-                None => message = String::from("Başka eşleşme yok"),
+                None => message = String::from(dil!("Başka eşleşme yok", "No more matches")),
             },
-            Key::Char('h') => message = String::from("↑↓ satır  Boşluk/b sayfa  g/G baş/son  /ara  n sonraki  q çık"),
+            Key::Char('h') => message = String::from(dil!("↑↓ satır  Boşluk/b sayfa  g/G baş/son  /ara  n sonraki  q çık", "↑↓ line  Space/b page  g/G top/bottom  /search  n next  q quit")),
             _ => {}
         }
     }

@@ -1,0 +1,49 @@
+NAME
+    doom - the game DOOM (Crispy Doom with Freedoom data)
+
+USAGE
+    doom
+    doom -iwad game.wad [-merge map.wad...] [options]
+    doom /path/map.wad
+
+DESCRIPTION
+    Without arguments it asks which game to start. The game data is in
+    /usr/share/games/doom: Freedoom 1 (four episodes) and Freedoom 2 (32
+    maps). If you own the original DOOM, just put `doom.wad` or `doom2.wad` in
+    ~/.config/doom.
+
+    Runs in a window on the desktop and full screen on the console. Saved
+    games and settings are kept in ~/.config/doom. Double-clicking a .wad file
+    in the file manager opens the map with the right game.
+
+KEYS
+    W A S D, arrows     walk, turn
+    mouse, left button  aim, fire (Ctrl works too)
+    space               open doors, press switches
+    Shift               run
+    1-7, wheel          choose a weapon
+    Tab                 map
+    Esc                 menu
+    F2, F3              save, load
+    F6, F9              quick save, quick load
+    Alt+Enter           full screen
+    F10                 quit
+
+OPTIONS
+    -iwad file          game data
+    -merge file         extra map or modification
+    -warp E M           start at a map (one number for Freedoom 2)
+    -skill 1-5          difficulty
+    -server             host a network game
+    -connect address    join a network game
+    -autojoin           join the first game found on the local network
+    -deathmatch         play against each other
+    -nosound            no sound
+
+EXAMPLES
+    doom -iwad freedoom2.wad -warp 7 -skill 4
+    doom -server -iwad freedoom1.wad
+    doom -autojoin -iwad freedoom1.wad
+
+SEE ALSO
+    doom-ayar

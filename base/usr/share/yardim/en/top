@@ -1,0 +1,17 @@
+NAME
+    top - live process monitor
+
+USAGE
+    top
+
+DESCRIPTION
+    Shows the processes and a summary of the system (use of each processor,
+    memory, swap), refreshed every second and sorted by processor use.
+
+    Keys:
+      m      sort by memory / processor
+      k      end a process (asks for the PID)
+      q      quit
+
+SEE ALSO
+    ps, free, kill

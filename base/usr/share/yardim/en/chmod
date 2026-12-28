@@ -1,0 +1,22 @@
+NAME
+    chmod - changes file permissions
+
+USAGE
+    chmod [-R] mode file...
+
+DESCRIPTION
+    Changes permissions given in octal (`755`) or symbolic form. A symbolic
+    mode combines who (`u` owner, `g` group, `o` others, `a` all), an
+    operation (`+` add, `-` remove, `=` set) and permissions (`r` read, `w`
+    write, `x` execute, `s` setuid/setgid, `t` sticky bit), separated by commas.
+
+OPTIONS
+    -R    also change everything inside directories
+
+EXAMPLES
+    chmod 755 script.sh
+    chmod u+x,go-w file
+    chmod -R a+r shared/
+
+SEE ALSO
+    chown, ls, stat

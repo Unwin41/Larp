@@ -1,0 +1,30 @@
+NAME
+    ayarlar - desktop and system settings
+
+USAGE
+    ayarlar
+
+DESCRIPTION
+    Opens the settings window on the desktop. Pages:
+
+      Appearance            wallpaper (/usr/share/duvar, ~/Resimler or any
+                            other picture)
+      Sound                 volume, system sounds on/off, sound device
+      Language and Keyboard interface language, Turkish Q or US layout
+      Date and Time         time zone, seconds in the panel clock
+      Network               IPv4 address, gateway, DNS, MAC, traffic counters
+      Display and Lock      resolution, automatic lock delay
+      System                computer name, hardware summary, password
+
+    Desktop settings are written to ~/.config/masa.conf and applied each time
+    masa starts. Language, time zone and computer name apply to the whole
+    system; they are changed through the sistemayar helper (root or the wheel
+    group is required).
+
+    Shortcuts
+      ↑ / ↓          move between pages
+      Tab            go to the time zone list on the Date and Time page
+      Esc, Ctrl+W    close the window
+
+SEE ALSO
+    masa, sistemayar, keymap, volume, passwd

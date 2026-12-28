@@ -1,0 +1,30 @@
+NAME
+    grep - finds lines matching a pattern
+
+USAGE
+    grep [-i] [-v] [-n] [-c] [-l] [-r] [-q] [-e pattern] pattern [file...]
+
+DESCRIPTION
+    Prints the lines of the files (or standard input) that match the pattern,
+    an extended regular expression: `.` `*` `+` `?` `|` `()` `[]` `{m,n}`
+    `^` `$`, `\d` `\w` `\s` `\b` and back references (`\1`). With several
+    files the file name is put before each line.
+
+OPTIONS
+    -i    ignore case (including Turkish İ/ı)
+    -v    print the lines that do not match
+    -n    print line numbers
+    -c    print only the number of matching lines
+    -l    print only the names of files with a match
+    -r    search directories recursively
+    -q    print nothing, only set the exit code (0: found)
+    -e    give the pattern explicitly (if it starts with -)
+
+EXAMPLES
+    grep -n error /tmp/log.txt
+    grep -ri 'larp' /etc
+    ps | grep -v lsh
+    grep -E '^[0-9]{3}-' list.txt
+
+SEE ALSO
+    sed, find, sort, wc

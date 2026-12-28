@@ -1,0 +1,19 @@
+NAME
+    seq - prints a sequence of numbers
+
+USAGE
+    seq [-s separator] [first [step]] last
+
+DESCRIPTION
+    Prints the numbers from the first (default 1) to the last by the step (default 1).
+
+OPTIONS
+    -s separator  put this between numbers instead of a line end
+
+EXAMPLES
+    seq 5
+    seq 0 5 100
+    seq -s , 1 10
+
+SEE ALSO
+    xargs

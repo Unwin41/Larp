@@ -7,13 +7,15 @@ KULLANIM
 AÇIKLAMA
     Komut verilmezse ortam değişkenlerini yazar; verilirse değiştirilmiş ortamla çalıştırır.
 
+    `LANG` tek bir programın dilini seçer: `tr` ya da `en`.
+
 SEÇENEKLER
     -i       boş ortamla başla
     -u AD    AD değişkenini çıkar
 
 ÖRNEKLER
     env
-    env DIL=en ls
+    env LANG=en ls
     env -i /bin/lsh
 
 BAKINIZ

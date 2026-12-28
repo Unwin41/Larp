@@ -2,6 +2,7 @@
 //! kuralları, chunked kodlama/çözme ve tamponlu okuyucu. `fetch` ve `httpd`
 //! kullanır. Yalnızca `core`/`alloc`; taşıma `Io` arayüzüyle soyut.
 
+use crate::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -27,10 +28,10 @@ pub enum Error {
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         match self {
-            Error::Io => write!(f, "bağlantı hatası"),
-            Error::Truncated => write!(f, "bağlantı ileti bitmeden kapandı"),
-            Error::Malformed(m) => write!(f, "bozuk HTTP iletisi: {m}"),
-            Error::TooLarge => write!(f, "ileti çok büyük"),
+            Error::Io => dil!(write!(f, "bağlantı hatası" => "connection error")),
+            Error::Truncated => dil!(write!(f, "bağlantı ileti bitmeden kapandı" => "the connection closed before the message ended")),
+            Error::Malformed(m) => dil!(write!(f, "bozuk HTTP iletisi: {m}" => "malformed HTTP message: {m}")),
+            Error::TooLarge => dil!(write!(f, "ileti çok büyük" => "message too large")),
         }
     }
 }
@@ -74,20 +75,20 @@ impl Head {
 
 /// Başlık bloğunu (boş satır hariç) ayrıştırır.
 pub fn parse_head(raw: &[u8]) -> Result<Head, Error> {
-    let text = core::str::from_utf8(raw).map_err(|_| Error::Malformed("UTF-8 olmayan başlık"))?;
+    let text = core::str::from_utf8(raw).map_err(|_| Error::Malformed(dil!("UTF-8 olmayan başlık", "header is not UTF-8")))?;
     let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
-    let first = lines.next().ok_or(Error::Malformed("boş ileti"))?;
+    let first = lines.next().ok_or(Error::Malformed(dil!("boş ileti", "empty message")))?;
     let mut head = Head { first: String::from(first), headers: Vec::new() };
     for l in lines {
         if l.is_empty() {
             continue;
         }
         if l.starts_with(' ') || l.starts_with('\t') {
-            return Err(Error::Malformed("katlanmış başlık"));
+            return Err(Error::Malformed(dil!("katlanmış başlık", "folded header")));
         }
-        let (k, v) = l.split_once(':').ok_or(Error::Malformed("':' olmayan başlık"))?;
+        let (k, v) = l.split_once(':').ok_or(Error::Malformed(dil!("':' olmayan başlık", "header without ':'")))?;
         if k.is_empty() || k.contains(' ') {
-            return Err(Error::Malformed("geçersiz başlık adı"));
+            return Err(Error::Malformed(dil!("geçersiz başlık adı", "invalid header name")));
         }
         head.headers.push((String::from(k), String::from(v.trim())));
     }
@@ -110,7 +111,7 @@ fn length_or_chunked(head: &Head) -> Result<Option<Body>, Error> {
         return if te.split(',').next_back().is_some_and(|t| t.trim().eq_ignore_ascii_case("chunked")) {
             Ok(Some(Body::Chunked))
         } else {
-            Err(Error::Malformed("desteklenmeyen Transfer-Encoding"))
+            Err(Error::Malformed(dil!("desteklenmeyen Transfer-Encoding", "unsupported Transfer-Encoding")))
         };
     }
     let lens: Vec<&str> = head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.as_str()).collect();
@@ -118,9 +119,9 @@ fn length_or_chunked(head: &Head) -> Result<Option<Body>, Error> {
         None => Ok(None),
         Some(first) => {
             if lens.iter().any(|l| l != first) {
-                return Err(Error::Malformed("çelişen Content-Length"));
+                return Err(Error::Malformed(dil!("çelişen Content-Length", "conflicting Content-Length")));
             }
-            first.parse::<u64>().map(|n| Some(Body::Length(n))).map_err(|_| Error::Malformed("geçersiz Content-Length"))
+            first.parse::<u64>().map(|n| Some(Body::Length(n))).map_err(|_| Error::Malformed(dil!("geçersiz Content-Length", "invalid Content-Length")))
         }
     }
 }
@@ -252,7 +253,7 @@ impl<T: Io> Reader<T> {
             Body::Chunked => loop {
                 let l = self.line(1024)?;
                 let size_s = l.split(';').next().unwrap_or("").trim();
-                let mut size = u64::from_str_radix(size_s, 16).map_err(|_| Error::Malformed("geçersiz chunk boyu"))?;
+                let mut size = u64::from_str_radix(size_s, 16).map_err(|_| Error::Malformed(dil!("geçersiz chunk boyu", "invalid chunk size")))?;
                 if size == 0 {
                     // Ek başlıklar (trailer) ve son boş satır
                     while !self.line(8192)?.is_empty() {}
@@ -269,7 +270,7 @@ impl<T: Io> Reader<T> {
                     }
                 }
                 if !self.line(2)?.is_empty() {
-                    return Err(Error::Malformed("chunk sonunda CRLF yok"));
+                    return Err(Error::Malformed(dil!("chunk sonunda CRLF yok", "no CRLF after chunk")));
                 }
             },
             Body::UntilClose => loop {

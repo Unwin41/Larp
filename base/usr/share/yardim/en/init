@@ -1,0 +1,13 @@
+NAME
+    init - the first user process
+
+USAGE
+    init
+
+DESCRIPTION
+    The first program started by the kernel (PID 1). It applies the language
+    and network settings, starts `login`, starts it again when the session
+    ends and collects orphaned processes. It is not run by hand.
+
+SEE ALSO
+    login, shutdown

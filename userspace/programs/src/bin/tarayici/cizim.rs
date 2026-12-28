@@ -1,5 +1,6 @@
 //! Pencerenin çizimi: sekmeler, araç çubuğu, sayfa, durum balonu.
 
+use larp::dil;
 use gui::gfx::{Canvas, Font, Rect, Style, mix};
 use gui::icons::{self, Icon};
 use gui::text::{Family, Type};
@@ -411,7 +412,7 @@ impl Browser {
         self.tool(c, Spot::FindPrev, "↑", 16.0, some, TEXT);
         self.tool(c, Spot::FindNext, "↓", 16.0, some, TEXT);
         self.tool(c, Spot::FindClose, "✕", 13.0, true, TEXT_DIM);
-        let s = if some { format!("{} / {n}", k + 1) } else if self.find.text.is_empty() { larp::String::new() } else { "bulunamadı".into() };
+        let s = if some { format!("{} / {n}", k + 1) } else if self.find.text.is_empty() { larp::String::new() } else { dil!("bulunamadı", "not found").into() };
         let x = self.spot_rect(Spot::FindNext).right() + 12;
         fit(c, Rect::new(x, top, (self.w - 46 - x).max(0), FIND_H), &s, TEXT_DIM, Font::Regular);
     }

@@ -1,0 +1,14 @@
+NAME
+    dirname - prints the directory part of a path
+
+USAGE
+    dirname path
+
+DESCRIPTION
+    Prints the path without its last component.
+
+EXAMPLES
+    dirname /usr/share/yardim/ls
+
+SEE ALSO
+    basename

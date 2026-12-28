@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::sound::{self, Dsp};
 use larp::{cli, time};
 
@@ -11,7 +12,7 @@ larp::main!(main);
 fn main() -> i32 {
     let args = cli::parse("flrd");
     if args.help_requested() {
-        cli::usage("beep [-f HZ] [-l MS] [-r SAYI] [-d MS]\n  -f  frekans (varsayılan 880)\n  -l  süre (varsayılan 150 ms)\n  -r  tekrar sayısı (varsayılan 1)\n  -d  tekrarlar arası bekleme (varsayılan 100 ms)");
+        cli::usage(dil!("beep [-f HZ] [-l MS] [-r SAYI] [-d MS]\n  -f  frekans (varsayılan 880)\n  -l  süre (varsayılan 150 ms)\n  -r  tekrar sayısı (varsayılan 1)\n  -d  tekrarlar arası bekleme (varsayılan 100 ms)", "beep [-f HZ] [-l MS] [-r COUNT] [-d MS]\n  -f  frequency (default 880)\n  -l  length (default 150 ms)\n  -r  repeat count (default 1)\n  -d  pause between repeats (default 100 ms)"));
         return 0;
     }
     let freq = args.num('f', 880).clamp(20, 20_000) as f64;

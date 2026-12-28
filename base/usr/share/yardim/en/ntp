@@ -1,0 +1,33 @@
+NAME
+    ntp - sets the clock from a time server on the network
+
+USAGE
+    ntp [-q] [-w] [-v] [-p PORT] [-n COUNT] [SERVER...]
+
+DESCRIPTION
+    Sends a few SNTP queries to a time server, picks the answer with the
+    smallest delay and sets the system clock from it. Uptime (the monotonic
+    clock) is not affected; only the date and time change.
+
+    Without a server the `sunucu` (server) lines in /etc/ntp.conf are tried in
+    order. The same file also turns on synchronizing at startup (`açılışta
+    evet`) and writing the hardware clock (`donanım-saati evet`). At startup
+    init runs ntp in the background once the network is ready; without a
+    network it gives up silently.
+
+    Changing the clock needs root; asking with -q is open to everyone.
+
+OPTIONS
+    -q        only ask: print the difference and delay, do not set the clock
+    -w        also write the hardware clock (RTC)
+    -v        print every answer in detail
+    -p PORT   server port (default 123)
+    -n COUNT  queries per server (1-16, default 4)
+
+EXAMPLES
+    ntp -q
+    su -c ntp
+    su -c 'ntp -w time.cloudflare.com'
+
+SEE ALSO
+    date, host, ifconfig

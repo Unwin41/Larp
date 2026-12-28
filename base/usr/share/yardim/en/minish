@@ -1,0 +1,12 @@
+NAME
+    minish - small spare shell
+
+USAGE
+    minish
+
+DESCRIPTION
+    A very simple shell in case lsh does not work: it only runs commands and
+    knows cd and exit.
+
+SEE ALSO
+    lsh

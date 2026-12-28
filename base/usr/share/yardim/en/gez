@@ -1,0 +1,37 @@
+NAME
+    gez - text web browser
+
+USAGE
+    gez [-d [-b] [-w COLUMNS] | -k | -m | -s] [-c ROOTS.pem] [-x PROXY] [ADDRESS | FILE | DIRECTORY | -]
+
+DESCRIPTION
+    Shows HTML pages as formatted text: headings, lists, tables, links and
+    forms. Opens http, https (TLS 1.3 and 1.2), local files and directories;
+    words typed instead of an address are searched on the web. Without an
+    address the start page (bookmarks) opens. Keys: ↓/↑ select a link or
+    scroll, Tab/p next/previous link, Enter open, ← back, o forward, Space/b
+    page, g go to address, r reload, / find, n/N next/previous, a add
+    bookmark, y bookmarks, t history, l link list, i information, v source,
+    s/S save the link/page, m pictures, # numbers, w width, c page styles, h
+    help, q quit. Esc stops loading. JavaScript is not run. Cookies are kept
+    in memory only; bookmarks are in ~/.gez/yerimleri.
+
+OPTIONS
+    -d                 print the page as plain text and exit (automatic if the output is not a terminal)
+    -b                 number the links and list their addresses at the end
+    -w COLUMNS         line width for plain text (default 80 or the terminal)
+    -k                 print the HTML source
+    -m                 show pictures too
+    -s                 ignore the styles of pages
+    -c FILE            additional trusted roots (PEM)
+    -x http://name:port  proxy; otherwise https_proxy / http_proxy
+    --guvensiz         do not check certificates (for testing only)
+
+EXAMPLES
+    gez lua.org
+    gez -d https://www.lua.org/about.html | less
+    gez /usr/share/yardim/en
+    echo '<b>hello</b>' | gez -d -
+
+SEE ALSO
+    fetch, httpd, less

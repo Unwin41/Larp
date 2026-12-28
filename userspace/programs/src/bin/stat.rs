@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::abi::FileType;
 use larp::system::Bytes;
 use larp::time::DateTime;
@@ -13,7 +14,7 @@ larp::main!(main);
 fn main() -> i32 {
     let a = cli::parse("");
     if a.free.is_empty() {
-        cli::usage("yol...");
+        cli::usage(dil!("yol...", "path..."));
         return 1;
     }
     let mut status = 0;
@@ -21,28 +22,28 @@ fn main() -> i32 {
         match fs::symlink_metadata(p) {
             Ok(s) => {
                 let kind = match FileType::from_u8(s.kind) {
-                    Some(FileType::Directory) => "dizin",
-                    Some(FileType::CharDevice) => "karakter aygıtı",
-                    Some(FileType::BlockDevice) => "blok aygıtı",
-                    Some(FileType::Pipe) => "boru",
-                    Some(FileType::Socket) => "soket",
-                    Some(FileType::Symlink) => "sembolik bağ",
-                    _ => "dosya",
+                    Some(FileType::Directory) => dil!("dizin", "directory"),
+                    Some(FileType::CharDevice) => dil!("karakter aygıtı", "character device"),
+                    Some(FileType::BlockDevice) => dil!("blok aygıtı", "block device"),
+                    Some(FileType::Pipe) => dil!("boru", "pipe"),
+                    Some(FileType::Socket) => dil!("soket", "socket"),
+                    Some(FileType::Symlink) => dil!("sembolik bağ", "symbolic link"),
+                    _ => dil!("dosya", "regular file"),
                 };
-                println!("  Dosya: {p}");
+                dil!(println!("  Dosya: {p}" => "   File: {p}"));
                 if s.kind == FileType::Symlink as u8 {
-                    println!("    Tür: {kind} -> {}", fs::read_link(p).unwrap_or_default());
+                    dil!(println!("    Tür: {kind} -> {}" => "   Type: {kind} -> {}", fs::read_link(p).unwrap_or_default()));
                 } else {
-                    println!("    Tür: {kind}");
+                    dil!(println!("    Tür: {kind}" => "   Type: {kind}"));
                 }
-                println!("   Kip: {:04o}   Sahip: {}   Grup: {}", s.mode, s.uid, s.gid);
-                println!("  Boyut: {} bayt ({})", s.size, Bytes(s.size));
-                println!("  Bloklar: {}   Düğüm: {}   Bağ: {}", s.blocks, s.inode, s.nlink);
+                dil!(println!("   Kip: {:04o}   Sahip: {}   Grup: {}" => "   Mode: {:04o}   Owner: {}   Group: {}", s.mode, s.uid, s.gid));
+                dil!(println!("  Boyut: {} bayt ({})" => "   Size: {} bytes ({})", s.size, Bytes(s.size)));
+                dil!(println!("  Bloklar: {}   Düğüm: {}   Bağ: {}" => " Blocks: {}   Inode: {}   Links: {}", s.blocks, s.inode, s.nlink));
                 if s.mtime > 0 {
-                    println!("Değişiklik: {}", DateTime::from_unix_local(s.mtime));
+                    dil!(println!("Değişiklik: {}" => "Modified: {}", DateTime::from_unix_local(s.mtime)));
                 }
                 if s.ctime > 0 {
-                    println!(" Oluşturma: {}", DateTime::from_unix_local(s.ctime));
+                    dil!(println!(" Oluşturma: {}" => " Created: {}", DateTime::from_unix_local(s.ctime)));
                 }
             }
             Err(e) => {

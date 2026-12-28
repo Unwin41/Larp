@@ -1,0 +1,22 @@
+NAME
+    sort - sorts lines
+
+USAGE
+    sort [-n] [-r] [-u] [-f] [-k field] [file...]
+
+DESCRIPTION
+    Sorts and prints the lines, by Unicode code point unless told otherwise.
+
+OPTIONS
+    -n        sort by number
+    -r        reverse
+    -u        print repeated lines once
+    -f        ignore case
+    -k field  by this field, separated by spaces (starts at 1)
+
+EXAMPLES
+    sort -n numbers.txt
+    du /bin | sort -n -k 1 | tail -5
+
+SEE ALSO
+    uniq, wc

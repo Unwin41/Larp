@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -138,7 +139,7 @@ fn graph(c: &mut Canvas, r: Rect, data: &VecDeque<u32>, color: u32, title: &str,
 
 impl App for Monitor {
     fn title(&self) -> String {
-        String::from("Sistem İzleyici")
+        String::from(dil!("Sistem İzleyici", "System Monitor"))
     }
 
     fn icon(&self) -> Icon {
@@ -173,13 +174,13 @@ impl App for Monitor {
 
         let gw = (w - 36) / 2;
         let cpu_now = self.cpu.back().copied().unwrap_or(0);
-        graph(c, Rect::new(12, 12, gw, GRAPH_H), &self.cpu, ACCENT, "İşlemci", &alloc::format!("%{cpu_now}"));
+        graph(c, Rect::new(12, 12, gw, GRAPH_H), &self.cpu, ACCENT, dil!("İşlemci", "Processor"), &dil!(alloc::format!("%{}" => "{}%", cpu_now)));
         let mem_txt = alloc::format!("{} / {}", human(self.used_mem), human(self.total_mem));
-        graph(c, Rect::new(24 + gw, 12, gw, GRAPH_H), &self.mem, TEXT_DIM, "Bellek", &mem_txt);
+        graph(c, Rect::new(24 + gw, 12, gw, GRAPH_H), &self.mem, TEXT_DIM, dil!("Bellek", "Memory"), &mem_txt);
 
         // Süreç tablosu
         let top = self.table_top();
-        let cols = [(16, "PID"), (72, "Ad"), (w - 300, "Durum"), (w - 200, "Bellek"), (w - 100, "İşlemci")];
+        let cols = [(16, "PID"), (72, dil!("Ad", "Name")), (w - 300, dil!("Durum", "Status")), (w - 200, dil!("Bellek", "Memory")), (w - 100, dil!("İşlemci", "Processor"))];
         c.fill(Rect::new(8, top - 26, w - 16, 24), SURFACE);
         for (x, name) in cols {
             c.text(x, top - 22, name, MUTED, Font::Regular);
@@ -201,19 +202,19 @@ impl App for Monitor {
             c.text(w - 300, ty, process::state_name(p.state), TEXT_DIM, Font::Regular);
             c.text(w - 200, ty, &human(p.memory), TEXT_DIM, Font::Regular);
             let secs = p.cpu_ticks / 1000;
-            let t = alloc::format!("{}.{:02} sn", secs, (p.cpu_ticks % 1000) / 10);
+            let t = dil!(alloc::format!("{}.{:02} sn" => "{}.{:02} s", secs, (p.cpu_ticks % 1000) / 10));
             c.text(w - 100, ty, &t, TEXT_DIM, Font::Regular);
         }
 
-        let info = alloc::format!("{} süreç", self.procs.len());
+        let info = dil!(alloc::format!("{} süreç" => "{} processes", self.procs.len()));
         c.text(16, h - 32, &info, MUTED, Font::Regular);
         let enabled = sel.is_some_and(|i| self.procs[i].pid > 1);
         let kr = self.kill_rect();
         if enabled {
-            button(c, kr, "Süreci sonlandır", if self.btn_down { 2 } else { 0 }, true);
+            button(c, kr, dil!("Süreci sonlandır", "End process"), if self.btn_down { 2 } else { 0 }, true);
         } else {
             c.round_rect(kr, 6, SURFACE);
-            c.text_center(kr, "Süreci sonlandır", MUTED, Font::Regular);
+            c.text_center(kr, dil!("Süreci sonlandır", "End process"), MUTED, Font::Regular);
         }
         Some(c.bounds())
     }

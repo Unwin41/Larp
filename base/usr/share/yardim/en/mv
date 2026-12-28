@@ -1,0 +1,17 @@
+NAME
+    mv - moves or renames files
+
+USAGE
+    mv source... destination
+
+DESCRIPTION
+    Moves the source to the destination. Within one file system this is a
+    rename; between file systems the file is copied and the old one deleted.
+    With several sources the destination must be a directory.
+
+EXAMPLES
+    mv old.txt new.txt
+    mv *.txt documents/
+
+SEE ALSO
+    cp, rm

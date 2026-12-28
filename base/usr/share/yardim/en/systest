@@ -1,0 +1,11 @@
+NAME
+    systest - tests the system calls
+
+USAGE
+    systest
+
+DESCRIPTION
+    A developer program that tests the system calls of the kernel one by one. The report is in Turkish: GEÇTİ means passed, KALDI failed.
+
+SEE ALSO
+    stress, fstest

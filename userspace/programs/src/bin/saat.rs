@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -25,23 +26,34 @@ const TOP: i32 = 58;
 const PAD: i32 = 26;
 
 /// Dünya saatleri: (şehir, UTC farkı dakika)
-const WORLD: [(&str, i32); 6] =
-    [("Londra", 0), ("Berlin", 60), ("Dubai", 240), ("Tokyo", 540), ("New York", -300), ("Los Angeles", -480)];
+fn world() -> [(&'static str, i32); 6] {
+    [(dil!("Londra", "London"), 0), ("Berlin", 60), ("Dubai", 240), ("Tokyo", 540), ("New York", -300), ("Los Angeles", -480)]
+}
 
 /// Resmî tatiller (sabit tarihli): (ay, gün, ad)
-const HOLIDAYS: [(u8, u8, &str); 7] = [
-    (1, 1, "Yılbaşı"),
-    (4, 23, "Ulusal Egemenlik ve Çocuk Bayramı"),
-    (5, 1, "Emek ve Dayanışma Günü"),
-    (5, 19, "Atatürk'ü Anma, Gençlik ve Spor Bayramı"),
-    (7, 15, "Demokrasi ve Millî Birlik Günü"),
-    (8, 30, "Zafer Bayramı"),
-    (10, 29, "Cumhuriyet Bayramı"),
-];
+fn holidays() -> [(u8, u8, &'static str); 7] {
+    [
+    (1, 1, dil!("Yılbaşı", "New Year's Day")),
+    (4, 23, dil!("Ulusal Egemenlik ve Çocuk Bayramı", "National Sovereignty and Children's Day")),
+    (5, 1, dil!("Emek ve Dayanışma Günü", "Labour and Solidarity Day")),
+    (5, 19, dil!("Atatürk'ü Anma, Gençlik ve Spor Bayramı", "Commemoration of Atatürk, Youth and Sports Day")),
+    (7, 15, dil!("Demokrasi ve Millî Birlik Günü", "Democracy and National Unity Day")),
+    (8, 30, dil!("Zafer Bayramı", "Victory Day")),
+    (10, 29, dil!("Cumhuriyet Bayramı", "Republic Day")),
+]
+}
 
-const DAY_SHORT: [&str; 7] = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
-const MONTHS: [&str; 12] =
-    ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+fn day_short() -> [&'static str; 7] {
+    [dil!("Pzt", "Mon"), dil!("Sal", "Tue"), dil!("Çar", "Wed"), dil!("Per", "Thu"), dil!("Cum", "Fri"), dil!("Cmt", "Sat"), dil!("Paz", "Sun")]
+}
+/// Ertelenmiş alarmın etiketi mi (alarm dosyası başka dilde yazılmış olabilir)
+fn snoozed(label: &str) -> bool {
+    label.ends_with("(ertelendi)") || label.ends_with("(snoozed)")
+}
+
+fn months() -> [&'static str; 12] {
+    [dil!("Ocak", "January"), dil!("Şubat", "February"), dil!("Mart", "March"), dil!("Nisan", "April"), dil!("Mayıs", "May"), dil!("Haziran", "June"), dil!("Temmuz", "July"), dil!("Ağustos", "August"), dil!("Eylül", "September"), dil!("Ekim", "October"), dil!("Kasım", "November"), dil!("Aralık", "December")]
+}
 
 fn days_in_month(y: u32, m: u8) -> u8 {
     match m {
@@ -169,32 +181,32 @@ impl ClockApp {
     fn new() -> ClockApp {
         let t = DateTime::now();
         let mut a = ClockApp {
-            tabs: Tabs::new(&["Saat", "Takvim", "Alarm", "Kronometre", "Zamanlayıcı"]),
+            tabs: Tabs::new(&[dil!("Saat", "Clock"), dil!("Takvim", "Calendar"), "Alarm", dil!("Kronometre", "Stopwatch"), dil!("Zamanlayıcı", "Timer")]),
             tab: Tab::Clock,
             cal: (t.year, t.month),
             cal_sel: Some(t.day),
             cal_cells: Vec::new(),
             b_prev: Button::new("‹"),
             b_next: Button::new("›"),
-            b_today: Button::new("Bugün"),
+            b_today: Button::new(dil!("Bugün", "Today")),
             alarms: Vec::new(),
             a_time: TextInput::new("07:30"),
-            a_label: TextInput::new("Etiket (isteğe bağlı)"),
-            b_add: Button::new("Alarm ekle").accent(),
+            a_label: TextInput::new(dil!("Etiket (isteğe bağlı)", "Label (optional)")),
+            b_add: Button::new(dil!("Alarm ekle", "Add alarm")).accent(),
             a_err: String::new(),
             sw_start: None,
             sw_acc: 0,
             laps: Vec::new(),
-            b_sw_main: Button::new("Başlat").accent(),
-            b_sw_lap: Button::new("Tur"),
+            b_sw_main: Button::new(dil!("Başlat", "Start")).accent(),
+            b_sw_lap: Button::new(dil!("Tur", "Lap")),
             tm_total: 5 * 60_000,
             tm_left: 5 * 60_000,
             tm_end: None,
-            b_presets: [1u64, 3, 5, 10, 25, 60].iter().map(|&m| (Button::new(&format!("{m} dk")), m * 60_000)).collect(),
-            b_minus: Button::new("− 1 dk"),
-            b_plus: Button::new("+ 1 dk"),
-            b_tm_main: Button::new("Başlat").accent(),
-            b_tm_reset: Button::new("Sıfırla"),
+            b_presets: [1u64, 3, 5, 10, 25, 60].iter().map(|&m| (Button::new(&dil!(format!("{m} dk" => "{m} min"))), m * 60_000)).collect(),
+            b_minus: Button::new(dil!("− 1 dk", "− 1 min")),
+            b_plus: Button::new(dil!("+ 1 dk", "+ 1 min")),
+            b_tm_main: Button::new(dil!("Başlat", "Start")).accent(),
+            b_tm_reset: Button::new(dil!("Sıfırla", "Reset")),
             ringing: None,
             ring_box: None,
             close_box: None,
@@ -259,7 +271,7 @@ impl ClockApp {
     fn ring(&mut self, title: String, text: String, sound: &'static str, is_alarm: bool, ctx: &mut Ctx) {
         ctx.actions.push(Action::Notify { title: title.clone(), body: text.clone() });
         let _ = &title;
-        let buttons: &[&str] = if is_alarm { &["Kapat", "5 dk ertele"] } else { &["Tamam"] };
+        let buttons: &[&str] = if is_alarm { &[dil!("Kapat", "Close"), dil!("5 dk ertele", "Snooze 5 min")] } else { &[dil!("Tamam", "OK")] };
         self.ring_box = Some(MessageBox::new(&title, &text, buttons));
         self.ringing = Some(Ringing { text, sound, next_sound: 0, is_alarm });
         self.dirty = true;
@@ -272,7 +284,7 @@ impl ClockApp {
         {
             let t = DateTime::now();
             let total = (t.hour as u32 * 60 + t.minute as u32 + 5) % (24 * 60);
-            let label = format!("{} (ertelendi)", r.text.trim_end_matches(" (ertelendi)"));
+            let label = dil!(format!("{} (ertelendi)" => "{} (snoozed)", r.text.trim_end_matches(" (ertelendi)").trim_end_matches(" (snoozed)")));
             self.alarms.push(Alarm {
                 hour: (total / 60) as u8,
                 minute: (total % 60) as u8,
@@ -297,7 +309,7 @@ impl ClockApp {
             if a.on && a.hour == t.hour && a.minute == t.minute && a.last != Some(today) {
                 a.last = Some(today);
                 // Ertelenmiş alarm tek seferliktir
-                if a.label.ends_with("(ertelendi)") {
+                if snoozed(&a.label) {
                     a.on = false;
                     a.switch.on = false;
                 }
@@ -305,7 +317,7 @@ impl ClockApp {
             }
         }
         if let Some((h, m, label)) = fire {
-            self.alarms.retain(|a| !(a.label.ends_with("(ertelendi)") && !a.on));
+            self.alarms.retain(|a| !(snoozed(&a.label) && !a.on));
             self.save();
             let text = if label.is_empty() { String::from("Alarm") } else { label };
             self.ring(format!("Alarm — {h:02}:{m:02}"), text, "alarm", true, ctx);
@@ -314,7 +326,7 @@ impl ClockApp {
 
     fn add_alarm(&mut self) {
         let Some((hour, minute)) = parse_hm(&self.a_time.text) else {
-            self.a_err = String::from("Saati SS:DD biçiminde yazın (ör. 07:30)");
+            self.a_err = String::from(dil!("Saati SS:DD biçiminde yazın (ör. 07:30)", "Type the time as HH:MM (e.g. 07:30)"));
             self.dirty = true;
             return;
         };
@@ -445,15 +457,15 @@ impl ClockApp {
         let date = format!("{} {} {}, {}", t.day, t.month_name(), t.year, t.weekday_name());
         c.text(x, r.y + 36 + big.height() + 4, &date, TEXT_DIM, Font::Regular);
         let tz = time::tz_name(time::tz_offset());
-        c.text(x, r.y + 36 + big.height() + 28, &format!("Yerel saat ({tz})"), MUTED, Font::Small);
+        c.text(x, r.y + 36 + big.height() + 28, &dil!(format!("Yerel saat ({tz})" => "Local time ({tz})")), MUTED, Font::Small);
         // Dünya saatleri
         let mut y = r.y + 36 + big.height() + 64;
-        c.text(x, y, "Dünya saatleri", TEXT, Font::Bold);
+        c.text(x, y, dil!("Dünya saatleri", "World clocks"), TEXT, Font::Bold);
         y += 28;
         let utc = time::unix_time() as i64;
         let local_off = time::tz_offset();
         let w = r.right() - PAD - x;
-        for (city, off) in WORLD.iter() {
+        for (city, off) in world().iter() {
             if y + 34 > r.bottom() - 10 {
                 break;
             }
@@ -463,9 +475,9 @@ impl ClockApp {
             c.text(row.x + 14, row.y + 8, city, TEXT, Font::Regular);
             let diff = (*off as i64 * 60 - local_off) / 60;
             let dtxt = if diff == 0 {
-                String::from("aynı saat")
+                String::from(dil!("aynı saat", "same time"))
             } else if diff % 60 == 0 {
-                format!("{}{} sa", if diff > 0 { "+" } else { "−" }, diff.abs() / 60)
+                dil!(format!("{}{} sa" => "{}{} h", if diff > 0 { "+" } else { "−" }, diff.abs() / 60))
             } else {
                 format!("{}{}:{:02}", if diff > 0 { "+" } else { "−" }, diff.abs() / 60, diff.abs() % 60)
             };
@@ -481,7 +493,7 @@ impl ClockApp {
     fn paint_calendar(&mut self, c: &mut Canvas, r: Rect) {
         let (y0, m0) = self.cal;
         let today = DateTime::now();
-        let title = format!("{} {}", MONTHS[m0 as usize - 1], y0);
+        let title = format!("{} {}", months()[m0 as usize - 1], y0);
         c.text(r.x + PAD, r.y + 14, &title, WHITE, Font::LargeBold);
         let bx = r.right() - PAD;
         let tw = self.b_today.pref_w();
@@ -495,7 +507,7 @@ impl ClockApp {
         let grid = Rect::new(r.x + PAD, r.y + 62, r.w - 3 * PAD - info_w, r.h - 62 - PAD);
         let cw = grid.w / 7;
         let head_h = 26;
-        for (i, d) in DAY_SHORT.iter().enumerate() {
+        for (i, d) in day_short().iter().enumerate() {
             let w = Font::SmallBold.width(d);
             c.text(grid.x + i as i32 * cw + (cw - w) / 2, grid.y, d, if i >= 5 { ACCENT_2 } else { MUTED }, Font::SmallBold);
         }
@@ -510,7 +522,7 @@ impl ClockApp {
             self.cal_cells.push((cell, d as u8));
             let is_today = today.year == y0 && today.month == m0 && today.day as i32 == d;
             let sel = self.cal_sel == Some(d as u8);
-            let holiday = HOLIDAYS.iter().any(|(m, dd, _)| *m == m0 && *dd as i32 == d);
+            let holiday = holidays().iter().any(|(m, dd, _)| *m == m0 && *dd as i32 == d);
             if is_today {
                 c.round_rect(cell, 8, ACCENT);
             } else if sel {
@@ -543,19 +555,19 @@ impl ClockApp {
         c.round_rect(info, 12, SURFACE);
         if let Some(d) = self.cal_sel {
             let wd = (first + d as i32 - 1) % 7;
-            let names = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+            let names = [dil!("Pazartesi", "Monday"), dil!("Salı", "Tuesday"), dil!("Çarşamba", "Wednesday"), dil!("Perşembe", "Thursday"), dil!("Cuma", "Friday"), dil!("Cumartesi", "Saturday"), dil!("Pazar", "Sunday")];
             c.text(info.x + 18, info.y + 18, &d.to_string(), WHITE, Font::Px(Style::Bold, 48));
-            c.text(info.x + 18, info.y + 80, &format!("{} {}", MONTHS[m0 as usize - 1], y0), TEXT, Font::Regular);
+            c.text(info.x + 18, info.y + 80, &format!("{} {}", months()[m0 as usize - 1], y0), TEXT, Font::Regular);
             c.text(info.x + 18, info.y + 102, names[wd as usize], TEXT_DIM, Font::Regular);
             let mut y = info.y + 140;
-            if let Some((_, _, name)) = HOLIDAYS.iter().find(|(m, dd, _)| *m == m0 && *dd == d) {
+            if let Some((_, _, name)) = holidays().iter().find(|(m, dd, _)| *m == m0 && *dd == d) {
                 c.round_rect(Rect::new(info.x + 14, y, info.w - 28, 4), 2, RED);
                 y += 14;
                 for l in gui::gfx::wrap(name, Font::Regular, info.w - 36) {
                     c.text(info.x + 18, y, &l, TEXT, Font::Regular);
                     y += 22;
                 }
-                c.text(info.x + 18, y, "Resmî tatil", MUTED, Font::Small);
+                c.text(info.x + 18, y, dil!("Resmî tatil", "Public holiday"), MUTED, Font::Small);
                 y += 30;
             }
             // Bugüne uzaklık
@@ -565,11 +577,11 @@ impl ClockApp {
             if let (Some(a), Some(b)) = (target, now_d) {
                 let diff = (a as i64 - b as i64) / 86400;
                 let s = match diff {
-                    0 => String::from("Bugün"),
-                    1 => String::from("Yarın"),
-                    -1 => String::from("Dün"),
-                    d if d > 0 => format!("{d} gün sonra"),
-                    d => format!("{} gün önce", -d),
+                    0 => String::from(dil!("Bugün", "Today")),
+                    1 => String::from(dil!("Yarın", "Tomorrow")),
+                    -1 => String::from(dil!("Dün", "Yesterday")),
+                    d if d > 0 => dil!(format!("{d} gün sonra" => "in {d} days")),
+                    d => dil!(format!("{} gün önce" => "{} days ago", -d)),
                 };
                 c.text(info.x + 18, y, &s, ACCENT, Font::Bold);
             }
@@ -580,7 +592,7 @@ impl ClockApp {
         let x = r.x + PAD;
         let w = r.w - 2 * PAD;
         // Ekleme satırı
-        c.text(x, r.y + 14, "Yeni alarm", TEXT_DIM, Font::Small);
+        c.text(x, r.y + 14, dil!("Yeni alarm", "New alarm"), TEXT_DIM, Font::Small);
         let y = r.y + 36;
         self.a_time.rect = Rect::new(x, y, 96, 36);
         self.a_time.paint(c);
@@ -595,10 +607,10 @@ impl ClockApp {
         }
         ly += 24;
         if self.alarms.is_empty() {
-            let msg = "Henüz alarm yok";
+            let msg = dil!("Henüz alarm yok", "No alarms yet");
             let mw = Font::Large.width(msg);
             c.text(r.x + (r.w - mw) / 2, ly + 60, msg, MUTED, Font::Large);
-            let sub = "Saat uygulaması açıkken (simge durumunda da) alarmlar çalar.";
+            let sub = dil!("Saat uygulaması açıkken (simge durumunda da) alarmlar çalar.", "Alarms ring while the clock app is open, even when minimized.");
             let sw = Font::Small.width(sub);
             c.text(r.x + (r.w - sw) / 2, ly + 92, sub, MUTED, Font::Small);
             return;
@@ -615,7 +627,7 @@ impl ClockApp {
             let lx = row.x + 30 + big.width(&hm);
             let label = if a.label.is_empty() { "Alarm" } else { a.label.as_str() };
             c.text_fit(lx, row.y + 14, label, if a.on { TEXT } else { MUTED }, Font::Regular, row.w - (lx - row.x) - 130);
-            c.text(lx, row.y + 36, if a.on { "Her gün" } else { "Kapalı" }, MUTED, Font::Small);
+            c.text(lx, row.y + 36, if a.on { dil!("Her gün", "Every day") } else { dil!("Kapalı", "Off") }, MUTED, Font::Small);
             a.switch.rect = Rect::new(row.right() - 18 - Switch::W - 40, row.y, Switch::W, 64);
             a.switch.paint(c);
             a.del = Rect::new(row.right() - 46, row.y + 18, 28, 28);
@@ -635,8 +647,8 @@ impl ClockApp {
         let ty = r.y + 40;
         c.text(r.x + (r.w - tw) / 2, ty, &s, WHITE, big);
         let by = ty + big.height() + 24;
-        self.b_sw_main.label = String::from(if self.sw_start.is_some() { "Durdur" } else if self.sw_acc > 0 { "Sürdür" } else { "Başlat" });
-        self.b_sw_lap.label = String::from(if self.sw_start.is_some() { "Tur" } else { "Sıfırla" });
+        self.b_sw_main.label = String::from(if self.sw_start.is_some() { dil!("Durdur", "Stop") } else if self.sw_acc > 0 { dil!("Sürdür", "Resume") } else { dil!("Başlat", "Start") });
+        self.b_sw_lap.label = String::from(if self.sw_start.is_some() { dil!("Tur", "Lap") } else { dil!("Sıfırla", "Reset") });
         self.b_sw_lap.enabled = self.sw_start.is_some() || self.sw_acc > 0;
         let bw = 130;
         self.b_sw_main.rect = Rect::new(r.x + r.w / 2 - bw - 8, by, bw, 38);
@@ -670,7 +682,7 @@ impl ClockApp {
             } else {
                 TEXT
             };
-            c.text(row.x + 14, row.y + 7, &format!("Tur {}", n - i), TEXT_DIM, Font::Regular);
+            c.text(row.x + 14, row.y + 7, &dil!(format!("Tur {}" => "Lap {}", n - i)), TEXT_DIM, Font::Regular);
             let ds = fmt_ms(d, true);
             c.text(row.x + lw / 2 - Font::Mono.width(&ds) / 2, row.y + 7, &ds, col, Font::Mono);
             let ts = fmt_ms(*total, true);
@@ -710,9 +722,9 @@ impl ClockApp {
         c.text(cx - tw / 2, cy - big.height() / 2 - 8, &s, WHITE, big);
         let sub = if self.tm_end.is_some() {
             let end = DateTime::from_unix_local(time::unix_time() + left / 1000);
-            format!("Bitiş {:02}:{:02}", end.hour, end.minute)
+            dil!(format!("Bitiş {:02}:{:02}" => "Ends {:02}:{:02}", end.hour, end.minute))
         } else {
-            format!("Toplam {}", fmt_ms(self.tm_total, false))
+            dil!(format!("Toplam {}" => "Total {}", fmt_ms(self.tm_total, false)))
         };
         let sw = Font::Small.width(&sub);
         c.text(cx - sw / 2, cy + big.height() / 2, &sub, MUTED, Font::Small);
@@ -749,13 +761,13 @@ impl ClockApp {
 
     fn b_tm_main_label(&mut self, running: bool) {
         self.b_tm_main.label =
-            String::from(if running { "Duraklat" } else if self.tm_left != self.tm_total && self.tm_left > 0 { "Sürdür" } else { "Başlat" });
+            String::from(if running { dil!("Duraklat", "Pause") } else if self.tm_left != self.tm_total && self.tm_left > 0 { dil!("Sürdür", "Resume") } else { dil!("Başlat", "Start") });
     }
 }
 
 impl App for ClockApp {
     fn title(&self) -> String {
-        String::from("Saat")
+        String::from(dil!("Saat", "Clock"))
     }
 
     fn icon(&self) -> Icon {
@@ -827,8 +839,8 @@ impl App for ClockApp {
         {
             self.tm_end = None;
             self.tm_left = 0;
-            let text = format!("{} doldu", fmt_ms(self.tm_total, false));
-            self.ring(String::from("Zamanlayıcı"), text, "zamanlayici", false, ctx);
+            let text = dil!(format!("{} doldu" => "{} is up", fmt_ms(self.tm_total, false)));
+            self.ring(String::from(dil!("Zamanlayıcı", "Timer")), text, "zamanlayici", false, ctx);
         }
         // Çalan sesi yinele
         if let Some(r) = &mut self.ringing {
@@ -855,9 +867,9 @@ impl App for ClockApp {
     fn close_requested(&mut self, ctx: &mut Ctx) {
         if self.alarms.iter().any(|a| a.on) && self.close_box.is_none() {
             self.close_box = Some(MessageBox::new(
-                "Saat kapatılsın mı?",
-                "Etkin alarmlar var. Pencere kapanırsa alarmlar çalmaz; simge durumuna küçültmek yeterlidir.",
-                &["Yine de kapat", "Vazgeç"],
+                dil!("Saat kapatılsın mı?", "Close the clock?"),
+                dil!("Etkin alarmlar var. Pencere kapanırsa alarmlar çalmaz; simge durumuna küçültmek yeterlidir.", "There are active alarms. They will not ring once the window is closed; minimizing it is enough."),
+                &[dil!("Yine de kapat", "Close anyway"), dil!("Vazgeç", "Cancel")],
             ));
             self.dirty = true;
         } else {

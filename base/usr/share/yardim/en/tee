@@ -1,0 +1,17 @@
+NAME
+    tee - writes its input to the output and to files
+
+USAGE
+    tee [-a] file...
+
+DESCRIPTION
+    Reads standard input and writes it both to standard output and to the files.
+
+OPTIONS
+    -a    append to the files instead of overwriting
+
+EXAMPLES
+    make 2>&1 | tee build.txt
+
+SEE ALSO
+    cat

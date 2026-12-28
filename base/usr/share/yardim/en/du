@@ -1,0 +1,18 @@
+NAME
+    du - shows disk usage
+
+USAGE
+    du [-H] [-d depth] [path...]
+
+DESCRIPTION
+    Prints the space taken by directories, including their subdirectories.
+
+OPTIONS
+    -H          readable sizes
+    -d N        list separately down to N levels
+
+EXAMPLES
+    du -H -d 1 /
+
+SEE ALSO
+    df, ls

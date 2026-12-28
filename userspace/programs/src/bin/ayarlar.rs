@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -42,37 +43,41 @@ enum Page {
     System,
 }
 
-const PAGES: [(Page, &str, Icon); 7] = [
-    (Page::Appearance, "Görünüm", Icon::Image),
-    (Page::Sound, "Ses", Icon::Audio),
-    (Page::Keyboard, "Klavye", Icon::Keyboard),
-    (Page::Time, "Saat ve Tarih", Icon::Clock),
-    (Page::Network, "Ağ", Icon::Network),
-    (Page::Display, "Ekran ve Kilit", Icon::Lock),
-    (Page::System, "Sistem", Icon::About),
-];
+fn pages() -> [(Page, &'static str, Icon); 7] {
+    [
+    (Page::Appearance, dil!("Görünüm", "Appearance"), Icon::Image),
+    (Page::Sound, dil!("Ses", "Sound"), Icon::Audio),
+    (Page::Keyboard, dil!("Dil ve Klavye", "Language"), Icon::Keyboard),
+    (Page::Time, dil!("Saat ve Tarih", "Date and Time"), Icon::Clock),
+    (Page::Network, dil!("Ağ", "Network"), Icon::Network),
+    (Page::Display, dil!("Ekran ve Kilit", "Display and Lock"), Icon::Lock),
+    (Page::System, dil!("Sistem", "System"), Icon::About),
+]
+}
 
 /// Saat dilimleri: (değer, gösterilen ad)
-const ZONES: [(&str, &str); 18] = [
+fn zones() -> [(&'static str, &'static str); 18] {
+    [
     ("UTC-10", "Honolulu"),
     ("UTC-8", "Los Angeles, Vancouver"),
-    ("UTC-6", "Meksiko, Chicago (kış)"),
-    ("UTC-5", "New York, Toronto (kış)"),
+    ("UTC-6", dil!("Meksiko, Chicago (kış)", "Mexico City, Chicago (winter)")),
+    ("UTC-5", dil!("New York, Toronto (kış)", "New York, Toronto (winter)")),
     ("UTC-3", "São Paulo, Buenos Aires"),
-    ("UTC", "Londra (kış), Reykjavik"),
-    ("UTC+1", "Berlin, Paris, Roma (kış)"),
-    ("UTC+2", "Atina, Kahire, Kiev (kış)"),
-    ("UTC+3", "İstanbul, Moskova, Riyad"),
-    ("UTC+3:30", "Tahran"),
-    ("UTC+4", "Bakü, Dubai, Tiflis"),
-    ("UTC+5", "Taşkent, Karaçi"),
-    ("UTC+5:30", "Yeni Delhi"),
-    ("UTC+7", "Bangkok, Cakarta"),
-    ("UTC+8", "Pekin, Singapur"),
-    ("UTC+9", "Tokyo, Seul"),
-    ("UTC+10", "Sidney (kış)"),
-    ("UTC+12", "Auckland (kış)"),
-];
+    ("UTC", dil!("Londra (kış), Reykjavik", "London (winter), Reykjavik")),
+    ("UTC+1", dil!("Berlin, Paris, Roma (kış)", "Berlin, Paris, Rome (winter)")),
+    ("UTC+2", dil!("Atina, Kahire, Kiev (kış)", "Athens, Cairo, Kyiv (winter)")),
+    ("UTC+3", dil!("İstanbul, Moskova, Riyad", "Istanbul, Moscow, Riyadh")),
+    ("UTC+3:30", dil!("Tahran", "Tehran")),
+    ("UTC+4", dil!("Bakü, Dubai, Tiflis", "Baku, Dubai, Tbilisi")),
+    ("UTC+5", dil!("Taşkent, Karaçi", "Tashkent, Karachi")),
+    ("UTC+5:30", dil!("Yeni Delhi", "New Delhi")),
+    ("UTC+7", dil!("Bangkok, Cakarta", "Bangkok, Jakarta")),
+    ("UTC+8", dil!("Pekin, Singapur", "Beijing, Singapore")),
+    ("UTC+9", dil!("Tokyo, Seul", "Tokyo, Seoul")),
+    ("UTC+10", dil!("Sidney (kış)", "Sydney (winter)")),
+    ("UTC+12", dil!("Auckland (kış)", "Auckland (winter)")),
+]
+}
 
 /// Kilit süresi seçenekleri (dakika; 0 kapalı)
 const LOCK_MINS: [u32; 6] = [0, 1, 5, 10, 15, 30];
@@ -105,6 +110,7 @@ struct Settings {
     kb_rects: [Rect; 2],
     kb_hover: Option<usize>,
     kb_test: TextInput,
+    lang: Tabs,
     // Saat
     zones: ListView,
     /// Klavye odağı saat dilimi listesinde mi (Tab ile değişir)
@@ -142,7 +148,7 @@ fn run(path: &str, args: &[&str]) -> Result<String, String> {
         .fd(1, w_out.fd() as usize)
         .fd(2, w_err.fd() as usize)
         .spawn()
-        .map_err(|e| format!("{path} başlatılamadı: {}", e.describe()))?;
+        .map_err(|e| dil!(format!("{path} başlatılamadı: {}" => "could not start {path}: {}", e.describe())))?;
     drop(w_out);
     drop(w_err);
     let read_all = |f: &larp::fs::File| {
@@ -160,7 +166,7 @@ fn run(path: &str, args: &[&str]) -> Result<String, String> {
     let err = read_all(&r_err);
     match child.wait() {
         Ok(0) => Ok(out),
-        _ => Err(if err.is_empty() { String::from("işlem başarısız") } else { err }),
+        _ => Err(if err.is_empty() { String::from(dil!("işlem başarısız", "operation failed")) } else { err }),
     }
 }
 
@@ -173,14 +179,14 @@ impl Settings {
         let mut side = ListView::new();
         side.row_h = 40;
         side.bg = SURFACE;
-        side.set_items(PAGES.iter().map(|(_, n, i)| ListItem::new(n).icon(*i)).collect());
+        side.set_items(pages().iter().map(|(_, n, i)| ListItem::new(n).icon(*i)).collect());
         side.select(Some(0));
         side.focused = true;
         let mut zones = ListView::new();
         zones.row_h = 34;
         zones.bg = SURFACE;
-        zones.set_items(ZONES.iter().map(|(v, n)| ListItem::new(n).detail(v)).collect());
-        let mut host = TextInput::new("makine adı");
+        zones.set_items(self::zones().iter().map(|(v, n)| ListItem::new(n).detail(v)).collect());
+        let mut host = TextInput::new(dil!("makine adı", "computer name"));
         host.set_text(larp::fs::read_to_string("/etc/hostname").unwrap_or_default().trim());
         let mut s = Settings {
             page: Page::Appearance,
@@ -189,26 +195,27 @@ impl Settings {
             asked: false,
             walls: Vec::new(),
             wall_scroll: 0,
-            b_pick: Button::new("Başka bir resim seç…").with_icon(Icon::Folder),
+            b_pick: Button::new(dil!("Başka bir resim seç…", "Choose another picture…")).with_icon(Icon::Folder),
             dialog: None,
             volume: Slider::new(0, 100, 80),
             vol_drag: false,
             sys_sounds: Switch::new(true),
-            b_test: Button::new("Sesi dene").with_icon(Icon::Audio),
+            b_test: Button::new(dil!("Sesi dene", "Test sound")).with_icon(Icon::Audio),
             kb_rects: [Rect::default(); 2],
             kb_hover: None,
-            kb_test: TextInput::new("Denemek için buraya yazın: ğüşıöç"),
+            kb_test: TextInput::new(dil!("Denemek için buraya yazın: ğüşıöç", "Type here to try it")),
+            lang: Tabs::new(&["Türkçe", "English"]),
             zones,
             zones_focus: false,
             seconds: Switch::new(false),
-            net_mode: Tabs::new(&["DHCP (otomatik)", "Elle"]),
-            net_in: [TextInput::new("192.168.1.20/24"), TextInput::new("isteğe bağlı"), TextInput::new("isteğe bağlı")],
-            b_net: Button::new("Uygula").accent(),
+            net_mode: Tabs::new(&[dil!("DHCP (otomatik)", "DHCP (automatic)"), dil!("Elle", "Manual")]),
+            net_in: [TextInput::new("192.168.1.20/24"), TextInput::new(dil!("isteğe bağlı", "optional")), TextInput::new(dil!("isteğe bağlı", "optional"))],
+            b_net: Button::new(dil!("Uygula", "Apply")).accent(),
             net_focus: None,
-            lock_tabs: Tabs::new(&["Kapalı", "1 dk", "5 dk", "10 dk", "15 dk", "30 dk"]),
+            lock_tabs: Tabs::new(&[dil!("Kapalı", "Off"), dil!("1 dk", "1 min"), dil!("5 dk", "5 min"), dil!("10 dk", "10 min"), dil!("15 dk", "15 min"), dil!("30 dk", "30 min")]),
             host,
-            b_host: Button::new("Kaydet").accent(),
-            b_passwd: Button::new("Parolayı değiştir…").with_icon(Icon::Lock),
+            b_host: Button::new(dil!("Kaydet", "Save")).accent(),
+            b_passwd: Button::new(dil!("Parolayı değiştir…", "Change password…")).with_icon(Icon::Lock),
             msg: None,
             children: Vec::new(),
             w: 0,
@@ -238,14 +245,14 @@ impl Settings {
         self.walls.clear();
         self.walls.push(Wallpaper {
             path: String::from("larp"),
-            name: String::from("Larp (varsayılan)"),
+            name: String::from(dil!("Larp (varsayılan)", "Larp (default)")),
             thumb: None,
             failed: false,
             rect: Rect::default(),
         });
         let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
         // Duvar kâğıtlarının görünen adları: /usr/share/duvar/adlar ("dosya=Ad")
-        let names = larp::fs::read_to_string("/usr/share/duvar/adlar").unwrap_or_default();
+        let names = larp::fs::read_to_string(&larp::system::localized("/usr/share/duvar/adlar")).unwrap_or_default();
         for dir in [String::from("/usr/share/duvar"), format!("{home}/Resimler")] {
             let Ok(mut list) = larp::fs::read_dir(&dir) else { continue };
             list.sort_by(|a, b| a.name.cmp(&b.name));
@@ -311,7 +318,7 @@ impl Settings {
 
     fn select_current_zone(&mut self) {
         let off = larp::time::tz_offset();
-        let i = ZONES.iter().position(|(v, _)| larp::time::parse_tz(v) == Some(off));
+        let i = zones().iter().position(|(v, _)| larp::time::parse_tz(v) == Some(off));
         self.zones.select(i);
         if let Some(i) = i {
             self.zones.reveal(i);
@@ -359,9 +366,9 @@ impl Settings {
     }
 
     fn set_zone(&mut self, i: usize) {
-        let (v, n) = ZONES[i];
+        let (v, n) = zones()[i];
         match run("/bin/sistemayar", &["saatdilimi", v]) {
-            Ok(_) => self.message(format!("Saat dilimi: {v} ({n})"), false),
+            Ok(_) => self.message(dil!(format!("Saat dilimi: {v} ({n})" => "Time zone: {v} ({n})")), false),
             Err(e) => {
                 self.message(e, true);
                 self.select_current_zone();
@@ -369,10 +376,30 @@ impl Settings {
         }
     }
 
+    /// Dili değiştirir; bu pencerenin ve masaüstünün metinleri hemen yenilenir.
+    fn set_language(&mut self, code: &str, ctx: &mut Ctx) {
+        self.dirty = true;
+        if let Err(e) = run("/bin/sistemayar", &["dil", code]) {
+            self.message(e, true);
+            return;
+        }
+        larp::system::load_language();
+        ctx.actions.push(Action::Setting { key: String::from("dil"), value: String::from(code) });
+        let mut new = Settings::new();
+        new.conf = core::mem::take(&mut self.conf);
+        new.children = core::mem::take(&mut self.children);
+        (new.page, new.asked, new.focused) = (self.page, self.asked, self.focused);
+        new.resize(self.w, self.h);
+        new.side.select(pages().iter().position(|p| p.0 == self.page));
+        *self = new;
+        self.apply_conf();
+        self.message(String::from(dil!("Dil Türkçe olarak ayarlandı", "Language set to English")), false);
+    }
+
     fn save_host(&mut self) {
         let name = self.host.text.trim().to_string();
         match run("/bin/sistemayar", &["makineadi", &name]) {
-            Ok(_) => self.message(format!("Makine adı “{name}” olarak kaydedildi. Yeni terminallerde görünür."), false),
+            Ok(_) => self.message(dil!(format!("Makine adı “{name}” olarak kaydedildi. Yeni terminallerde görünür." => "Computer name saved as “{name}”. New terminals will show it.")), false),
             Err(e) => self.message(e, true),
         }
     }
@@ -422,8 +449,8 @@ impl Settings {
             }
         }
         match run("/bin/sistemayar", &args) {
-            Ok(_) if self.net_mode.current == 0 => self.message(String::from("Adres DHCP ile yeniden isteniyor."), false),
-            Ok(s) => self.message(format!("Uygulandı: {s}"), false),
+            Ok(_) if self.net_mode.current == 0 => self.message(String::from(dil!("Adres DHCP ile yeniden isteniyor.", "Asking DHCP for an address again.")), false),
+            Ok(s) => self.message(dil!(format!("Uygulandı: {s}" => "Applied: {s}")), false),
             Err(e) => self.message(e, true),
         }
     }
@@ -462,7 +489,7 @@ impl Settings {
     }
 
     fn paint_appearance(&mut self, c: &mut Canvas, r: Rect) {
-        let y0 = Self::header(c, r, "Görünüm", "Masaüstü duvar kâğıdını seçin.");
+        let y0 = Self::header(c, r, dil!("Görünüm", "Appearance"), dil!("Masaüstü duvar kâğıdını seçin.", "Choose the desktop wallpaper."));
         let cur = self.get("duvar").unwrap_or("larp").to_string();
         let cols = ((r.w - 2 * PAD + 16) / (THUMB_W + 16)).max(1);
         let area = Rect::new(r.x, y0, r.w, r.h - y0 - 70);
@@ -489,7 +516,7 @@ impl Settings {
                 }
                 None => {
                     c.round_rect(tr, 7, SURFACE_2);
-                    let label = if w.failed { "açılamadı" } else { "yükleniyor…" };
+                    let label = if w.failed { dil!("açılamadı", "could not open") } else { dil!("yükleniyor…", "loading…") };
                     let lw = Font::Small.width(label);
                     c.text(x + (THUMB_W - lw) / 2, y + THUMB_H / 2 - 7, label, MUTED, Font::Small);
                 }
@@ -518,14 +545,14 @@ impl Settings {
     }
 
     fn paint_sound(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Ses", "Ses düzeyi ve sistem sesleri.");
+        let mut y = Self::header(c, r, dil!("Ses", "Sound"), dil!("Ses düzeyi ve sistem sesleri.", "Volume and system sounds."));
         let x = r.x + PAD;
         let w = r.w - 2 * PAD;
         // Ses düzeyi kartı
         let card = Rect::new(x, y, w, 96);
         c.round_rect(card, 10, SURFACE);
-        c.text(card.x + 18, card.y + 16, "Ses düzeyi", TEXT, Font::Regular);
-        let pct = format!("%{}", self.volume.value);
+        c.text(card.x + 18, card.y + 16, dil!("Ses düzeyi", "Volume"), TEXT, Font::Regular);
+        let pct = dil!(format!("%{}" => "{}%", self.volume.value));
         let pw = Font::Bold.width(&pct);
         c.text(card.right() - 18 - pw, card.y + 16, &pct, WHITE, Font::Bold);
         let ic = if self.volume.value == 0 { Icon::Audio } else { Icon::Audio };
@@ -536,7 +563,7 @@ impl Settings {
         // Sistem sesleri
         let card = Rect::new(x, y, w, 64);
         c.round_rect(card, 10, SURFACE);
-        Self::row_label(c, card.x + 18, card.y, card.h, "Sistem sesleri", "Açılış, kapanış, bildirim ve deklanşör sesleri");
+        Self::row_label(c, card.x + 18, card.y, card.h, dil!("Sistem sesleri", "System sounds"), dil!("Açılış, kapanış, bildirim ve deklanşör sesleri", "Startup, shutdown, notification and shutter sounds"));
         self.sys_sounds.rect = Rect::new(card.right() - 18 - Switch::W, card.y, Switch::W, card.h);
         self.sys_sounds.paint(c);
         y = card.bottom() + 14;
@@ -551,8 +578,8 @@ impl Settings {
             card.x + 18,
             card.y,
             card.h,
-            "Ses aygıtı",
-            if have { &dev } else { "Ses kartı bulunamadı" },
+            dil!("Ses aygıtı", "Sound device"),
+            if have { &dev } else { dil!("Ses kartı bulunamadı", "No sound card found") },
         );
         let bw = self.b_test.pref_w();
         self.b_test.rect = Rect::new(card.right() - 14 - bw, card.y + 15, bw, 34);
@@ -561,14 +588,21 @@ impl Settings {
     }
 
     fn paint_keyboard(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Klavye", "Klavye düzenini seçin. Tüm masaüstünde ve konsolda geçerlidir.");
+        let mut y = Self::header(c, r, dil!("Dil ve Klavye", "Language and Keyboard"), dil!("Arayüz dili ve klavye düzeni; bütün sistemde geçerlidir.", "Interface language and keyboard layout, for the whole system."));
         let x = r.x + PAD;
+        let card = Rect::new(x, y, r.w - 2 * PAD, 60);
+        c.round_rect(card, 10, SURFACE);
+        Self::row_label(c, card.x + 18, card.y, card.h, "Dil / Language", dil!("Açık programlar yeniden açılınca değişir", "Open programs change when reopened"));
+        self.lang.rect = Rect::new(card.right() - 14 - 160, card.y + 13, 160, 34);
+        self.lang.current = dil::en() as usize;
+        self.lang.paint(c);
+        y = card.bottom() + 16;
         let w = (r.w - 2 * PAD - 16) / 2;
         let cur = match self.get("klavye") {
             Some("us") => 1,
             _ => 0,
         };
-        let opts = [("Türkçe Q", "tr", "Q W E R T Ğ Ü Ş İ Ö Ç"), ("İngilizce (ABD)", "us", "Q W E R T [ ] ; ' , .")];
+        let opts = [(dil!("Türkçe Q", "Turkish Q"), "tr", "Q W E R T Ğ Ü Ş İ Ö Ç"), (dil!("İngilizce (ABD)", "English (US)"), "us", "Q W E R T [ ] ; ' , .")];
         for (i, (name, code, keys)) in opts.iter().enumerate() {
             let rr = Rect::new(x + i as i32 * (w + 16), y, w, 120);
             self.kb_rects[i] = rr;
@@ -596,7 +630,7 @@ impl Settings {
             }
         }
         y += 140;
-        c.text(x, y, "Deneme alanı", TEXT_DIM, Font::Small);
+        c.text(x, y, dil!("Deneme alanı", "Try it here"), TEXT_DIM, Font::Small);
         self.kb_test.rect = Rect::new(x, y + 22, r.w - 2 * PAD, 36);
         self.kb_test.paint(c);
     }
@@ -613,12 +647,12 @@ impl Settings {
         // Saniye anahtarı
         let card = Rect::new(x, y, r.w - 2 * PAD, 56);
         c.round_rect(card, 10, SURFACE);
-        Self::row_label(c, card.x + 18, card.y, card.h, "Panel saatinde saniyeyi göster", "");
+        Self::row_label(c, card.x + 18, card.y, card.h, dil!("Panel saatinde saniyeyi göster", "Show seconds in the panel clock"), "");
         self.seconds.rect = Rect::new(card.right() - 18 - Switch::W, card.y, Switch::W, card.h);
         self.seconds.paint(c);
         y = card.bottom() + 18;
-        c.text(x, y, "Saat dilimi", TEXT, Font::Bold);
-        let cur = format!("Şu an: {}", larp::time::tz_name(larp::time::tz_offset()));
+        c.text(x, y, dil!("Saat dilimi", "Time zone"), TEXT, Font::Bold);
+        let cur = dil!(format!("Şu an: {}" => "Current time: {}", larp::time::tz_name(larp::time::tz_offset())));
         let cw = Font::Small.width(&cur);
         c.text(r.right() - PAD - cw, y + 2, &cur, MUTED, Font::Small);
         y += 28;
@@ -629,35 +663,35 @@ impl Settings {
     }
 
     fn paint_network(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Ağ", "Ağ bağdaştırıcıları; adres DHCP ile kendiliğinden ya da elle verilir.");
+        let mut y = Self::header(c, r, dil!("Ağ", "Network"), dil!("Ağ bağdaştırıcıları; adres DHCP ile kendiliğinden ya da elle verilir.", "Network adapters; the address comes from DHCP or is set by hand."));
         let x = r.x + PAD;
         let mut n = 0;
         while let Ok(i) = larp::net::interface(n) {
             let six = i.addr6.iter().filter(|a| a.state == 2).max_by_key(|a| !a.addr.is_link_local());
             let lines: [(&str, String); 8] = [
                 (
-                    "Durum",
+                    dil!("Durum", "Status"),
                     String::from(if i.up == 0 {
-                        "Bağlantı yok"
+                        dil!("Bağlantı yok", "No connection")
                     } else if i.ip == [0; 4] {
-                        "Adres bekleniyor"
+                        dil!("Adres bekleniyor", "Waiting for an address")
                     } else {
-                        "Bağlı"
+                        dil!("Bağlı", "Connected")
                     }),
                 ),
-                ("IPv4 adresi", if i.ip == [0; 4] { String::from("—") } else { format!("{}/{}", larp::net::fmt_ip(&i.ip), prefix_len(&i.netmask)) }),
-                ("Ağ geçidi", if i.gateway == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.gateway) }),
-                ("DNS sunucusu", if i.dns == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.dns) }),
-                ("IPv6 adresi", six.map_or(String::from("—"), |a| format!("{}/{}", a.addr, a.prefix))),
-                ("Donanım adresi", larp::net::fmt_mac(&i.mac)),
-                ("Alınan", format!("{} ({} paket)", human(i.rx_bytes), i.rx_packets)),
-                ("Gönderilen", format!("{} ({} paket)", human(i.tx_bytes), i.tx_packets)),
+                (dil!("IPv4 adresi", "IPv4 address"), if i.ip == [0; 4] { String::from("—") } else { format!("{}/{}", larp::net::fmt_ip(&i.ip), prefix_len(&i.netmask)) }),
+                (dil!("Ağ geçidi", "Gateway"), if i.gateway == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.gateway) }),
+                (dil!("DNS sunucusu", "DNS server"), if i.dns == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.dns) }),
+                (dil!("IPv6 adresi", "IPv6 address"), six.map_or(String::from("—"), |a| format!("{}/{}", a.addr, a.prefix))),
+                (dil!("Donanım adresi", "Hardware address"), larp::net::fmt_mac(&i.mac)),
+                (dil!("Alınan", "Received"), dil!(format!("{} ({} paket)" => "{} ({} packets)", human(i.rx_bytes), i.rx_packets))),
+                (dil!("Gönderilen", "Sent"), dil!(format!("{} ({} paket)" => "{} ({} packets)", human(i.tx_bytes), i.tx_packets))),
             ];
             let row = 24;
             let card = Rect::new(x, y, r.w - 2 * PAD, 56 + lines.len() as i32 * row);
             c.round_rect(card, 10, SURFACE);
             icons::draw(c, Icon::Network, card.x + 18, card.y + 14, 24);
-            c.text(card.x + 52, card.y + 16, &format!("eth{n} — Kablolu"), WHITE, Font::Bold);
+            c.text(card.x + 52, card.y + 16, &dil!(format!("eth{n} — Kablolu" => "eth{n} — Wired")), WHITE, Font::Bold);
             let ok = i.up != 0 && i.ip != [0; 4];
             c.circle(card.right() - 24, card.y + 26, 6, if ok { GREEN } else if i.up != 0 { YELLOW } else { RED });
             let mut ly = card.y + 52;
@@ -678,7 +712,7 @@ impl Settings {
         if n == 0 {
             let card = Rect::new(x, y, r.w - 2 * PAD, 70);
             c.round_rect(card, 10, SURFACE);
-            Self::row_label(c, card.x + 18, card.y, card.h, "Ağ kartı bulunamadı", "Desteklenen kartlar: virtio-net, Intel e1000/e1000e");
+            Self::row_label(c, card.x + 18, card.y, card.h, dil!("Ağ kartı bulunamadı", "No network card found"), dil!("Desteklenen kartlar: virtio-net, Intel e1000/e1000e", "Supported cards: virtio-net, Intel e1000/e1000e"));
         }
     }
 
@@ -700,7 +734,7 @@ impl Settings {
             return r.y + 46;
         }
         let w = (r.w - 24) / 3;
-        for (i, (t, label)) in self.net_in.iter_mut().zip(["Adres/önek", "Ağ geçidi", "DNS sunucusu"]).enumerate() {
+        for (i, (t, label)) in self.net_in.iter_mut().zip([dil!("Adres/önek", "Address/prefix"), dil!("Ağ geçidi", "Gateway"), dil!("DNS sunucusu", "DNS server")]).enumerate() {
             let x = r.x + i as i32 * (w + 12);
             c.text(x, r.y + 42, label, TEXT_DIM, Font::Small);
             t.rect = Rect::new(x, r.y + 60, w, 34);
@@ -710,12 +744,12 @@ impl Settings {
     }
 
     fn paint_display(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Ekran ve Kilit", "Ekran bilgileri ve kendiliğinden kilitlenme.");
+        let mut y = Self::header(c, r, dil!("Ekran ve Kilit", "Display and Lock"), dil!("Ekran bilgileri ve kendiliğinden kilitlenme.", "Display details and automatic locking."));
         let x = r.x + PAD;
         let w = r.w - 2 * PAD;
         let res = self.get("ekran").unwrap_or("?").replace('x', " × ");
         let desks = self.get("masaustu").and_then(|v| v.split('/').nth(1)).unwrap_or("4").to_string();
-        for (k, v) in [("Çözünürlük", res), ("Sanal masaüstleri", desks), ("Renk derinliği", String::from("32 bit"))] {
+        for (k, v) in [(dil!("Çözünürlük", "Resolution"), res), (dil!("Sanal masaüstleri", "Virtual desktops"), desks), (dil!("Renk derinliği", "Color depth"), String::from(dil!("32 bit", "32 bits")))] {
             let card = Rect::new(x, y, w, 50);
             c.round_rect(card, 10, SURFACE);
             Self::row_label(c, card.x + 18, card.y, card.h, k, "");
@@ -724,22 +758,22 @@ impl Settings {
             y = card.bottom() + 10;
         }
         y += 14;
-        c.text(x, y, "Kilit ekranı", TEXT, Font::Bold);
+        c.text(x, y, dil!("Kilit ekranı", "Lock screen"), TEXT, Font::Bold);
         y += 26;
-        c.text(x, y, "Bu kadar süre işlem yapılmazsa ekran kilitlenir:", TEXT_DIM, Font::Regular);
+        c.text(x, y, dil!("Bu kadar süre işlem yapılmazsa ekran kilitlenir:", "Lock the screen after this much inactivity:"), TEXT_DIM, Font::Regular);
         y += 30;
         self.lock_tabs.rect = Rect::new(x, y, w, 34);
         self.lock_tabs.paint(c);
         y += 52;
-        c.text(x, y, "Elle kilitlemek için: Super+L ya da Ctrl+Alt+L", MUTED, Font::Small);
-        c.text(x, y + 22, "Ekran görüntüsü: PrintScreen (Alt ile yalnızca etkin pencere)", MUTED, Font::Small);
+        c.text(x, y, dil!("Elle kilitlemek için: Super+L ya da Ctrl+Alt+L", "To lock by hand: Super+L or Ctrl+Alt+L"), MUTED, Font::Small);
+        c.text(x, y + 22, dil!("Ekran görüntüsü: PrintScreen (Alt ile yalnızca etkin pencere)", "Screenshot: PrintScreen (with Alt, only the active window)"), MUTED, Font::Small);
     }
 
     fn paint_system(&mut self, c: &mut Canvas, r: Rect) {
-        let mut y = Self::header(c, r, "Sistem", "Bilgisayarın adı ve donanım özeti.");
+        let mut y = Self::header(c, r, dil!("Sistem", "System"), dil!("Bilgisayarın adı ve donanım özeti.", "Computer name and hardware summary."));
         let x = r.x + PAD;
         let w = r.w - 2 * PAD;
-        c.text(x, y, "Makine adı", TEXT_DIM, Font::Small);
+        c.text(x, y, dil!("Makine adı", "Computer name"), TEXT_DIM, Font::Small);
         y += 22;
         let bw = self.b_host.pref_w().max(90);
         self.host.rect = Rect::new(x, y, w - bw - 12, 36);
@@ -749,22 +783,22 @@ impl Settings {
         y += 54;
         let mut rows: Vec<(String, String)> = Vec::new();
         if let Ok(si) = larp::system::info() {
-            rows.push(("Sürüm".into(), format!("Larp {}", larp::system::cstr(&si.kernel_version))));
-            rows.push(("İşlemci".into(), format!("{} ({} çekirdek)", larp::system::cstr(&si.cpu_brand).trim(), si.cpu_count)));
+            rows.push((dil!("Sürüm", "Version").into(), format!("Larp {}", larp::system::cstr(&si.kernel_version))));
+            rows.push((dil!("İşlemci", "Processor").into(), dil!(format!("{} ({} çekirdek)" => "{} ({} cores)", larp::system::cstr(&si.cpu_brand).trim(), si.cpu_count))));
             let used = si.total_memory.saturating_sub(si.free_memory + si.cache_memory);
-            rows.push(("Bellek".into(), format!("{} / {} kullanımda", human(used), human(si.total_memory))));
+            rows.push((dil!("Bellek", "Memory").into(), dil!(format!("{} / {} kullanımda" => "{} / {} in use", human(used), human(si.total_memory)))));
             let up = si.uptime_ns / 1_000_000_000;
-            let upt = if up >= 3600 { format!("{} sa {} dk", up / 3600, up % 3600 / 60) } else { format!("{} dk {} sn", up / 60, up % 60) };
-            rows.push(("Açık kalma".into(), upt));
+            let upt = if up >= 3600 { dil!(format!("{} sa {} dk" => "{} h {} min", up / 3600, up % 3600 / 60)) } else { dil!(format!("{} dk {} sn" => "{} min {} s", up / 60, up % 60)) };
+            rows.push((dil!("Açık kalma", "Uptime").into(), upt));
         }
         if let Ok(st) = larp::fs::statfs("/")
             && st.total > 0
         {
             let (total, free) = (st.total, st.free);
-            rows.push(("Kök dosya sistemi".into(), format!("{} boş / {}", human(free), human(total))));
+            rows.push((dil!("Kök dosya sistemi", "Root file system").into(), dil!(format!("{} boş / {}" => "{} free / {}", human(free), human(total)))));
         }
         let uid = larp::users::uid();
-        rows.push(("Kullanıcı".into(), format!("{} (uid {uid})", larp::users::user_name(uid))));
+        rows.push((dil!("Kullanıcı", "User").into(), format!("{} (uid {uid})", larp::users::user_name(uid))));
         let row = 30;
         let card = Rect::new(x, y, w, 16 + rows.len() as i32 * row);
         c.round_rect(card, 10, SURFACE);
@@ -783,7 +817,7 @@ impl Settings {
 
 impl App for Settings {
     fn title(&self) -> String {
-        String::from("Ayarlar")
+        String::from(dil!("Ayarlar", "Settings"))
     }
 
     fn icon(&self) -> Icon {
@@ -820,7 +854,7 @@ impl App for Settings {
         c.fill(Rect::new(0, 0, SIDE_W, self.h), SURFACE);
         c.vline(SIDE_W - 1, 0, self.h, BORDER);
         icons::draw(c, Icon::Settings, 20, 18, 28);
-        c.text(58, 22, "Ayarlar", WHITE, Font::LargeBold);
+        c.text(58, 22, dil!("Ayarlar", "Settings"), WHITE, Font::LargeBold);
         self.side.paint(c);
         let r = self.content();
         match self.page {
@@ -957,7 +991,7 @@ impl App for Settings {
             return;
         }
         match self.side.key(ev) {
-            ListEvent::Select(i) | ListEvent::Activate(i) => self.set_page(PAGES[i].0),
+            ListEvent::Select(i) | ListEvent::Activate(i) => self.set_page(pages()[i].0),
             ListEvent::Redraw => self.dirty = true,
             ListEvent::None => {}
         }
@@ -985,7 +1019,7 @@ impl App for Settings {
         }
         match self.side.mouse(ev) {
             ListEvent::Select(i) | ListEvent::Activate(i) => {
-                self.set_page(PAGES[i].0);
+                self.set_page(pages()[i].0);
                 return;
             }
             ListEvent::Redraw => self.dirty = true,
@@ -1035,6 +1069,10 @@ impl App for Settings {
                 }
             }
             Page::Keyboard => {
+                if self.lang.mouse(ev) {
+                    self.set_language(["tr", "en"][self.lang.current], ctx);
+                    return;
+                }
                 if ev.kind == MouseKind::Move {
                     let h = self.kb_rects.iter().position(|r| r.contains(ev.x, ev.y));
                     if h != self.kb_hover {
@@ -1048,7 +1086,7 @@ impl App for Settings {
                 {
                     let code = ["tr", "us"][i];
                     self.set("klavye", code, ctx);
-                    self.message(format!("Klavye düzeni: {}", ["Türkçe Q", "İngilizce (ABD)"][i]), false);
+                    self.message(dil!(format!("Klavye düzeni: {}" => "Keyboard layout: {}", [dil!("Türkçe Q", "Turkish Q"), dil!("İngilizce (ABD)", "English (US)")][i])), false);
                 }
                 if self.kb_test.mouse(ev) != InputEvent::None || ev.kind == MouseKind::Down {
                     self.kb_test.focused = self.kb_test.rect.contains(ev.x, ev.y) || (self.kb_test.focused && ev.kind != MouseKind::Down);
@@ -1089,7 +1127,7 @@ impl App for Settings {
                     let m = LOCK_MINS[self.lock_tabs.current];
                     self.set("kilit_dk", &m.to_string(), ctx);
                     self.message(
-                        if m == 0 { String::from("Kendiliğinden kilitlenme kapalı") } else { format!("Ekran {m} dakika sonra kilitlenecek") },
+                        if m == 0 { String::from(dil!("Kendiliğinden kilitlenme kapalı", "Automatic locking is off")) } else { dil!(format!("Ekran {m} dakika sonra kilitlenecek" => "The screen will lock after {m} minutes")) },
                         false,
                     );
                 }
@@ -1106,7 +1144,7 @@ impl App for Settings {
                     self.save_host();
                 }
                 if self.b_passwd.mouse(ev) {
-                    ctx.actions.push(Action::Run { cmd: String::from("passwd"), title: String::from("Parola değiştir"), hold: true });
+                    ctx.actions.push(Action::Run { cmd: String::from("passwd"), title: String::from(dil!("Parola değiştir", "Change password")), hold: true });
                 }
             }
         }

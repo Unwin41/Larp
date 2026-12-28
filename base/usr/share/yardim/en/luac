@@ -1,0 +1,25 @@
+NAME
+    luac - Lua compiler (to bytecode)
+
+USAGE
+    luac [options] file.lua...
+
+DESCRIPTION
+    Turns Lua source files into bytecode that lua can load directly. The
+    output goes to luac.out by default and is run with "lua luac.out". Use -p
+    just to check the syntax.
+
+OPTIONS
+    -l        list the bytecode (-l -l: constants and locals too)
+    -o file   write the output to this file
+    -p        only parse, write nothing
+    -s        strip debug information
+    -v        print the version
+    -         read standard input
+
+EXAMPLES
+    luac -p /usr/share/lua/deneme.lua
+    luac -o /tmp/test.out /usr/share/lua/deneme.lua && lua /tmp/test.out
+
+SEE ALSO
+    lua

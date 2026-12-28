@@ -1,0 +1,17 @@
+NAME
+    tree - draws a directory tree
+
+USAGE
+    tree [-L depth] [directory]
+
+DESCRIPTION
+    Draws the directory and its subdirectories as a tree.
+
+OPTIONS
+    -L depth    go down at most this many levels
+
+EXAMPLES
+    tree -L 2 /usr
+
+SEE ALSO
+    ls, find

@@ -1,0 +1,16 @@
+NAME
+    nice - runs a command with a changed priority
+
+USAGE
+    nice [-n N] command [argument...]
+
+DESCRIPTION
+    Runs the command with a priority lowered by N (10 by default). Priorities
+    go from -20 (highest) to 19 (lowest); raising the priority (negative N) is
+    for root only. Without arguments it prints the current priority.
+
+EXAMPLES
+    nice -n 19 gzip -9 big.file
+
+SEE ALSO
+    renice, ps

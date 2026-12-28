@@ -1,7 +1,8 @@
 AD
-    sistemayar - saat dilimini, makine adını ve ağ ayarını değiştirir
+    sistemayar - dili, saat dilimini, makine adını ve ağ ayarını değiştirir
 
 KULLANIM
+    sistemayar dil [tr|en]
     sistemayar saatdilimi [DEĞER]
     sistemayar makineadi [AD]
     sistemayar ag ethN dhcp
@@ -9,9 +10,12 @@ KULLANIM
 
 AÇIKLAMA
     Değer verilmezse geçerli ayarı yazar. Değer verilirse doğrular ve
-    /etc/timezone ya da /etc/hostname dosyasına yazar. setuid kök bir
+    /etc/dil, /etc/timezone ya da /etc/hostname dosyasına yazar. setuid kök bir
     programdır; yalnızca kök ve wheel grubundaki kullanıcılar değişiklik
     yapabilir.
+
+    `dil` bütün programların arayüz dilidir (Türkçe ya da İngilizce). Açık
+    programlar yeniden açılınca değişir.
 
     Saat dilimi UTC+3, UTC-5, UTC+5:30, +03:00 biçimlerinde verilebilir
     (-12:00 ile +14:00 arası). Çalışan programlar yeni değeri en geç beş

@@ -1,0 +1,19 @@
+NAME
+    tail - prints the last lines of a file
+
+USAGE
+    tail [-n count] [-f] [file]
+
+DESCRIPTION
+    Prints the last lines of the file (or standard input); 10 by default.
+
+OPTIONS
+    -n count   number of lines
+    -f         keep following lines added later (Ctrl+C to quit)
+
+EXAMPLES
+    tail -n 20 /tmp/log.txt
+    tail -f /tmp/server.log
+
+SEE ALSO
+    head, less, dmesg

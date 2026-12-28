@@ -1,0 +1,18 @@
+NAME
+    merhaba - example program written in C
+
+USAGE
+    merhaba [argument...]
+
+DESCRIPTION
+    The first example program built with Larp's C library. It greets the user in
+    the USER variable (in Turkish) and prints its process number and
+    arguments. The source is userspace/c/merhaba.c in the Larp repository; you
+    can also build it inside Larp with tcc.
+
+EXAMPLES
+    merhaba
+    merhaba one two three
+
+SEE ALSO
+    tcc, ctest

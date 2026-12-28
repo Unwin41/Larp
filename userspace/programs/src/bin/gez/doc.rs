@@ -1,5 +1,6 @@
 //! Yüklenmiş belge: içerik türünü belirleme, ayrıştırma ve yerleştirme.
 
+use larp::dil;
 use alloc::collections::BTreeMap;
 
 use gui::image::{self, Image};
@@ -48,7 +49,7 @@ impl Doc {
         } else if ty.starts_with("image/") {
             match image::decode(&raw.body) {
                 Ok(img) => {
-                    let note = format!("{} × {} piksel, {} KB", img.w, img.h, raw.body.len().div_ceil(1024));
+                    let note = dil!(format!("{} × {} piksel, {} KB" => "{} × {} pixels, {} KB", img.w, img.h, raw.body.len().div_ceil(1024)));
                     let u = raw.url.without_fragment().to_string();
                     let s = format!("<title>{}</title><img src=\"{}\"><p>{note}</p>", escape(&raw.url.file_name()), escape(&u));
                     images.insert(u, Some(shrink(img)));
@@ -70,7 +71,7 @@ impl Doc {
                 redirect = Some(to);
             } else {
                 // Bekleyen yönlendirme kendiliğinden izlenmez, sayfanın başında bağlantı olur
-                let note = format!("<p>[Sayfa {secs} saniye sonra şuraya yönlendiriyor: <a href=\"{0}\">{0}</a>]</p>", escape(&to.to_string()));
+                let note = dil!(format!("<p>[Sayfa {secs} saniye sonra şuraya yönlendiriyor: <a href=\"{0}\">{0}</a>]</p>" => "<p>[In {secs} seconds the page redirects to: <a href=\"{0}\">{0}</a>]</p>", escape(&to.to_string())));
                 tree = html::parse(&(note + &src));
             }
         }

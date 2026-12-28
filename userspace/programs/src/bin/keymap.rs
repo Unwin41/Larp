@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+use larp::dil;
 use larp::{cli, println, tty};
 
 larp::main!(main);
@@ -12,11 +13,11 @@ fn main() -> i32 {
     match a.free.first().copied() {
         None => {
             let name = match tty::keyboard_layout() {
-                Ok(0) => "tr (Türkçe Q)",
-                Ok(1) => "us (ABD)",
+                Ok(0) => dil!("tr (Türkçe Q)", "tr (Turkish Q)"),
+                Ok(1) => dil!("us (ABD)", "us (US)"),
                 _ => "?",
             };
-            println!("Klavye düzeni: {name}");
+            dil!(println!("Klavye düzeni: {name}" => "Keyboard layout: {name}"));
             0
         }
         Some(l) => {

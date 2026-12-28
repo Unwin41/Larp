@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -187,7 +188,7 @@ impl Player {
             dirty: true,
         };
         if p.dsp.is_none() {
-            p.error = String::from("Ses kartı bulunamadı: parçalar çalınamaz.");
+            p.error = String::from(dil!("Ses kartı bulunamadı: parçalar çalınamaz.", "No sound card found: tracks cannot be played."));
         }
         if args.is_empty() {
             let home = larp::env::var("HOME").unwrap_or_else(|| String::from("/home/larp"));
@@ -227,7 +228,7 @@ impl Player {
         }
         let (title, artist, duration_ms) = match audio::load(path) {
             Ok(t) => (t.title.clone().unwrap_or_else(|| stem(path)), t.artist.clone().unwrap_or_default(), t.duration_ms()),
-            Err(_) => (stem(path), String::from("açılamadı"), 0),
+            Err(_) => (stem(path), String::from(dil!("açılamadı", "could not open")), 0),
         };
         self.list.push(Entry { path: path.to_string(), title, artist, duration_ms });
         self.refresh_view();
@@ -427,7 +428,7 @@ impl Player {
             }
             if dsp.write(&self.out).is_err() {
                 self.playing = false;
-                self.error = String::from("Ses aygıtına yazılamadı");
+                self.error = String::from(dil!("Ses aygıtına yazılamadı", "Could not write to the sound device"));
                 return;
             }
             self.written += self.out.len() as u64;
@@ -619,7 +620,7 @@ impl Player {
                 (e.title.clone(), a, info)
             }
             (None, Some(e)) => (e.title.clone(), String::new(), String::new()),
-            _ => (String::from("Çalan parça yok"), String::from("Listeden bir parça seçin ya da dosya sürükleyin"), String::new()),
+            _ => (String::from(dil!("Çalan parça yok", "Nothing is playing")), String::from(dil!("Listeden bir parça seçin ya da dosya sürükleyin", "Choose a track from the list or drop a file here")), String::new()),
         };
         let tf = Font::LargeBold;
         let tw = tf.width(&title).min(r.w - 40);
@@ -707,7 +708,7 @@ impl Player {
         // Sol: liste bilgisi
         let n = self.list.len();
         let total: u64 = self.list.iter().map(|e| e.duration_ms).sum();
-        let s = format!("{n} parça · {}", fmt_time(total));
+        let s = dil!(format!("{n} parça · {}" => "{n} tracks · {}", fmt_time(total)));
         c.text(r.x + 20, cy - 8, &s, MUTED, Font::Small);
     }
 }
@@ -715,8 +716,8 @@ impl Player {
 impl App for Player {
     fn title(&self) -> String {
         match self.current.and_then(|i| self.list.get(i)) {
-            Some(e) if self.playing => format!("{} — Müzik", e.title),
-            _ => String::from("Müzik"),
+            Some(e) if self.playing => dil!(format!("{} — Müzik" => "{} — Music", e.title)),
+            _ => String::from(dil!("Müzik", "Music")),
         }
     }
 
@@ -749,16 +750,16 @@ impl App for Player {
         let lr = Rect::new(0, 0, LIST_W, self.h - CTRL_H);
         c.fill(lr, SURFACE);
         c.vline(LIST_W - 1, 0, lr.h, BORDER);
-        c.text(18, 16, "Çalma listesi", WHITE, Font::Bold);
+        c.text(18, 16, dil!("Çalma listesi", "Playlist"), WHITE, Font::Bold);
         let add = Rect::new(LIST_W - 46, 10, 32, 32);
         self.ctl_rects.retain(|(c, _)| *c != Ctl::Add);
         Self::paint_ctl(c, add, Ctl::Add, self.hover == Some(Ctl::Add), false, false, self.repeat);
         self.view.focused = focused && self.dialog.is_none();
         self.view.paint(c);
         if self.list.is_empty() {
-            let m = "Liste boş";
+            let m = dil!("Liste boş", "The list is empty");
             c.text((LIST_W - Font::Regular.width(m)) / 2, 120, m, MUTED, Font::Regular);
-            let s = "+ ile ekleyin ya da sürükleyin";
+            let s = dil!("+ ile ekleyin ya da sürükleyin", "Add with + or drop files here");
             c.text((LIST_W - Font::Small.width(s)) / 2, 146, s, MUTED, Font::Small);
         }
         // Çalan parça

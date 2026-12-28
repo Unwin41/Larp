@@ -1,6 +1,7 @@
 //! `tarayici:` iç sayfaları: başlangıç, yer imleri, geçmiş, indirilenler,
 //! sayfa bilgisi, kaynak, hata ve yardım.
 
+use larp::dil;
 use larp::web::url::Url;
 use larp::webnet::{Raw, bookmarks, escape};
 use larp::{String, ToString, Vec, format};
@@ -37,22 +38,24 @@ pre{margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:
 </style>";
 
 /// Kısayol tablosu; yardım sayfası ve menü aynı tuşları gösterir
-const KEYS: &[(&str, &str)] = &[
-    ("Ctrl+L", "adres çubuğu"),
-    ("Ctrl+T, Ctrl+W", "yeni sekme, sekmeyi kapat"),
-    ("Ctrl+Tab, Ctrl+1…9", "sekmeler arasında geç"),
-    ("Ctrl+Shift+T", "kapatılan sekmeyi geri aç"),
-    ("Alt+←, Alt+→", "geri, ileri"),
+fn keys() -> [(&'static str, &'static str); 14] {
+    [
+    ("Ctrl+L", dil!("adres çubuğu", "address bar")),
+    ("Ctrl+T, Ctrl+W", dil!("yeni sekme, sekmeyi kapat", "new tab, close tab")),
+    ("Ctrl+Tab, Ctrl+1…9", dil!("sekmeler arasında geç", "switch between tabs")),
+    ("Ctrl+Shift+T", dil!("kapatılan sekmeyi geri aç", "reopen closed tab")),
+    ("Alt+←, Alt+→", dil!("geri, ileri", "back, forward")),
     ("F5, Ctrl+R", "yenile"),
-    ("Esc", "yüklemeyi durdur"),
-    ("Ctrl+F, F3", "sayfada bul, sonraki"),
-    ("Ctrl+D", "yer imi ekle ya da çıkar"),
-    ("Ctrl++, Ctrl+-, Ctrl+0", "yakınlaştır, uzaklaştır, %100"),
-    ("Tab, Enter", "bağlantı ve alanlar arasında gez, aç"),
-    ("Ctrl+tıklama, orta düğme", "bağlantıyı yeni sekmede aç"),
-    ("Boşluk, PgDn, PgUp, Home, End", "kaydır"),
-    ("Ctrl+S, Ctrl+U, Ctrl+I", "sayfayı kaydet, kaynağı, bilgisi"),
-];
+    ("Esc", dil!("yüklemeyi durdur", "stop loading")),
+    ("Ctrl+F, F3", dil!("sayfada bul, sonraki", "find in page, next")),
+    ("Ctrl+D", dil!("yer imi ekle ya da çıkar", "add or remove bookmark")),
+    ("Ctrl++, Ctrl+-, Ctrl+0", dil!("yakınlaştır, uzaklaştır, %100", "zoom in, zoom out, 100%")),
+    ("Tab, Enter", dil!("bağlantı ve alanlar arasında gez, aç", "move between links and fields, open")),
+    (dil!("Ctrl+tıklama, orta düğme", "Ctrl+click, middle button"), dil!("bağlantıyı yeni sekmede aç", "open link in new tab")),
+    (dil!("Boşluk, PgDn, PgUp, Home, End", "Space, PgDn, PgUp, Home, End"), dil!("kaydır", "scroll")),
+    ("Ctrl+S, Ctrl+U, Ctrl+I", dil!("sayfayı kaydet, kaynağı, bilgisi", "save page, its source, its information")),
+]
+}
 
 fn raw(name: &str, title: &str, body: &str) -> Raw {
     let html = format!("<!doctype html><title>{}</title>{CSS}<main>{body}</main>", escape(title));
@@ -67,48 +70,55 @@ fn entry(url: &str, title: &str) -> String {
 pub fn start() -> Raw {
     let v = bookmarks();
     let marks: String = if v.is_empty() {
-        "<p class=soluk>Henüz yer imi yok. Bir sayfada adres çubuğundaki yıldıza basın.".to_string()
+        dil!("<p class=soluk>Henüz yer imi yok. Bir sayfada adres çubuğundaki yıldıza basın.", "<p class=soluk>No bookmarks yet. Press the star in the address bar on any page.").to_string()
     } else {
         let cards: String = v.iter().map(|(u, t)| format!("<a class=kart href=\"{0}\"><b>{1}</b><small>{0}</small></a>", escape(u), escape(t))).collect();
         format!("<div class=izgara>{cards}</div>")
     };
     raw(
         "baslangic",
-        "Yeni sekme",
-        &format!(
+        dil!("Yeni sekme", "New tab"),
+        &dil!(format!(
             "<h1>Tarayıcı</h1><form class=kutu action={SCHEME}:git><input name=q placeholder='Adres ya da aranacak sözcükler'><button>Git</button></form>\
              <h2>Yer imleri</h2>{marks}<h2>Bu bilgisayar</h2><div class=izgara>\
              <a class=kart href='file:///home'><b>Dosyalar</b><small>/home</small></a>\
              <a class=kart href='file:///usr/share/yardim'><b>Yardım sayfaları</b><small>/usr/share/yardim</small></a>\
-             <a class=kart href='{SCHEME}:yardim'><b>Kısayollar</b><small>tarayıcı yardımı</small></a></div>"
-        ),
+             <a class=kart href='{SCHEME}:yardim'><b>Kısayollar</b><small>tarayıcı yardımı</small></a></div>" => "<h1>Browser</h1><form class=kutu action={SCHEME}:git><input name=q placeholder='Address or words to search for'><button>Go</button></form>\
+             <h2>Bookmarks</h2>{marks}<h2>This computer</h2><div class=izgara>\
+             <a class=kart href='file:///home'><b>Files</b><small>/home</small></a>\
+             <a class=kart href='file:///usr/share/yardim/en'><b>Help pages</b><small>/usr/share/yardim/en</small></a>\
+             <a class=kart href='{SCHEME}:yardim'><b>Shortcuts</b><small>browser help</small></a></div>"
+        )),
     )
 }
 
 pub fn help() -> Raw {
-    let rows: String = KEYS.iter().map(|(k, v)| format!("<tr><th>{k}<td>{v}")).collect();
+    let rows: String = keys().iter().map(|(k, v)| format!("<tr><th>{k}<td>{v}")).collect();
     raw(
         "yardim",
-        "Tarayıcı yardımı",
+        dil!("Tarayıcı yardımı", "Browser help"),
         &format!(
-            "<h1>Tarayıcı</h1><p>Web sayfalarını kendi yazı tipleri, renkleri ve resimleriyle gösterir. http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.</p>\
-             <h2>Kısayollar</h2><table>{rows}</table><h2>Bilinmesi gerekenler</h2>\
-             <p>JavaScript çalıştırılmaz; içeriğini betikle kuran siteler eksik ya da boş görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Yer imleri <code>gez</code> ile ortaktır."
+            "<h1>{}</h1><p>{}</p><h2>{}</h2><table>{rows}</table><h2>{}</h2><p>{}",
+            dil!("Tarayıcı", "Browser"),
+            dil!("Web sayfalarını kendi yazı tipleri, renkleri ve resimleriyle gösterir. http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.", "Shows web pages with their own fonts, colours and pictures. Opens http, https (TLS 1.3 and 1.2), local files and directories."),
+            dil!("Kısayollar", "Shortcuts"),
+            dil!("Bilinmesi gerekenler", "Good to know"),
+            dil!("JavaScript çalıştırılmaz; içeriğini betikle kuran siteler eksik ya da boş görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Yer imleri <code>gez</code> ile ortaktır.", "JavaScript is not run; sites that build their content with scripts look incomplete or empty. Cookies are kept only in memory and disappear when the window is closed. Bookmarks are shared with <code>gez</code>."),
         ),
     )
 }
 
 pub fn bookmark_page() -> Raw {
     let v = bookmarks();
-    let items: String = v.iter().enumerate().map(|(i, (u, t))| format!("<li>{}<a class=sil href='{SCHEME}:sil?{i}'>Sil</a>", entry(u, t))).collect();
-    let body = if v.is_empty() { "<p class=soluk>Henüz yer imi yok.".to_string() } else { format!("<ul class=liste>{items}</ul>") };
-    raw("yerimleri", "Yer imleri", &format!("<h1>Yer imleri</h1>{body}"))
+    let items: String = v.iter().enumerate().map(|(i, (u, t))| dil!(format!("<li>{}<a class=sil href='{SCHEME}:sil?{i}'>Sil</a>" => "<li>{}<a class=sil href='{SCHEME}:sil?{i}'>Delete</a>", entry(u, t)))).collect();
+    let body = if v.is_empty() { dil!("<p class=soluk>Henüz yer imi yok.", "<p class=soluk>No bookmarks yet.").to_string() } else { format!("<ul class=liste>{items}</ul>") };
+    raw("yerimleri", dil!("Yer imleri", "Bookmarks"), &dil!(format!("<h1>Yer imleri</h1>{body}" => "<h1>Bookmarks</h1>{body}")))
 }
 
 /// `items`: en eskiden yeniye (adres, başlık)
 pub fn history(items: &[(String, String)]) -> Raw {
     let rows: String = items.iter().rev().map(|(u, t)| format!("<li>{}", entry(u, t))).collect();
-    raw("gecmis", "Geçmiş", &format!("<h1>Geçmiş</h1><p class=soluk>Yalnızca bu pencerede gezilenler; pencere kapanınca silinir.<ul class=liste>{rows}</ul>"))
+    raw("gecmis", dil!("Geçmiş", "History"), &dil!(format!("<h1>Geçmiş</h1><p class=soluk>Yalnızca bu pencerede gezilenler; pencere kapanınca silinir.<ul class=liste>{rows}</ul>" => "<h1>History</h1><p class=soluk>Only pages visited in this window; cleared when the window closes.<ul class=liste>{rows}</ul>")))
 }
 
 pub fn downloads(items: &[(String, usize)]) -> Raw {
@@ -120,37 +130,37 @@ pub fn downloads(items: &[(String, usize)]) -> Raw {
             format!("<li><div><a href=\"{}\">{}</a><span class=adres>{}</span></div><span class=soluk>{}</span>", escape(&href), escape(larp::fs::file_name(p)), escape(p), gui::app::human(*n as u64))
         })
         .collect();
-    let body = if items.is_empty() { "<p class=soluk>Bu pencerede bir şey indirilmedi.".to_string() } else { format!("<ul class=liste>{rows}</ul>") };
-    raw("indirilenler", "İndirilenler", &format!("<h1>İndirilenler</h1>{body}"))
+    let body = if items.is_empty() { dil!("<p class=soluk>Bu pencerede bir şey indirilmedi.", "<p class=soluk>Nothing has been downloaded in this window.").to_string() } else { format!("<ul class=liste>{rows}</ul>") };
+    raw("indirilenler", dil!("İndirilenler", "Downloads"), &dil!(format!("<h1>İndirilenler</h1>{body}" => "<h1>Downloads</h1>{body}")))
 }
 
 pub fn info(d: &Doc) -> Raw {
     let mut rows = String::new();
     let mut add = |k: &str, v: &str| rows.push_str(&format!("<tr><th>{}<td>{}", escape(k), escape(v)));
-    add("Adres", &d.url.to_string());
-    add("Tür", &d.content_type);
-    add("Boyut", &gui::app::human(d.source.len() as u64));
-    add("Bağlantı, resim, stil", &format!("{}, {}, {}", d.links.len(), d.pictures.len(), d.sheets.len()));
+    add(dil!("Adres", "Address"), &d.url.to_string());
+    add(dil!("Tür", "Type"), &d.content_type);
+    add(dil!("Boyut", "Size"), &gui::app::human(d.source.len() as u64));
+    add(dil!("Bağlantı, resim, stil", "Links, images, styles"), &format!("{}, {}, {}", d.links.len(), d.pictures.len(), d.sheets.len()));
     d.info.iter().for_each(|(k, v)| add(k, v));
-    raw("bilgi", &format!("Bilgi: {}", d.title), &format!("<h1>{}</h1><table>{rows}</table>", escape(&d.title)))
+    raw("bilgi", &dil!(format!("Bilgi: {}" => "Information: {}", d.title)), &format!("<h1>{}</h1><table>{rows}</table>", escape(&d.title)))
 }
 
 pub fn source(d: &Doc) -> Raw {
     let text = larp::web::charset::decode(&d.source, larp::web::charset::from_content_type(&d.content_type), true);
     let mut r = raw("kaynak", "", "");
-    r.body = format!("<!doctype html><title>{}</title>{CSS}<pre>\n{}</pre>", escape(&format!("Kaynak: {}", d.title)), escape(&text)).into_bytes();
+    r.body = format!("<!doctype html><title>{}</title>{CSS}<pre>\n{}</pre>", escape(&dil!(format!("Kaynak: {}" => "Source: {}", d.title))), escape(&text)).into_bytes();
     r
 }
 
 pub fn error(url: &Url, msg: &str) -> Raw {
     let hint = if msg.contains("sertifika") {
-        "<p class=soluk>Sunucunun kimliği doğrulanamadığı için bağlantı kurulmadı. Saat yanlışsa <code>ntp</code> ile düzeltin."
-    } else if msg.contains("protokol sürümü") || msg.contains("el sıkışma") {
-        "<p class=soluk>Tarayıcı TLS 1.3 ve 1.2'yi güvenli şifre takımlarıyla konuşur; sunucu yalnızca daha eskisini destekliyor olabilir."
+        dil!("<p class=soluk>Sunucunun kimliği doğrulanamadığı için bağlantı kurulmadı. Saat yanlışsa <code>ntp</code> ile düzeltin.", "<p class=soluk>The connection was not made because the server's identity could not be verified. If the clock is wrong, fix it with <code>ntp</code>.")
+    } else if msg.contains(dil!("protokol sürümü", "protocol version")) || msg.contains(dil!("el sıkışma", "handshake")) {
+        dil!("<p class=soluk>Tarayıcı TLS 1.3 ve 1.2'yi güvenli şifre takımlarıyla konuşur; sunucu yalnızca daha eskisini destekliyor olabilir.", "<p class=soluk>The browser speaks TLS 1.3 and 1.2 with secure cipher suites; the server may only support something older.")
     } else {
         ""
     };
-    let mut r = raw("hata", "Açılamadı", &format!("<h1>Sayfa açılamadı</h1><p class=adres>{0}</p><p>{1}{hint}<p><a class=dugme href=\"{0}\">Yeniden dene</a>", escape(&url.to_string()), escape(msg)));
+    let mut r = raw("hata", dil!("Açılamadı", "Could not open"), &dil!(format!("<h1>Sayfa açılamadı</h1><p class=adres>{0}</p><p>{1}{hint}<p><a class=dugme href=\"{0}\">Yeniden dene</a>" => "<h1>The page could not be opened</h1><p class=adres>{0}</p><p>{1}{hint}<p><a class=dugme href=\"{0}\">Try again</a>", escape(&url.to_string()), escape(msg))));
     // Yenile düğmesi asıl adresi denesin
     r.url = url.clone();
     r

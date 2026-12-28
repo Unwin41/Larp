@@ -1,0 +1,25 @@
+NAME
+    ls - lists directories
+
+USAGE
+    ls [-l] [-a] [-d] [-1] [-H] [path...]
+
+DESCRIPTION
+    Lists the contents of directories (or the files themselves); without a
+    path, the current directory. Directories are blue, executables green and
+    symbolic links cyan.
+
+OPTIONS
+    -l    long format: type and permissions, links, owner, group, size, date
+    -a    also show hidden files (names starting with a dot)
+    -d    show the directory itself, not its contents
+    -1    one name per line
+    -H    readable sizes (4.0K, 12M)
+
+EXAMPLES
+    ls -la            long list including hidden files
+    ls -lH /bin       /bin with readable sizes
+    ls -d /etc        the directory itself
+
+SEE ALSO
+    tree, stat, find, du

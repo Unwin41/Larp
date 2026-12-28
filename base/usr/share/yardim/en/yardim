@@ -1,0 +1,25 @@
+NAME
+    yardim - manual pages
+
+USAGE
+    yardim [command]
+    yardim -k word
+    yardim -a word
+
+DESCRIPTION
+    Shows the manual pages of the commands ("yardım" is Turkish for help).
+    Without arguments it lists all pages with short descriptions. For a command
+    without a page, the program's own `--help` is shown. The pages are in
+    /usr/share/yardim (Turkish) and /usr/share/yardim/en (English); long pages
+    open in `less`.
+
+OPTIONS
+    -k word    pages with the word in the name or description
+    -a word    search the text of all pages
+
+EXAMPLES
+    yardim tar
+    yardim -k disk
+
+SEE ALSO
+    lsh (help)

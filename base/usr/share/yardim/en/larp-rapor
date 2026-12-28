@@ -1,0 +1,15 @@
+NAME
+    larp-rapor - writes a hardware report
+
+USAGE
+    larp-rapor [directory]
+
+DESCRIPTION
+    Writes the kernel log, PCI/USB devices, disks, network, a dump of the
+    sound codec and the ACPI tables into a directory, to see what Larp finds
+    on a real computer. The default target is a plugged-in USB drive, or /tmp
+    if there is none. It contains no personal files; it is meant to be sent to
+    the developers. The report is in Turkish.
+
+SEE ALSO
+    dmesg, lspci, lsblk

@@ -1,0 +1,19 @@
+NAME
+    ctest - self-test of the Larp C library
+
+USAGE
+    ctest
+
+DESCRIPTION
+    A test program written in C. It checks the function groups of Larp's C
+    library (strings, memory, stdio, files, directories, time, math, setjmp,
+    signals, process creation...) against the expected behaviour. The report
+    is in Turkish: GEÇTİ means passed and KALDI failed; if everything passes
+    the last line is "CTEST TAMAM" and the exit code is 0.
+
+EXAMPLES
+    ctest
+    ctest | grep KALDI
+
+SEE ALSO
+    systest, merhaba, tcc

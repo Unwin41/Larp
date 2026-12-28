@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -279,7 +280,7 @@ fn emit_line(out: &mut Out, o: &Opts, prefix: &str, color: &str, t: &Text, i: us
     let s = larp::format!("{prefix}{}", t.lines[i]);
     out.line(&paint(o, color, &s));
     if t.no_eol && i + 1 == t.lines.len() {
-        out.line("\\ Satır sonu yok (No newline at end of file)");
+        out.line(dil!("\\ Satır sonu yok (No newline at end of file)", "\\ No newline at end of file"));
     }
 }
 
@@ -379,11 +380,11 @@ fn diff_files(pa: &str, pb: &str, o: &Opts, out: &mut Out) -> i32 {
         return 0;
     }
     if o.brief {
-        out.line(&larp::format!("{pa} ve {pb} dosyaları farklı"));
+        out.line(&dil!(larp::format!("{pa} ve {pb} dosyaları farklı" => "Files {pa} and {pb} differ")));
         return 1;
     }
     if da.contains(&0) || db.contains(&0) {
-        out.line(&larp::format!("İkili dosyalar {pa} ve {pb} farklı"));
+        out.line(&dil!(larp::format!("İkili dosyalar {pa} ve {pb} farklı" => "Binary files {pa} and {pb} differ")));
         return 1;
     }
     let (a, b) = (split(&da), split(&db));
@@ -416,7 +417,7 @@ fn diff_dirs(pa: &str, pb: &str, o: &Opts, out: &mut Out) -> i32 {
                 if o.recursive {
                     diff_dirs(&fa, &fb, o, out)
                 } else {
-                    out.line(&larp::format!("Ortak alt dizinler: {fa} ve {fb}"));
+                    out.line(&dil!(larp::format!("Ortak alt dizinler: {fa} ve {fb}" => "Common subdirectories: {fa} and {fb}")));
                     0
                 }
             }
@@ -428,18 +429,19 @@ fn diff_dirs(pa: &str, pb: &str, o: &Opts, out: &mut Out) -> i32 {
                 r
             }
             (Some((_, da)), Some((_, _))) => {
-                let (k1, k2) = if *da { ("dizin", "dosya") } else { ("dosya", "dizin") };
-                out.line(&larp::format!("{fa} bir {k1}, {fb} ise bir {k2}"));
+                let (d, f) = (dil!("dizin", "directory"), dil!("dosya", "regular file"));
+                let (k1, k2) = if *da { (d, f) } else { (f, d) };
+                out.line(&dil!(larp::format!("{fa} bir {k1}, {fb} ise bir {k2}" => "{fa} is a {k1} while {fb} is a {k2}")));
                 1
             }
             (Some((_, false)), None) if o.new_file => diff_files(&fa, &fb, o, out),
             (None, Some((_, false))) if o.new_file => diff_files(&fa, &fb, o, out),
             (Some(_), None) => {
-                out.line(&larp::format!("Yalnızca {pa} içinde: {name}"));
+                out.line(&dil!(larp::format!("Yalnızca {pa} içinde: {name}" => "Only in {pa}: {name}")));
                 1
             }
             (None, Some(_)) => {
-                out.line(&larp::format!("Yalnızca {pb} içinde: {name}"));
+                out.line(&dil!(larp::format!("Yalnızca {pb} içinde: {name}" => "Only in {pb}: {name}")));
                 1
             }
             (None, None) => 0,
@@ -452,11 +454,11 @@ fn diff_dirs(pa: &str, pb: &str, o: &Opts, out: &mut Out) -> i32 {
 fn main() -> i32 {
     let args = cli::parse("U");
     if args.help_requested() || args.free.len() != 2 {
-        cli::usage("[-u | -U N] [-q] [-r] [-N] [-i] [-w] [-b] [-B] [--color] eski yeni");
+        cli::usage(dil!("[-u | -U N] [-q] [-r] [-N] [-i] [-w] [-b] [-B] [--color] eski yeni", "[-u | -U N] [-q] [-r] [-N] [-i] [-w] [-b] [-B] [--color] old new"));
         return if args.help_requested() { 0 } else { 2 };
     }
     let unified = if let Some(v) = args.value('U') {
-        Some(v.parse().unwrap_or_else(|_| cli::fail(larp::format_args!("-U: geçersiz sayı: {v}"))))
+        Some(v.parse().unwrap_or_else(|_| cli::fail(dil!(larp::format!("-U: geçersiz sayı: {v}" => "-U: invalid number: {v}")))))
     } else if args.has('u') {
         Some(3)
     } else {

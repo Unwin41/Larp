@@ -1,0 +1,31 @@
+NAME
+    resim - image viewer
+
+USAGE
+    resim [FILE]
+    resim -i FILE...
+    resim -o OUTPUT.png [-b WIDTHxHEIGHT] INPUT
+
+DESCRIPTION
+    Shows PNG, JPEG (baseline and progressive), BMP and PPM pictures. Zoom with
+    the mouse wheel and drag to move. You can step through the other pictures
+    in the same folder and set one as the wallpaper. Dropping a picture from
+    the Files window opens it too.
+
+    Shortcuts
+      ← / →          previous / next picture
+      + / -          zoom in / out
+      0              fit to the window
+      1              actual size (1:1)
+      R              rotate by 90°
+      Ctrl+O         open a file
+
+    -i and -o work without the desktop.
+
+OPTIONS
+    -i                only print the format and size
+    -o FILE           convert to PNG
+    -b WIDTHxHEIGHT   shrink to fit this box while converting
+
+SEE ALSO
+    masa, dosyalar

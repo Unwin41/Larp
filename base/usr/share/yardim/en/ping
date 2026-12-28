@@ -1,0 +1,21 @@
+NAME
+    ping - checks whether a computer can be reached
+
+USAGE
+    ping [-c count] [-i ms] [-s size] target
+
+DESCRIPTION
+    Sends ICMP echo requests to the target and prints the response times. The
+    target can be an IP address or a name.
+
+OPTIONS
+    -c count   number of requests (default 4; 0 = until Ctrl+C)
+    -i ms      time between requests (default 1000)
+    -s size    payload size (default 56; large ones are fragmented)
+
+EXAMPLES
+    ping 10.0.2.2
+    ping -c 1 example.com
+
+SEE ALSO
+    host, ifconfig

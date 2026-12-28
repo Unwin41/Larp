@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -19,7 +20,7 @@ larp::main!(main);
 fn parse_list(s: &str) -> Result<Vec<(usize, usize)>, String> {
     let mut out = Vec::new();
     for part in s.split(',') {
-        let bad = || larp::format!("{part}: geçersiz aralık");
+        let bad = || dil!(larp::format!("{part}: geçersiz aralık" => "{part}: invalid range"));
         let (lo, hi) = match part.split_once('-') {
             Some(("", "")) => return Err(bad()),
             Some(("", h)) => (1, h.parse().map_err(|_| bad())?),
@@ -31,7 +32,7 @@ fn parse_list(s: &str) -> Result<Vec<(usize, usize)>, String> {
             }
         };
         if lo == 0 || hi < lo {
-            return Err(larp::format!("{part}: konumlar 1'den başlar"));
+            return Err(dil!(larp::format!("{part}: konumlar 1'den başlar" => "{part}: positions start at 1")));
         }
         out.push((lo, hi));
     }
@@ -45,21 +46,21 @@ fn selected(list: &[(usize, usize)], i: usize) -> bool {
 fn main() -> i32 {
     let a = cli::parse("fcbd");
     if a.help_requested() {
-        cli::usage("-f LİSTE [-d AYRAÇ] [-s] | -c LİSTE | -b LİSTE [dosya...]");
-        println!("  LİSTE: 1,3 · 2-4 · 3- · -2");
+        cli::usage(dil!("-f LİSTE [-d AYRAÇ] [-s] | -c LİSTE | -b LİSTE [dosya...]", "-f LIST [-d DELIMITER] [-s] | -c LIST | -b LIST [file...]"));
+        dil!(println!("  LİSTE: 1,3 · 2-4 · 3- · -2" => "  LIST: 1,3 · 2-4 · 3- · -2"));
         return 0;
     }
     let (mode, list) = match (a.value('f'), a.value('c'), a.value('b')) {
         (Some(l), None, None) => ('f', l),
         (None, Some(l), None) => ('c', l),
         (None, None, Some(l)) => ('b', l),
-        _ => cli::fail("-f, -c ya da -b seçeneklerinden tam olarak biri gerekli"),
+        _ => cli::fail(dil!("-f, -c ya da -b seçeneklerinden tam olarak biri gerekli", "exactly one of -f, -c and -b is required")),
     };
     let list = parse_list(list).unwrap_or_else(|e| cli::fail(e));
     let delim = a.value('d').unwrap_or("\t");
     let delim_c = delim.chars().next().unwrap_or('\t');
     if delim.chars().count() != 1 {
-        cli::fail("ayraç tek karakter olmalı");
+        cli::fail(dil!("ayraç tek karakter olmalı", "the delimiter must be a single character"));
     }
     let out_delim: String = env_long(&a).unwrap_or_else(|| String::from(delim_c));
     let only_delimited = a.has('s');

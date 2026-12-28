@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+use larp::dil;
 use alloc::string::String;
 use larp::users::{self, Group, User};
 use larp::{cli, fs, println};
@@ -25,20 +26,20 @@ fn valid_name(n: &str) -> bool {
 fn main() -> i32 {
     let a = cli::parse("cGsp");
     if a.help_requested() || a.free.len() != 1 {
-        cli::usage("[-c açıklama] [-G grup,grup] [-s kabuk] [-p parola] ad");
+        cli::usage(dil!("[-c açıklama] [-G grup,grup] [-s kabuk] [-p parola] ad", "[-c comment] [-G group,group] [-s shell] [-p password] name"));
         return if a.help_requested() { 0 } else { 2 };
     }
     if !users::is_root() {
-        cli::error("yalnızca kök kullanıcı ekleyebilir (su -c 'useradd ...')");
+        cli::error(dil!("yalnızca kök kullanıcı ekleyebilir (su -c 'useradd ...')", "only root can add users (su -c 'useradd ...')"));
         return 1;
     }
     let name = a.free[0];
     if !valid_name(name) {
-        cli::error(larp::format_args!("{name}: geçersiz ad (küçük harf, rakam, _ ve -)"));
+        cli::error(dil!(larp::format!("{name}: geçersiz ad (küçük harf, rakam, _ ve -)" => "{name}: invalid name (lowercase letters, digits, _ and -)")));
         return 1;
     }
     if users::user_by_name(name).is_some() {
-        cli::error(larp::format_args!("{name}: kullanıcı zaten var"));
+        cli::error(dil!(larp::format!("{name}: kullanıcı zaten var" => "{name}: the user already exists")));
         return 1;
     }
     let all = users::users();
@@ -56,7 +57,7 @@ fn main() -> i32 {
     let shadow = match a.value('p').map(users::hash_password) {
         Some(Ok(h)) => h,
         Some(Err(e)) => {
-            cli::error(larp::format_args!("parola özeti: {e}"));
+            cli::error(dil!(larp::format!("parola özeti: {e}" => "password hash: {e}")));
             return 1;
         }
         None => String::from("!"),
@@ -96,9 +97,9 @@ fn main() -> i32 {
     }
     let _ = users::chown(&home, Some(uid), Some(uid));
     let _ = users::chmod(&home, 0o755);
-    println!("useradd: {name} eklendi (uid {uid}, ev {home})");
+    dil!(println!("useradd: {name} eklendi (uid {uid}, ev {home})" => "useradd: added {name} (uid {uid}, home {home})"));
     if a.value('p').is_none() {
-        println!("useradd: hesap parola atanana dek kilitli: passwd {name}");
+        dil!(println!("useradd: hesap parola atanana dek kilitli: passwd {name}" => "useradd: the account is locked until a password is set: passwd {name}"));
     }
     0
 }

@@ -1,0 +1,19 @@
+NAME
+    mount - mounts a file system
+
+USAGE
+    mount
+    mount device directory
+
+DESCRIPTION
+    Without arguments it lists the mounted file systems. Given a device and a
+    directory, it mounts the file system on the device (ext2 or FAT32, detected
+    automatically) on the directory. `/dev/` can be left out. USB drives are
+    mounted under /mnt when plugged in.
+
+EXAMPLES
+    mount
+    mount vdb1 /mnt/data
+
+SEE ALSO
+    umount, lsblk, df

@@ -1,0 +1,31 @@
+NAME
+    ucbirim - desktop terminal
+
+USAGE
+    ucbirim [-t TITLE] [-k] [-- COMMAND ...]
+
+DESCRIPTION
+    Opens a terminal window on the desktop. Without a command it runs the shell
+    (lsh). Supports colours, cursor modes, the alternate screen and scrolling
+    back with the mouse wheel.
+
+OPTIONS
+    -t TITLE    window title
+    -k          keep the window open when the command ends (any key closes it)
+
+    With the mouse
+      Dragging       selects text (drag to the edge to scroll)
+      Double click   selects a word
+      Middle button  pastes the clipboard
+      Right click    Copy / Paste / Select all menu
+      Dropping files writes the paths of files from the Files window on the
+                     command line (quoted if needed)
+
+    Shortcuts
+      Ctrl+Shift+C   copy the selection (or the screen)
+      Ctrl+Shift+V   paste (also Shift+Insert)
+      Ctrl+Shift+A   select all (including the history)
+      Shift+PgUp/Dn  scroll back
+
+SEE ALSO
+    masa, lsh
