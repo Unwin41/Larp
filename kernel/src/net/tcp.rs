@@ -34,7 +34,7 @@ use super::cubic::Cubic;
 use super::tcpbuf::{ByteQueue, Reorder};
 use super::tcpsack::Scoreboard;
 use super::tcpwire::{self, BUF_BASE, BUF_MAX, MSS, Options, RecvWindow, Tuner, WSCALE, le, lt};
-use super::{Ip, ip, transport_checksum};
+use super::{Addr, ip, transport_checksum};
 use crate::fs::KResult;
 use crate::sync::{IrqMutex, WaitQueue};
 
@@ -123,8 +123,8 @@ fn may_grow(by: usize) -> bool {
 
 pub struct Tcb {
     pub state: State,
-    pub local: (Ip, u16),
-    pub remote: (Ip, u16),
+    pub local: (Addr, u16),
+    pub remote: (Addr, u16),
     iss: u32,
     snd_una: u32,
     snd_nxt: u32,
@@ -150,6 +150,8 @@ pub struct Tcb {
     retries: u32,
     tw_until: u64,
     peer_mss: usize,
+    /// Bu yolda gönderip alabildiğimiz en büyük bölüm
+    mss: usize,
     dup_acks: u32,
     /// Sırası bozuk gelen bölümler
     ooo: Reorder,
@@ -183,7 +185,7 @@ pub struct Tcb {
     backlog: usize,
     listener: Option<Weak<TcpSocket>>,
     // Kilit bırakılınca yapılacaklar
-    outq: Vec<(Ip, Vec<u8>)>,
+    outq: Vec<(Addr, Addr, Vec<u8>)>,
     close_after: Vec<Arc<TcpSocket>>,
     wake: bool,
     wake_listener: Option<Arc<TcpSocket>>,
@@ -191,7 +193,7 @@ pub struct Tcb {
 }
 
 impl Tcb {
-    fn new(state: State, local: (Ip, u16), remote: (Ip, u16)) -> Tcb {
+    fn new(state: State, local: (Addr, u16), remote: (Addr, u16)) -> Tcb {
         let iss = new_iss();
         Tcb {
             state,
@@ -219,6 +221,7 @@ impl Tcb {
             retries: 0,
             tw_until: 0,
             peer_mss: tcpwire::DEFAULT_MSS,
+            mss: if state == State::Listen { MSS } else { super::max_segment(remote.0) },
             dup_acks: 0,
             ooo: Reorder::new(),
             charged: 0,
@@ -262,7 +265,7 @@ impl Tcb {
         self.rcv_nxt = seq.wrapping_add(1);
         self.snd_wnd = wnd;
         self.max_wnd = wnd;
-        self.peer_mss = opts.mss;
+        self.peer_mss = opts.mss.min(self.mss);
         // Bizim SYN'imiz ölçeklemeyi hep bildirir; SYN-ACK'imiz yalnızca karşı
         // taraf bildirdiyse. İkisinde de karar karşı tarafın seçeneğidir.
         self.snd_shift = opts.wscale.unwrap_or(0);
@@ -329,7 +332,7 @@ impl Tcb {
         let syn = flags & SYN != 0;
         let opts = if syn {
             let offer = flags & ACK == 0 || self.scaled();
-            tcpwire::syn_options(MSS as u16, offer.then_some(WSCALE), flags & ACK == 0 || self.sack)
+            tcpwire::syn_options(self.mss as u16, offer.then_some(WSCALE), flags & ACK == 0 || self.sack)
         } else if self.sack && data.is_empty() && !self.ooo.is_empty() {
             tcpwire::sack_option(&self.ooo.sack_blocks(self.rcv_nxt))
         } else {
@@ -338,7 +341,7 @@ impl Tcb {
         let ack = if flags & ACK != 0 { self.rcv_nxt } else { 0 };
         let wnd = self.rcv_win.advertise(self.rcv_nxt, self.recv_buf.len(), syn);
         let s = build(self.local, self.remote, seq, ack, flags, wnd, &opts, data);
-        self.outq.push((self.remote.0, s));
+        self.outq.push((self.local.0, self.remote.0, s));
     }
 
     fn send_ack(&mut self) {
@@ -373,7 +376,7 @@ impl Tcb {
 
     /// Yalnızca ilk onaylanmamış bölümü yeniden gönderir (snd_nxt değişmez).
     fn retransmit_first(&mut self) {
-        let n = self.send_buf.len().min(self.peer_mss.min(MSS));
+        let n = self.send_buf.len().min(self.peer_mss);
         let seq = self.snd_una;
         if n > 0 {
             let data = self.send_buf.copy(0, n);
@@ -402,7 +405,7 @@ impl Tcb {
     /// SACK'li kurtarma: pencere izin verdikçe boşlukları yeniden gönderir.
     /// `first`: kurtarma yeni başladı, ilk boşluk her durumda gönderilir.
     fn repair(&mut self, first: bool) {
-        let mss = self.peer_mss.min(MSS);
+        let mss = self.peer_mss;
         for i in 0..MAX_BURST {
             let force = first && i == 0;
             if !force && self.in_network() + mss > self.cwnd {
@@ -487,7 +490,7 @@ impl Tcb {
                     }
                     avail = 1; // sıfır pencere yoklaması
                 }
-                let seg = self.peer_mss.min(MSS);
+                let seg = self.peer_mss;
                 let n = unsent.min(avail).min(seg).min(gap.unwrap_or(usize::MAX));
                 let fills = gap == Some(n);
                 // Nagle: onaylanmamış veri varken tam boy olmayan bölümü beklet
@@ -583,7 +586,7 @@ fn new_iss() -> u32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build(local: (Ip, u16), remote: (Ip, u16), seq: u32, ack: u32, flags: u8, wnd: u16, opts: &[u8], data: &[u8]) -> Vec<u8> {
+fn build(local: (Addr, u16), remote: (Addr, u16), seq: u32, ack: u32, flags: u8, wnd: u16, opts: &[u8], data: &[u8]) -> Vec<u8> {
     let hlen = 20 + opts.len();
     let mut s = Vec::with_capacity(hlen + data.len());
     s.extend_from_slice(&local.1.to_be_bytes());
@@ -596,7 +599,7 @@ fn build(local: (Ip, u16), remote: (Ip, u16), seq: u32, ack: u32, flags: u8, wnd
     s.extend_from_slice(&[0, 0, 0, 0]);
     s.extend_from_slice(opts);
     s.extend_from_slice(data);
-    let c = transport_checksum(local.0, remote.0, ip::TCP, &s);
+    let c = transport_checksum(&local.0.0, &remote.0.0, ip::TCP, &s);
     s[16..18].copy_from_slice(&c.to_be_bytes());
     s
 }
@@ -619,8 +622,8 @@ impl TcpSocket {
         let close_after = core::mem::take(&mut t.close_after);
         let tx = if out.is_empty() { None } else { Some(self.tx.lock()) };
         drop(t);
-        for (dst, s) in out {
-            let _ = ip::send(dst, ip::TCP, &s);
+        for (src, dst, s) in out {
+            let _ = super::send(src, dst, ip::TCP, &s);
         }
         drop(tx);
         for c in close_after {
@@ -642,7 +645,7 @@ impl TcpSocket {
         self.tcb.lock().state
     }
 
-    pub fn endpoints(&self) -> ((Ip, u16), (Ip, u16)) {
+    pub fn endpoints(&self) -> ((Addr, u16), (Addr, u16)) {
         let t = self.tcb.lock();
         (t.local, t.remote)
     }
@@ -808,8 +811,9 @@ fn ephemeral() -> u16 {
 }
 
 /// Uzak bir uca bağlanır (bağlantı kurulana ya da başarısız olana dek bekler).
-pub fn connect(dst: Ip, dport: u16, wq: Arc<WaitQueue>) -> KResult<Arc<TcpSocket>> {
-    let src = ip::source_for(dst).ok_or(ENETUNREACH)?;
+/// `timeout_ms`: yanıt gelmezse vazgeçme süresi.
+pub fn connect(dst: Addr, dport: u16, wq: Arc<WaitQueue>, timeout_ms: Option<u64>) -> KResult<Arc<TcpSocket>> {
+    let src = super::source_for(dst).ok_or(ENETUNREACH)?;
     let t = Tcb::new(State::SynSent, (src, ephemeral()), (dst, dport));
     let sock = TcpSocket::new(t, wq);
     CONNS.lock().push(sock.clone());
@@ -819,7 +823,11 @@ pub fn connect(dst: Ip, dport: u16, wq: Arc<WaitQueue>) -> KResult<Arc<TcpSocket
         t.start_syn(now);
         t.segment(SYN, iss, &[]);
     });
-    let ok = sock.wq.wait_until(|| sock.tcb.lock().state != State::SynSent);
+    let done = || sock.tcb.lock().state != State::SynSent;
+    let ok = match timeout_ms {
+        Some(ms) => sock.wq.wait_until_timeout(done, ms.saturating_mul(1_000_000)),
+        None => sock.wq.wait_until(done),
+    };
     let t = sock.tcb.lock();
     match t.state {
         State::Established | State::CloseWait => {
@@ -829,7 +837,8 @@ pub fn connect(dst: Ip, dport: u16, wq: Arc<WaitQueue>) -> KResult<Arc<TcpSocket
         State::SynSent if !ok => {
             drop(t);
             sock.close();
-            Err(EINTR)
+            let expired = timeout_ms.is_some_and(|ms| crate::time::uptime_ms() >= now.saturating_add(ms));
+            Err(if expired { ETIMEDOUT } else { EINTR })
         }
         _ => Err(t.error.unwrap_or(ECONNREFUSED)),
     }
@@ -846,7 +855,7 @@ pub fn listen(port: u16, backlog: usize, wq: Arc<WaitQueue>) -> KResult<Arc<TcpS
     }) {
         return Err(EADDRINUSE);
     }
-    let mut t = Tcb::new(State::Listen, ([0; 4], port), ([0; 4], 0));
+    let mut t = Tcb::new(State::Listen, (Addr::ANY, port), (Addr::ANY, 0));
     t.backlog = backlog.clamp(1, 64);
     let sock = TcpSocket::new(t, wq);
     CONNS.lock().push(sock.clone());
@@ -854,7 +863,7 @@ pub fn listen(port: u16, backlog: usize, wq: Arc<WaitQueue>) -> KResult<Arc<TcpS
 }
 
 /// Bağlantı listesi (netstat için): (yerel, uzak, durum)
-pub fn list() -> Vec<((Ip, u16), (Ip, u16), State)> {
+pub fn list() -> Vec<((Addr, u16), (Addr, u16), State)> {
     let conns: Vec<Arc<TcpSocket>> = CONNS.lock().clone();
     conns.iter().map(|c| {
         let t = c.tcb.lock();
@@ -862,18 +871,18 @@ pub fn list() -> Vec<((Ip, u16), (Ip, u16), State)> {
     }).collect()
 }
 
-fn send_reset(local: (Ip, u16), remote: (Ip, u16), seq: u32, ack: u32, flags: u8, len: usize) {
+fn send_reset(local: (Addr, u16), remote: (Addr, u16), seq: u32, ack: u32, flags: u8, len: usize) {
     let s = if flags & ACK != 0 {
         build(local, remote, ack, 0, RST, 0, &[], &[])
     } else {
         let a = seq.wrapping_add(len as u32).wrapping_add((flags & (SYN | FIN) != 0) as u32);
         build(local, remote, 0, a, RST | ACK, 0, &[], &[])
     };
-    let _ = ip::send(remote.0, ip::TCP, &s);
+    let _ = super::send(local.0, remote.0, ip::TCP, &s);
 }
 
-pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
-    if p.len() < 20 || transport_checksum(src, dst, ip::TCP, p) != 0 {
+pub fn handle(src: Addr, dst: Addr, p: &[u8]) {
+    if p.len() < 20 || transport_checksum(&src.0, &dst.0, ip::TCP, p) != 0 {
         return;
     }
     let sport = u16::from_be_bytes([p[0], p[1]]);
@@ -898,7 +907,7 @@ pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
         let conns = CONNS.lock();
         let exact = conns.iter().find(|c| {
             let t = c.tcb.lock();
-            t.state != State::Listen && t.state != State::Closed && t.local.1 == dport && t.remote == (src, sport)
+            t.state != State::Listen && t.state != State::Closed && t.local.1 == dport && t.remote == (src, sport) && t.local.0 == dst
         });
         exact
             .or_else(|| {
@@ -925,8 +934,8 @@ fn segment_arrives(
     t: &mut Tcb,
     me: &Arc<TcpSocket>,
     now: u64,
-    src: Ip,
-    dst: Ip,
+    src: Addr,
+    dst: Addr,
     sport: u16,
     dport: u16,
     seq: u32,
@@ -945,7 +954,7 @@ fn segment_arrives(
             }
             if flags & ACK != 0 {
                 let s = build((dst, dport), (src, sport), ack, 0, RST, 0, &[], &[]);
-                t.outq.push((src, s));
+                t.outq.push((dst, src, s));
                 return;
             }
             if flags & SYN == 0 || t.accept_q.len() >= t.backlog {
@@ -966,7 +975,7 @@ fn segment_arrives(
             if flags & ACK != 0 && ack != t.iss.wrapping_add(1) {
                 if flags & RST == 0 {
                     let s = build(t.local, t.remote, ack, 0, RST, 0, &[], &[]);
-                    t.outq.push((t.remote.0, s));
+                    t.outq.push((t.local.0, t.remote.0, s));
                 }
                 return;
             }
@@ -1016,7 +1025,7 @@ fn segment_arrives(
             if t.state == State::SynReceived {
                 if ack != t.snd_nxt {
                     let s = build(t.local, t.remote, ack, 0, RST, 0, &[], &[]);
-                    t.outq.push((t.remote.0, s));
+                    t.outq.push((t.local.0, t.remote.0, s));
                     return;
                 }
                 t.state = State::Established;
@@ -1180,7 +1189,7 @@ fn segment_arrives(
                         t.tuner.on_data(next, edge, now);
                     }
                 }
-                if in_order && t.ooo.is_empty() && data.len() >= MSS && flags & FIN == 0 {
+                if in_order && t.ooo.is_empty() && data.len() >= t.mss && flags & FIN == 0 {
                     // Gecikmeli ACK: iki tam bölümde bir ya da en geç 40 ms sonra.
                     t.ack_pending += 1;
                     if t.ack_pending >= 2 {
@@ -1226,7 +1235,7 @@ fn segment_arrives(
 /// Zamanlayıcı: yeniden gönderim, TIME_WAIT bitişi, kapanmış bağlantıları atma.
 /// ICMP "ulaşılamaz": bağlanmaya çalışan soketi hemen başarısız say. Kurulu
 /// bağlantılarda (RFC 1122 4.2.3.9) yumuşak hata sayılır ve yok sayılır.
-pub fn on_unreachable(sport: u16, dst: Ip, dport: u16, err: isize) {
+pub fn on_unreachable(sport: u16, dst: Addr, dport: u16, err: isize) {
     let sock = CONNS.lock().iter().find(|c| {
         let t = c.tcb.lock();
         t.local.1 == sport && t.remote == (dst, dport) && t.state == State::SynSent
@@ -1307,4 +1316,20 @@ pub fn tick(now: u64) {
     }
     // Kapanmış bağlantılar listeden çıkar (kullanıcı tutuyorsa durumu okunabilir).
     CONNS.lock().retain(|c| c.tcb.lock().state != State::Closed);
+}
+
+/// Yoldaki bir ağ `mss`'den büyük bölümleri geçirmiyor (ICMP "paket çok büyük").
+pub fn on_too_big(dst: Addr, mss: usize) {
+    let now = crate::time::uptime_ms();
+    let conns: Vec<_> = CONNS.lock().clone();
+    for c in conns {
+        c.with(|t| {
+            if t.remote.0 == dst && t.state != State::Listen && t.peer_mss > mss {
+                t.peer_mss = mss;
+                if t.rtx_at.is_some() {
+                    t.rtx_at = Some(now); // küçük bölümlerle hemen yeniden gönder
+                }
+            }
+        });
+    }
 }

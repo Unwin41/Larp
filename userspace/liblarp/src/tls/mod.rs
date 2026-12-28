@@ -196,8 +196,8 @@ pub fn check_revocation(chain: &[Vec<u8>], extra_roots: Option<&str>, proxy: Opt
         None => (hostport, 80u16),
     };
     let (ch, cp) = proxy.unwrap_or((host, port));
-    let Ok(ip) = crate::net::resolve(ch) else { return unknown("yanıtlayıcının adı çözülemedi") };
-    let Ok(stream) = TcpStream::connect_ip(ip, cp) else { return unknown("yanıtlayıcıya bağlanılamadı") };
+    let Ok(ips) = crate::net::resolve_all(ch) else { return unknown("yanıtlayıcının adı çözülemedi") };
+    let Ok(stream) = TcpStream::connect_any(&ips, cp) else { return unknown("yanıtlayıcıya bağlanılamadı") };
     let body = x509::ocsp_request(&leaf, &issuer);
     let target = if proxy.is_some() { alloc::format!("http://{hostport}{path}") } else { path.to_string() };
     let req = alloc::format!(

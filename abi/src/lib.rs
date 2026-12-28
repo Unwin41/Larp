@@ -5,6 +5,8 @@
 
 #![no_std]
 
+mod addr;
+
 /// THREAD_EXIT bayrakları
 pub mod thread {
     /// Başlatırken verilen adres sıfırlanmasın (bellek artık geçersiz).
@@ -760,10 +762,12 @@ pub mod net {
     pub const SOCK_TCP: usize = 2;
     pub const SOCK_ICMP: usize = 3;
 
+    pub use super::addr::{Addr, HostPort, parse_v4};
+
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
     pub struct SockAddr {
-        pub ip: [u8; 4],
+        pub ip: Addr,
         pub port: u16,
         pub _pad: u16,
     }
@@ -778,6 +782,19 @@ pub mod net {
         pub dns: [u8; 4],
     }
 
+    /// Arayüzün bir IPv6 adresi
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Addr6 {
+        pub addr: Addr,
+        pub prefix: u8,
+        /// 0: boş yer, 1: denetleniyor (başkası kullanıyor mu), 2: kullanımda, 3: çakıştı
+        pub state: u8,
+    }
+
+    /// `resolve` seçeneği: IPv6 bağlantısı olmasa da IPv6 adreslerini sor
+    pub const RESOLVE_ALL: usize = 1;
+
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
     pub struct NetInfo {
@@ -788,6 +805,9 @@ pub mod net {
         pub netmask: [u8; 4],
         pub gateway: [u8; 4],
         pub dns: [u8; 4],
+        pub addr6: [Addr6; 4],
+        pub gateway6: Addr,
+        pub dns6: Addr,
         pub rx_packets: u64,
         pub tx_packets: u64,
         pub rx_bytes: u64,

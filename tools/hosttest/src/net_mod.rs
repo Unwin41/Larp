@@ -1,7 +1,7 @@
 //! kernel::net'in TCP'si ana makinede: tcp.rs olduğu gibi derlenir, altındaki
 //! IP katmanı ile zaman benzetimlidir (`sim`).
 
-pub type Ip = [u8; 4];
+pub use larp_abi::net::Addr;
 
 #[path = "../../../kernel/src/net/checksum.rs"]
 mod checksum;
@@ -20,19 +20,20 @@ pub mod tcp;
 
 /// tcp.rs'in kullandığı IP katmanı: paketler benzetim hattına konur.
 pub mod ip {
-    use super::Ip;
-    use crate::fs::KResult;
-
     pub const TCP: u8 = 6;
+}
 
-    pub fn send(dst: Ip, _proto: u8, payload: &[u8]) -> KResult<()> {
-        super::sim::transmit(dst, payload);
-        Ok(())
-    }
+pub fn send(_src: Addr, dst: Addr, _proto: u8, payload: &[u8]) -> crate::fs::KResult<()> {
+    sim::transmit(dst, payload);
+    Ok(())
+}
 
-    pub fn source_for(dst: Ip) -> Option<Ip> {
-        Some(super::sim::other(dst))
-    }
+pub fn source_for(dst: Addr) -> Option<Addr> {
+    Some(sim::other(dst))
+}
+
+pub fn max_segment(_dst: Addr) -> usize {
+    tcpwire::MSS
 }
 
 /// İki makine arasındaki hattın olay tabanlı benzetimi. Zaman gerçek saatten
@@ -41,12 +42,12 @@ pub mod sim {
     use std::collections::BTreeMap;
     use std::sync::{Mutex, MutexGuard};
 
-    use super::{Ip, tcp};
+    use super::{Addr, tcp};
 
-    pub const A: Ip = [10, 0, 0, 1];
-    pub const B: Ip = [10, 0, 0, 2];
+    pub const A: Addr = Addr::v4([10, 0, 0, 1]);
+    pub const B: Addr = Addr::v4([10, 0, 0, 2]);
 
-    pub fn other(ip: Ip) -> Ip {
+    pub fn other(ip: Addr) -> Addr {
         if ip == A { B } else { A }
     }
 
@@ -69,14 +70,14 @@ pub mod sim {
         }
     }
 
-    type Hook = Box<dyn FnMut(Ip, &mut Vec<u8>) -> bool + Send>;
+    type Hook = Box<dyn FnMut(Addr, &mut Vec<u8>) -> bool + Send>;
 
     #[derive(Default)]
     struct Net {
         now_us: u64,
         link: Link,
         /// (varış anı, sıra) → paket
-        events: BTreeMap<(u64, u64), (Ip, Vec<u8>)>,
+        events: BTreeMap<(u64, u64), (Addr, Vec<u8>)>,
         seq: u64,
         /// Yön başına hattın boşalacağı an
         busy: [u64; 2],
@@ -107,7 +108,7 @@ pub mod sim {
 
     /// Gönderilen her bölümü görür (hedef, bölüm) ve değiştirebilir; `false`
     /// dönerse bölüm kaybolur.
-    pub fn set_hook(h: impl FnMut(Ip, &mut Vec<u8>) -> bool + Send + 'static) {
+    pub fn set_hook(h: impl FnMut(Addr, &mut Vec<u8>) -> bool + Send + 'static) {
         net(|n| n.hook = Some(Box::new(h)));
     }
 
@@ -133,7 +134,7 @@ pub mod sim {
         }
     }
 
-    pub fn transmit(dst: Ip, seg: &[u8]) {
+    pub fn transmit(dst: Addr, seg: &[u8]) {
         let mut seg = seg.to_vec();
         let hook = net(|n| n.hook.take());
         if let Some(mut h) = hook {

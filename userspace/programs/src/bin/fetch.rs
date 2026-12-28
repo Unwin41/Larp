@@ -36,8 +36,9 @@ fn parse_url(s: &str) -> Option<Url> {
         None => (rest, String::from("/")),
     };
     let (host, port) = match hostport.rfind(':') {
-        Some(i) => (&hostport[..i], hostport[i + 1..].parse().ok()?),
-        None => (hostport, if https { 443 } else { 80 }),
+        // "[::1]": ayraç içindeki iki noktalar adresin parçasıdır
+        Some(i) if !hostport.ends_with(']') => (&hostport[..i], hostport[i + 1..].parse().ok()?),
+        _ => (hostport, if https { 443 } else { 80 }),
     };
     if host.is_empty() {
         return None;
@@ -90,8 +91,8 @@ fn connect(url: &Url, o: &Opts, early: Option<&[u8]>) -> Result<(Conn, bool), St
     if (o.info || !o.quiet) && o.proxy.is_some() {
         eprintln!("vekil: {ch}:{cp}");
     }
-    let ip = larp::net::resolve(&ch).map_err(|e| larp::format!("{ch}: {}", larp::net::resolve_error(e)))?;
-    let stream = TcpStream::connect_ip(ip, cp).map_err(|e| larp::format!("{ch}: {e}"))?;
+    let ips = larp::net::resolve_all(&ch).map_err(|e| larp::format!("{ch}: {}", larp::net::resolve_error(e)))?;
+    let stream = TcpStream::connect_any(&ips, cp).map_err(|e| larp::format!("{ch}: {e}"))?;
     if url.https && o.proxy.is_some() {
         let req = larp::format!("CONNECT {0}:{1} HTTP/1.1\r\nHost: {0}:{1}\r\n\r\n", url.host, url.port);
         stream.write_all(req.as_bytes()).map_err(|e| larp::format!("vekil: {e}"))?;

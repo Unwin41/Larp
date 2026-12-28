@@ -932,6 +932,33 @@ def t_net(vm):
     ok_run(vm, "host localhost", contains=["127.0.0.1"])
 
 
+def t_net6(vm):
+    """IPv6: yönlendirici ilanından adres (SLAAC), komşu bulma, ICMPv6, TCP/UDP, AAAA."""
+    for _ in range(20):
+        rc, out = vm.run("ifconfig")
+        m = re.search(r"inet6 +(fec0::[0-9a-f:]+)/64", out)
+        if m and "denetleniyor" not in out:
+            break
+        time.sleep(1)
+    expect(m, f"yönlendiriciden IPv6 adresi alınmadı:\n{out}")
+    mine = m.group(1)
+    expect(re.search(r"inet6 +fe80::5054:ff:fe12:3456/64", out), f"bağlantı yerel adres yok:\n{out}")
+    expect(re.search(r"ağ geçidi fe80::2 ", out), f"yönlendirici yok:\n{out}")
+    ok_run(vm, "ping -c 2 fec0::2", 20, ["64 bayt fec0::2", "2 alındı"])
+    ok_run(vm, "ping -c 1 fe80::2", 20, ["1 alındı"])
+    for a in ("::1", mine):  # büyük yük: parçalanır ve birleştirilir
+        ok_run(vm, f"ping -c 1 -s 20000 {a}", 20, ["1 alındı"])
+    ok_run(vm, "host localhost", contains=["127.0.0.1", "IPv6 adresi: ::1"])
+    ok_run(vm, "httpd -p 8086 /etc > /dev/null &")
+    time.sleep(0.5)
+    for a in ("[::1]", f"[{mine}]", "localhost"):
+        ok_run(vm, f"fetch -q 'http://{a}:8086/hostname'", contains=["larp"])
+    ok_run(vm, "netstat -a", contains=["[::]:8086", f"[{mine}]:8086"])
+    # Kapalı kapı hemen reddedilir
+    rc, out = vm.run("fetch 'http://[::1]:9/'", 10)
+    expect(rc != 0 and "reddedildi" in out, f"kapalı kapıya bağlanma:\n{out}")
+
+
 def t_netconf(vm):
     """Elle ağ ayarı (NETCONF): kök gerekir, sabit adres çalışır, /etc/ag, DHCP'ye dönüş."""
     rc, out = vm.run("ifconfig eth0 10.0.2.30/24")
@@ -2261,6 +2288,7 @@ TESTS = [
     ("yardım", t_help),
     ("calc", t_calc),
     ("ağ", t_net),
+    ("ağ6", t_net6),
     ("ağ-ayarı", t_netconf),
     ("ntp", t_ntp),
     ("tcp-döngü", t_tcp_loopback),

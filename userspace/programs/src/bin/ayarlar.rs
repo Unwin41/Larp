@@ -633,7 +633,8 @@ impl Settings {
         let x = r.x + PAD;
         let mut n = 0;
         while let Ok(i) = larp::net::interface(n) {
-            let lines: [(&str, String); 7] = [
+            let six = i.addr6.iter().filter(|a| a.state == 2).max_by_key(|a| !a.addr.is_link_local());
+            let lines: [(&str, String); 8] = [
                 (
                     "Durum",
                     String::from(if i.up == 0 {
@@ -647,6 +648,7 @@ impl Settings {
                 ("IPv4 adresi", if i.ip == [0; 4] { String::from("—") } else { format!("{}/{}", larp::net::fmt_ip(&i.ip), prefix_len(&i.netmask)) }),
                 ("Ağ geçidi", if i.gateway == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.gateway) }),
                 ("DNS sunucusu", if i.dns == [0; 4] { String::from("—") } else { larp::net::fmt_ip(&i.dns) }),
+                ("IPv6 adresi", six.map_or(String::from("—"), |a| format!("{}/{}", a.addr, a.prefix))),
                 ("Donanım adresi", larp::net::fmt_mac(&i.mac)),
                 ("Alınan", format!("{} ({} paket)", human(i.rx_bytes), i.rx_packets)),
                 ("Gönderilen", format!("{} ({} paket)", human(i.tx_bytes), i.tx_packets)),

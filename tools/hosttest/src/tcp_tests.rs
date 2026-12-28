@@ -384,7 +384,7 @@ mod wire {
     use super::*;
     use crate::net::sim::{self, B, Link};
     use crate::net::tcp::{self, State, TcpSocket};
-    use crate::net::{Ip, transport_checksum};
+    use crate::net::{Addr, transport_checksum};
     use crate::sync::WaitQueue;
 
     const SYN: u8 = 2;
@@ -393,7 +393,7 @@ mod wire {
     fn open(link_up: impl FnOnce()) -> (Arc<TcpSocket>, Arc<TcpSocket>) {
         let l = tcp::listen(PORT, 4, Arc::new(WaitQueue)).unwrap();
         link_up();
-        let c = tcp::connect(B, PORT, Arc::new(WaitQueue)).unwrap();
+        let c = tcp::connect(B, PORT, Arc::new(WaitQueue), None).unwrap();
         let s = l.accept(false).unwrap();
         l.close();
         (c, s)
@@ -442,15 +442,15 @@ mod wire {
     }
 
     /// Bölümün sağlama toplamını yeniden hesaplar.
-    fn fix_sum(dst: Ip, p: &mut [u8]) {
+    fn fix_sum(dst: Addr, p: &mut [u8]) {
         p[16..18].fill(0);
-        let c = transport_checksum(sim::other(dst), dst, 6, p);
+        let c = transport_checksum(&sim::other(dst).0, &dst.0, 6, p);
         p[16..18].copy_from_slice(&c.to_be_bytes());
     }
 
     /// Hattaki her bölümden (bayraklar, pencere alanı, seçenekler) kaydı tutar.
     type Log = Arc<Mutex<Vec<(u8, u16, Vec<u8>)>>>;
-    fn record(mut edit: impl FnMut(Ip, &mut Vec<u8>) -> bool + Send + 'static) -> Log {
+    fn record(mut edit: impl FnMut(Addr, &mut Vec<u8>) -> bool + Send + 'static) -> Log {
         let log = Log::default();
         let l = log.clone();
         sim::set_hook(move |dst, p| {
@@ -462,7 +462,7 @@ mod wire {
     }
 
     /// SYN'den ölçekleme ve SACK seçeneklerini siler (desteklemeyen karşı taraf).
-    fn strip(dst: Ip, p: &mut Vec<u8>) -> bool {
+    fn strip(dst: Addr, p: &mut Vec<u8>) -> bool {
         if p[13] & SYN != 0 && p.len() >= 32 {
             p[24..32].fill(1);
             fix_sum(dst, p);
@@ -528,6 +528,38 @@ mod wire {
         transfer(&c, &s, 1_000_000);
         let (sent, lost) = *sent.lock().unwrap();
         assert!(sent < 1_000_000 + lost + 100_000, "gönderilen {sent}, kaybolan {lost}");
+        finish(c, s);
+    }
+
+    /// Yanıt vermeyen adrese süreli bağlanma vazgeçer ve iz bırakmaz.
+    #[test]
+    fn connect_timeout() {
+        let _g = sim::start(LONG);
+        sim::set_hook(|_, _| false);
+        let from = sim::now_us();
+        let r = tcp::connect(B, PORT, Arc::new(WaitQueue), Some(2000));
+        assert_eq!(r.err(), Some(larp_abi::errno::ETIMEDOUT));
+        assert!((2_000_000..2_100_000).contains(&(sim::now_us() - from)));
+        sim::run_ms(1000);
+        assert!(tcp::list().is_empty());
+    }
+
+    /// Yol küçük bölümlere izin veriyor (ICMP ile bildirilir): aktarım sürer.
+    #[test]
+    fn path_mtu_shrinks() {
+        let _g = sim::start(LONG);
+        let (c, s) = open(|| ());
+        sim::set_hook(|_, p| p.len() <= 1240);
+        let sent = c.send(&vec![7; 20_000], true).unwrap();
+        sim::run_ms(100);
+        tcp::on_too_big(B, 1220);
+        let (mut got, mut buf) = (0, vec![0; 65536]);
+        let from = sim::now_us();
+        while got < sent && sim::now_us() - from < 5_000_000 {
+            got += s.recv(&mut buf, true).unwrap_or(0);
+            sim::step();
+        }
+        assert_eq!(got, sent);
         finish(c, s);
     }
 

@@ -260,7 +260,8 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] Kriptografik rastgele üreteç — **M** ✅ (`kernel/src/rng`: ChaCha20, hızlı anahtar silme, SHA-256 havuzu; RDSEED/RDRAND, saat titreşimi ve kesme anları; hazır olmadan `/dev/random` bekler; kurulu sistemde açılışlar arası tohum: `/etc/rastgele-tohum`)
 - [x] TCP pencere ölçekleme (RFC 7323) — **M** ✅ (sınırlar gerektikçe 64 KiB'tan 2 MiB'a büyür, tamponlar belleğin 1/8'iyle sınırlı; `tcp.rs` ana makinede benzetimli hat üzerinde sınanır; QEMU'da, Linux'a karşı 100 ms gecikmede 0,6 → 4,7 MB/s)
 - [x] TCP SACK — **M** ✅ (`tcpsack`: aralık listesi ve kayıp hesabı, RFC 6675 kurtarma + PRR; `cubic`: kayıptan sonra CUBIC büyümesi; benzetimle 40 dağınık kayıp ve uydurma blok testleri)
-- [ ] IPv6 (SLAAC, ICMPv6, ND) — **L**
+- [x] IPv6 — **L** ✅ (`ip6`, `ip6wire`: komşu bulma, adres denetimi, SLAAC, RDNSS, MLDv2, ICMPv6, yol MTU'su, parçalama; TCP/UDP/soketler tek adres türüyle iki sürümü de taşır; AAAA, `ping`, `fetch`, `httpd`, `gez`). Yok: DHCPv6, elle IPv6 ayarı, yönlendirme iletileri
+- [x] DHCP: kira yenileme, süresiz deneme, kablo takılınca yeniden sorma, birden çok kart (`dhcpwire` durum makinesi)
 - [ ] SSH istemcisi — **XL**
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
 

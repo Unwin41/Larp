@@ -47,6 +47,8 @@ const RAH: usize = 0x5404;
 const CTRL_SLU: u32 = 1 << 6;
 const CTRL_RST: u32 = 1 << 26;
 const RCTL_EN: u32 = 1 << 1;
+/// Çoklu yayın çerçevelerinin hepsini al (IPv6 komşu bulma)
+const RCTL_MPE: u32 = 1 << 4;
 const RCTL_BAM: u32 = 1 << 15;
 const RCTL_SECRC: u32 = 1 << 26;
 const TCTL_EN: u32 = 1 << 1;
@@ -406,7 +408,7 @@ pub fn init() {
         nic.w(RDLEN, (N_RX * 16) as u32);
         nic.w(RDH, 0);
         nic.w(RDT, (N_RX - 1) as u32);
-        nic.w(RCTL, RCTL_EN | RCTL_BAM | RCTL_SECRC); // 2048 B arabellek
+        nic.w(RCTL, RCTL_EN | RCTL_MPE | RCTL_BAM | RCTL_SECRC); // 2048 B arabellek
 
         // Gönderme halkası
         {

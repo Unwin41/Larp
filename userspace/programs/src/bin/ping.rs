@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use larp::net::{self, IcmpSocket, fmt_ip};
+use larp::net::{self, IcmpSocket};
 use larp::{cli, println, time};
 
 larp::main!(main);
@@ -26,7 +26,7 @@ fn main() -> i32 {
         Ok(s) => s,
         Err(e) => cli::fail(e),
     };
-    println!("PING {target} ({}): {size} bayt veri", fmt_ip(&ip));
+    println!("PING {target} ({ip}): {size} bayt veri");
     let (mut sent, mut got) = (0u64, 0u64);
     let (mut min, mut max, mut total) = (u64::MAX, 0u64, 0u64);
     let mut seq: u16 = 0;
@@ -68,7 +68,7 @@ fn main() -> i32 {
                     total += us;
                     got += 1;
                     answered = true;
-                    println!("{} bayt {} adresinden: sıra={} süre={}.{:03} ms", n, fmt_ip(&from), seq, us / 1000, us % 1000);
+                    println!("{} bayt {} adresinden: sıra={} süre={}.{:03} ms", n, from, seq, us / 1000, us % 1000);
                     // kalan süreyi bekle
                     let rest = deadline.saturating_sub(time::monotonic_ns()) / 1_000_000;
                     if (count == 0 || sent < count) && rest > 0 {

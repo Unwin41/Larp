@@ -19,7 +19,7 @@
 
 use larp::fs::{self, File};
 use larp::http::{self, Body, Head, Io, Reader};
-use larp::net::{TcpListener, TcpStream, fmt_ip};
+use larp::net::{TcpListener, TcpStream, HostPort};
 use larp::process::Command;
 use larp::{String, Vec, cli, io, println, thread};
 
@@ -432,7 +432,7 @@ fn main() -> i32 {
             Err(e) => cli::fail(e),
         };
         let root = root.clone();
-        let remote = larp::format!("{}:{}", fmt_ip(&from.ip), from.port);
+        let remote = larp::format!("{}", HostPort(from.ip, from.port));
         let p = port as u16;
         // Bağlantı başına iş parçacığı (boşta bekleyen bağlantı diğerlerini tıkamaz)
         match thread::Builder::new().stack_size(128 * 1024).spawn(move || connection(s, root, remote, p)) {

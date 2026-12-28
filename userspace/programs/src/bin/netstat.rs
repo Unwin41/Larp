@@ -17,7 +17,9 @@ fn main() -> i32 {
         Ok(t) => t,
         Err(e) => cli::fail(larp::format!("/proc/net: {e}")),
     };
-    println!("\x1b[1m{:<6}{:<24}{:<24}{}\x1b[0m", "Proto", "Yerel adres", "Uzak adres", "Durum");
+    // IPv6 adresleri uzundur: sütun en uzun adrese göre
+    let w = text.lines().flat_map(|l| l.split(' ').skip(1).take(2)).map(str::len).max().unwrap_or(0).max(22) + 2;
+    println!("\x1b[1m{:<6}{:<w$}{:<w$}{}\x1b[0m", "Proto", "Yerel adres", "Uzak adres", "Durum");
     for line in text.lines() {
         let f: larp::Vec<&str> = line.split(' ').collect();
         if f.len() < 4 || (f[0] != "tcp" && f[0] != "udp") {
@@ -32,7 +34,7 @@ fn main() -> i32 {
             "ESTABLISHED" => "\x1b[32m",
             _ => "",
         };
-        println!("{:<6}{:<24}{:<24}{color}{}\x1b[0m", f[0], f[1], f[2], state);
+        println!("{:<6}{:<w$}{:<w$}{color}{}\x1b[0m", f[0], f[1], f[2], state);
     }
     0
 }

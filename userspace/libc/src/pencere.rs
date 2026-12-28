@@ -735,7 +735,7 @@ pub unsafe extern "C" fn larp_udp_recv(
     match with_udp(fd, |s| s.recv_from(buf, Some(1))) {
         Ok((n, from)) => {
             unsafe {
-                *ip = u32::from_be_bytes(from.ip);
+                *ip = u32::from_be_bytes(from.ip.as_v4().unwrap_or_default());
                 *port = from.port as c_int;
             }
             n as c_int
@@ -752,7 +752,8 @@ pub unsafe extern "C" fn larp_resolve(host: *const c_char, ip: *mut u32) -> c_in
     let Ok(host) = (unsafe { cstr(host) }) else { return fail(EINVAL, -1) };
     let r = match larp::net::parse_ip(host) {
         Some(a) => Ok(a),
-        None => larp::net::resolve(host),
+        // Bu arayüz (DOOM'un ağ oyunu) yalnızca IPv4 taşır.
+        None => larp::net::resolve_all(host).and_then(|l| l.iter().find_map(|a| a.as_v4()).ok_or(larp::Error(larp_abi::errno::ENOENT))),
     };
     match r {
         Ok(a) => {

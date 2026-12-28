@@ -1,4 +1,6 @@
-//! Ağ yığını: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP istemcisi ve DNS çözücü.
+//! Ağ yığını: Ethernet, ARP, IPv4, IPv6 (komşu bulma, SLAAC), ICMP, UDP, TCP,
+//! DHCP istemcisi ve DNS çözücü. TCP, UDP ve soketler iki IP sürümünü de aynı
+//! adres türüyle ([`Addr`]) taşır.
 //!
 //! Sürücüler [`NetDevice`] uygular ve [`register`] ile bir [`Interface`] alır.
 //! Gelen çerçeveler sürücünün alma görevinden [`Interface::receive`] ile verilir;
@@ -10,11 +12,14 @@ pub mod arp;
 pub mod checksum;
 pub mod cubic;
 pub mod dhcp;
+pub mod dhcpwire;
 pub mod frag;
 pub mod dns;
 pub mod dnswire;
 pub mod icmp;
 pub mod ip;
+pub mod ip6;
+pub mod ip6wire;
 pub mod socket;
 pub mod tcp;
 pub mod tcpbuf;
@@ -25,7 +30,7 @@ pub mod udp;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use log::info;
 
@@ -33,6 +38,8 @@ use crate::fs::KResult;
 use crate::sync::IrqMutex;
 
 pub use checksum::{checksum, transport_checksum};
+pub use larp_abi::net::Addr;
+use larp_abi::net::HostPort;
 pub use socket::syscall;
 
 pub type Mac = [u8; 6];
@@ -80,6 +87,7 @@ pub struct Interface {
     pub name: String,
     pub dev: Arc<dyn NetDevice>,
     pub config: IrqMutex<IpConfig>,
+    pub v6: IrqMutex<ip6::State>,
     pub rx_packets: AtomicU64,
     pub tx_packets: AtomicU64,
     pub rx_bytes: AtomicU64,
@@ -87,6 +95,8 @@ pub struct Interface {
     /// Her yapılandırma değişikliğinde artar; DHCP görevi yanıtı ancak
     /// başladığı kuşak hâlâ geçerliyse uygular (elle ayar DHCP'ye ezilmez).
     pub generation: AtomicU64,
+    /// Adres DHCP ile mi alınıyor
+    pub dhcp: AtomicBool,
 }
 
 impl Interface {
@@ -128,6 +138,7 @@ impl Interface {
         match u16::from_be_bytes([frame[12], frame[13]]) {
             0x0806 => arp::handle(self, &frame[14..]),
             0x0800 => ip::handle(self, &frame[14..], src),
+            0x86DD => ip6::handle(self, &frame[14..], src),
             _ => {}
         }
     }
@@ -153,11 +164,13 @@ pub fn register(dev: Arc<dyn NetDevice>) -> Arc<Interface> {
         name,
         dev,
         config: IrqMutex::new(IpConfig::default()),
+        v6: IrqMutex::new(ip6::State::new()),
         rx_packets: AtomicU64::new(0),
         tx_packets: AtomicU64::new(0),
         rx_bytes: AtomicU64::new(0),
         tx_bytes: AtomicU64::new(0),
         generation: AtomicU64::new(0),
+        dhcp: AtomicBool::new(true),
     });
     list.push(iface.clone());
     iface
@@ -183,6 +196,27 @@ pub fn route(dst: Ip) -> Option<(Arc<Interface>, Ip, Ip)> {
     None
 }
 
+/// Üst katmanların paket gönderme yolu: IP sürümünü adres belirler.
+pub fn send(src: Addr, dst: Addr, proto: u8, payload: &[u8]) -> KResult<()> {
+    match dst.as_v4() {
+        Some(v4) => ip::send(v4, proto, payload),
+        None => ip6::send(Some(src), dst, proto, payload),
+    }
+}
+
+/// Bir hedefe giderken kullanılacak yerel adres
+pub fn source_for(dst: Addr) -> Option<Addr> {
+    match dst.as_v4() {
+        Some(v4) => ip::source_for(v4).map(Addr::v4),
+        None => ip6::source_for(&dst),
+    }
+}
+
+/// Bir hedefe giden en büyük TCP bölümü
+pub fn max_segment(dst: Addr) -> usize {
+    if dst.is_v4() { tcpwire::MSS } else { ip6::path_mtu(&dst) - 60 }
+}
+
 /// Bu adres bizim mi?
 pub fn is_local(ip: Ip) -> bool {
     interfaces().iter().any(|i| i.config().ip == ip)
@@ -196,24 +230,9 @@ pub fn fmt_mac(m: &Mac) -> String {
     alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
-/// "a.b.c.d" biçimindeki adresi çözümler.
-pub fn parse_ip(s: &str) -> Option<Ip> {
-    let mut out = [0u8; 4];
-    let mut n = 0;
-    for part in s.split('.') {
-        if n == 4 || part.is_empty() || part.len() > 3 {
-            return None;
-        }
-        out[n] = part.parse().ok()?;
-        n += 1;
-    }
-    (n == 4).then_some(out)
-}
-
 /// İnternet sağlama toplamı için 16 bitlik toplam (katlanmamış).
 /// Ağ yığınını başlatır: zamanlayıcı görevi ve DHCP.
 pub fn init() {
-    let list = interfaces();
     crate::task::spawn("lo", ip::loopback_task);
     crate::task::spawn("net", || {
         loop {
@@ -223,10 +242,11 @@ pub fn init() {
             tcp::tick(now);
             arp::tick(now);
             ip::tick(now);
+            ip6::tick(now);
         }
     });
-    for iface in list {
-        crate::task::spawn("dhcp", move || dhcp::run(iface));
+    if !interfaces().is_empty() {
+        crate::task::spawn("dhcp", dhcp::run);
     }
 }
 
@@ -244,6 +264,7 @@ pub fn configure(index: usize, cfg: Option<IpConfig>) -> KResult<()> {
                 // Kuşak artışı ve atama aynı kilit altında: DHCP arada yazamaz
                 let mut g = iface.config.lock();
                 iface.generation.fetch_add(1, Ordering::SeqCst);
+                iface.dhcp.store(false, Ordering::SeqCst);
                 *g = c;
             }
             info!(
@@ -262,10 +283,10 @@ pub fn configure(index: usize, cfg: Option<IpConfig>) -> KResult<()> {
             {
                 let mut g = iface.config.lock();
                 iface.generation.fetch_add(1, Ordering::SeqCst);
+                iface.dhcp.store(true, Ordering::SeqCst);
                 *g = IpConfig::default();
             }
             info!("{}: DHCP yeniden başlatılıyor", iface.name);
-            crate::task::spawn("dhcp", move || dhcp::run(iface));
         }
     }
     Ok(())
@@ -280,10 +301,10 @@ pub fn describe() -> String {
         let _ = writeln!(s, "{} {} {} {}", iface.name, fmt_mac(&iface.mac()), fmt_ip(&c.ip), fmt_ip(&c.mask));
     }
     for (l, r, st) in tcp::list() {
-        let _ = writeln!(s, "tcp {}:{} {}:{} {}", fmt_ip(&l.0), l.1, fmt_ip(&r.0), r.1, st.name());
+        let _ = writeln!(s, "tcp {} {} {}", HostPort(l.0, l.1), HostPort(r.0, r.1), st.name());
     }
     for p in udp::ports() {
-        let _ = writeln!(s, "udp 0.0.0.0:{} 0.0.0.0:0 -", p);
+        let _ = writeln!(s, "udp [::]:{} [::]:0 -", p);
     }
     s
 }

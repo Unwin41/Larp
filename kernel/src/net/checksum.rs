@@ -1,7 +1,5 @@
 //! İnternet sağlama toplamı (RFC 1071). Ana makinede de test edilir.
 
-type Ip = [u8; 4];
-
 pub fn sum16(data: &[u8], mut acc: u32) -> u32 {
     let mut chunks = data.chunks_exact(2);
     for c in &mut chunks {
@@ -24,10 +22,11 @@ pub fn checksum(data: &[u8]) -> u16 {
     fold(sum16(data, 0))
 }
 
-/// TCP/UDP sözde başlığıyla sağlama toplamı.
-pub fn transport_checksum(src: Ip, dst: Ip, proto: u8, segment: &[u8]) -> u16 {
-    let mut acc = sum16(&src, 0);
-    acc = sum16(&dst, acc);
+/// TCP/UDP/ICMPv6 sözde başlığıyla sağlama toplamı. Adresler 4 ya da 16
+/// bayttır; eşlenmiş IPv4 adresi de aynı sonucu verir (0xFFFF toplamı değiştirmez).
+pub fn transport_checksum(src: &[u8], dst: &[u8], proto: u8, segment: &[u8]) -> u16 {
+    let mut acc = sum16(src, 0);
+    acc = sum16(dst, acc);
     acc += proto as u32;
     acc += segment.len() as u32;
     fold(sum16(segment, acc))

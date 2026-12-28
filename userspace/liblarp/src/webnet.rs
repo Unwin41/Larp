@@ -12,7 +12,7 @@ use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::http::{self, Body, Head, Io, Reader};
-use crate::net::{Ip, TcpStream};
+use crate::net::TcpStream;
 use crate::tls::{self, Client, Config, Session, client::Transport};
 use crate::web::cookie::Jar;
 use crate::web::url::Url;
@@ -255,8 +255,8 @@ impl Net {
         ui(&format!("{h} adresine bağlanılıyor…"));
         let name = h.clone();
         let res = self.background(IDLE_MS, move || {
-            let ip: Ip = crate::net::resolve(&name).map_err(|e| crate::net::resolve_error(e).to_string())?;
-            TcpStream::connect_ip(ip, p).map_err(|e| e.describe().to_string())
+            let ips = crate::net::resolve_all(&name).map_err(|e| crate::net::resolve_error(e).to_string())?;
+            TcpStream::connect_any(&ips, p).map_err(|e| e.describe().to_string())
         })?;
         let s = match res {
             Some(Ok(s)) => s,

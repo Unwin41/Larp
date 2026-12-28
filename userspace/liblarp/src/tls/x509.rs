@@ -216,8 +216,10 @@ impl<'a> Certificate<'a> {
 
     /// Ana makine adı sertifikaya uyuyor mu (SAN; joker yalnızca en soldaki etiket)
     pub fn matches_host(&self, host: &str) -> bool {
-        if let Some(ip) = parse_ipv4(host) {
-            return self.ip_addrs.iter().any(|a| *a == ip);
+        match crate::web::url::ip_literal(host) {
+            Some(core::net::IpAddr::V4(ip)) => return self.ip_addrs.iter().any(|a| *a == ip.octets()),
+            Some(core::net::IpAddr::V6(ip)) => return self.ip_addrs.iter().any(|a| *a == ip.octets()),
+            None => {}
         }
         let host = host.trim_end_matches('.');
         self.dns_names.iter().any(|pat| {
@@ -232,15 +234,6 @@ impl<'a> Certificate<'a> {
             }
         })
     }
-}
-
-fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
-    let mut out = [0u8; 4];
-    let mut parts = s.split('.');
-    for o in out.iter_mut() {
-        *o = parts.next()?.parse().ok()?;
-    }
-    parts.next().is_none().then_some(out)
 }
 
 /// Adın ortak adı (CN) bileşeni

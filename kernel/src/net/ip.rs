@@ -55,13 +55,7 @@ pub fn send(dst: Ip, proto: u8, payload: &[u8]) -> KResult<()> {
     if dst[0] == 127 || super::is_local(dst) {
         // Yerel döngü: kendi adresimize giden paketler ayrı bir görevde işlenir
         // (gönderen kilit tutuyor olabilir).
-        let p = build(dst, dst, proto, payload, 64);
-        let mut q = LOOPBACK.lock();
-        if q.len() < 256 {
-            q.push_back(p);
-        }
-        drop(q);
-        LOOP_WQ.wake_all();
+        loop_back(build(dst, dst, proto, payload, 64));
         return Ok(());
     }
     let (iface, hop, src) = super::route(dst).ok_or(ENETUNREACH)?;
@@ -87,6 +81,16 @@ pub fn tick(now: u64) {
 static LOOPBACK: IrqMutex<VecDeque<Vec<u8>>> = IrqMutex::new(VecDeque::new());
 static LOOP_WQ: WaitQueue = WaitQueue::new();
 
+/// Paketi (IPv4 ya da IPv6) yerel döngü kuyruğuna koyar.
+pub fn loop_back(p: Vec<u8>) {
+    let mut q = LOOPBACK.lock();
+    if q.len() < 256 {
+        q.push_back(p);
+    }
+    drop(q);
+    LOOP_WQ.wake_all();
+}
+
 /// Yerel döngü görevi.
 pub fn loopback_task() {
     loop {
@@ -95,21 +99,25 @@ pub fn loopback_task() {
             // Kilit dağıtımdan önce bırakılmalı: işleyici yanıtı aynı kuyruğa ekler.
             let next = LOOPBACK.lock().pop_front();
             let Some(p) = next else { break };
+            if p[0] >> 4 == 6 {
+                super::ip6::handle_loopback(&p);
+                continue;
+            }
             let proto = p[9];
             let src: Ip = p[12..16].try_into().unwrap();
             let dst: Ip = p[16..20].try_into().unwrap();
-            dispatch(None, proto, src, dst, &p[20..]);
+            dispatch( proto, src, dst, &p[20..]);
         }
     }
 }
 
-fn dispatch(iface: Option<&Arc<Interface>>, proto: u8, src: Ip, dst: Ip, payload: &[u8]) {
+fn dispatch(proto: u8, src: Ip, dst: Ip, payload: &[u8]) {
     match proto {
         ICMP => super::icmp::handle(src, dst, payload),
         UDP => {
-            super::udp::handle(iface, src, dst, payload);
+            super::udp::handle(src.into(), dst.into(), payload);
         }
-        TCP => super::tcp::handle(src, dst, payload),
+        TCP => super::tcp::handle(src.into(), dst.into(), payload),
         _ => {}
     }
 }
@@ -153,21 +161,21 @@ pub fn handle(iface: &Arc<Interface>, p: &[u8], src_mac: Mac) {
     }
     if frag & 0x3FFF != 0 {
         // Parça: hepsi gelince birleşik yük dağıtılır.
-        let key = (src, dst, u16::from_be_bytes([p[4], p[5]]), proto);
+        let key = (src.into(), dst.into(), u16::from_be_bytes([p[4], p[5]]) as u32, proto);
         let off = (frag & 0x1FFF) as usize * 8;
         let more = frag & 0x2000 != 0;
         let now = crate::time::uptime_ms();
         let whole = REASM.lock().add(key, off, more, &p[ihl..total], now);
         if let Some(data) = whole {
-            dispatch(Some(iface), proto, src, dst, &data);
+            dispatch(proto, src, dst, &data);
         }
         return;
     }
     let payload = &p[ihl..total];
-    if proto == UDP && dst == cfg.ip && !super::udp::handle(Some(iface), src, dst, payload) {
+    if proto == UDP && dst == cfg.ip && !super::udp::handle(src.into(), dst.into(), payload) {
         // Kapalı UDP portu: "port ulaşılamaz" bildir (özgün başlık + 8 bayt).
         super::icmp::send_unreachable(src, 3, &p[..(ihl + 8).min(total)]);
         return;
     }
-    dispatch(Some(iface), proto, src, dst, payload);
+    dispatch(proto, src, dst, payload);
 }

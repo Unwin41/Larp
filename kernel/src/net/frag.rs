@@ -1,9 +1,11 @@
-//! IPv4 parça birleştirme (RFC 791 / RFC 815).
+//! IPv4 ve IPv6 parça birleştirme (RFC 791 / RFC 815 / RFC 8200).
 //!
 //! Bu modül yalnızca `alloc` kullanır; ana makinede birim testleriyle de
 //! derlenir (tools/hosttest).
 
 use alloc::vec::Vec;
+
+use larp_abi::net::Addr;
 
 /// Birleştirilmiş paketin en büyük yük boyu (65535 − 20 bayt başlık)
 pub const MAX_PAYLOAD: usize = 65515;
@@ -13,7 +15,7 @@ const MAX_ENTRIES: usize = 16;
 pub const TIMEOUT_MS: u64 = 15_000;
 
 /// Paket kimliği: (kaynak, hedef, IP kimliği, protokol)
-pub type Key = ([u8; 4], [u8; 4], u16, u8);
+pub type Key = (Addr, Addr, u32, u8);
 
 struct Entry {
     key: Key,

@@ -41,8 +41,11 @@ pub mod sync {
         }
         pub fn wake_all(&self) {}
         /// 300 benzetim saniyesinde sağlanmazsa `false` (sinyalle kesilmiş gibi)
-        pub fn wait_until(&self, mut cond: impl FnMut() -> bool) -> bool {
-            let end = crate::net::sim::now_us() + 300_000_000;
+        pub fn wait_until(&self, cond: impl FnMut() -> bool) -> bool {
+            self.wait_until_timeout(cond, 300_000_000_000)
+        }
+        pub fn wait_until_timeout(&self, mut cond: impl FnMut() -> bool, ns: u64) -> bool {
+            let end = crate::net::sim::now_us() + ns / 1000;
             while !cond() {
                 if crate::net::sim::now_us() > end {
                     return false;

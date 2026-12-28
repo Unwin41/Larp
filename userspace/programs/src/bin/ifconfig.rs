@@ -65,11 +65,24 @@ fn main() -> i32 {
         println!("    donanım  {}", fmt_mac(&i.mac));
         println!("    inet     {}  maske {}", fmt_ip(&i.ip), fmt_ip(&i.netmask));
         println!("    ağ geçidi {}  dns {}", fmt_ip(&i.gateway), fmt_ip(&i.dns));
+        for a in i.addr6.iter().filter(|a| a.state != 0) {
+            let note = match a.state {
+                1 => "  (denetleniyor)",
+                3 => "  (başka aygıtta da var, kullanılmıyor)",
+                _ if a.addr.is_link_local() => "  (yalnızca bu ağda)",
+                _ => "",
+            };
+            println!("    inet6    {}/{}{note}", a.addr, a.prefix);
+        }
+        if !i.gateway6.is_any() {
+            println!("    ağ geçidi {}  dns {}", i.gateway6, if i.dns6.is_any() { larp::String::from("—") } else { larp::format!("{}", i.dns6) });
+        }
         println!("    RX {} paket ({})  TX {} paket ({})", i.rx_packets, Bytes(i.rx_bytes), i.tx_packets, Bytes(i.tx_bytes));
         n += 1;
     }
     println!("\x1b[1mlo\x1b[0m    \x1b[32mbağlı\x1b[0m");
     println!("    inet     127.0.0.1  maske 255.0.0.0");
+    println!("    inet6    ::1/128");
     if n == 0 {
         println!("(ağ kartı bulunamadı)");
     }

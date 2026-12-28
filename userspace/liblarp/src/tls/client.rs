@@ -634,7 +634,7 @@ fn client_hello(
     b.extend_from_slice(&[1, 0]); // sıkıştırma: yok
     let mut e = Vec::new();
     // server_name
-    if !cfg.server_name.is_empty() && cfg.server_name.parse::<core::net::Ipv4Addr>().is_err() {
+    if !cfg.server_name.is_empty() && crate::web::url::ip_literal(&cfg.server_name).is_none() {
         let name = cfg.server_name.as_bytes();
         let mut sn = Vec::new();
         push_u16(&mut sn, name.len() + 3);

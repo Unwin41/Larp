@@ -12,6 +12,10 @@ extern crate self as larp;
 
 #[path = "../../../kernel/src/net/frag.rs"]
 pub mod frag;
+#[path = "../../../kernel/src/net/dhcpwire.rs"]
+pub mod dhcpwire;
+#[path = "../../../kernel/src/net/ip6wire.rs"]
+pub mod ip6wire;
 #[path = "../../../kernel/src/net/dnswire.rs"]
 pub mod dnswire;
 #[path = "../../../kernel/src/net/checksum.rs"]

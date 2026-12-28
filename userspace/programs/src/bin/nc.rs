@@ -4,7 +4,7 @@
 #![no_main]
 
 use larp::abi::{POLL_HUP, POLL_IN, PollFd};
-use larp::net::{TcpListener, TcpStream, fmt_ip};
+use larp::net::{TcpListener, TcpStream, HostPort};
 use larp::{cli, eprintln, io};
 
 larp::main!(main);
@@ -27,7 +27,7 @@ fn main() -> i32 {
         }
         let (s, from) = l.accept().unwrap_or_else(|e| cli::fail(e));
         if verbose {
-            eprintln!("bağlantı: {}:{}", fmt_ip(&from.ip), from.port);
+            eprintln!("bağlantı: {}", HostPort(from.ip, from.port));
         }
         s
     } else {

@@ -1,164 +1,134 @@
-//! DHCP istemcisi: açılışta arayüze adres, ağ maskesi, ağ geçidi ve DNS alır.
+//! DHCP istemcisi: bütün arayüzlere adres, ağ maskesi, ağ geçidi ve DNS alır,
+//! kirayı yeniler. Tek görevde ve tek soketle çalışır; ileti biçimi ve
+//! durumlar `dhcpwire` modülündedir.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
 use log::{info, warn};
 
+use super::dhcpwire::{self as wire, Client, Message};
 use super::udp::{self, UdpSock};
-use super::{BROADCAST_IP, Interface, IpConfig, Ip, fmt_ip};
+use super::{BROADCAST_IP, Interface, IpConfig, fmt_ip};
 use crate::sync::WaitQueue;
 
-const DISCOVER: u8 = 1;
-const OFFER: u8 = 2;
-const REQUEST: u8 = 3;
-const ACK: u8 = 5;
-const NAK: u8 = 6;
-
-fn packet(iface: &Interface, xid: u32, kind: u8, requested: Option<(Ip, Ip)>) -> Vec<u8> {
-    let mut p = alloc::vec![0u8; 240];
-    p[0] = 1; // BOOTREQUEST
-    p[1] = 1; // Ethernet
-    p[2] = 6;
-    p[4..8].copy_from_slice(&xid.to_be_bytes());
-    p[10..12].copy_from_slice(&0x8000u16.to_be_bytes()); // yanıtı yayınla
-    p[28..34].copy_from_slice(&iface.mac());
-    p[236..240].copy_from_slice(&[99, 130, 83, 99]);
-    p.extend_from_slice(&[53, 1, kind]);
-    if let Some((ip, server)) = requested {
-        p.extend_from_slice(&[50, 4]);
-        p.extend_from_slice(&ip);
-        p.extend_from_slice(&[54, 4]);
-        p.extend_from_slice(&server);
-    }
-    p.extend_from_slice(&[12, 4, b'l', b'a', b'r', b'p']); // ana makine adı
-    p.extend_from_slice(&[55, 4, 1, 3, 6, 51]); // istenen seçenekler
-    p.push(255);
-    p
+struct Port {
+    iface: Arc<Interface>,
+    client: Client,
+    /// Arayüz elle yapılandırılınca ya da DHCP'ye dönünce değişir.
+    generation: u64,
+    link: bool,
 }
 
-struct Reply {
-    kind: u8,
-    yiaddr: Ip,
-    server: Ip,
-    mask: Ip,
-    router: Ip,
-    dns: Ip,
-    lease: u32,
+fn now() -> u64 {
+    crate::time::uptime_ms()
 }
 
-fn parse(p: &[u8], xid: u32) -> Option<Reply> {
-    if p.len() < 240 || p[0] != 2 || u32::from_be_bytes(p[4..8].try_into().unwrap()) != xid || p[236..240] != [99, 130, 83, 99] {
-        return None;
+impl Port {
+    fn new(iface: Arc<Interface>) -> Port {
+        let generation = iface.generation.load(Ordering::SeqCst);
+        Port { iface, client: fresh(), generation, link: false }
     }
-    let mut r = Reply {
-        kind: 0,
-        yiaddr: p[16..20].try_into().unwrap(),
-        server: [0; 4],
-        mask: [255, 255, 255, 0],
-        router: [0; 4],
-        dns: [0; 4],
-        lease: 0,
-    };
-    let mut i = 240;
-    while i < p.len() {
-        let code = p[i];
-        if code == 255 {
-            break;
-        }
-        if code == 0 {
-            i += 1;
-            continue;
-        }
-        let len = *p.get(i + 1)? as usize;
-        let v = p.get(i + 2..i + 2 + len)?;
-        let ip4 = || -> Ip { if v.len() >= 4 { v[..4].try_into().unwrap() } else { [0; 4] } };
-        match code {
-            53 if len == 1 => r.kind = v[0],
-            1 => r.mask = ip4(),
-            3 => r.router = ip4(),
-            6 => r.dns = ip4(),
-            54 => r.server = ip4(),
-            51 if len == 4 => r.lease = u32::from_be_bytes(v.try_into().unwrap()),
-            _ => {}
-        }
-        i += 2 + len;
-    }
-    Some(r)
-}
 
-/// Belirli türde bir yanıt bekler (en çok `ms` milisaniye).
-fn wait_reply(sock: &UdpSock, xid: u32, kinds: &[u8], ms: u64) -> Option<Reply> {
-    let deadline = crate::time::uptime_ms() + ms;
-    loop {
-        let now = crate::time::uptime_ms();
-        if now >= deadline {
-            return None;
-        }
-        match sock.recv(false, Some(deadline - now)) {
-            Ok((_, _, data)) => {
-                if let Some(r) = parse(&data, xid)
-                    && kinds.contains(&r.kind)
-                {
-                    return Some(r);
-                }
-            }
-            Err(_) => return None,
-        }
-    }
-}
-
-/// Arayüzü DHCP ile yapılandırır (çekirdek görevi olarak çalışır).
-pub fn run(iface: Arc<Interface>) {
-    let Ok(sock) = UdpSock::bind(68, Arc::new(WaitQueue::new())) else {
-        warn!("{}: DHCP portu kullanımda", iface.name);
-        return;
-    };
-    // Bağlantının gelmesini biraz bekle.
-    for _ in 0..20 {
-        if iface.dev.link_up() {
-            break;
-        }
-        crate::task::sleep_ns(250_000_000);
-    }
-    let generation = iface.generation.load(core::sync::atomic::Ordering::SeqCst);
-    let xid = crate::fs::devfs::random_u64() as u32;
-    for attempt in 0..4u64 {
-        let send = |p: &[u8]| udp::send_raw(&iface, [0; 4], BROADCAST_IP, 68, 67, p);
-        if send(&packet(&iface, xid, DISCOVER, None)).is_err() {
-            break;
-        }
-        let Some(offer) = wait_reply(&sock, xid, &[OFFER], 2000 + attempt * 1000) else { continue };
-        let _ = send(&packet(&iface, xid, REQUEST, Some((offer.yiaddr, offer.server))));
-        let Some(ack) = wait_reply(&sock, xid, &[ACK, NAK], 3000) else { continue };
-        if ack.kind == NAK {
-            continue;
-        }
-        let cfg = IpConfig { ip: ack.yiaddr, mask: ack.mask, gateway: ack.router, dns: ack.dns };
-        // Bu arada elle yapılandırıldıysa (ya da DHCP yeniden başlatıldıysa) dokunma
-        {
-            let mut g = iface.config.lock();
-            if iface.generation.load(core::sync::atomic::Ordering::SeqCst) != generation {
-                drop(g);
-                info!("{}: DHCP yanıtı geldi ama arayüz yeniden yapılandırılmış; yok sayıldı", iface.name);
-                return;
-            }
+    /// Ayarı arayüze yazar. Bu arada elle yapılandırıldıysa dokunmaz.
+    fn apply(&self, cfg: IpConfig) -> bool {
+        let mut g = self.iface.config.lock();
+        let ours = self.iface.generation.load(Ordering::SeqCst) == self.generation;
+        if ours {
             *g = cfg;
+        }
+        ours
+    }
+
+    fn poll(&mut self) {
+        let generation = self.iface.generation.load(Ordering::SeqCst);
+        if generation != self.generation {
+            self.generation = generation;
+            self.client = fresh();
+        }
+        let link = self.iface.dev.link_up();
+        if link && !self.link && self.client.lease.is_some() {
+            // Kablo yeniden takıldı: başka bir ağ olabilir. Eski adres yeni
+            // yanıt gelene dek kalır.
+            self.client = fresh();
+        }
+        self.link = link;
+        if !link || !self.iface.dhcp.load(Ordering::SeqCst) {
+            return;
+        }
+        let had = self.client.lease.is_some();
+        let msg = self.client.poll(now());
+        if had && self.client.lease.is_none() {
+            warn!("{}: DHCP kirası doldu, adres bırakıldı", self.iface.name);
+            self.apply(IpConfig::default());
+        }
+        if msg.is_some() && self.client.tries() == 5 {
+            warn!("{}: DHCP yanıt vermedi; sorulmaya devam edilecek", self.iface.name);
+        }
+        if let Some(m) = msg {
+            let p = wire::packet(self.iface.mac(), self.client.xid, &m);
+            let (src, dst) = match m {
+                Message::Renew { ip, server } => (ip, server.unwrap_or(BROADCAST_IP)),
+                _ => ([0; 4], BROADCAST_IP),
+            };
+            let _ = udp::send_raw(&self.iface, src, dst, 68, 67, &p);
+        }
+    }
+
+    fn reply(&mut self, data: &[u8]) {
+        let Some(r) = wire::parse(data, self.client.xid) else { return };
+        let old = self.client.lease;
+        if !self.client.reply(&r, now()) {
+            if old.is_some() && self.client.lease.is_none() {
+                self.apply(IpConfig::default());
+            }
+            return;
+        }
+        let Some(l) = self.client.lease else { return };
+        let cfg = IpConfig { ip: l.ip, mask: l.mask, gateway: l.router, dns: l.dns };
+        if !self.apply(cfg) {
+            info!("{}: DHCP yanıtı geldi ama arayüz yeniden yapılandırılmış; yok sayıldı", self.iface.name);
+            return;
+        }
+        if old.is_some_and(|o| o.ip == l.ip) {
+            return; // yalnızca uzatıldı
         }
         info!(
             "{}: DHCP ile adres alındı: {} / {}, ağ geçidi {}, DNS {} (kira {} sn)",
-            iface.name,
+            self.iface.name,
             fmt_ip(&cfg.ip),
             fmt_ip(&cfg.mask),
             fmt_ip(&cfg.gateway),
             fmt_ip(&cfg.dns),
-            ack.lease
+            l.seconds
         );
         // Ağ geçidinin adresini önceden öğren.
         if cfg.gateway != [0; 4] {
-            super::arp::request(&iface, cfg.gateway);
+            super::arp::request(&self.iface, cfg.gateway);
         }
-        return;
     }
-    warn!("{}: DHCP yanıt vermedi; ağ yapılandırılmadı", iface.name);
+}
+
+fn fresh() -> Client {
+    Client::new(crate::fs::devfs::random_u64() as u32, now())
+}
+
+/// DHCP görevi
+pub fn run() {
+    let Ok(sock) = UdpSock::bind(68, Arc::new(WaitQueue::new())) else {
+        warn!("DHCP portu kullanımda");
+        return;
+    };
+    let mut ports: Vec<Port> = super::interfaces().into_iter().map(Port::new).collect();
+    loop {
+        for p in ports.iter_mut() {
+            p.poll();
+        }
+        if let Ok((_, 67, data)) = sock.recv(false, Some(250)) {
+            for p in ports.iter_mut() {
+                p.reply(&data);
+            }
+        }
+    }
 }

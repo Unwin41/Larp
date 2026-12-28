@@ -4,8 +4,9 @@ use super::*;
 
 mod frag_tests {
     use super::frag::*;
+    use larp_abi::net::Addr;
 
-    const K: Key = ([10, 0, 2, 2], [10, 0, 2, 15], 77, 17);
+    const K: Key = (Addr::v4([10, 0, 2, 2]), Addr::v4([10, 0, 2, 15]), 77, 17);
 
     fn payload(n: usize) -> Vec<u8> {
         (0..n).map(|i| (i * 7 % 251) as u8).collect()
@@ -100,7 +101,7 @@ mod frag_tests {
     #[test]
     fn table_is_bounded() {
         let mut r = Reassembler::new();
-        for id in 0..100u16 {
+        for id in 0..100u32 {
             r.add((K.0, K.1, id, K.3), 0, true, &[0; 8], id as u64);
         }
         assert!(r.pending() <= 16);
@@ -261,9 +262,9 @@ mod checksum_tests {
     fn odd_length_and_transport() {
         assert_eq!(checksum(&[0xFF]), !0xFF00);
         let mut seg = vec![0x30, 0x39, 0x00, 0x35, 0x00, 0x0B, 0, 0, b'a', b'b', b'c'];
-        let c = transport_checksum([10, 0, 2, 15], [10, 0, 2, 3], 17, &seg);
+        let c = transport_checksum(&[10, 0, 2, 15], &[10, 0, 2, 3], 17, &seg);
         seg[6..8].copy_from_slice(&c.to_be_bytes());
-        assert_eq!(transport_checksum([10, 0, 2, 15], [10, 0, 2, 3], 17, &seg), 0);
+        assert_eq!(transport_checksum(&[10, 0, 2, 15], &[10, 0, 2, 3], 17, &seg), 0);
     }
 }
 
@@ -551,5 +552,188 @@ mod regex_tests {
         assert!(Regex::new("(a*)*", false).unwrap().is_match(&long));
         assert!(!Regex::new("(a|aa)*c", false).unwrap().is_match(&long));
         assert!(t.elapsed().as_secs() < 5, "çok yavaş: {:?}", t.elapsed());
+    }
+}
+
+mod ip6_tests {
+    use crate::checksum::transport_checksum;
+    use crate::ip6wire::*;
+    use larp_abi::net::{Addr, HostPort};
+
+    fn a(s: &str) -> Addr {
+        Addr::parse(s).unwrap()
+    }
+
+    #[test]
+    fn addresses() {
+        assert_eq!(a("10.0.2.2"), Addr::v4([10, 0, 2, 2]));
+        assert_eq!(a("::ffff:10.0.2.2").as_v4(), Some([10, 0, 2, 2]));
+        assert_eq!(a("2001:DB8:0:0::1").to_string(), "2001:db8::1");
+        assert_eq!(HostPort(a("::1"), 80).to_string(), "[::1]:80");
+        assert_eq!(HostPort(a("1.2.3.4"), 80).to_string(), "1.2.3.4:80");
+        for bad in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "1.2.3.+4", ":::", "2001:db8", "fe80::1%eth0", "g::"] {
+            assert!(Addr::parse(bad).is_none(), "{bad}");
+        }
+        assert!(a("fe80::1").is_link_local() && a("febf::").is_link_local() && !a("fec0::1").is_link_local());
+        assert!(a("2a00::1").is_global6() && !a("fec0::1").is_global6() && !a("1.1.1.1").is_global6());
+        assert!(a("0.0.0.0").is_any() && a("::").is_any() && a("127.5.0.1").is_loopback());
+        assert!(a("2001:db8:0:1::").same_prefix(&a("2001:db8::"), 63));
+        assert!(!a("2001:db8:0:1::").same_prefix(&a("2001:db8::"), 64));
+        assert!(a("::").same_prefix(&a("ffff::"), 0) && a("::1").same_prefix(&a("::1"), 200));
+    }
+
+    #[test]
+    fn derived_addresses() {
+        assert_eq!(link_local([0x52, 0x54, 0, 0x12, 0x34, 0x56]), a("fe80::5054:ff:fe12:3456"));
+        let s = solicited_node(&a("fe80::5054:ff:fe12:3456"));
+        assert_eq!(s, a("ff02::1:ff12:3456"));
+        assert_eq!(multicast_mac(&s), [0x33, 0x33, 0xFF, 0x12, 0x34, 0x56]);
+    }
+
+    #[test]
+    fn mapped_checksum_equals_v4() {
+        let seg = [0x12, 0x34, 0, 53, 0, 12, 0, 0, 1, 2, 3, 4];
+        let v4 = transport_checksum(&[10, 0, 2, 15], &[10, 0, 2, 3], 17, &seg);
+        assert_eq!(transport_checksum(&a("10.0.2.15").0, &a("10.0.2.3").0, 17, &seg), v4);
+    }
+
+    #[test]
+    fn header_and_extensions() {
+        let p = build(&a("fe80::1"), &a("ff02::1"), 58, 255, &[1, 2, 3]);
+        let h = parse(&p).unwrap();
+        assert_eq!((h.src, h.dst, h.next, h.hops, h.len), (a("fe80::1"), a("ff02::1"), 58, 255, 3));
+        assert!(parse(&p[..42]).is_none() && parse(&p[..10]).is_none());
+        // Sekme (yönlendirici uyarısı) → hedef seçenekleri (dolgu) → UDP
+        let mut x = router_alert(&[]);
+        x[0] = 60;
+        x.extend_from_slice(&[17, 0, 1, 4, 0, 0, 0, 0, 9, 9]);
+        assert_eq!(body(0, &x), Body::Payload { proto: 17, data: &[9, 9] });
+        // Tanınmayan seçenekler: atla, sessizce at, bildir
+        assert_eq!(body(60, &[6, 0, 0x1E, 4, 0, 0, 0, 0]), Body::Payload { proto: 6, data: &[] });
+        assert_eq!(body(60, &[6, 0, 0x5E, 4, 0, 0, 0, 0]), Body::Drop);
+        assert_eq!(body(60, &[6, 0, 0x9E, 4, 0, 0, 0, 0]), Body::Unknown(2));
+        assert_eq!(body(43, &[6, 0, 0, 1, 0, 0, 0, 0]), Body::Unknown(0));
+        // Taşan uzunluklar
+        for bad in [&[6u8, 9, 0, 0, 0, 0, 0, 0][..], &[6, 0, 1, 9, 0, 0, 0, 0], &[6, 0], &[]] {
+            assert_eq!(body(0, bad), Body::Drop);
+        }
+        assert_eq!(body(59, &[]), Body::Drop);
+        let f = fragment(17, 7, 1448, true, &[5; 8]);
+        assert_eq!(body(44, &f), Body::Fragment { next: 17, id: 7, offset: 1448, more: true, data: &[5; 8] });
+        let whole = fragment(17, 7, 0, false, &[5]);
+        assert_eq!(body(44, &whole), Body::Payload { proto: 17, data: &[5] });
+    }
+
+    /// QEMU'nun duyurduğuna benzer bir ilan ve bozulmuş halleri
+    #[test]
+    fn router_advertisement() {
+        let mut p = vec![134, 0, 0, 0, 64, 0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+        p.extend_from_slice(&[1, 1, 0x52, 0x56, 0, 0, 0, 2]);
+        p.extend_from_slice(&[3, 4, 64, 0xC0, 0, 1, 0x51, 0x80, 0, 0, 0x38, 0x40, 0, 0, 0, 0]);
+        p.extend_from_slice(&a("fec0::").0);
+        p.extend_from_slice(&[5, 1, 0, 0, 0, 0, 5, 0xDC]);
+        p.extend_from_slice(&[25, 3, 0, 0, 0, 0, 0, 30]);
+        p.extend_from_slice(&a("fec0::3").0);
+        let r = router_advert(&p).unwrap();
+        assert_eq!((r.hop_limit, r.lifetime, r.mtu), (64, 1800, Some(1500)));
+        assert_eq!(r.mac, Some([0x52, 0x56, 0, 0, 0, 2]));
+        assert_eq!(r.prefixes, [Prefix { addr: a("fec0::"), bits: 64, on_link: true, autonomous: true, valid: 86400, preferred: 14400 }]);
+        assert_eq!(r.dns, [(a("fec0::3"), 30)]);
+        // Kısaltılan ya da rastgele bozulan ilanlar çökertmez
+        for n in 0..p.len() {
+            let _ = router_advert(&p[..n]);
+        }
+        let mut x = 1u32;
+        for _ in 0..20_000 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut q = p.clone();
+            q[(x >> 8) as usize % p.len()] = (x >> 24) as u8;
+            let _ = router_advert(&q);
+            let _ = body((x >> 16) as u8 % 61, &q);
+        }
+        p[4 + 12 + 1] = 0; // sıfır uzunluklu seçenek: döngüye girmez
+        assert!(router_advert(&p).unwrap().prefixes.is_empty());
+    }
+
+    #[test]
+    fn url_literals() {
+        use crate::web::url::Url;
+        let u = Url::parse("http://[2001:DB8::1]:8080/x").unwrap();
+        assert_eq!((u.host.as_str(), u.port, u.path.as_str()), ("[2001:db8::1]", Some(8080), "/x"));
+        assert_eq!(Url::parse("https://[::1]").unwrap().port_or_default(), 443);
+        assert_eq!(Url::from_user("[::1]:8080/a").unwrap().scheme, "http");
+        for bad in ["http://[::1/", "http://[::1]x/", "http://[zz]/", "http://[1.2.3.4]/"] {
+            assert!(Url::parse(bad).is_none(), "{bad}");
+        }
+    }
+}
+
+mod dhcp_tests {
+    use crate::dhcpwire::*;
+
+    const IP: [u8; 4] = [10, 0, 2, 15];
+    const SRV: [u8; 4] = [10, 0, 2, 2];
+
+    fn answer(kind: u8, lease: u32) -> Reply {
+        Reply { kind, yiaddr: IP, server: SRV, mask: [255, 255, 255, 0], router: SRV, dns: SRV, lease }
+    }
+
+    fn bound() -> Client {
+        let mut c = Client::new(1, 0);
+        assert_eq!(c.poll(0), Some(Message::Discover));
+        assert!(!c.reply(&answer(ACK, 100), 5)); // istenmemiş onay
+        assert!(!c.reply(&answer(OFFER, 100), 10));
+        assert_eq!(c.poll(10), Some(Message::Request { ip: IP, server: SRV }));
+        assert!(c.reply(&answer(ACK, 1000), 20));
+        assert_eq!(c.poll(21), None);
+        c
+    }
+
+    #[test]
+    fn renews_then_expires() {
+        let mut c = bound();
+        assert_eq!(c.poll(500_019), None);
+        assert_eq!(c.poll(500_020), Some(Message::Renew { ip: IP, server: Some(SRV) }));
+        assert!(c.reply(&answer(ACK, 1000), 500_100));
+        // Bu kez sunucu susuyor: önce ona, sonra herkese sorulur, sonunda adres bırakılır.
+        let (mut own, mut all) = (0, 0);
+        for t in (500_100..1_500_100).step_by(100) {
+            match c.poll(t) {
+                Some(Message::Renew { server: Some(_), .. }) => own += 1,
+                Some(Message::Renew { server: None, .. }) => all += 1,
+                None => {}
+                m => panic!("{m:?}"),
+            }
+            assert!(c.lease.is_some());
+        }
+        assert!((2..=8).contains(&own) && (1..=4).contains(&all), "{own} {all}");
+        assert_eq!(c.poll(1_500_100), Some(Message::Discover));
+        assert!(c.lease.is_none());
+    }
+
+    #[test]
+    fn keeps_asking_and_restarts() {
+        let mut c = Client::new(1, 0);
+        let sent: Vec<u64> = (0..200_000).step_by(100).filter(|&t| c.poll(t).is_some()).collect();
+        assert_eq!(sent[..6], [0, 2000, 5000, 9000, 14000, 44000]);
+        assert!(!c.reply(&answer(OFFER, 100), 200_000));
+        // İstek yanıtsız kalırsa baştan
+        let msgs: Vec<_> = (200_000..210_000).step_by(100).filter_map(|t| c.poll(t)).collect();
+        assert_eq!(msgs.len(), 5);
+        assert_eq!(msgs[3], Message::Discover);
+        let mut c = bound();
+        c.poll(500_020);
+        assert!(!c.reply(&answer(NAK, 0), 500_030));
+        assert!(c.lease.is_none());
+    }
+
+    #[test]
+    fn packet_roundtrip() {
+        let p = packet([1, 2, 3, 4, 5, 6], 77, &Message::Renew { ip: IP, server: None });
+        assert_eq!((&p[12..16], &p[28..34]), (&IP[..], &[1u8, 2, 3, 4, 5, 6][..]));
+        assert!(parse(&p, 77).is_none(), "istek yanıt sayıldı");
+        let mut r = p.clone();
+        r[0] = 2;
+        assert!(parse(&r, 77).is_some() && parse(&r, 78).is_none() && parse(&r[..239], 77).is_none());
     }
 }

@@ -9,13 +9,13 @@ use core::sync::atomic::{AtomicU16, Ordering};
 
 use larp_abi::errno::*;
 
-use super::{Ip, checksum, ip};
+use super::{Addr, Ip, checksum, ip};
 use crate::fs::KResult;
 use crate::sync::{IrqMutex, WaitQueue};
 
 pub struct IcmpSock {
     pub id: u16,
-    pub queue: IrqMutex<VecDeque<(Ip, Vec<u8>)>>,
+    pub queue: IrqMutex<VecDeque<(Addr, Vec<u8>)>>,
     pub wq: Arc<WaitQueue>,
 }
 
@@ -36,35 +36,53 @@ impl IcmpSock {
     }
 
     /// Kullanıcının hazırladığı ICMP iletisini gönderir: kimlik alanı bu
-    /// soketinkiyle değiştirilir, sağlama toplamı hesaplanır.
-    pub fn send(&self, dst: Ip, msg: &[u8]) -> KResult<usize> {
+    /// soketinkiyle değiştirilir, sağlama toplamı hesaplanır. IPv6 hedefte
+    /// yankı isteğinin türü ICMPv6'daki karşılığına çevrilir.
+    pub fn send(&self, dst: Addr, msg: &[u8]) -> KResult<usize> {
         if msg.len() < 8 || msg.len() > 65507 {
             return Err(EINVAL);
         }
         let mut m = msg.to_vec();
         m[4..6].copy_from_slice(&self.id.to_be_bytes());
         m[2..4].fill(0);
-        let c = checksum(&m);
-        m[2..4].copy_from_slice(&c.to_be_bytes());
-        ip::send(dst, ip::ICMP, &m)?;
+        match dst.as_v4() {
+            Some(v4) => {
+                let c = checksum(&m);
+                m[2..4].copy_from_slice(&c.to_be_bytes());
+                ip::send(v4, ip::ICMP, &m)?;
+            }
+            None => {
+                if m[0] != 8 {
+                    return Err(EINVAL);
+                }
+                m[0] = 128;
+                let src = super::ip6::source_for(&dst).ok_or(ENETUNREACH)?;
+                let c = super::transport_checksum(&src.0, &dst.0, super::ip6wire::ICMP6, &m);
+                m[2..4].copy_from_slice(&c.to_be_bytes());
+                super::ip6::send(Some(src), dst, super::ip6wire::ICMP6, &m)?;
+            }
+        }
         Ok(msg.len())
     }
 }
 
-/// "Hedef ulaşılamaz" (tür 3) iletisi gönderir. `orig`: özgün IP başlığı + ilk 8 bayt.
-pub fn send_unreachable(dst: Ip, code: u8, orig: &[u8]) {
-    // Saniyede en çok ~20 ileti (taşkın ve yansıtma saldırılarına karşı).
+/// Hata iletisi gönderilebilir mi: saniyede en çok ~20 (taşkın ve yansıtma
+/// saldırılarına karşı).
+pub fn allow_error() -> bool {
     static LAST: IrqMutex<(u64, u32)> = IrqMutex::new((0, 0));
     let now = crate::time::uptime_ms();
-    {
-        let mut l = LAST.lock();
-        if now / 1000 != l.0 {
-            *l = (now / 1000, 0);
-        }
-        if l.1 >= 20 {
-            return;
-        }
-        l.1 += 1;
+    let mut l = LAST.lock();
+    if now / 1000 != l.0 {
+        *l = (now / 1000, 0);
+    }
+    l.1 += 1;
+    l.1 <= 20
+}
+
+/// "Hedef ulaşılamaz" (tür 3) iletisi gönderir. `orig`: özgün IP başlığı + ilk 8 bayt.
+pub fn send_unreachable(dst: Ip, code: u8, orig: &[u8]) {
+    if !allow_error() {
+        return;
     }
     let mut m = Vec::with_capacity(8 + orig.len());
     m.extend_from_slice(&[3, code, 0, 0, 0, 0, 0, 0]);
@@ -75,7 +93,7 @@ pub fn send_unreachable(dst: Ip, code: u8, orig: &[u8]) {
 }
 
 /// Gelen "ulaşılamaz" iletisini, içindeki özgün başlığa göre sokete iletir.
-fn on_unreachable(code: u8, inner: &[u8]) {
+fn on_unreachable(code: u8, mtu: u16, inner: &[u8]) {
     if inner.len() < 20 || inner[0] >> 4 != 4 {
         return;
     }
@@ -85,6 +103,10 @@ fn on_unreachable(code: u8, inner: &[u8]) {
     let dst: Ip = inner[16..20].try_into().unwrap();
     let sport = u16::from_be_bytes([ports[0], ports[1]]);
     let dport = u16::from_be_bytes([ports[2], ports[3]]);
+    if code == 4 && proto == ip::TCP && mtu >= 576 {
+        super::tcp::on_too_big(dst.into(), mtu as usize - 40);
+        return;
+    }
     let err = match code {
         2 | 3 => ECONNREFUSED, // protokol / port ulaşılamaz
         4 => EMSGSIZE,
@@ -92,8 +114,8 @@ fn on_unreachable(code: u8, inner: &[u8]) {
         _ => EHOSTUNREACH,
     };
     match proto {
-        ip::UDP => super::udp::on_unreachable(sport, dst, dport, err),
-        ip::TCP => super::tcp::on_unreachable(sport, dst, dport, err),
+        ip::UDP => super::udp::on_unreachable(sport, dst.into(), dport, err),
+        ip::TCP => super::tcp::on_unreachable(sport, dst.into(), dport, err),
         _ => {}
     }
 }
@@ -113,20 +135,25 @@ pub fn handle(src: Ip, _dst: Ip, p: &[u8]) {
             let _ = ip::send(src, ip::ICMP, &r);
         }
         // Yankı yanıtı → bekleyen sokete
-        0 => {
-            let id = u16::from_be_bytes([p[4], p[5]]);
-            let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.id == id);
-            if let Some(s) = sock {
-                let mut q = s.queue.lock();
-                if q.len() < 64 {
-                    q.push_back((src, p.to_vec()));
-                }
-                drop(q);
-                s.wq.wake_all();
-            }
-        }
+        0 => deliver_echo(src.into(), p),
         // Hedef ulaşılamaz
-        3 => on_unreachable(p[1], &p[8..]),
+        3 => on_unreachable(p[1], u16::from_be_bytes([p[6], p[7]]), &p[8..]),
         _ => {}
+    }
+}
+
+/// Yankı yanıtını (IPv4 ya da IPv6) bekleyen sokete verir; tür alanı ikisinde de 0'dır.
+pub fn deliver_echo(src: Addr, p: &[u8]) {
+    let id = u16::from_be_bytes([p[4], p[5]]);
+    let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.id == id);
+    if let Some(s) = sock {
+        let mut m = p.to_vec();
+        m[0] = 0;
+        let mut q = s.queue.lock();
+        if q.len() < 64 {
+            q.push_back((src, m));
+        }
+        drop(q);
+        s.wq.wake_all();
     }
 }

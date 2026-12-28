@@ -129,8 +129,22 @@ fn punycode(label: &str) -> Option<String> {
     Some(out)
 }
 
+/// Sayısal adres mi (`1.2.3.4`, `[::1]`, `::1`)?
+pub fn ip_literal(h: &str) -> Option<core::net::IpAddr> {
+    match h.strip_prefix('[') {
+        Some(r) => r.strip_suffix(']')?.parse().ok().map(core::net::IpAddr::V6),
+        None => h.parse().ok(),
+    }
+}
+
 /// Alan adını küçük harfe ve ASCII'ye (IDNA) çevirir; geçersizse None.
 fn host_to_ascii(h: &str) -> Option<String> {
+    if h.starts_with('[') {
+        return match ip_literal(h)? {
+            core::net::IpAddr::V6(a) => Some(alloc::format!("[{a}]")),
+            _ => None,
+        };
+    }
     let decoded = String::from_utf8(percent_decode(h)).ok()?;
     let mut out = String::new();
     for (i, label) in decoded.trim_end_matches('.').split(['.', '。']).enumerate() {
@@ -238,7 +252,13 @@ impl Url {
             }
             // Kullanıcı adı/parola atılır (kimlik avında "banka.com@kotu.org" kullanılır)
             let hostport = auth.rsplit('@').next().unwrap_or(auth);
-            let (h, port) = match hostport.rsplit_once(':') {
+            // "[::1]:80": iki noktalar köşeli ayraç içindeyse adresin parçasıdır
+            let split = match hostport.rfind(']') {
+                Some(i) if hostport.starts_with('[') && !hostport[i + 1..].is_empty() => Some((&hostport[..=i], hostport[i + 1..].strip_prefix(':')?)),
+                Some(_) => None,
+                None => hostport.rsplit_once(':'),
+            };
+            let (h, port) = match split {
                 Some((h, "")) => (h, None),
                 Some((h, p)) => (h, Some(p.parse::<u16>().ok()?)),
                 None => (hostport, None),
@@ -280,7 +300,7 @@ impl Url {
             return Url::parse(s);
         }
         let host = s.split(['/', '?', '#']).next().unwrap_or("");
-        let name = host.split(':').next().unwrap_or("");
+        let name = if host.starts_with('[') { host } else { host.split(':').next().unwrap_or("") };
         if host.contains(char::is_whitespace) || !(name.contains('.') || name == "localhost" || host.contains(':')) {
             return None;
         }

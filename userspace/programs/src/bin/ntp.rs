@@ -19,7 +19,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use larp::net::{self, Ip, UdpSocket, fmt_ip};
+use larp::net::{self, Addr, UdpSocket};
 use larp::time::{self, DateTime};
 use larp::{cli, eprintln, fs, println};
 
@@ -80,7 +80,7 @@ struct Sample {
     offset: i128,
     delay: i128,
     stratum: u8,
-    server: Ip,
+    server: Addr,
 }
 
 fn be64(b: &[u8]) -> u64 {
@@ -88,7 +88,7 @@ fn be64(b: &[u8]) -> u64 {
 }
 
 /// Tek sorgu.
-fn query(sock: &UdpSocket, ip: Ip, port: u16, timeout_ms: u64) -> Result<Sample, String> {
+fn query(sock: &UdpSocket, ip: Addr, port: u16, timeout_ms: u64) -> Result<Sample, String> {
     let mut req = [0u8; 48];
     req[0] = (4 << 3) | 3; // LI 0, sürüm 4, kip 3 (istemci)
     let t1 = time::unix_time_ns();
@@ -192,7 +192,7 @@ fn main() -> i32 {
     // Açılışta ağ (DHCP) gelene kadar en çok 15 sn bekle.
     if boot {
         let start = time::uptime_ms();
-        while net::interface(0).map(|i| i.ip == [0; 4]).unwrap_or(true) {
+        while net::interface(0).map(|i| i.ip == [0; 4] && i.dns6.is_any()).unwrap_or(true) {
             if time::uptime_ms() - start > 15_000 {
                 return 1;
             }
@@ -209,7 +209,7 @@ fn main() -> i32 {
     let mut best: Option<Sample> = None;
     let mut last_err = String::new();
     for name in &servers {
-        let ip = match net::parse_ip(name).map(Ok).unwrap_or_else(|| net::resolve(name)) {
+        let ip = match net::resolve(name) {
             Ok(ip) => ip,
             Err(e) => {
                 last_err = alloc::format!("{name}: {}", net::resolve_error(e));
@@ -223,7 +223,7 @@ fn main() -> i32 {
                         println!(
                             "{} ({}): fark {}, gecikme {}, katman {}",
                             name,
-                            fmt_ip(&ip),
+                            ip,
                             fmt_ms(s.offset),
                             fmt_ms(s.delay),
                             s.stratum
@@ -234,7 +234,7 @@ fn main() -> i32 {
                     }
                 }
                 Err(e) => {
-                    last_err = alloc::format!("{name} ({}): {e}", fmt_ip(&ip));
+                    last_err = alloc::format!("{name} ({}): {e}", ip);
                     if verbose {
                         eprintln!("{last_err}");
                     }
@@ -262,7 +262,7 @@ fn main() -> i32 {
     if query_only {
         println!(
             "sunucu {} (katman {}): fark {}, gecikme {}",
-            fmt_ip(&s.server),
+            s.server,
             s.stratum,
             fmt_ms(s.offset),
             fmt_ms(s.delay)
@@ -290,7 +290,7 @@ fn main() -> i32 {
             d.minute,
             d.second,
             fmt_ms(s.offset),
-            fmt_ip(&s.server),
+            s.server,
             if rtc { ", donanım saatine yazıldı" } else { "" }
         );
     }

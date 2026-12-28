@@ -2,7 +2,7 @@
 
 `kernel/src/net/` contains the network protocols. The drivers (e1000/e1000e,
 RTL8168, virtio-net) pass received Ethernet frames to the stack and send the
-frames it builds. The stack is IPv4 only.
+frames it builds. The stack speaks IPv4 and IPv6.
 
 ## Layers
 
@@ -11,11 +11,12 @@ frames it builds. The stack is IPv4 only.
 | Ethernet | `mod.rs` | Framing, interface table, routing, receive dispatch |
 | ARP | `arp.rs` | Cache plus a queue of packets waiting for a reply |
 | IPv4 | `ip.rs`, `frag.rs` | Checksums, fragmentation on send, reassembly on receive (16 packets, 15 s timeout) |
+| IPv6 | `ip6.rs`, `ip6wire.rs` | Neighbor discovery, duplicate address detection, SLAAC, ICMPv6, MLDv2 reports, fragmentation, path MTU |
 | ICMP | `icmp.rs` | Echo, destination unreachable (sent with a rate limit, reported to sockets) |
 | UDP | `udp.rs` | Datagram sockets |
 | TCP | `tcp.rs` | Client and server, retransmission, congestion control |
-| DHCP | `dhcp.rs` | Client started at boot for each interface |
-| DNS | `dns.rs`, `dnswire.rs` | Cached resolver; follows CNAME chains and returns IPv4 addresses (the message parser also decodes AAAA) |
+| DHCP | `dhcp.rs`, `dhcpwire.rs` | One client task for all interfaces; renews leases, asks again when the cable is plugged back in |
+| DNS | `dns.rs`, `dnswire.rs` | Cached resolver; follows CNAME chains asks for A and AAAA records together |
 | Sockets | `socket.rs` | Socket system calls and `poll` integration |
 
 `checksum.rs` holds the shared checksum code.
@@ -34,13 +35,29 @@ Nagle's algorithm is used. The TCP options are MSS, window scaling (RFC
 of all connections share a budget of one eighth of RAM. Option and window
 arithmetic is in `tcpwire.rs`, the buffers are in `tcpbuf.rs`.
 
-The stack supports loopback (`127.0.0.1`) without a network card.
+The stack supports loopback (`127.0.0.1`, `::1`) without a network card.
+
+## IPv6
+
+TCP, UDP and the socket layer use one address type, `Addr` (16 bytes; IPv4 is
+stored as `::ffff:a.b.c.d`), so the same code serves both versions and a
+listening socket accepts both.
+
+Each interface gets a link-local address derived from its MAC address. When a
+router advertises a /64 prefix, a random address is created in it, so the MAC
+address is not visible outside. New addresses are checked for duplicates before
+use. DNS servers from router advertisements are used when DHCP gave none.
+
+Names resolve to IPv6 addresses only when there is a global address and a
+router. Programs try the addresses in order and give up on a silent one after
+two seconds when another is left. Not implemented: DHCPv6, manual IPv6 settings,
+and redirects.
 
 ## Sockets and configuration
 
 System calls: `SOCKET`, `BIND`, `CONNECT`, `LISTEN`, `ACCEPT`, `SENDTO`,
 `RECVFROM`, `SHUTDOWN`, plus `NETINFO` (interface settings), `RESOLVE` (name to
-IPv4) and `NETCONF` (manual address or back to DHCP, root only). Manual settings
+addresses) and `NETCONF` (manual address or back to DHCP, root only). Manual settings
 are kept in `/etc/ag` and applied by `init` at boot. `/proc/net` lists
 interfaces, TCP connections and UDP ports.
 
@@ -72,4 +89,4 @@ boot.
 
 ## Missing
 
-IPv6, SSH and Wi-Fi are not implemented (see stage 20 in `PLAN.md`).
+SSH and Wi-Fi are not implemented (see stage 20 in `PLAN.md`).

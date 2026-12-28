@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicU16, Ordering};
 
 use larp_abi::errno::*;
 
-use super::{Interface, Ip, ip, transport_checksum};
+use super::{Addr, Interface, Ip, ip, transport_checksum};
 use crate::fs::KResult;
 use crate::sync::{IrqMutex, WaitQueue};
 
@@ -15,10 +15,10 @@ const MAX_QUEUE: usize = 128;
 
 pub struct UdpSock {
     pub port: AtomicU16,
-    pub queue: IrqMutex<VecDeque<(Ip, u16, Vec<u8>)>>,
+    pub queue: IrqMutex<VecDeque<(Addr, u16, Vec<u8>)>>,
     pub wq: Arc<WaitQueue>,
     /// `connect` ile verilen varsayılan hedef
-    pub remote: IrqMutex<Option<(Ip, u16)>>,
+    pub remote: IrqMutex<Option<(Addr, u16)>>,
     /// ICMP ile bildirilen bekleyen hata (bir kez döner)
     pub error: IrqMutex<Option<isize>>,
 }
@@ -74,13 +74,13 @@ impl UdpSock {
         Ok(())
     }
 
-    pub fn send_to(&self, dst: Ip, dport: u16, data: &[u8]) -> KResult<usize> {
+    pub fn send_to(&self, dst: Addr, dport: u16, data: &[u8]) -> KResult<usize> {
         send(self.port.load(Ordering::Relaxed), dst, dport, data)?;
         Ok(data.len())
     }
 
     /// Bir datagram bekler. `timeout_ms` = None: süresiz.
-    pub fn recv(&self, nonblock: bool, timeout_ms: Option<u64>) -> KResult<(Ip, u16, Vec<u8>)> {
+    pub fn recv(&self, nonblock: bool, timeout_ms: Option<u64>) -> KResult<(Addr, u16, Vec<u8>)> {
         let mut got = None;
         let mut err = None;
         let mut cond = || {
@@ -111,24 +111,24 @@ impl UdpSock {
 }
 
 /// UDP datagramı gönderir.
-pub fn send(sport: u16, dst: Ip, dport: u16, data: &[u8]) -> KResult<()> {
-    if dst == super::BROADCAST_IP && data.len() + 8 <= ip::MTU_PAYLOAD {
+pub fn send(sport: u16, dst: Addr, dport: u16, data: &[u8]) -> KResult<()> {
+    if dst == Addr::v4(super::BROADCAST_IP) && data.len() + 8 <= ip::MTU_PAYLOAD {
         // Yayın, bağlı bütün ağlara gider (yönlendirme yalnızca ilkini seçerdi).
         let mut sent = Err(ENETUNREACH);
         for i in super::interfaces() {
             let c = i.config();
-            if c.configured() && send_raw(&i, c.ip, dst, sport, dport, data).is_ok() {
+            if c.configured() && send_raw(&i, c.ip, super::BROADCAST_IP, sport, dport, data).is_ok() {
                 sent = Ok(());
             }
         }
         return sent;
     }
-    let src = ip::source_for(dst).ok_or(ENETUNREACH)?;
+    let src = super::source_for(dst).ok_or(ENETUNREACH)?;
     let seg = segment(src, dst, sport, dport, data);
-    ip::send(dst, ip::UDP, &seg)
+    super::send(src, dst, ip::UDP, &seg)
 }
 
-pub fn segment(src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> Vec<u8> {
+pub fn segment(src: Addr, dst: Addr, sport: u16, dport: u16, data: &[u8]) -> Vec<u8> {
     let len = 8 + data.len();
     let mut s = Vec::with_capacity(len);
     s.extend_from_slice(&sport.to_be_bytes());
@@ -136,7 +136,7 @@ pub fn segment(src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> Vec<u8>
     s.extend_from_slice(&(len as u16).to_be_bytes());
     s.extend_from_slice(&[0, 0]);
     s.extend_from_slice(data);
-    let mut c = transport_checksum(src, dst, ip::UDP, &s);
+    let mut c = transport_checksum(&src.0, &dst.0, ip::UDP, &s);
     if c == 0 {
         c = 0xFFFF;
     }
@@ -146,13 +146,13 @@ pub fn segment(src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> Vec<u8>
 
 /// Belirli bir arayüzden, kaynak adres verilerek gönderir (DHCP için).
 pub fn send_raw(iface: &Arc<Interface>, src: Ip, dst: Ip, sport: u16, dport: u16, data: &[u8]) -> KResult<()> {
-    let seg = segment(src, dst, sport, dport, data);
+    let seg = segment(src.into(), dst.into(), sport, dport, data);
     ip::send_raw(iface, src, dst, ip::UDP, &seg)
 }
 
 /// Gelen datagramı sokete iletir. Dönüş: alıcı soket bulundu mu (ya da
 /// paket geçersiz olduğu için atıldı mı); `false` ise port kapalıdır.
-pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) -> bool {
+pub fn handle(src: Addr, dst: Addr, p: &[u8]) -> bool {
     if p.len() < 8 {
         return true;
     }
@@ -163,7 +163,8 @@ pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) -> bo
         return true;
     }
     let csum = u16::from_be_bytes([p[6], p[7]]);
-    if csum != 0 && transport_checksum(src, dst, ip::UDP, &p[..len]) != 0 {
+    // IPv4'te 0 "hesaplanmadı" demektir; IPv6'da geçersizdir.
+    if (csum != 0 || !src.is_v4()) && (csum == 0 || transport_checksum(&src.0, &dst.0, ip::UDP, &p[..len]) != 0) {
         return true;
     }
     let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.port.load(Ordering::Relaxed) == dport);
@@ -182,7 +183,7 @@ pub fn handle(_iface: Option<&Arc<Interface>>, src: Ip, dst: Ip, p: &[u8]) -> bo
 }
 
 /// ICMP "ulaşılamaz" iletisi: bu porttan o hedefe gönderen sokete hata bildir.
-pub fn on_unreachable(sport: u16, dst: Ip, dport: u16, err: isize) {
+pub fn on_unreachable(sport: u16, dst: Addr, dport: u16, err: isize) {
     let sock = SOCKS.lock().iter().filter_map(|w| w.upgrade()).find(|s| s.port.load(Ordering::Relaxed) == sport);
     if let Some(s) = sock {
         let remote = *s.remote.lock();

@@ -3,18 +3,18 @@
 //! Bir soket, dosya tanımlayıcısı olarak görünür; `read`/`write`/`poll`
 //! normal dosyalardaki gibi çalışır. Sistem çağrıları:
 //! - `socket(tür)` → fd  (SOCK_UDP, SOCK_TCP, SOCK_ICMP)
-//! - `connect(fd, *SockAddr)`: TCP bağlantısı kurar; UDP'de varsayılan hedef
+//! - `connect(fd, *SockAddr, süre_ms|0)`: TCP bağlantısı kurar; UDP'de varsayılan hedef
 //! - `bind(fd, *SockAddr)`: yerel port
 //! - `listen(fd, kuyruk)`, `accept(fd, *SockAddr|0)` → yeni fd
 //! - `sendto(fd, buf, len, *SockAddr|0)`, `recvfrom(fd, buf, len, *SockAddr|0, zaman_aşımı_ms)`
 //! - `shutdown(fd)`: TCP gönderme yönünü kapatır (FIN)
-//! - `netinfo(sıra, *NetInfo)`, `resolve(ad, uzunluk, *[u8; 4])`
+//! - `netinfo(sıra, *NetInfo)`, `resolve(ad, uzunluk, *[Addr], en_çok, seçenek)` → sayı
 
 use alloc::sync::Arc;
 use alloc::string::String;
 use core::any::Any;
 
-use larp_abi::net::{NetInfo, SOCK_ICMP, SOCK_TCP, SOCK_UDP, SockAddr};
+use larp_abi::net::{NetInfo, RESOLVE_ALL, SOCK_ICMP, SOCK_TCP, SOCK_UDP, SockAddr};
 use larp_abi::syscall as nr;
 use larp_abi::{Stat, errno::*};
 
@@ -173,7 +173,7 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             with_sock(p, a[0], |s| {
                 let is_new = matches!(&*s.inner.lock(), Inner::NewTcp(_));
                 if is_new {
-                    let t = tcp::connect(addr.ip, addr.port, s.wq.clone())?;
+                    let t = tcp::connect(addr.ip, addr.port, s.wq.clone(), (a[2] != 0).then_some(a[2] as u64))?;
                     *s.inner.lock() = Inner::Tcp(t);
                     return Ok(0);
                 }
@@ -296,7 +296,7 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
             let iface = list.get(a[0]).ok_or(ENODEV)?;
             let c = iface.config();
             use core::sync::atomic::Ordering::Relaxed;
-            let info = NetInfo {
+            let mut info = NetInfo {
                 up: iface.dev.link_up() as u8,
                 _pad: [0],
                 mac: iface.mac(),
@@ -304,17 +304,25 @@ pub fn syscall(p: &Arc<Process>, n: usize, a: [usize; 6]) -> KResult<usize> {
                 netmask: c.mask,
                 gateway: c.gateway,
                 dns: c.dns,
+                addr6: Default::default(),
+                gateway6: Default::default(),
+                dns6: Default::default(),
                 rx_packets: iface.rx_packets.load(Relaxed),
                 tx_packets: iface.tx_packets.load(Relaxed),
                 rx_bytes: iface.rx_bytes.load(Relaxed),
                 tx_bytes: iface.tx_bytes.load(Relaxed),
             };
+            super::ip6::fill_info(iface, &mut info);
             proc::write_user(a[1] as u64, &info).map(|_| 0)
         }
         nr::RESOLVE => {
             let name = proc::user_string(a[0] as u64, a[1])?;
-            let ip = super::dns::resolve(&name)?;
-            proc::write_user(a[2] as u64, &ip).map(|_| 0)
+            let found = super::dns::resolve(&name, a[4] & RESOLVE_ALL != 0)?;
+            let n = found.len().min(a[3]);
+            for (i, ip) in found[..n].iter().enumerate() {
+                proc::write_user((a[2] + i * size_of::<super::Addr>()) as u64, ip)?;
+            }
+            Ok(n)
         }
         _ => Err(ENOSYS),
     }
