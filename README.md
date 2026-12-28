@@ -73,7 +73,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - DHCP ile otomatik ya da elle adres (`/etc/ag`), önbellekli DNS çözücü, açılışta NTP ile saat eşitleme
 - TLS 1.3 ve 1.2 istemcisi (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA sertifika zinciri, OCSP zımbalama, oturum sürdürme, Mozilla kökleri)
 - `gez`: metin tabanlı web tarayıcısı (HTTPS, tablolar, formlar, çerezler, yer imleri, terminalde resimler)
-- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma (JavaScript yok)
+- `tarayici`: masaüstü için grafik web tarayıcısı; kendi CSS ve yerleşim motoru (flex, grid, tablo, yüzen kutular, medya sorguları, değişkenler), gerçek yazı tipleri, PNG/JPEG/GIF/SVG resimler, sekmeler, formlar, yer imleri, geçmiş, indirme, sayfada arama, yakınlaştırma; sayfaların JavaScript'i bu proje için yazılmış motorla çalışır ([ayrıntılar](docs/javascript.md))
 - Araçlar: `ifconfig`, `ping`, `host`, `fetch` (HTTP ve HTTPS), `nc`, `httpd` (web sunucusu, CGI benzeri betikler), `netstat`, `ntp`
 
 **Ses**
@@ -212,7 +212,8 @@ sorun bildirmek için yardımcı olur.
 ### Bilinen eksikler
 
 - SSH ve Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
-- `tarayici` JavaScript, WOFF2 yazı tipleri, WebP, ses ve video desteklemez.
+- `tarayici` çerçeve (iframe), canvas, WebAssembly, WOFF2 yazı tipleri, WebP,
+  ses ve video desteklemez; büyük betikli sitelerin çoğu bu yüzden eksik görünür.
 - Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
   denetiminden geçmemiştir; hassas veriler için güvenmeyin.
 
@@ -266,7 +267,7 @@ Larp/
 
 Mimari belgeler (İngilizce): [bellek](docs/memory.md),
 [zamanlayıcı](docs/scheduler.md), [dosya sistemi](docs/vfs.md),
-[ağ](docs/network.md).
+[ağ](docs/network.md), [JavaScript](docs/javascript.md).
 
 ## Üçüncü taraf parçalar
 

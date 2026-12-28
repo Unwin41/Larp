@@ -1,5 +1,5 @@
 //! JavaScript motorunun birim testleri: betiğin `print` çıktısı beklenenle
-//! karşılaştırılır. Asıl kapsamlı ölçüm test262'dir (bkz. docs/JAVASCRIPT.md).
+//! karşılaştırılır. Asıl kapsamlı ölçüm test262'dir (bkz. docs/javascript.md).
 
 use std::{cell::RefCell, rc::Rc};
 

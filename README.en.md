@@ -77,7 +77,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Automatic (DHCP) or manual (`/etc/ag`) addresses, cached DNS resolver, NTP time sync at boot
 - TLS 1.3 and 1.2 client (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA certificate chains, OCSP stapling, session resumption, Mozilla roots)
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)
-- `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), real fonts, PNG/JPEG/GIF/SVG images, tabs, forms, bookmarks, history, downloads, find in page and zoom (no JavaScript)
+- `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), real fonts, PNG/JPEG/GIF/SVG images, tabs, forms, bookmarks, history, downloads, find in page and zoom; page JavaScript runs in an engine written for this project ([details](docs/javascript.md))
 - Tools: `ifconfig`, `ping`, `host`, `fetch` (HTTP and HTTPS), `nc`, `httpd` (web server, CGI-like scripts), `netstat`, `ntp`
 
 **Sound**
@@ -216,7 +216,8 @@ the output of `larp-rapor` helps with bug reports.
 ### Known gaps
 
 - No SSH or Wi-Fi yet (see [PLAN.md](PLAN.md)).
-- `tarayici` does not support JavaScript, WOFF2 fonts, WebP, audio or video.
+- `tarayici` does not support frames, canvas, WebAssembly, WOFF2 fonts, WebP,
+  audio or video, so many script-heavy sites look incomplete.
 - The cryptography and TLS code is specific to this project and has had no
   outside security audit; do not rely on it for sensitive data.
 
@@ -267,7 +268,8 @@ Larp/
 ```
 
 Architecture docs: [memory](docs/memory.md), [scheduler](docs/scheduler.md),
-[file system](docs/vfs.md), [network](docs/network.md).
+[file system](docs/vfs.md), [network](docs/network.md),
+[JavaScript](docs/javascript.md).
 
 ## Third-party parts
 

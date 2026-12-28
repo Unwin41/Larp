@@ -13,10 +13,12 @@ DESCRIPTION
     Supported: CSS (flex, grid, tables, floated and positioned boxes,
     variables, media queries), PNG, JPEG, GIF, BMP and SVG pictures, forms,
     text selection, find in page, zoom, downloads.
-    Not supported: JavaScript, web fonts, WebP, sound and video, CSS rotation
-    and animation, uploading files with forms.
+    The JavaScript of pages runs in Larp's own engine.
+    Not supported: frames, canvas, WebAssembly, web fonts, WebP, sound and
+    video, CSS rotation and animation, uploading files with forms.
 
     Cookies are kept only in memory and disappear when the window is closed.
+    The local storage of sites is in ~/.gez/yerel; delete the files to clear it.
     Bookmarks are shared with gez (~/.gez/yerimleri).
 
 KEYS
@@ -31,6 +33,7 @@ KEYS
     Ctrl+H, Ctrl+J        history, downloads
     Ctrl++, Ctrl+-        zoom in, zoom out (Ctrl+0: 100%)
     Ctrl+S, Ctrl+U        save the page, show its source
+    F12                   script console
     Tab, Enter            move between links and fields, open
     Ctrl+click            open a link in a new tab (or the middle button)
 

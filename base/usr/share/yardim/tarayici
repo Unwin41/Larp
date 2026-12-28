@@ -14,10 +14,12 @@ AÇIKLAMA
     Desteklenenler: CSS (flex, grid, tablo, yüzen ve konumlandırılmış
     kutular, değişkenler, ortam sorguları), PNG, JPEG, GIF, BMP ve SVG
     resimler, formlar, metin seçme, sayfada arama, yakınlaştırma, indirme.
-    Desteklenmeyenler: JavaScript, web yazı tipleri, WebP, ses ve video,
-    CSS döndürme ve canlandırmaları, formla dosya gönderme.
+    Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır.
+    Desteklenmeyenler: çerçeve, canvas, WebAssembly, web yazı tipleri, WebP,
+    ses ve video, CSS döndürme ve canlandırmaları, formla dosya gönderme.
 
-    Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Yer
+    Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Sitelerin
+    yerel deposu ~/.gez/yerel içindedir; silmek için dosyaları kaldırın. Yer
     imleri gez ile ortaktır (~/.gez/yerimleri).
 
 TUŞLAR
@@ -32,6 +34,7 @@ TUŞLAR
     Ctrl+H, Ctrl+J        geçmiş, indirilenler
     Ctrl++, Ctrl+-        yakınlaştır, uzaklaştır (Ctrl+0: %100)
     Ctrl+S, Ctrl+U        sayfayı kaydet, kaynağını göster
+    F12                   betik konsolu
     Tab, Enter            bağlantı ve alanlar arasında gez, aç
     Ctrl+tıklama          bağlantıyı yeni sekmede aç (orta düğme de olur)
 
