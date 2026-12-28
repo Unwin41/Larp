@@ -11,13 +11,15 @@ description = "Larp çekirdeği ve liblarp'ın donanımdan bağımsız parçalar
 [lib]
 path = "src/lib.rs"
 
+[dev-dependencies]
+# Tarayıcının JavaScript motoru
+js = { path = "../../userspace/js" }
+
 [dependencies]
 # gui kütüphanesinin (yazı tipi çizici) kullandığı matematik işlevleri
 libm = "0.2"
 # Çekirdek modüllerinin hata kodları
 larp-abi = { path = "../../abi" }
-# Tarayıcının JavaScript motoru
-js = { path = "../../userspace/js" }
 
 # gui'nin eşaralıklı bitmap yazı tipi (gui/Cargo.toml ile aynı özellikler)
 [dependencies.noto-sans-mono-bitmap]

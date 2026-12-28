@@ -256,7 +256,7 @@ impl Sheet {
     /// Belgedeki bütün `<style>` blokları
     pub fn from_document(doc: &Document, viewport: u32) -> Sheet {
         let mut sheet = Sheet { order: Order::new(doc), ..Sheet::default() };
-        for n in 0..doc.nodes.len() {
+        for n in doc.descendants(selector::HTML) {
             if doc.tag(n) == "style" && doc.attr(n, "media").is_none_or(|m| media_matches(m, viewport)) {
                 for &c in doc.children(n) {
                     if let super::html::Kind::Text(t) = &doc.nodes[c].kind {
@@ -335,13 +335,16 @@ impl Sheet {
             if n == 0 {
                 look("html");
             }
-            if let Some(id) = doc.attr(n, "id") {
-                look(&alloc::format!("#{id}"));
-            }
-            for c in doc.attr(n, "class").unwrap_or("").split_ascii_whitespace() {
-                look(&alloc::format!(".{c}"));
+            for n in core::iter::once(n).chain((n == 0).then_some(selector::HTML)) {
+                if let Some(id) = doc.attr(n, "id") {
+                    look(&alloc::format!("#{id}"));
+                }
+                for c in doc.attr(n, "class").unwrap_or("").split_ascii_whitespace() {
+                    look(&alloc::format!(".{c}"));
+                }
             }
             hits.sort_by_key(|&r| (self.rules[r].spec, r));
+            hits.dedup();
         }
         let inline = doc.attr(n, "style").map(parse_declarations);
         let mut p = Props::default();

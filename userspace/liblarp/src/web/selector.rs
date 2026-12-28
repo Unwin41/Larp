@@ -5,40 +5,24 @@
 //! `:not()`, `:is()`, `:where()`, `:has()` ve `::before`/`::after`. `:hover` gibi
 //! etkileşim durumları hiç eşleşmez; tanınmayan seçiciler kuralıyla atılır.
 //!
-//! Belge ağacında `<html>` ve `<body>` tek düğümdür (0); burada 0 numaralı düğüm
-//! `<body>`, [`HTML`] ise onun ebeveyni olan `<html>` sayılır.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::html::{Document, NodeId};
-
-/// `<html>` öğesinin numarası
-pub const HTML: NodeId = usize::MAX;
+pub use super::html::HTML;
+use super::html::{Document, Kind, NONE, NodeId};
 
 pub fn tag(doc: &Document, n: NodeId) -> &str {
-    match n {
-        HTML => "html",
-        0 => "body",
-        n => doc.tag(n),
-    }
+    doc.tag(n)
 }
 
 pub fn attr<'a>(doc: &'a Document, n: NodeId, name: &str) -> Option<&'a str> {
-    let find = |a: &'a [(String, String)]| a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-    match n {
-        HTML => find(&doc.html),
-        0 => find(&doc.body),
-        n => doc.attr(n, name),
-    }
+    doc.attr(n, name)
 }
 
 fn parent(doc: &Document, n: NodeId) -> Option<NodeId> {
-    match n {
-        HTML => None,
-        0 => Some(HTML),
-        n => Some(doc.nodes[n].parent),
-    }
+    let p = doc.nodes[n].parent;
+    (p != NONE && matches!(doc.nodes[p].kind, Kind::Element { .. })).then_some(p)
 }
 
 /// Öğelerin kardeşleri arasındaki sırası (1'den) ve sondan sırası
@@ -48,20 +32,14 @@ pub struct Order {
     pub last: Vec<u32>,
 }
 
-/// `<head>` içeriği: gövdenin çocuğu sayılmaz
-fn in_head(tag: &str) -> bool {
-    matches!(tag, "title" | "meta" | "link" | "base" | "style" | "script" | "noscript" | "template")
-}
-
 impl Order {
     pub fn new(doc: &Document) -> Order {
         let n = doc.nodes.len();
         let mut o = Order { first: alloc::vec![0; n], last: alloc::vec![0; n] };
         for p in 0..n {
             let els = || doc.children(p).iter().copied().filter(|&c| !doc.tag(c).is_empty());
-            let head = if p == 0 { els().take_while(|&c| in_head(doc.tag(c))).count() } else { 0 };
-            let total = els().count() - head;
-            for (i, c) in els().skip(head).enumerate() {
+            let total = els().count();
+            for (i, c) in els().enumerate() {
                 o.first[c] = i as u32 + 1;
                 o.last[c] = (total - i) as u32;
             }
@@ -136,7 +114,7 @@ pub struct Tree<'a> {
 impl Tree<'_> {
     /// Aynı etiketli kardeşler arasındaki sıra
     fn type_index(&self, n: NodeId, last: bool) -> u32 {
-        let Some(p) = parent(self.doc, n).filter(|&p| p != HTML) else { return 1 };
+        let Some(p) = parent(self.doc, n) else { return 1 };
         let (tag, kids) = (self.doc.tag(n), self.doc.children(p));
         let Some(at) = kids.iter().position(|&c| c == n) else { return 1 };
         let same = |s: &[NodeId]| s.iter().filter(|&&c| self.doc.tag(c) == tag && self.order.first[c] > 0).count() as u32;
@@ -144,7 +122,7 @@ impl Tree<'_> {
     }
 
     fn index(&self, n: NodeId, last: bool, of_type: bool) -> u32 {
-        if n == HTML || n == 0 {
+        if self.order.first[n] == 0 {
             1
         } else if of_type {
             self.type_index(n, last)
@@ -157,12 +135,11 @@ impl Tree<'_> {
 
     /// `:has()`: öğeyle verilen ilişkideki bir öğe seçiciye uyuyor mu
     fn has(self, n: NodeId, j: Join, s: &Selector) -> bool {
-        let n = if n == HTML { 0 } else { n };
         // Tek parçalı seçicide ilişki kesin denetlenir; uzun seçicide alt ağaca bakılır
         let single = s.parts.len() == 1;
         let is = |c: NodeId| !self.doc.tag(c).is_empty() && s.matches(self, c);
         let siblings = || {
-            let kids = if n == 0 { &[] } else { self.doc.children(self.doc.nodes[n].parent) };
+            let kids = parent(self.doc, n).map_or(&[][..], |p| self.doc.children(p));
             let at = kids.iter().position(|&c| c == n).map_or(kids.len(), |p| p + 1);
             kids[at..].iter().copied().filter(|&c| !self.doc.tag(c).is_empty())
         };
@@ -194,7 +171,7 @@ impl Tree<'_> {
 
     /// Önceki öğe kardeş
     fn previous(&self, n: NodeId) -> Option<NodeId> {
-        if n == HTML || n == 0 || self.order.first[n] <= 1 {
+        if self.order.first[n] <= 1 {
             return None;
         }
         let kids = self.doc.children(self.doc.nodes[n].parent);
@@ -212,7 +189,11 @@ impl Pseudo {
                 if *a == 0 { d == 0 } else { d % a == 0 && d / a >= 0 }
             }
             Pseudo::Only { of_type } => t.index(n, false, *of_type) == 1 && t.index(n, true, *of_type) == 1,
-            Pseudo::Empty => n != HTML && t.doc.children(n).iter().all(|&c| matches!(&t.doc.nodes[c].kind, super::html::Kind::Text(s) if s.is_empty())),
+            Pseudo::Empty => t.doc.children(n).iter().all(|&c| match &t.doc.nodes[c].kind {
+                Kind::Text(s) => s.is_empty(),
+                Kind::Comment(_) => true,
+                _ => false,
+            }),
             Pseudo::Link => matches!(tag(t.doc, n), "a" | "area") && attr(t.doc, n, "href").is_some(),
             Pseudo::Checked => attr(t.doc, n, "checked").is_some() || attr(t.doc, n, "selected").is_some(),
             Pseudo::Disabled => attr(t.doc, n, "disabled").is_some(),
@@ -293,6 +274,11 @@ impl Compound {
 }
 
 impl Selector {
+    /// Eşleştirmesi kardeş sırası ([`Order`]) gerektirmiyor mu
+    pub fn is_simple(&self) -> bool {
+        self.parts.iter().all(|c| c.pseudos.is_empty()) && self.join.iter().all(|j| matches!(j, Join::Descendant | Join::Child))
+    }
+
     pub fn specificity(&self) -> u32 {
         self.parts.iter().map(|c| c.specificity()).sum::<u32>() + self.generated.is_some() as u32
     }

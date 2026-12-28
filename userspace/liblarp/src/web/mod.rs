@@ -3,6 +3,7 @@
 //! - [`url`]: adres ayrıştırma, göreli adresler, uluslararası alan adları
 //! - [`charset`]: karakter kümesi bulma ve çözme
 //! - [`html`]: HTML ayrıştırıcı ve belge ağacı
+//! - [`dom`]: belge ağacını değiştirme, HTML'e geri yazma (betikler için)
 //! - [`selector`]: CSS seçicileri
 //! - [`css`]: metin görünümünün basit stil kuralları
 //! - [`form`]: form alanları ve gönderim
@@ -21,6 +22,7 @@ pub mod charset;
 pub mod color;
 pub mod cookie;
 pub mod css;
+pub mod dom;
 pub mod flow;
 pub mod form;
 pub mod html;

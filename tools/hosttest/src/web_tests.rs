@@ -328,3 +328,41 @@ fn fuzz() {
         page(&src, w);
     }
 }
+
+/// Betiklerin yaptığı ağaç işlemleri
+#[test]
+fn tree_operations() {
+    use crate::web::html::{BODY, HEAD, Kind, Options as Parse, parse_into, parse_with};
+    use crate::web::selector::parse_list;
+    let mut d = parse_with("<!doctype html><title>t</title><!--n--><p id=a>1</p><noscript><b>x</b></noscript><template><i>şablon</i></template><ul id=l><li>1<li>2</ul>", Parse { scripting: true });
+    let find = |d: &Document, s: &str| d.query(crate::web::html::DOCUMENT, &parse_list(s), true).first().copied();
+    assert!(find(&d, "head > title").is_some() && find(&d, "body > p#a").is_some());
+    // Betik açıkken <noscript> metindir, <template> içeriği ayrı ağaçtadır
+    assert!(find(&d, "noscript b").is_none() && find(&d, "i").is_none());
+    let t = find(&d, "template").unwrap();
+    assert_eq!(d.inner_html(t), "<i>şablon</i>");
+
+    let (l, a) = (find(&d, "#l").unwrap(), find(&d, "#a").unwrap());
+    let f = parse_into(&mut d, "ul", "<li>3</li><li>4 &amp; 5</li>");
+    let first = d.children(l)[0];
+    assert_eq!(d.insert(l, f, Some(first)).unwrap().len(), 2);
+    assert_eq!(d.inner_html(l), "<li>3</li><li>4 &amp; 5</li><li>1</li><li>2</li>");
+    // Kendi içine taşınamaz, iskelet koparılamaz
+    assert!(d.insert(first, l, None).is_none() && !d.detach(BODY) && !d.detach(HEAD));
+    // Kendinin önüne koymak yerini değiştirmez
+    assert!(d.insert(l, first, Some(first)).is_some());
+    assert_eq!(d.index(first), Some(2));
+    d.set_attr(a, "title", "\"<x>\"".into());
+    assert_eq!(d.outer_html(a), "<p id=\"a\" title=\"&quot;<x>&quot;\">1</p>");
+    assert!(d.remove_attr(a, "title") && !d.remove_attr(a, "title"));
+    let c = d.copy(l, true);
+    assert!(!d.connected(c) && d.text_content(c) == "34 & 512" && d.precedes(a, l));
+    d.detach(l);
+    let n = d.create(Kind::Text("yeni".into()));
+    d.insert(a, n, None);
+    assert_eq!(d.text_content(a), "1yeni");
+    // Yalnızca ulaşılabilen kopuk ağaçlar kalır
+    d.free(&|n| n == c);
+    assert_eq!((d.text_content(c).as_str(), d.text_content(l).as_str()), ("34 & 512", ""));
+    assert_eq!(d.text_content(a), "1yeni");
+}

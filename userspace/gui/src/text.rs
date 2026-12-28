@@ -69,9 +69,16 @@ struct Global<T>(core::cell::UnsafeCell<T>);
 // Süreç tek iş parçacıklıdır (GUI döngüsü).
 unsafe impl<T> Sync for Global<T> {}
 
+#[cfg(not(test))]
 static STATE: Global<Option<State>> = Global(core::cell::UnsafeCell::new(None));
+// Birim testleri paralel koşar: her iş parçacığının kendi önbelleği olur
+#[cfg(test)]
+std::thread_local!(static STATE: &'static Global<Option<State>> = std::boxed::Box::leak(std::boxed::Box::new(Global(core::cell::UnsafeCell::new(None)))));
 
 fn state() -> &'static mut State {
+    #[cfg(test)]
+    let s = unsafe { &mut *STATE.with(|s| s.0.get()) };
+    #[cfg(not(test))]
     let s = unsafe { &mut *STATE.0.get() };
     s.get_or_insert_with(|| {
         // Koyu zemin üzerinde açık renk yazı ince görünmesin diye kaplamayı

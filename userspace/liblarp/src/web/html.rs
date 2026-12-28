@@ -7,6 +7,7 @@
 //! Hangi girdi gelirse gelsin bir ağaç üretir; hata döndürmez.
 
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -23,9 +24,21 @@ pub const UNFORMAT: &str = "#off";
 
 pub type NodeId = usize;
 
+/// Her belgede bulunan düğümler
+pub const BODY: NodeId = 0;
+pub const HTML: NodeId = 1;
+pub const HEAD: NodeId = 2;
+/// `document`in kendisi; etiketi yoktur
+pub const DOCUMENT: NodeId = 3;
+/// Ağaçtan kopuk düğümün ebeveyni
+pub const NONE: NodeId = usize::MAX;
+
 #[derive(Debug, Clone)]
 pub enum Kind {
     Text(String),
+    Comment(String),
+    /// `document`, belge parçası ve gölge kök: etiketsiz kap
+    Fragment,
     Element { tag: String, attrs: Vec<(String, String)> },
 }
 
@@ -38,27 +51,45 @@ pub struct Node {
 
 pub type Attrs = Vec<(String, String)>;
 
-/// Belge ağacı; 0 numaralı düğüm köktür (etiketi `html`).
+/// Belge ağacı: [`DOCUMENT`] → [`HTML`] → [`HEAD`], [`BODY`]. Gövde dışındaki
+/// düğümler sayfada görünmez.
 #[derive(Debug, Clone)]
 pub struct Document {
     pub nodes: Vec<Node>,
-    /// `<html>` ve `<body>` etiketlerinin kendi öznitelikleri (0 numaralı düğümde birleşiktir)
-    pub html: Attrs,
-    pub body: Attrs,
+    /// `<!doctype html>` yazılmış mı
+    pub doctype: bool,
+    /// `<template>` öğesi → içeriğini tutan parça
+    pub contents: BTreeMap<NodeId, NodeId>,
+}
+
+impl Default for Document {
+    fn default() -> Document {
+        let el = |tag: &str, parent, children| Node { parent, children, kind: Kind::Element { tag: tag.to_string(), attrs: Vec::new() } };
+        Document {
+            nodes: alloc::vec![
+                el("body", HTML, Vec::new()),
+                el("html", DOCUMENT, alloc::vec![HEAD, BODY]),
+                el("head", HTML, Vec::new()),
+                Node { parent: NONE, children: alloc::vec![HTML], kind: Kind::Fragment },
+            ],
+            doctype: false,
+            contents: BTreeMap::new(),
+        }
+    }
 }
 
 impl Document {
     pub fn tag(&self, n: NodeId) -> &str {
         match &self.nodes[n].kind {
             Kind::Element { tag, .. } => tag,
-            Kind::Text(_) => "",
+            _ => "",
         }
     }
 
     pub fn attr(&self, n: NodeId, name: &str) -> Option<&str> {
         match &self.nodes[n].kind {
             Kind::Element { attrs, .. } => attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()),
-            Kind::Text(_) => None,
+            _ => None,
         }
     }
 
@@ -66,9 +97,19 @@ impl Document {
         &self.nodes[n].children
     }
 
+    /// Belgenin dili (`<html lang>`, yoksa `<body lang>`)
+    pub fn lang(&self) -> Option<&str> {
+        self.attr(HTML, "lang").or_else(|| self.attr(BODY, "lang"))
+    }
+
+    /// `n`'nin altındaki düğümler, belge sırasında (`n` dışında)
+    pub fn descendants(&self, n: NodeId) -> Descendants<'_> {
+        Descendants { doc: self, stack: self.nodes[n].children.iter().rev().copied().collect() }
+    }
+
     /// Belge sırasında ilk `tag` öğesi (`<svg>` içleri atlanır)
     pub fn find(&self, tag: &str) -> Option<NodeId> {
-        self.find_from(0, tag)
+        self.find_from(HTML, tag)
     }
 
     pub fn find_from(&self, n: NodeId, tag: &str) -> Option<NodeId> {
@@ -96,8 +137,9 @@ impl Document {
     fn collect_text(&self, n: NodeId, out: &mut String) {
         match &self.nodes[n].kind {
             Kind::Text(t) => out.push_str(t),
+            Kind::Comment(_) => {}
             Kind::Element { tag, .. } if tag == "script" || tag == "style" => {}
-            Kind::Element { .. } => self.children(n).iter().for_each(|&c| self.collect_text(c, out)),
+            _ => self.children(n).iter().for_each(|&c| self.collect_text(c, out)),
         }
     }
 
@@ -115,7 +157,7 @@ impl Document {
 
     /// `<meta http-equiv=refresh>`: (saniye, hedef)
     pub fn refresh(&self) -> Option<(u32, String)> {
-        (0..self.nodes.len()).find_map(|n| {
+        self.descendants(HTML).find_map(|n| {
             if self.tag(n) != "meta" || !self.attr(n, "http-equiv")?.eq_ignore_ascii_case("refresh") {
                 return None;
             }
@@ -128,6 +170,21 @@ impl Document {
             let u = u.trim_matches(['"', '\'']);
             (!u.is_empty()).then(|| (secs, u.to_string()))
         })
+    }
+}
+
+pub struct Descendants<'a> {
+    doc: &'a Document,
+    stack: Vec<NodeId>,
+}
+
+impl Iterator for Descendants<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        let n = self.stack.pop()?;
+        self.stack.extend(self.doc.nodes[n].children.iter().rev());
+        Some(n)
     }
 }
 
@@ -214,6 +271,7 @@ enum Token {
     Text(String),
     Start { tag: String, attrs: Vec<(String, String)>, self_closing: bool },
     End(String),
+    Comment(String),
 }
 
 struct Tokenizer<'a> {
@@ -221,6 +279,7 @@ struct Tokenizer<'a> {
     pos: usize,
     /// Metni ham okunacak açık öğe (script, title…)
     raw: Option<String>,
+    doctype: bool,
 }
 
 fn is_space(b: u8) -> bool {
@@ -259,9 +318,11 @@ impl<'a> Tokenizer<'a> {
                 // <!--> ve <!---> boş yorumdur
                 if self.s[self.pos..].starts_with('>') || self.s[self.pos..].starts_with("->") {
                     self.skip_to(">");
-                } else {
-                    self.skip_to("-->");
+                    return Some(Token::Comment(String::new()));
                 }
+                let t = self.s[self.pos..self.find("-->")].to_owned();
+                self.skip_to("-->");
+                return Some(Token::Comment(t));
             } else if r.starts_with("<![CDATA[") {
                 self.pos += 9;
                 let end = self.find("]]>");
@@ -269,6 +330,7 @@ impl<'a> Tokenizer<'a> {
                 self.skip_to("]]>");
                 return Some(Token::Text(t));
             } else if c == b'!' || c == b'?' {
+                self.doctype |= r.get(..14).is_some_and(|d| d.eq_ignore_ascii_case("<!doctype html"));
                 self.skip_to(">");
             } else if c == b'/' {
                 if b.get(self.pos + 2).is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -385,7 +447,7 @@ impl<'a> Tokenizer<'a> {
 
 // ───────────────────────────── Ağaç kurucu ─────────────────────────────
 
-fn is_void(tag: &str) -> bool {
+pub fn is_void(tag: &str) -> bool {
     matches!(tag, "area" | "base" | "basefont" | "bgsound" | "br" | "col" | "embed" | "frame" | "hr" | "img" | "image" | "input" | "keygen" | "link" | "meta" | "param" | "source" | "track" | "wbr")
 }
 
@@ -416,8 +478,15 @@ fn is_heading(tag: &str) -> bool {
     matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
 }
 
+/// Gövde başlamadan `<head>`e giren öğeler
+fn is_head(tag: &str) -> bool {
+    matches!(tag, "title" | "meta" | "link" | "base" | "style" | "script" | "template")
+}
+
 struct Builder {
     doc: Document,
+    /// Gövdenin ilk içeriği ya da `<body>` görüldü mü
+    body: bool,
     stack: Vec<NodeId>,
     /// Blok kapanınca açık kalan, sonraki içerikte yeniden açılacak biçim öğeleri
     reopen: Vec<(String, Attrs)>,
@@ -427,7 +496,7 @@ struct Builder {
 
 impl Builder {
     fn top(&self) -> NodeId {
-        self.stack.last().copied().unwrap_or(0)
+        self.stack.last().copied().unwrap_or(BODY)
     }
 
     fn tag_at(&self, i: usize) -> &str {
@@ -435,7 +504,15 @@ impl Builder {
     }
 
     fn append(&mut self, kind: Kind) -> NodeId {
-        let parent = self.top();
+        let mut parent = self.top();
+        if parent == BODY && !self.body {
+            match &kind {
+                Kind::Element { tag, .. } if is_head(tag) => parent = HEAD,
+                Kind::Element { tag, .. } if tag == "noscript" => {}
+                Kind::Comment(_) => parent = HEAD,
+                _ => self.body = true,
+            }
+        }
         let id = self.doc.nodes.len();
         self.doc.nodes.push(Node { parent, children: Vec::new(), kind });
         self.doc.nodes[parent].children.push(id);
@@ -519,6 +596,9 @@ impl Builder {
             self.reconstruct();
         }
         // Ardışık metinler tek düğümde
+        if blank && !self.body && self.top() == BODY {
+            return;
+        }
         if let Some(&last) = self.doc.nodes[self.top()].children.last()
             && let Kind::Text(prev) = &mut self.doc.nodes[last].kind
         {
@@ -585,14 +665,12 @@ impl Builder {
 
     fn start(&mut self, tag: String, attrs: Attrs, self_closing: bool) {
         match tag.as_str() {
+            "html" | "body" if self.stack[0] != BODY => return,
             "html" | "body" => {
-                // Kökte birleştir (id, class, style…)
-                let own = if tag == "html" { &mut self.doc.html } else { &mut self.doc.body };
-                let Kind::Element { attrs: root, .. } = &mut self.doc.nodes[0].kind else { return };
+                self.body |= tag == "body";
+                let n = if tag == "html" { HTML } else { BODY };
+                let Kind::Element { attrs: root, .. } = &mut self.doc.nodes[n].kind else { return };
                 for (k, v) in attrs {
-                    if !own.iter().any(|(r, _)| *r == k) {
-                        own.push((k.clone(), v.clone()));
-                    }
                     if !root.iter().any(|(r, _)| *r == k) {
                         root.push((k, v));
                     }
@@ -698,38 +776,76 @@ impl Builder {
     }
 }
 
+/// Ayrıştırma seçenekleri
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// Betikler çalışacak: yorumlar korunur, `<noscript>` içeriği düz metindir
+    pub scripting: bool,
+}
+
 /// HTML metnini ağaca çevirir.
 pub fn parse(src: &str) -> Document {
-    let root = Node { parent: 0, children: Vec::new(), kind: Kind::Element { tag: "html".to_string(), attrs: Vec::new() } };
-    let mut b = Builder { doc: Document { nodes: alloc::vec![root], html: Vec::new(), body: Vec::new() }, stack: alloc::vec![0], reopen: Vec::new(), dead: Vec::new() };
-    let mut t = Tokenizer { s: src, pos: 0, raw: None };
-    while let Some(tok) = t.next() {
-        if b.doc.nodes.len() > MAX_NODES {
-            break;
-        }
-        match tok {
-            Token::Text(mut s) => {
-                // <pre> ve <textarea>'nın ilk satır sonu sayılmaz
-                let top = b.top();
-                if matches!(b.doc.tag(top), "pre" | "listing" | "textarea") && b.doc.children(top).is_empty() {
-                    if s.starts_with("\r\n") {
-                        s.drain(..2);
-                    } else if s.starts_with('\n') {
-                        s.remove(0);
+    parse_with(src, Options::default())
+}
+
+pub fn parse_with(src: &str, opt: Options) -> Document {
+    let mut b = Builder { doc: Document::default(), body: false, stack: alloc::vec![BODY], reopen: Vec::new(), dead: Vec::new() };
+    b.run(src, opt, None);
+    b.doc
+}
+
+/// `innerHTML`: metni `context` etiketli bir öğenin içindeymiş gibi çözer,
+/// sonucu yeni bir parçaya koyar. İç içe `<template>`ler dışında ağaca dokunmaz.
+pub fn parse_into(doc: &mut Document, context: &str, src: &str) -> NodeId {
+    let root = doc.nodes.len();
+    doc.nodes.push(Node { parent: NONE, children: Vec::new(), kind: Kind::Element { tag: context.to_string(), attrs: Vec::new() } });
+    let mut b = Builder { doc: core::mem::take(doc), body: true, stack: alloc::vec![root], reopen: Vec::new(), dead: Vec::new() };
+    let raw = is_raw(context).then(|| context.to_string());
+    b.run(src, Options { scripting: true }, raw);
+    *doc = b.doc;
+    doc.nodes[root].kind = Kind::Fragment;
+    root
+}
+
+impl Builder {
+    fn run(&mut self, src: &str, opt: Options, raw: Option<String>) {
+        let mut t = Tokenizer { s: src, pos: 0, raw, doctype: false };
+        while let Some(tok) = t.next() {
+            if self.doc.nodes.len() > MAX_NODES {
+                break;
+            }
+            match tok {
+                Token::Text(mut s) => {
+                    // <pre> ve <textarea>'nın ilk satır sonu sayılmaz
+                    let top = self.top();
+                    if matches!(self.doc.tag(top), "pre" | "listing" | "textarea") && self.doc.children(top).is_empty() {
+                        if s.starts_with("\r\n") {
+                            s.drain(..2);
+                        } else if s.starts_with('\n') {
+                            s.remove(0);
+                        }
+                    }
+                    self.text(s);
+                }
+                Token::Comment(s) => {
+                    if opt.scripting {
+                        self.append(Kind::Comment(s));
                     }
                 }
-                b.text(s);
-            }
-            Token::Start { tag, attrs, self_closing } => {
-                let foreign = (1..b.stack.len()).any(|i| matches!(b.tag_at(i), "svg" | "math"));
-                if is_raw(&tag) && !(foreign && (self_closing || tag == "title")) {
-                    t.raw = Some(tag.clone());
-                    // Derinlik sınırında da kapanış etiketi dengeli kalsın
+                Token::Start { tag, attrs, self_closing } => {
+                    let foreign = (1..self.stack.len()).any(|i| matches!(self.tag_at(i), "svg" | "math"));
+                    if (is_raw(&tag) || opt.scripting && tag == "noscript") && !(foreign && (self_closing || tag == "title")) {
+                        t.raw = Some(tag.clone());
+                        // Derinlik sınırında da kapanış etiketi dengeli kalsın
+                    }
+                    self.start(tag, attrs, self_closing);
                 }
-                b.start(tag, attrs, self_closing);
+                Token::End(tag) => self.end(&tag),
             }
-            Token::End(tag) => b.end(&tag),
+        }
+        self.doc.doctype |= t.doctype;
+        if opt.scripting {
+            self.doc.split_templates();
         }
     }
-    b.doc
 }

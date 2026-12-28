@@ -226,9 +226,15 @@ struct Global<T>(core::cell::UnsafeCell<T>);
 // Süreç tek iş parçacıklıdır.
 unsafe impl<T> Sync for Global<T> {}
 
+#[cfg(not(test))]
 static SYNTH: Global<SynthCache> = Global(core::cell::UnsafeCell::new(SynthCache { items: Vec::new() }));
+#[cfg(test)]
+std::thread_local!(static SYNTH: &'static Global<SynthCache> = std::boxed::Box::leak(std::boxed::Box::new(Global(core::cell::UnsafeCell::new(SynthCache { items: Vec::new() })))));
 
 fn synth_mask(ch: char, font: Font, w: i32, h: i32) -> Option<&'static [u8]> {
+    #[cfg(test)]
+    let cache = unsafe { &mut *SYNTH.with(|s| s.0.get()) };
+    #[cfg(not(test))]
     let cache = unsafe { &mut *SYNTH.0.get() };
     if let Some(i) = cache.items.iter().position(|(c, f, _)| *c == ch && *f == font) {
         return Some(&cache.items[i].2);

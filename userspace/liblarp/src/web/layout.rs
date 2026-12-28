@@ -634,7 +634,7 @@ pub fn layout(doc: &Document, sheet: &Sheet, opt: &Options) -> Page {
         props: alloc::vec![None; doc.nodes.len()],
         measured: BTreeMap::new(),
         lists: Vec::new(),
-        turkish: doc.attr(0, "lang").is_none_or(|l| l.to_ascii_lowercase().starts_with("tr")),
+        turkish: doc.lang().is_none_or(|l| l.to_ascii_lowercase().starts_with("tr")),
     };
     let mut f = Flow::new(opt.width);
     let mut ctx = plain(Style::default());
@@ -701,6 +701,7 @@ impl Layout<'_> {
         let tag = match &doc.nodes[n].kind {
             Kind::Text(t) => return f.text(t, ctx, self.turkish),
             Kind::Element { tag, .. } => tag.as_str(),
+            _ => return,
         };
         if is_skipped(tag) {
             return;
@@ -1086,6 +1087,7 @@ impl Layout<'_> {
                     continue;
                 }
                 Kind::Element { tag, .. } => tag.as_str(),
+                _ => continue,
             };
             if is_skipped(tag) {
                 continue;

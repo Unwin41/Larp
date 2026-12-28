@@ -849,7 +849,7 @@ pub fn build(i: &Input) -> Tree {
         pictures: Vec::new(),
         fields: i.fields.iter().enumerate().map(|(k, f)| (f.node, k as u32)).collect(),
         lists: Vec::new(),
-        turkish: i.doc.attr(0, "lang").is_none_or(|l| l.to_ascii_lowercase().starts_with("tr")),
+        turkish: i.doc.lang().is_none_or(|l| l.to_ascii_lowercase().starts_with("tr")),
     };
     let ctx = Ctx { target: None, deco: Deco::default() };
     let body = i.styles.nodes[0].clone().and_then(|s| b.element(0, s, ctx));

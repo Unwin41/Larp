@@ -1328,7 +1328,7 @@ pub enum Source {
 
 pub fn sources(doc: &Document, media: &Media) -> Vec<Source> {
     let mut out = Vec::new();
-    for n in 0..doc.nodes.len() {
+    for n in doc.descendants(HTML) {
         let ok = || doc.attr(n, "media").is_none_or(|m| media_matches(m, media));
         match doc.tag(n) {
             "style" if ok() => out.push(Source::Inline(doc.children(n).iter().map(|&c| if let Kind::Text(t) = &doc.nodes[c].kind { t.as_str() } else { "" }).collect())),
