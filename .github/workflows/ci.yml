@@ -103,5 +103,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" larp-${GITHUB_REF_NAME}.iso larp-${GITHUB_REF_NAME}.iso.sha256 \
-            --title "Larp ${GITHUB_REF_NAME#v}" --notes "Kurulum ve kullanım için README'ye bakın." --verify-tag
+          files="larp-${GITHUB_REF_NAME}.iso larp-${GITHUB_REF_NAME}.iso.sha256"
+          # Etiket GitHub sayfasından sürümle birlikte oluşturulduysa sürüm zaten vardır.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $files --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $files \
+              --title "Larp ${GITHUB_REF_NAME#v}" --notes "Kurulum ve kullanım için README'ye bakın." --verify-tag
+          fi
