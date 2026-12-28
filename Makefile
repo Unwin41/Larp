@@ -46,14 +46,14 @@ LIBC_OUT  := $(BUILD)/libc
 LIBC_A    := $(LIBC_OUT)/libc.a
 LIBC_SRC  := $(wildcard $(LIBC_DIR)/csrc/*.c) $(wildcard $(LIBC_DIR)/csrc/*.S)
 LIBC_OBJS := $(patsubst $(LIBC_DIR)/csrc/%,$(LIBC_OUT)/%.o,$(LIBC_SRC))
-LIBC_HDRS := $(wildcard $(LIBC_DIR)/include/*.h $(LIBC_DIR)/include/sys/*.h $(LIBC_DIR)/csrc/*.h)
+LIBC_HDRS := $(wildcard $(LIBC_DIR)/include/*.h $(LIBC_DIR)/include/sys/*.h $(LIBC_DIR)/include/larp/*.h $(LIBC_DIR)/csrc/*.h)
 CLANG_RES  = $(shell clang -print-resource-dir)
 LIBC_CFLAGS = --target=x86_64-unknown-none-elf -fPIE -fno-stack-protector -fno-plt -ffreestanding \
 	-nostdinc -isystem $(LIBC_DIR)/include -isystem $(CLANG_RES)/include \
 	-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 C_DIR     := $(USER_DIR)/c
 C_BINS    := $(basename $(notdir $(wildcard $(C_DIR)/*.c)))
-PORT_NAMES := lua luac tcc limine
+PORT_NAMES := lua luac tcc limine doom doom-ayar
 PORT_BINS  = $(addprefix $(BUILD)/ports/bin/,$(PORT_NAMES))
 INITRD    := $(BUILD)/initrd.tar
 INITRD_ROOT := $(BUILD)/initrd_root
@@ -152,8 +152,50 @@ $(PORTS_OUT)/tcc/crti.o $(PORTS_OUT)/tcc/crtn.o: $(TCC_DIR)/larp/empty.c
 	@mkdir -p $(PORTS_OUT)/tcc
 	@tools/larp-cc -O2 -c -o $@ $<
 
+# DOOM: Crispy Doom (oyun ve ayar aracı) + Freedoom'un özgür içeriği.
+# SDL yerine larp/SDL.h, o da libc'nin <larp/pencere.h>'si üzerinde çalışır.
+DOOM_DIR  := $(USER_DIR)/ports/doom
+DOOM_OUT  := $(PORTS_OUT)/doom
+DOOM_HDRS := $(shell find $(DOOM_DIR) -name '*.h')
+DOOM_CFLAGS := $(PORT_CFLAGS) -fwrapv -Werror=implicit-function-declaration -DLARP_PORT -I$(DOOM_DIR)/larp -I$(DOOM_DIR)/src -I$(DOOM_DIR)/src/doom -I$(DOOM_DIR)/opl -I$(DOOM_DIR)/textscreen
+DOOM_SRC  := $(wildcard $(addprefix $(DOOM_DIR)/,src/*.c src/doom/*.c opl/*.c textscreen/*.c larp/*.c))
+# Ayar aracı oyunun yalnızca ortak kısımlarını kullanır (z_native: basit bellek ayırıcı).
+DOOM_SETUP_SRC := $(wildcard $(addprefix $(DOOM_DIR)/,src/setup/*.c textscreen/*.c)) $(addprefix $(DOOM_DIR)/,larp/larp_sdl.c larp/larp_msgbox.c \
+	$(addprefix src/,$(addsuffix .c,aes_prng crispy d_iwad d_mode deh_str i_system i_timer m_argv m_config m_controls m_fixed m_misc \
+	net_common net_io net_packet net_petname net_query net_sdl net_structrw z_native)))
+DOOM_OBJS := $(patsubst $(DOOM_DIR)/%.c,$(DOOM_OUT)/%.o,$(filter-out %/z_native.c,$(DOOM_SRC)))
+DOOM_SETUP_OBJS := $(patsubst $(DOOM_DIR)/%.c,$(DOOM_OUT)/%.o,$(DOOM_SETUP_SRC))
+
+$(DOOM_OUT)/%.o: $(DOOM_DIR)/%.c $(DOOM_HDRS) $(LIBC_HDRS)
+	@mkdir -p $(dir $@)
+	@tools/larp-cc $(DOOM_CFLAGS) -c -o $@ $<
+
+$(PORTS_OUT)/bin/doom: $(DOOM_OBJS) $(LIBC_A)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc -o $@ $(DOOM_OBJS)
+
+$(DOOM_OUT)/ayar_main.o: $(DOOM_DIR)/src/i_main.c $(DOOM_HDRS) $(LIBC_HDRS)
+	@mkdir -p $(dir $@)
+	@tools/larp-cc $(DOOM_CFLAGS) -DLARP_SETUP -c -o $@ $<
+
+$(PORTS_OUT)/bin/doom-ayar: $(DOOM_SETUP_OBJS) $(DOOM_OUT)/ayar_main.o $(LIBC_A)
+	@mkdir -p $(PORTS_OUT)/bin
+	tools/larp-cc -o $@ $(DOOM_SETUP_OBJS) $(DOOM_OUT)/ayar_main.o
+
+# Freedoom (BSD): iki oyun dosyası gzip ile küçültülür; oyun açarken çözer.
+FREEDOOM_VERSION := 0.13.0
+FREEDOOM_SHA256  := 3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59
+FREEDOOM         := $(BUILD)/freedoom
+
+$(FREEDOOM)/hazir-$(FREEDOOM_VERSION):
+	@rm -rf $(FREEDOOM) && mkdir -p $(FREEDOOM)
+	curl -fL --retry 4 -o $(FREEDOOM)/freedoom.zip https://github.com/freedoom/freedoom/releases/download/v$(FREEDOOM_VERSION)/freedoom-$(FREEDOOM_VERSION).zip
+	echo "$(FREEDOOM_SHA256)  $(FREEDOOM)/freedoom.zip" | sha256sum -c -
+	python3 -I tools/freedoom.py $(FREEDOOM)/freedoom.zip $(FREEDOOM)
+	@touch $@
+
 # initrd: /bin altındaki programlar + base/ içindeki dosyalar (USTAR arşivi).
-initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
+initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI $(FREEDOOM)/hazir-$(FREEDOOM_VERSION)
 	@rm -rf $(INITRD_ROOT)
 	@mkdir -p $(INITRD_ROOT)/bin $(INITRD_ROOT)/usr/lib $(INITRD_ROOT)/usr/share/larp
 	@cp -r base/. $(INITRD_ROOT)/
@@ -170,6 +212,10 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI
 	@# Kurulum (kur) için önyükleyici dosyaları
 	@cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/limine-bios.sys $(INITRD_ROOT)/usr/share/larp/
 	@cp $(LIMINE)/LICENSE $(INITRD_ROOT)/usr/share/larp/LIMINE-LISANS
+	@# DOOM: oyun içeriği ve lisanslar
+	@mkdir -p $(INITRD_ROOT)/usr/share/games/doom
+	@cp $(FREEDOOM)/*.wad $(FREEDOOM)/*.txt $(INITRD_ROOT)/usr/share/games/doom/
+	@cp $(DOOM_DIR)/COPYING.md $(INITRD_ROOT)/usr/share/games/doom/DOOM-LISANS
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
 	@ln -sf gzip $(INITRD_ROOT)/bin/gunzip && ln -sf gzip $(INITRD_ROOT)/bin/zcat
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,

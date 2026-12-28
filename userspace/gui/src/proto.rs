@@ -35,6 +35,9 @@ pub const MAX_MSG: usize = 64 * 1024;
 pub mod flags {
     /// Kullanıcı boyutlandıramaz
     pub const FIXED_SIZE: u8 = 1;
+    /// Her `Damage` ekrana çizilince sunucu `Frame` göndersin (oyunlar,
+    /// videolar: kare hızı ekrana uyar, görüntü yırtılmaz)
+    pub const FRAME_ACK: u8 = 2;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +70,11 @@ pub enum Msg {
     /// Sürükleme başladı (fare düğmesi basılıyken): `data` bırakılan
     /// pencereye `Drop` ile iletilir
     DragStart { kind: String, data: String, label: String },
+    /// Tam ekrana geç / pencereye dön (yanıt: `Configure`)
+    Fullscreen(bool),
+    /// Fareyi yakala: imleç gizlenir, hareketler `MouseRel` olarak gelir.
+    /// Pencere odakta değilken etkisizdir, odak dönünce sürer.
+    GrabMouse(bool),
 
     // ───────────── sunucu → istemci ─────────────
     Welcome { screen_w: i32, screen_h: i32 },
@@ -82,6 +90,10 @@ pub enum Msg {
     Captured(String),
     /// Pencerenin üzerine bir şey bırakıldı
     Drop { x: i32, y: i32, kind: String, data: String },
+    /// Yakalanmış farenin göreli hareketi (ivmesiz)
+    MouseRel { dx: i32, dy: i32 },
+    /// Son `Damage` ekrana çizildi (bkz. `flags::FRAME_ACK`)
+    Frame,
 }
 
 /// `Mouse.kind` değerleri
@@ -108,6 +120,8 @@ mod t {
     pub const CAPTURE: u16 = 13;
     pub const LAUNCH: u16 = 14;
     pub const DRAG_START: u16 = 15;
+    pub const FULLSCREEN: u16 = 16;
+    pub const GRAB_MOUSE: u16 = 17;
     pub const WELCOME: u16 = 101;
     pub const CONFIGURE: u16 = 102;
     pub const KEY: u16 = 103;
@@ -118,6 +132,8 @@ mod t {
     pub const SETTINGS: u16 = 108;
     pub const CAPTURED: u16 = 109;
     pub const DROP: u16 = 110;
+    pub const MOUSE_REL: u16 = 111;
+    pub const FRAME: u16 = 112;
 }
 
 struct W(Vec<u8>);
@@ -287,6 +303,20 @@ impl Msg {
                 w.str(data);
                 w.str(label);
             }
+            Msg::Fullscreen(on) => {
+                w.u16(t::FULLSCREEN);
+                w.u8(*on as u8);
+            }
+            Msg::GrabMouse(on) => {
+                w.u16(t::GRAB_MOUSE);
+                w.u8(*on as u8);
+            }
+            Msg::MouseRel { dx, dy } => {
+                w.u16(t::MOUSE_REL);
+                w.i32(*dx);
+                w.i32(*dy);
+            }
+            Msg::Frame => w.u16(t::FRAME),
             Msg::Settings(s) => {
                 w.u16(t::SETTINGS);
                 w.str(s);
@@ -351,6 +381,10 @@ impl Msg {
             t::CAPTURE => Msg::Capture { mode: r.u8()?, delay: r.u8()? },
             t::LAUNCH => Msg::Launch { program: r.str()?, arg: r.str()? },
             t::DRAG_START => Msg::DragStart { kind: r.str()?, data: r.str()?, label: r.str()? },
+            t::FULLSCREEN => Msg::Fullscreen(r.u8()? != 0),
+            t::GRAB_MOUSE => Msg::GrabMouse(r.u8()? != 0),
+            t::MOUSE_REL => Msg::MouseRel { dx: r.i32()?, dy: r.i32()? },
+            t::FRAME => Msg::Frame,
             t::SETTINGS => Msg::Settings(r.str()?),
             t::CAPTURED => Msg::Captured(r.str()?),
             t::DROP => Msg::Drop { x: r.i32()?, y: r.i32()?, kind: r.str()?, data: r.str()? },

@@ -11,5 +11,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 liblarp = { path = "../liblarp" }
+gui = { path = "../gui" }
 larp-abi = { path = "../../abi" }
 libm = "0.2"

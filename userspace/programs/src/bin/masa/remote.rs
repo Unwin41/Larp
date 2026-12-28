@@ -54,12 +54,16 @@ pub struct Remote {
     buf: Option<(Mapping, i32, i32)>,
     /// Bir sonraki çizimde kopyalanacak bölge
     damage: Rect,
+    /// İstemci her kare için onay istiyor (`flags::FRAME_ACK`)
+    ack: bool,
+    /// Onaylanmamış bir kare çizildi
+    painted: bool,
 }
 
 impl Remote {
     /// `Create` iletisinden pencere kurar ve karşılama gönderir.
     pub fn new(p: Pending, create: Msg, screen: (i32, i32)) -> Option<Remote> {
-        let Msg::Create { w, h, min_w, min_h, icon, title, .. } = create else { return None };
+        let Msg::Create { w, h, min_w, min_h, icon, title, flags, .. } = create else { return None };
         let pid = p.s.peer_pid();
         let r = Remote {
             s: p.s,
@@ -71,6 +75,8 @@ impl Remote {
             min: (min_w.clamp(16, 1024), min_h.clamp(16, 1024)),
             buf: None,
             damage: Rect::default(),
+            ack: flags & proto::flags::FRAME_ACK != 0,
+            painted: false,
         };
         r.send(&Msg::Welcome { screen_w: screen.0, screen_h: screen.1 });
         Some(r)
@@ -123,6 +129,8 @@ impl Remote {
             Msg::Capture { mode, delay } => ctx.actions.push(Action::Capture { mode, delay }),
             Msg::Launch { program, arg } => ctx.actions.push(Action::Launch { program, arg }),
             Msg::DragStart { kind, data, label } => ctx.actions.push(Action::DragStart { kind, data, label }),
+            Msg::Fullscreen(on) => ctx.actions.push(Action::Fullscreen(on)),
+            Msg::GrabMouse(on) => ctx.actions.push(Action::GrabMouse(on)),
             _ => {}
         }
     }
@@ -162,6 +170,7 @@ impl App for Remote {
         let area = Rect::new(0, 0, (*bw).min(c.w), (*bh).min(c.h));
         let d = if full { area } else { core::mem::take(&mut self.damage).intersect(&area) };
         self.damage = Rect::default();
+        self.painted |= !d.is_empty();
         if d.is_empty() {
             return full.then(|| c.bounds());
         }
@@ -171,8 +180,8 @@ impl App for Remote {
             let so = (y as usize * bw + d.x as usize) * 4;
             let row = &src[so..so + d.w as usize * 4];
             let dst = &mut c.px[(y * c.w + d.x) as usize..(y * c.w + d.right()) as usize];
-            for (px, b) in dst.iter_mut().zip(row.chunks_exact(4)) {
-                *px = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & 0xFF_FFFF;
+            for (px, b) in dst.iter_mut().zip(row.as_chunks::<4>().0) {
+                *px = u32::from_le_bytes(*b) & 0xFF_FFFF;
             }
         }
         Some(if full { c.bounds() } else { d })
@@ -239,6 +248,16 @@ impl App for Remote {
 
     fn captured(&mut self, path: Option<&str>, _ctx: &mut Ctx) {
         self.send(&Msg::Captured(String::from(path.unwrap_or(""))));
+    }
+
+    fn mouse_rel(&mut self, dx: i32, dy: i32) {
+        self.send(&Msg::MouseRel { dx, dy });
+    }
+
+    fn presented(&mut self) {
+        if core::mem::take(&mut self.painted) && self.ack {
+            self.send(&Msg::Frame);
+        }
     }
 
     fn dropped(&mut self, x: i32, y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {

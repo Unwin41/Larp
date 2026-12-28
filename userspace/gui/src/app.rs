@@ -167,6 +167,10 @@ pub enum Action {
     Launch { program: String, arg: String },
     /// Sürükle-bırak başlat (fare düğmesi basılıyken)
     DragStart { kind: String, data: String, label: String },
+    /// Tam ekrana geç (`true`) ya da pencereye dön
+    Fullscreen(bool),
+    /// Fareyi yakala ([`App::mouse_rel`]) ya da bırak
+    GrabMouse(bool),
 }
 
 #[derive(Default)]
@@ -216,6 +220,10 @@ pub trait App {
         None
     }
     fn frame(&mut self, _ctx: &mut Ctx) {}
+    /// Yakalanmış farenin göreli hareketi
+    fn mouse_rel(&mut self, _dx: i32, _dy: i32) {}
+    /// Son çizim ekrana yazıldı
+    fn presented(&mut self) {}
 }
 
 /// Dosya uzantısına göre onu açacak program

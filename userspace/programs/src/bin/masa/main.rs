@@ -245,10 +245,17 @@ struct Window {
     close_deadline: Option<u64>,
     /// Bulunduğu sanal masaüstü
     desk: u8,
+    /// Tam ekransa önceki konumu ve `restore` değeri
+    fs: Option<(Rect, Option<Rect>)>,
+    /// Fareyi yakalamak istiyor (odaktayken geçerli)
+    grab: bool,
 }
 
 impl Window {
     fn client(&self) -> Rect {
+        if self.fs.is_some() {
+            return self.rect;
+        }
         Rect::new(
             self.rect.x + BORDER_W,
             self.rect.y + TITLE_H,
@@ -620,6 +627,8 @@ impl Desk {
             pid: 0,
             close_deadline: None,
             desk: self.cur_desk,
+            fs: None,
+            grab: false,
             app,
         };
         let c = win.client();
@@ -689,8 +698,52 @@ impl Desk {
         }
     }
 
+    /// Pencereyi başlıksız olarak tüm ekrana yayar ya da eski yerine döndürür.
+    fn set_fullscreen(&mut self, id: u32, on: bool) {
+        let Some(i) = self.index(id) else { return };
+        if self.wins[i].fs.is_some() == on {
+            return;
+        }
+        let target = match self.wins[i].fs.take() {
+            Some((rect, restore)) => {
+                self.wins[i].restore = restore;
+                rect
+            }
+            None => {
+                let w = &mut self.wins[i];
+                w.fs = Some((w.rect, w.restore.take()));
+                self.screen()
+            }
+        };
+        if let Some(Drag::Move { id: d, .. } | Drag::Resize { id: d, .. } | Drag::Button { id: d, .. }) = &self.drag
+            && *d == id
+        {
+            self.drag = None;
+            self.snap = None;
+        }
+        self.set_rect(i, target);
+        self.damage_all();
+    }
+
+    /// En üstteki görünür pencere tam ekransa sırası
+    fn fs_top(&self) -> Option<usize> {
+        self.wins.iter().rposition(|w| self.visible(w)).filter(|&i| self.wins[i].fs.is_some())
+    }
+
+    /// Fareyi şu anda yakalamış olan pencere
+    fn mouse_owner(&self) -> Option<u32> {
+        if self.menu || self.lock.is_some() || self.capture.is_some() {
+            return None;
+        }
+        self.focused.filter(|&id| self.index(id).is_some_and(|i| self.wins[i].grab))
+    }
+
     fn toggle_maximize(&mut self, id: u32) {
         let Some(i) = self.index(id) else { return };
+        if self.wins[i].fs.is_some() {
+            self.set_fullscreen(id, false);
+            return;
+        }
         let target = match self.wins[i].restore.take() {
             Some(r) => r,
             None => {
@@ -774,6 +827,7 @@ impl Desk {
 
     /// Pencereyi ekranın sol/sağ yarısına ya da tamamına yaslar.
     fn snap_to(&mut self, id: u32, zone: u8) {
+        self.set_fullscreen(id, false);
         let Some(i) = self.index(id) else { return };
         let target = self.snap_rect(zone);
         if self.wins[i].restore.is_none() {
@@ -847,6 +901,17 @@ impl Desk {
                         self.spawn(&program, &[arg.as_str()]);
                     }
                 }
+                Action::Fullscreen(on) => {
+                    if let Some(id) = id {
+                        self.set_fullscreen(id, on);
+                    }
+                }
+                Action::GrabMouse(on) => {
+                    if let Some(i) = id.and_then(|id| self.index(id)) {
+                        self.wins[i].grab = on;
+                        self.damage(cursor_rect(self.mx, self.my));
+                    }
+                }
                 Action::DragStart { kind, data, label } => {
                     if let (Some(src), Some(Drag::App { id: d })) = (id, &self.drag)
                         && *d == src
@@ -915,6 +980,9 @@ impl Desk {
                 let idx = idx.filter(|&i| !matches!(MENU[i], MenuItem::Sep));
                 return Hit::Menu(idx);
             }
+        }
+        if let Some(i) = self.fs_top() {
+            return Hit::Client(self.wins[i].id);
         }
         if y < PANEL_H {
             if self.menu_button_rect().contains(x, y) {
@@ -1007,6 +1075,12 @@ impl Desk {
 
     fn mouse(&mut self, ev: &InputEvent, now: u64) {
         self.last_input = now;
+        if let Some(id) = self.mouse_owner()
+            && self.drag.is_none()
+        {
+            self.grabbed_mouse(id, ev);
+            return;
+        }
         if ev.dx != 0 || ev.dy != 0 {
             self.prev_mouse = (self.mx, self.my);
             let accel = |d: i32| if d.abs() > 6 { d * 2 } else { d };
@@ -1039,6 +1113,26 @@ impl Desk {
                 } else {
                     self.on_up(bit);
                 }
+            }
+        }
+    }
+
+    /// Yakalanmış fare: imleç kıpırdamaz, her şey doğrudan pencereye gider.
+    fn grabbed_mouse(&mut self, id: u32, ev: &InputEvent) {
+        if (ev.dx != 0 || ev.dy != 0)
+            && let Some(i) = self.index(id)
+        {
+            self.wins[i].app.mouse_rel(ev.dx, ev.dy);
+        }
+        if ev.wheel != 0 {
+            self.send_mouse(id, MouseKind::Wheel(ev.wheel), 0, false);
+        }
+        let changed = ev.buttons ^ self.buttons;
+        self.buttons = ev.buttons;
+        for bit in [1u8, 2, 4] {
+            if changed & bit != 0 {
+                let kind = if ev.buttons & bit != 0 { MouseKind::Down } else { MouseKind::Up };
+                self.send_mouse(id, kind, bit, false);
             }
         }
     }
@@ -1163,6 +1257,8 @@ impl Desk {
 
     fn set_menu(&mut self, open: bool) {
         if self.menu != open {
+            // Fareyi yakalamış pencere varken imleç menüyle belirir
+            self.damage(cursor_rect(self.mx, self.my));
             self.menu = open;
             self.menu_hover = None;
             let m = self.menu_rect().inset(-SHADOW);
@@ -1400,8 +1496,11 @@ impl Desk {
                     }
                     key::DOWN => {
                         if let Some(id) = f {
-                            let snapped = self.index(id).is_some_and(|i| self.wins[i].restore.is_some());
-                            if snapped {
+                            let win = self.index(id).map(|i| &self.wins[i]);
+                            let snapped = win.is_some_and(|w| w.restore.is_some());
+                            if win.is_some_and(|w| w.fs.is_some()) {
+                                self.set_fullscreen(id, false);
+                            } else if snapped {
                                 self.unsnap(id);
                             } else {
                                 self.minimize(id);
@@ -1409,8 +1508,14 @@ impl Desk {
                         }
                     }
                     _ => {
-                        if ev.ch.map(|c| c.to_ascii_lowercase()) == Some('l') {
+                        let ch = ev.ch.map(|c| c.to_ascii_lowercase());
+                        if ch == Some('l') {
                             self.lock_screen();
+                        } else if ch == Some('f') {
+                            if let Some(id) = f {
+                                let on = self.index(id).is_some_and(|i| self.wins[i].fs.is_none());
+                                self.set_fullscreen(id, on);
+                            }
                         } else if let Some(d) = ev.ch.and_then(|c| c.to_digit(10)).filter(|d| (1..=DESKS as u32).contains(d)) {
                             self.switch_desk(d as u8 - 1);
                         }
@@ -1651,6 +1756,30 @@ impl Desk {
             self.fb.blit(&self.back.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
             return;
         }
+        let cursor = !self.hide_cursor && self.mouse_owner().is_none();
+        if let Some(i) = self.fs_top()
+            && self.wins[i].canvas.w == self.sw
+            && self.wins[i].canvas.h == self.sh
+        {
+            // Tam ekran: altta kalan hiçbir şey görünmez. Üstte de bir şey
+            // yoksa pencerenin tuvali doğrudan ekrana kopyalanır (ekran
+            // görüntüsü alınırken değil: o `back` tuvalini okur).
+            let src = &self.wins[i].canvas;
+            let clean = !self.hide_cursor
+                && !self.menu
+                && self.toast.is_none()
+                && self.dnd.is_none()
+                && self.capture.is_none()
+                && (!cursor || !cursor_rect(self.mx, self.my).intersects(&r));
+            if clean {
+                self.fb.blit(&src.px, self.sw as usize, r.x as usize, r.y as usize, r.w as usize, r.h as usize);
+                return;
+            }
+            self.back.set_clip(r);
+            self.back.blit(src, r.x, r.y, r);
+            self.compose_overlays(r, cursor);
+            return;
+        }
         let c = &mut self.back;
         c.set_clip(r);
         c.blit(&self.wall, r.x, r.y, r);
@@ -1674,6 +1803,11 @@ impl Desk {
         if self.panel_rect().intersects(&r) {
             self.draw_panel();
         }
+        self.compose_overlays(r, cursor);
+    }
+
+    /// Pencerelerin üstünde duranlar (menü, bildirim, imleç) ve ekrana yazma
+    fn compose_overlays(&mut self, r: Rect, cursor: bool) {
         if self.menu && self.menu_rect().inset(-SHADOW).intersects(&r) {
             self.draw_menu();
         }
@@ -1688,7 +1822,7 @@ impl Desk {
             c.text_fit(dr.x + 32, dr.y + 6, &d.label, TEXT, Font::Regular, dr.w - 40);
         }
         self.draw_capture_overlay();
-        if !self.hide_cursor {
+        if cursor {
             if self.capture.as_ref().is_some_and(|c| c.at == 0) {
                 draw_cross(&mut self.back, self.mx, self.my);
             } else {
@@ -2399,6 +2533,9 @@ fn main() -> i32 {
         desk.capture_due(now);
         desk.paint_apps();
         desk.present();
+        for w in desk.wins.iter_mut() {
+            w.app.presented();
+        }
     }
 
     // Çıkış: pencereleri kapat (kabuklar sonlanır), konsolu geri getir.

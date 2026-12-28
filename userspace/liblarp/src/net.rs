@@ -229,6 +229,18 @@ impl UdpSocket {
         self.file.fd()
     }
 
+    /// Sahipliği bırakır (C kütüphanesi ham tanımlayıcıyla çalışır).
+    pub fn into_fd(self) -> usize {
+        let fd = self.file.fd();
+        core::mem::forget(self);
+        fd
+    }
+
+    /// [`UdpSocket::into_fd`] ile bırakılmış tanımlayıcıyı geri alır.
+    pub fn from_fd(fd: usize) -> UdpSocket {
+        UdpSocket { file: File::from_fd(fd) }
+    }
+
     pub fn send_to(&self, data: &[u8], ip: Ip, port: u16) -> Result<usize> {
         let a = addr(ip, port);
         sys::call(sys::nr::SENDTO, &[self.file.fd(), data.as_ptr() as usize, data.len(), &a as *const _ as usize])

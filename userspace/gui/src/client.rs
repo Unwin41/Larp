@@ -165,6 +165,7 @@ pub fn run<A: App>(mut app: A) -> i32 {
                 }
                 Msg::Captured(p) => app.captured(if p.is_empty() { None } else { Some(&p) }, &mut ctx),
                 Msg::Drop { x, y, kind, data } => app.dropped(x, y, &kind, &data, &mut ctx),
+                Msg::MouseRel { dx, dy } => app.mouse_rel(dx, dy),
                 _ => {}
             }
         }
@@ -250,6 +251,8 @@ fn dispatch(conn: &Conn, ctx: &mut Ctx) -> bool {
             Action::Capture { mode, delay } => Msg::Capture { mode, delay },
             Action::Launch { program, arg } => Msg::Launch { program, arg },
             Action::DragStart { kind, data, label } => Msg::DragStart { kind, data, label },
+            Action::Fullscreen(on) => Msg::Fullscreen(on),
+            Action::GrabMouse(on) => Msg::GrabMouse(on),
         };
         conn.send(&m);
     }
