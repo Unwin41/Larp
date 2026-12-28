@@ -259,7 +259,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] TLS 1.2 istemcisi: yalnızca eski sürümü konuşan siteler için — **L** ✅ (`liblarp::tls::v12`: yalnızca ECDHE + AEAD takımları (ChaCha20-Poly1305, AES-128/256-GCM), genişletilmiş ana sır, sürüm düşürme denetimi, zımbalanmış OCSP, istemci sertifikası; CBC, RSA anahtar değişimi, SHA-1 imzası, yeniden el sıkışma ve 1.2 oturum sürdürme yok. Testler: ana makinede ve QEMU'da `openssl s_server -tls1_2`'ye karşı)
 - [x] Kriptografik rastgele üreteç — **M** ✅ (`kernel/src/rng`: ChaCha20, hızlı anahtar silme, SHA-256 havuzu; RDSEED/RDRAND, saat titreşimi ve kesme anları; hazır olmadan `/dev/random` bekler; kurulu sistemde açılışlar arası tohum: `/etc/rastgele-tohum`)
 - [x] TCP pencere ölçekleme (RFC 7323) — **M** ✅ (sınırlar gerektikçe 64 KiB'tan 2 MiB'a büyür, tamponlar belleğin 1/8'iyle sınırlı; `tcp.rs` ana makinede benzetimli hat üzerinde sınanır; QEMU'da, Linux'a karşı 100 ms gecikmede 0,6 → 4,7 MB/s)
-- [ ] TCP SACK — **M**
+- [x] TCP SACK — **M** ✅ (`tcpsack`: aralık listesi ve kayıp hesabı, RFC 6675 kurtarma + PRR; `cubic`: kayıptan sonra CUBIC büyümesi; benzetimle 40 dağınık kayıp ve uydurma blok testleri)
 - [ ] IPv6 (SLAAC, ICMPv6, ND) — **L**
 - [ ] SSH istemcisi — **XL**
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**

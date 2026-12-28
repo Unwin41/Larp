@@ -9,23 +9,23 @@ use crate::net::tcpwire::*;
 mod options {
     use super::*;
 
-    const NONE: Options = Options { mss: DEFAULT_MSS, wscale: None };
+    const NONE: Options = Options { mss: DEFAULT_MSS, wscale: None, sack: false };
 
     #[test]
     fn roundtrip() {
-        let o = syn_options(1460, Some(6));
+        let o = syn_options(1460, Some(6), false);
         assert_eq!(o, [2, 4, 5, 180, 1, 3, 3, 6]);
-        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: Some(6) });
-        let o = syn_options(1460, None);
+        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: Some(6), sack: false });
+        let o = syn_options(1460, None, false);
         assert_eq!(o, [2, 4, 5, 180]);
-        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: None });
+        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: None, sack: false });
     }
 
     #[test]
     fn linux_syn() {
         // MSS, SACK izni, zaman damgası, NOP, ölçek 7
         let o = [2, 4, 5, 0xb4, 4, 2, 8, 10, 1, 2, 3, 4, 0, 0, 0, 0, 1, 3, 3, 7];
-        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: Some(7) });
+        assert_eq!(parse_options(&o), Options { mss: 1460, wscale: Some(7), sack: true });
     }
 
     #[test]
@@ -50,7 +50,7 @@ mod options {
         assert_eq!(parse_options(&[0, 3, 3, 7]), NONE); // liste sonu
         assert_eq!(parse_options(&[8, 200, 3, 3, 7]), NONE); // alanı aşan
         // Bozuktan önce okunanlar geçerli kalır.
-        assert_eq!(parse_options(&[2, 4, 5, 0xb4, 3, 0]), Options { mss: 1460, wscale: None });
+        assert_eq!(parse_options(&[2, 4, 5, 0xb4, 3, 0]), Options { mss: 1460, wscale: None, sack: false });
     }
 
     #[test]
@@ -71,6 +71,111 @@ mod options {
         assert_eq!(shift_for(1 << 20), 5);
         assert_eq!(shift_for(usize::MAX), 14);
         assert!((65535usize << WSCALE) >= BUF_MAX);
+    }
+}
+
+// ───────────────────────────── SACK ve CUBIC ─────────────────────────────
+
+mod sack {
+    use super::*;
+    use crate::net::cubic::Cubic;
+    use crate::net::tcpsack::*;
+
+    #[test]
+    fn option_roundtrip() {
+        assert!(sack_option(&[]).is_empty());
+        let b = [(1, 2), (0xFFFF_FFF0, 5), (7, 9), (10, 20)];
+        let o = sack_option(&b);
+        assert_eq!(o.len(), 36);
+        assert_eq!(parse_sack(&o), b);
+        // Zaman damgasından sonra gelen blok; bozuk uzunluklar
+        let mut t = vec![1, 1, 8, 10, 0, 0, 0, 0, 0, 0, 0, 0];
+        t.extend(sack_option(&b[..1]));
+        assert_eq!(parse_sack(&t), b[..1]);
+        for bad in [&[5u8][..], &[5, 0], &[5, 2], &[5, 9, 0, 0, 0, 0, 0, 0, 0], &[5, 10, 0, 0], &[0, 5, 10], &[9, 1]] {
+            assert!(parse_sack(bad).is_empty(), "{bad:?}");
+        }
+    }
+
+    /// Aralık listesi, bayt bayt işaretlenen bir modelle aynı kalır.
+    #[test]
+    fn ranges_match_model() {
+        const BASE: u32 = 0xFFFF_FF00; // sıra numarası başa sarar
+        let mut x = 12345u32;
+        let mut rnd = |n: u32| {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 16) % n
+        };
+        for _ in 0..300 {
+            let (mut r, mut m, mut una) = (Ranges::new(), vec![false; 600], 0usize);
+            for _ in 0..40 {
+                let a = una + rnd(500 - una as u32) as usize;
+                let b = a + 1 + rnd(60) as usize;
+                let fresh = m[a..b].iter().filter(|v| !**v).count();
+                m[a..b].fill(true);
+                assert_eq!(r.insert(BASE.wrapping_add(a as u32), BASE.wrapping_add(b as u32)), fresh);
+                if rnd(8) == 0 {
+                    una = (una + rnd(40) as usize).min(499);
+                    m[..una].fill(false);
+                    let inside = r.trim(BASE.wrapping_add(una as u32));
+                    assert_eq!(inside, m[una] );
+                    if inside {
+                        break; // gönderici bu durumda listeyi atar
+                    }
+                }
+                for b in r.blocks(BASE.wrapping_add(a as u32)) {
+                    let (s, e) = (b.0.wrapping_sub(BASE) as usize, b.1.wrapping_sub(BASE) as usize);
+                    assert!(m[s..e].iter().all(|v| *v) && !m[e] && (s == 0 || !m[s - 1]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn loss_detection() {
+        let m = MSS as u32;
+        let mut b = Scoreboard::new();
+        assert_eq!(b.update(0, 20 * m, &[(m, 3 * m)]), 2 * MSS);
+        assert!(!b.lost(0, 20 * m)); // üstünde iki bölüm: henüz kesin değil
+        assert_eq!(b.update(0, 20 * m, &[(m, 4 * m)]), MSS);
+        assert!(b.lost(0, 20 * m));
+        b.begin_recovery(0, 20 * MSS);
+        assert_eq!(b.pipe(0, 20 * m), 16 * MSS);
+        assert_eq!(b.next_hole(0, 20 * m, MSS, false), Some((0, MSS)));
+        b.retransmitted(m);
+        assert_eq!(b.pipe(0, 20 * m), 17 * MSS);
+        assert_eq!(b.next_hole(0, 20 * m, MSS, false), None);
+        // Yoldaki verinin dışı ve ters bloklar atılır
+        assert_eq!(b.update(0, 20 * m, &[(0, m), (5 * m, 21 * m), (9, 8)]), 0);
+        // Onay, bekletildiği söylenen verinin önünde durdu: bilgi atılır
+        b.advance(m);
+        assert_eq!(b.sacked_before(20 * m), 0);
+    }
+
+    /// Eğri eski pencereye ∛ ile döner ve sonra onu aşar.
+    #[test]
+    fn cubic_curve() {
+        let mut c = Cubic::new();
+        let top = 1000 * MSS;
+        let mut w = c.on_loss(top);
+        assert_eq!(w, 700 * MSS);
+        let (mut at_k, rtt) = (0, 100);
+        for now in (0..20_000).step_by(rtt) {
+            // Tur başına pencere kadar onay
+            let mut left = w;
+            while left > 0 {
+                let n = left.min(2 * MSS);
+                let next = c.on_ack(w, n, now as u64, rtt as u64);
+                assert!(next >= w);
+                w = next;
+                left -= n;
+            }
+            if now == 9000 {
+                at_k = w; // K = ∛(300/0,4) ≈ 9,1 sn
+            }
+        }
+        assert!((980 * MSS..1020 * MSS).contains(&at_k), "{}", at_k / MSS);
+        assert!(w > 1300 * MSS, "{}", w / MSS);
     }
 }
 
@@ -356,13 +461,102 @@ mod wire {
         log
     }
 
-    /// SYN'den ölçekleme seçeneğini siler (desteklemeyen karşı taraf).
+    /// SYN'den ölçekleme ve SACK seçeneklerini siler (desteklemeyen karşı taraf).
     fn strip(dst: Ip, p: &mut Vec<u8>) -> bool {
-        if p[13] & SYN != 0 && p[12] >> 4 == 7 {
-            p[24..28].fill(1);
+        if p[13] & SYN != 0 && p.len() >= 32 {
+            p[24..32].fill(1);
             fix_sum(dst, p);
         }
         true
+    }
+
+    /// Aynı pencerede dağınık 40 kayıp: hepsi zaman aşımı olmadan, yalnızca
+    /// kaybolanlar yeniden gönderilerek onarılır.
+    #[test]
+    fn sack_repairs_many_holes() {
+        let _g = sim::start(LONG);
+        let (c, s) = open(|| ());
+        transfer(&c, &s, 4_000_000);
+        let (mut n, mut lost, mut high) = (0, 0, None);
+        let sent = Arc::new(Mutex::new((0usize, 0usize)));
+        let count = sent.clone();
+        let (from, before) = (sim::now_us(), sim::dropped());
+        sim::set_hook(move |_, p| {
+            let len = p.len() - (p[12] >> 4) as usize * 4;
+            if len == 0 {
+                return true;
+            }
+            let mut c = count.lock().unwrap();
+            c.0 += len;
+            // Yalnızca ilk kez gönderilen bölümler düşer.
+            let seq = u32::from_be_bytes(p[4..8].try_into().unwrap());
+            let first = high.is_none_or(|h| lt(h, seq));
+            n += first as usize;
+            high = Some(if first { seq } else { high.unwrap() });
+            let drop = first && n > 100 && lost < 40 && n % 5 == 0;
+            lost += drop as usize;
+            c.1 += drop as usize;
+            !drop
+        });
+        transfer(&c, &s, 4_000_000);
+        let ms = (sim::now_us() - from) / 1000;
+        let (sent, lost) = *sent.lock().unwrap();
+        assert_eq!(lost, 40);
+        // Hattın kuyruğu taştıysa onlar da yeniden gönderilir, başkası değil.
+        let lost = lost + (sim::dropped() - before) as usize;
+        assert!(sent <= 4_000_000 + (lost + 1) * 1460, "gereksiz yeniden gönderim: {sent}, kayıp {lost}");
+        assert!(ms < 1500, "{ms} ms");
+        finish(c, s);
+    }
+
+    /// Her bölümün onda biri (yeniden gönderilenler dahil) düşerken ulaşmış
+    /// veri zaman aşımlarında baştan yinelenmez.
+    #[test]
+    fn sack_survives_timeouts() {
+        let _g = sim::start(LONG);
+        let (c, s) = open(|| ());
+        let sent = Arc::new(Mutex::new((0usize, 0usize)));
+        let count = sent.clone();
+        sim::set_hook(move |_, p| {
+            let len = p.len() - (p[12] >> 4) as usize * 4;
+            let drop = len > 0 && sim::random() % 10 == 0;
+            let mut c = count.lock().unwrap();
+            c.0 += len;
+            c.1 += if drop { len } else { 0 };
+            !drop
+        });
+        transfer(&c, &s, 1_000_000);
+        let (sent, lost) = *sent.lock().unwrap();
+        assert!(sent < 1_000_000 + lost + 100_000, "gönderilen {sent}, kaybolan {lost}");
+        finish(c, s);
+    }
+
+    /// Uydurma SACK blokları bağlantıyı bozmaz: veri eksiksiz ulaşır.
+    #[test]
+    fn hostile_sack_blocks() {
+        let _g = sim::start(Link { loss_ppm: 5000, ..LONG });
+        let (c, s) = open(|| ());
+        let mut n = 0u32;
+        sim::set_hook(move |dst, p| {
+            let off = (p[12] >> 4) as usize * 4;
+            if p.len() == off && off >= 32 {
+                n += 1;
+                let ack = u32::from_be_bytes(p[8..12].try_into().unwrap());
+                let (a, b) = match n % 5 {
+                    0 => (ack.wrapping_sub(5000), ack.wrapping_sub(10)),
+                    1 => (ack, ack.wrapping_add(1000)),
+                    2 => (ack.wrapping_add(3000), ack.wrapping_add(1000)),
+                    3 => (ack.wrapping_add(1), ack.wrapping_add(0x4000_0000)),
+                    _ => return true,
+                };
+                p[24..28].copy_from_slice(&a.to_be_bytes());
+                p[28..32].copy_from_slice(&b.to_be_bytes());
+                fix_sum(dst, p);
+            }
+            true
+        });
+        transfer(&c, &s, 2_000_000);
+        finish(c, s);
     }
 
     const LONG: Link = Link { delay_us: 50_000, rate: 12_500_000, queue: 1000, loss_ppm: 0, reorder_ppm: 0 };
@@ -374,8 +568,8 @@ mod wire {
         let (c, s) = open(|| ());
         {
             let l = log.lock().unwrap();
-            assert_eq!(l[0], (2, 65535, vec![2, 4, 5, 180, 1, 3, 3, WSCALE]));
-            assert_eq!(l[1], (18, 65535, vec![2, 4, 5, 180, 1, 3, 3, WSCALE]));
+            assert_eq!(l[0], (2, 65535, vec![2, 4, 5, 180, 1, 3, 3, WSCALE, 1, 1, 4, 2]));
+            assert_eq!(l[1], (18, 65535, vec![2, 4, 5, 180, 1, 3, 3, WSCALE, 1, 1, 4, 2]));
             assert_eq!(l[2], (16, 1024, vec![]));
         }
         transfer(&c, &s, 100_000);
@@ -409,7 +603,7 @@ mod wire {
             let (c, s) = open(|| ());
             let syns: Vec<_> = log.lock().unwrap().iter().filter(|x| x.0 & SYN != 0).cloned().collect();
             assert!(syns.len() >= 4);
-            assert!(syns.iter().all(|x| x.1 == 65535 && x.2 == [2, 4, 5, 180, 1, 3, 3, WSCALE]), "{syns:?}");
+            assert!(syns.iter().all(|x| x.1 == 65535 && x.2 == [2, 4, 5, 180, 1, 3, 3, WSCALE, 1, 1, 4, 2]), "{syns:?}");
             // Kaybolan SYN bağlantıyı kalıcı olarak yavaşlatmaz.
             let t = transfer(&c, &s, 10_000_000);
             assert!(t < 4000, "{t} ms");

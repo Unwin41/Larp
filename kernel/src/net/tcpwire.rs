@@ -48,12 +48,14 @@ pub struct Options {
     pub mss: usize,
     /// Pencere ölçekleme kaydırması (karşı taraf bildirdiyse, en çok 14)
     pub wscale: Option<u8>,
+    /// Karşı taraf seçmeli onay (SACK) kabul ediyor mu
+    pub sack: bool,
 }
 
 /// Seçenek alanını (başlığın 20. baytından sonrası) çözer. Bozuk ya da yarım
 /// bir seçenekte durulur; o ana dek okunanlar geçerlidir.
 pub fn parse_options(mut o: &[u8]) -> Options {
-    let mut r = Options { mss: DEFAULT_MSS, wscale: None };
+    let mut r = Options { mss: DEFAULT_MSS, wscale: None, sack: false };
     loop {
         match *o {
             [] | [0, ..] => return r,
@@ -63,6 +65,7 @@ pub fn parse_options(mut o: &[u8]) -> Options {
                 match (kind, &o[2..len as usize]) {
                     (2, &[a, b]) => r.mss = (u16::from_be_bytes([a, b]) as usize).max(MIN_MSS),
                     (3, &[s]) => r.wscale = Some(s.min(MAX_SHIFT)),
+                    (4, &[]) => r.sack = true,
                     _ => {}
                 }
                 o = &o[len as usize..];
@@ -73,13 +76,45 @@ pub fn parse_options(mut o: &[u8]) -> Options {
 }
 
 /// SYN ya da SYN-ACK'in seçenekleri; boyu 4'ün katıdır.
-pub fn syn_options(mss: u16, wscale: Option<u8>) -> Vec<u8> {
+pub fn syn_options(mss: u16, wscale: Option<u8>, sack: bool) -> Vec<u8> {
     let m = mss.to_be_bytes();
     let mut o = alloc::vec![2, 4, m[0], m[1]];
     if let Some(s) = wscale {
         o.extend_from_slice(&[1, 3, 3, s]);
     }
+    if sack {
+        o.extend_from_slice(&[1, 1, 4, 2]);
+    }
     o
+}
+
+/// SACK seçeneği; blok yoksa boştur, boyu 4'ün katıdır.
+pub fn sack_option(blocks: &[(u32, u32)]) -> Vec<u8> {
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let mut o = alloc::vec![1, 1, 5, 2 + 8 * blocks.len() as u8];
+    for (a, b) in blocks {
+        o.extend_from_slice(&a.to_be_bytes());
+        o.extend_from_slice(&b.to_be_bytes());
+    }
+    o
+}
+
+/// Gelen bölümdeki SACK blokları (yoksa boş; `Vec` boşken bellek ayırmaz).
+pub fn parse_sack(mut o: &[u8]) -> Vec<(u32, u32)> {
+    loop {
+        match *o {
+            [] | [0, ..] => return Vec::new(),
+            [1, ..] => o = &o[1..],
+            [5, len, ..] if len as usize <= o.len() && len > 2 && len % 8 == 2 => {
+                let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+                return o[2..len as usize].chunks_exact(8).map(|c| (be(c), be(&c[4..]))).collect();
+            }
+            [_, len, ..] if len >= 2 && len as usize <= o.len() => o = &o[len as usize..],
+            _ => return Vec::new(),
+        }
+    }
 }
 
 // ───────────────────────────── Alma penceresi ─────────────────────────────

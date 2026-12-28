@@ -22,11 +22,14 @@ frames it builds. The stack is IPv4 only.
 
 ## TCP
 
-Out-of-order segments are queued. Congestion control is NewReno: slow start,
-congestion avoidance, fast retransmit and recovery. The retransmission timer
+Out-of-order segments are queued and reported with selective acknowledgements
+(SACK, RFC 2018). The sender keeps the reported ranges (`tcpsack.rs`) and resends
+only what is missing, paced by proportional rate reduction (RFC 6675, 6937).
+Peers without SACK get NewReno recovery. On connections with window scaling the
+window grows along the CUBIC curve (`cubic.rs`, RFC 9438). The retransmission timer
 follows RFC 6298. ACKs are delayed up to 40 ms (every second full segment), and
-Nagle's algorithm is used. The TCP options are MSS and window scaling (RFC
-7323); there is no SACK. Send and receive limits start at 64 KiB and grow up to
+Nagle's algorithm is used. The TCP options are MSS, window scaling (RFC
+7323) and SACK. Send and receive limits start at 64 KiB and grow up to
 2 MiB when both sides support scaling and the connection needs it. The buffers
 of all connections share a budget of one eighth of RAM. Option and window
 arithmetic is in `tcpwire.rs`, the buffers are in `tcpbuf.rs`.

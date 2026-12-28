@@ -71,7 +71,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 
 **Network**
 - Drivers: Intel e1000/e1000e (8254x, 82574, 82579, I217/I218/I219), Realtek RTL8111/8168/8169/8136, virtio-net
-- Ethernet, ARP, IPv4, ICMP, UDP, TCP (retransmit and fast retransmit, NewReno, window scaling), loopback
+- Ethernet, ARP, IPv4, ICMP, UDP, TCP (retransmit and fast retransmit, SACK, CUBIC, window scaling), loopback
 - Automatic (DHCP) or manual (`/etc/ag`) addresses, cached DNS resolver, NTP time sync at boot
 - TLS 1.3 and 1.2 client (X25519/P-256, ChaCha20-Poly1305, AES-GCM, ECDSA/RSA certificate chains, OCSP stapling, session resumption, Mozilla roots)
 - `gez`: text-mode web browser (HTTPS, tables, forms, cookies, bookmarks, images in the terminal)

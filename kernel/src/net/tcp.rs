@@ -4,8 +4,11 @@
 //! - Sırası bozuk gelen bölümler bekletilir, boşluk dolunca sıraya eklenir.
 //! - Gecikmeli ACK: tam boy bölümlerde iki bölümde bir (en geç 40 ms) onay.
 //! - Nagle: onaylanmamış veri varken küçük bölümler biriktirilir.
-//! - Tıkanıklık denetimi: NewReno (yavaş başlangıç, tıkanıklıktan kaçınma,
-//!   üç yinelenen ACK'te hızlı yeniden gönderim ve hızlı kurtarma).
+//! - Tıkanıklık denetimi: yavaş başlangıç, tıkanıklıktan kaçınma, üç yinelenen
+//!   ACK'te hızlı yeniden gönderim ve hızlı kurtarma (NewReno). Pencere ölçekli
+//!   bağlantıda CUBIC eğrisiyle büyür (`cubic`).
+//! - Seçmeli onay (SACK, RFC 2018/6675): iki taraf da bildirdiyse hızlı
+//!   kurtarmada bir turda bütün kayıplar onarılır, ulaşanlar yinelenmez.
 //! - Yeniden gönderim süresi RFC 6298'e göre ölçülen RTT'den hesaplanır.
 //! - Pencere ölçekleme (RFC 7323): iki taraf da SYN'inde bildirdiyse açılır.
 //!   Alma ve gönderme sınırı 64 KiB'tan başlar, bağlantı gerçekten pencereyle
@@ -13,8 +16,8 @@
 //! - Bütün bağlantıların tamponları ortak bir bellek bütçesinden sayılır
 //!   (`MEM_USED`): yarısı dolunca sınırlar büyümez, tamamı dolunca yeni veri
 //!   alınmaz (karşı taraf yeniden gönderir).
-//! Seçenek olarak MSS ve pencere ölçekleme kullanılır; seçenek ve pencere
-//! hesapları `tcpwire`, tamponlar `tcpbuf` modülündedir.
+//! Seçenek olarak MSS, pencere ölçekleme ve SACK kullanılır; seçenek ve pencere
+//! hesapları `tcpwire`, tamponlar `tcpbuf`, kayıp hesabı `tcpsack` modülündedir.
 //!
 //! Kilit kuralı: bir bağlantının kilidi tutulurken paket gönderilmez ve
 //! bekleyenler uyandırılmaz; bunlar kilit bırakıldıktan sonra yapılır
@@ -27,7 +30,9 @@ use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
 use larp_abi::errno::*;
 
+use super::cubic::Cubic;
 use super::tcpbuf::{ByteQueue, Reorder};
+use super::tcpsack::Scoreboard;
 use super::tcpwire::{self, BUF_BASE, BUF_MAX, MSS, Options, RecvWindow, Tuner, WSCALE, le, lt};
 use super::{Ip, ip, transport_checksum};
 use crate::fs::KResult;
@@ -156,8 +161,12 @@ pub struct Tcb {
     /// Tıkanıklık penceresi ve eşiği (bayt)
     cwnd: usize,
     ssthresh: usize,
+    cubic: Cubic,
     /// Hızlı kurtarmadaysa, kurtarmanın bittiği sıra numarası
     recover: Option<u32>,
+    /// SACK iki tarafça da kabul edildi mi ve karşının seçmeli onayladıkları
+    sack: bool,
+    board: Scoreboard,
     /// Kurtarmada ilk kısmi ACK görüldü mü
     partial_ack: bool,
     /// Zaman aşımı olduysa o anki snd_max: buraya dek gelen yinelenen ACK'ler
@@ -217,7 +226,10 @@ impl Tcb {
             ack_due: None,
             cwnd: INIT_CWND,
             ssthresh: usize::MAX,
+            cubic: Cubic::new(),
             recover: None,
+            sack: false,
+            board: Scoreboard::new(),
             partial_ack: false,
             timeout_high: None,
             last_tx: 0,
@@ -254,6 +266,7 @@ impl Tcb {
         // Bizim SYN'imiz ölçeklemeyi hep bildirir; SYN-ACK'imiz yalnızca karşı
         // taraf bildirdiyse. İkisinde de karar karşı tarafın seçeneğidir.
         self.snd_shift = opts.wscale.unwrap_or(0);
+        self.sack = opts.sack;
         self.rcv_win.start(self.rcv_nxt, active, opts.wscale.map(|_| WSCALE));
     }
 
@@ -316,7 +329,9 @@ impl Tcb {
         let syn = flags & SYN != 0;
         let opts = if syn {
             let offer = flags & ACK == 0 || self.scaled();
-            tcpwire::syn_options(MSS as u16, offer.then_some(WSCALE))
+            tcpwire::syn_options(MSS as u16, offer.then_some(WSCALE), flags & ACK == 0 || self.sack)
+        } else if self.sack && data.is_empty() && !self.ooo.is_empty() {
+            tcpwire::sack_option(&self.ooo.sack_blocks(self.rcv_nxt))
         } else {
             Vec::new()
         };
@@ -369,6 +384,44 @@ impl Tcb {
         self.rtt_probe = None; // Karn: yeniden gönderilen bölümden RTT ölçülmez
     }
 
+    /// Kayıptan sonraki eşik
+    fn loss_threshold(&mut self) -> usize {
+        let f = self.flight();
+        if self.scaled() { self.cubic.on_loss(f) } else { (f / 2).max(2 * MSS) }
+    }
+
+    /// Ağda olduğu sanılan bayt: seçmeli onaylananlar yolda değildir.
+    fn in_network(&self) -> usize {
+        if self.recover.is_some() && self.sack {
+            self.board.pipe(self.snd_una, self.snd_nxt)
+        } else {
+            self.flight() - self.board.sacked_before(self.snd_nxt)
+        }
+    }
+
+    /// SACK'li kurtarma: pencere izin verdikçe boşlukları yeniden gönderir.
+    /// `first`: kurtarma yeni başladı, ilk boşluk her durumda gönderilir.
+    fn repair(&mut self, first: bool) {
+        let mss = self.peer_mss.min(MSS);
+        for i in 0..MAX_BURST {
+            let force = first && i == 0;
+            if !force && self.in_network() + mss > self.cwnd {
+                return;
+            }
+            // Gönderilecek yeni veri yoksa kayıp olduğu kesinleşmeyenler de onarılır.
+            let last = self.send_buf.len() <= self.flight();
+            let Some((seq, n)) = self.board.next_hole(self.snd_una, self.snd_nxt, mss, force || last) else { return };
+            let data = self.send_buf.copy(seq.wrapping_sub(self.snd_una) as usize, n);
+            if data.is_empty() {
+                return;
+            }
+            self.segment(ACK | PSH, seq, &data);
+            self.board.retransmitted(seq.wrapping_add(data.len() as u32));
+            self.board.sent(data.len());
+            self.rtt_probe = None;
+        }
+    }
+
     /// Gelen sıralı veriyi alır, ardından bekleyen sırası bozuk bölümlerden
     /// boşluğu dolanları ekler.
     fn take_data(&mut self, seq: u32, data: &[u8]) -> bool {
@@ -415,12 +468,19 @@ impl Tcb {
         }
         let mut burst = 0;
         loop {
+            // Zaman aşımından sonra geri dönülürken karşıya ulaşmış olanları atla.
+            if lt(self.snd_nxt, self.snd_max)
+                && let Some(end) = self.board.skip(self.snd_nxt)
+            {
+                self.snd_nxt = end;
+            }
+            let gap = self.board.next_sacked(self.snd_nxt).map(|s| s.wrapping_sub(self.snd_nxt) as usize);
             let in_flight = self.snd_nxt.wrapping_sub(self.snd_una) as usize;
             let sent_data = in_flight - self.fin_sent as usize;
             let unsent = self.send_buf.len().saturating_sub(sent_data);
             if unsent > 0 && !self.fin_sent {
-                let wnd = (self.snd_wnd as usize).min(self.cwnd);
-                let mut avail = wnd.saturating_sub(in_flight);
+                let mut avail =
+                    (self.snd_wnd as usize).saturating_sub(in_flight).min(self.cwnd.saturating_sub(self.in_network()));
                 if avail == 0 {
                     if in_flight > 0 {
                         break;
@@ -428,16 +488,17 @@ impl Tcb {
                     avail = 1; // sıfır pencere yoklaması
                 }
                 let seg = self.peer_mss.min(MSS);
-                let n = unsent.min(avail).min(seg);
+                let n = unsent.min(avail).min(seg).min(gap.unwrap_or(usize::MAX));
+                let fills = gap == Some(n);
                 // Nagle: onaylanmamış veri varken tam boy olmayan bölümü beklet
                 // (kapanış sırasında bekletme).
-                if n < seg && in_flight > 0 && !self.fin_queued && n == unsent {
+                if n < seg && in_flight > 0 && !self.fin_queued && !fills && n == unsent {
                     break;
                 }
                 // Ölçeklemede gönderimi çoğunlukla cwnd sınırlar ve her ACK'te
                 // birkaç bayt açılır: kırıntı gönderme (SWS, RFC 1122 4.2.3.4).
                 // Yolda veri olduğundan ACK'i ya da zaman aşımı sürdürür.
-                if self.scaled() && in_flight > 0 && (n < seg && n < unsent && 2 * n < self.max_wnd as usize || burst == MAX_BURST) {
+                if self.scaled() && in_flight > 0 && (n < seg && n < unsent && !fills && 2 * n < self.max_wnd as usize || burst == MAX_BURST) {
                     break;
                 }
                 burst += 1;
@@ -446,6 +507,7 @@ impl Tcb {
                 let flags = if n == unsent { ACK | PSH } else { ACK };
                 self.segment(flags, seq, &data);
                 self.snd_nxt = self.snd_nxt.wrapping_add(n as u32);
+                self.board.sent(n);
                 self.last_tx = now;
                 // Karn: yalnızca ilk kez gönderilen bölüm ölçülür; kurtarma
                 // sırasında ACK deliğin dolmasını bekleyeceğinden o da ölçülmez.
@@ -824,8 +886,12 @@ pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
     if off < 20 || off > p.len() {
         return;
     }
-    // Kullandığımız seçeneklerin hepsi yalnızca SYN'de anlamlıdır.
-    let opts = tcpwire::parse_options(if flags & SYN != 0 { &p[20..off] } else { &[] });
+    // SYN'de MSS, ölçek ve SACK izni; öbür bölümlerde yalnızca SACK blokları.
+    let (opts, sack) = if flags & SYN != 0 {
+        (tcpwire::parse_options(&p[20..off]), Vec::new())
+    } else {
+        (tcpwire::parse_options(&[]), tcpwire::parse_sack(&p[20..off]))
+    };
     let data = &p[off..];
 
     let sock = {
@@ -851,7 +917,7 @@ pub fn handle(src: Ip, dst: Ip, p: &[u8]) {
     };
     let now = crate::time::uptime_ms();
     let me = sock.clone();
-    sock.with(|t| segment_arrives(t, &me, now, src, dst, sport, dport, seq, ack, flags, wnd, opts, data));
+    sock.with(|t| segment_arrives(t, &me, now, src, dst, sport, dport, seq, ack, flags, wnd, opts, &sack, data));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -868,6 +934,7 @@ fn segment_arrives(
     flags: u8,
     wnd: u32,
     opts: Options,
+    sack: &[(u32, u32)],
     data: &[u8],
 ) {
     match t.state {
@@ -966,6 +1033,11 @@ fn segment_arrives(
                 }
             }
             // ACK işleme
+            let mut newly = 0;
+            let sacked = t.board.sacked_before(t.snd_max);
+            if t.sack && !sack.is_empty() && le(t.snd_una, ack) && le(ack, t.snd_max) {
+                newly = t.board.update(ack, t.snd_max, sack);
+            }
             if lt(t.snd_una, ack) && le(ack, t.snd_max) {
                 let flight = t.flight();
                 let acked = ack.wrapping_sub(t.snd_una) as usize;
@@ -976,6 +1048,7 @@ fn segment_arrives(
                 t.grow_send();
                 t.send_buf.drop_front(acked);
                 t.snd_una = ack;
+                t.board.advance(ack);
                 if lt(t.snd_nxt, ack) {
                     // Geri dönülen bölümlerin bir kısmı karşı tarafta bekliyormuş.
                     // Boşuna yeniden gönderilenler az sonra yinelenen ACK üretecek:
@@ -998,7 +1071,7 @@ fn segment_arrives(
                 let partial = t.recover.is_some_and(|r| lt(ack, r));
                 if t.snd_una == t.snd_nxt {
                     t.rtx_at = None;
-                } else if !(t.scaled() && partial && t.partial_ack && t.rtx_at.is_some()) {
+                } else if !(t.scaled() && !t.sack && partial && t.partial_ack && t.rtx_at.is_some()) {
                     t.rtx_at = Some(now + t.rto);
                 }
                 t.partial_ack = partial;
@@ -1009,6 +1082,12 @@ fn segment_arrives(
                 }
                 // Tıkanıklık denetimi (NewReno)
                 match t.recover {
+                    // SACK'te ne kadar gideceğini ulaşan veri belirler (PRR).
+                    Some(_) if partial && t.sack => {
+                        let delivered = (acked + t.board.sacked_before(t.snd_max)).saturating_sub(sacked);
+                        t.cwnd = t.board.window(delivered, t.in_network(), t.ssthresh, true);
+                        t.repair(false);
+                    }
                     Some(_) if partial => {
                         // Kısmi ACK: sıradaki kayıp bölümü hemen gönder, pencereyi daralt.
                         t.retransmit_first();
@@ -1020,28 +1099,41 @@ fn segment_arrives(
                     }
                     // Uygulama ya da karşı pencere sınırlıyorsa cwnd sınanmıyor
                     // demektir; büyütülürse sonradan birden boşalır (RFC 7661).
-                    None if t.scaled() && 2 * flight < t.cwnd => {}
+                    None if t.scaled() && 2 * flight < t.cwnd => t.cubic.idle(now),
                     None if t.scaled() => {
                         // Bayt sayarak (RFC 3465): gecikmeli ACK büyümeyi yavaşlatmasın
                         let n = acked.min(if after_timeout { MSS } else { 2 * MSS });
-                        t.cwnd += if t.cwnd < t.ssthresh { n } else { (MSS * n / t.cwnd).max(1) };
+                        t.cwnd = if t.cwnd < t.ssthresh { t.cwnd + n } else { t.cubic.on_ack(t.cwnd, acked, now, t.srtt.unwrap_or(0)) };
                     }
                     None if t.cwnd < t.ssthresh => t.cwnd += acked.min(MSS),
                     None => t.cwnd += (MSS * MSS / t.cwnd).max(1),
                 }
                 t.cwnd = t.cwnd.min(if t.scaled() { BUF_MAX } else { 4 * BUF_BASE });
                 t.wake = true;
-            } else if ack == t.snd_una && data.is_empty() && flags & FIN == 0 && wnd == t.snd_wnd && wnd > 0 && t.snd_nxt != t.snd_una {
+            } else if ack == t.snd_una
+                && t.snd_nxt != t.snd_una
+                && if t.sack { newly > 0 } else { data.is_empty() && flags & FIN == 0 && wnd == t.snd_wnd && wnd > 0 }
+            {
                 // Yinelenen ACK: karşı taraf bir bölümü kaçırdı.
                 t.dup_acks += 1;
-                if t.dup_acks == 3 && t.recover.is_none() && t.timeout_high.is_none() {
+                let lost = t.dup_acks == 3 || t.sack && t.board.lost(t.snd_una, t.snd_nxt);
+                if lost && t.recover.is_none() && t.timeout_high.is_none() {
                     // Hızlı yeniden gönderim + hızlı kurtarma
-                    t.ssthresh = (t.flight() / 2).max(2 * MSS);
+                    t.ssthresh = t.loss_threshold();
                     t.recover = Some(t.snd_max);
                     t.partial_ack = false;
-                    t.retransmit_first();
-                    t.cwnd = t.ssthresh + 3 * MSS;
+                    if t.sack {
+                        t.board.begin_recovery(t.snd_una, t.flight());
+                        t.cwnd = t.board.window(newly, t.in_network(), t.ssthresh, false);
+                        t.repair(true);
+                    } else {
+                        t.retransmit_first();
+                        t.cwnd = t.ssthresh + 3 * MSS;
+                    }
                     t.rtx_at = Some(now + t.rto);
+                } else if t.sack && t.recover.is_some() {
+                    t.cwnd = t.board.window(newly, t.in_network(), t.ssthresh, false);
+                    t.repair(false);
                 } else if t.dup_acks > 3 && t.recover.is_some() {
                     t.cwnd += MSS; // her yinelenen ACK bir bölümün ağdan çıktığını gösterir
                 }
@@ -1180,11 +1272,18 @@ pub fn tick(now: u64) {
             // Sıfır pencere yoklaması ise hiç tıkanıklık belirtisi değildir.
             if t.snd_wnd > 0 {
                 if t.retries == 1 && t.snd_una != t.iss {
-                    t.ssthresh = (t.flight() / 2).max(2 * MSS);
+                    // Kurtarma sürüyorduysa bu kayıp zaten hesaba katıldı.
+                    if t.recover.is_none() || !t.scaled() {
+                        t.ssthresh = t.loss_threshold();
+                    }
                 }
                 t.cwnd = MSS;
             }
             t.recover = None;
+            if t.retries > 1 {
+                // Karşı taraf beklettiklerini atmış olabilir (RFC 2018 8): baştan öğren.
+                t.board.clear();
+            }
             t.timeout_high = Some(t.snd_max);
             t.dup_acks = 0;
             t.rtt_probe = None;

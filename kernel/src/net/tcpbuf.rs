@@ -10,6 +10,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use super::tcpsack::Ranges;
 use super::tcpwire::{le, lt};
 
 const CHUNK: usize = 4096;
@@ -124,11 +125,14 @@ impl ByteQueue {
 pub struct Reorder {
     q: VecDeque<(u32, Vec<u8>)>,
     bytes: usize,
+    /// Bekleyenlerin kapladığı aralıklar ve son gelen bölüm (SACK için)
+    ranges: Ranges,
+    recent: u32,
 }
 
 impl Reorder {
     pub const fn new() -> Reorder {
-        Reorder { q: VecDeque::new(), bytes: 0 }
+        Reorder { q: VecDeque::new(), bytes: 0, ranges: Ranges::new(), recent: 0 }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -158,6 +162,8 @@ impl Reorder {
         }
         self.bytes += data.len();
         self.q.insert(at, (seq, data.to_vec()));
+        self.ranges.insert(seq, seq.wrapping_add(data.len() as u32));
+        self.recent = seq;
         true
     }
 
@@ -170,6 +176,15 @@ impl Reorder {
         let (seq, d) = self.q.pop_front()?;
         self.bytes -= d.len();
         Some((rcv_nxt.wrapping_sub(seq) as usize, d))
+    }
+
+    /// Karşı tarafa bildirilecek seçmeli onay blokları
+    pub fn sack_blocks(&mut self, rcv_nxt: u32) -> Vec<(u32, u32)> {
+        if self.q.is_empty() {
+            self.ranges.clear();
+        }
+        self.ranges.trim(rcv_nxt);
+        self.ranges.blocks(self.recent)
     }
 
     pub fn clear(&mut self) {

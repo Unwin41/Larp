@@ -7,10 +7,14 @@ pub type Ip = [u8; 4];
 mod checksum;
 pub use checksum::transport_checksum;
 
+#[path = "../../../kernel/src/net/cubic.rs"]
+pub mod cubic;
 #[path = "../../../kernel/src/net/tcpwire.rs"]
 pub mod tcpwire;
 #[path = "../../../kernel/src/net/tcpbuf.rs"]
 pub mod tcpbuf;
+#[path = "../../../kernel/src/net/tcpsack.rs"]
+pub mod tcpsack;
 #[path = "../../../kernel/src/net/tcp.rs"]
 pub mod tcp;
 

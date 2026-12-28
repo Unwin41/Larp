@@ -8,6 +8,7 @@
 
 pub mod arp;
 pub mod checksum;
+pub mod cubic;
 pub mod dhcp;
 pub mod frag;
 pub mod dns;
@@ -17,6 +18,7 @@ pub mod ip;
 pub mod socket;
 pub mod tcp;
 pub mod tcpbuf;
+pub mod tcpsack;
 pub mod tcpwire;
 pub mod udp;
 
