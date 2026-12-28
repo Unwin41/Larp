@@ -1,0 +1,8 @@
+[package]
+name = "js"
+version = "1.1.0"
+edition = "2024"
+description = "Larp'ın JavaScript motoru"
+
+[dependencies]
+libm = "0.2"

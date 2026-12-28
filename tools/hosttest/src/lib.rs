@@ -110,3 +110,5 @@ mod page_tests;
 mod aml_tests;
 #[cfg(test)]
 mod tcp_tests;
+#[cfg(test)]
+mod js_tests;

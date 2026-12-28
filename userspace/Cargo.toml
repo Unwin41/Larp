@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["liblarp", "gui", "programs", "libc"]
+members = ["liblarp", "gui", "js", "programs", "libc"]
 
 [profile.dev]
 panic = "abort"
@@ -11,3 +11,7 @@ panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Yorumlayıcı döngüsü boyuttan çok hızla kazanır
+[profile.release.package.js]
+opt-level = 3
