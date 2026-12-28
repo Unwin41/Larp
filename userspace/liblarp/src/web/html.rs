@@ -60,6 +60,16 @@ pub struct Document {
     pub doctype: bool,
     /// `<template>` öğesi → içeriğini tutan parça
     pub contents: BTreeMap<NodeId, NodeId>,
+    /// Kullanıcının ya da betiğin alanlara yazdığı değerler (`value`)
+    pub values: BTreeMap<NodeId, String>,
+    /// Değişmiş onay kutuları, radyo düğmeleri ve seçenekler
+    pub checks: BTreeMap<NodeId, bool>,
+    /// `<style>` öğelerine betikle eklenen kurallar (`insertRule`); belgeninki en sondadır
+    pub rules: BTreeMap<NodeId, String>,
+    /// Sayfanın betikleri çalışıyor
+    pub scripted: bool,
+    /// Boşalmış, yeniden kullanılabilir numaralar
+    pub(super) spare: Vec<NodeId>,
 }
 
 impl Default for Document {
@@ -74,11 +84,35 @@ impl Default for Document {
             ],
             doctype: false,
             contents: BTreeMap::new(),
+            values: BTreeMap::new(),
+            checks: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            scripted: false,
+            spare: Vec::new(),
         }
     }
 }
 
 impl Document {
+    /// Düğümü boş bir numaraya ya da sona koyar.
+    pub(super) fn add(&mut self, n: Node) -> NodeId {
+        match self.spare.pop() {
+            Some(i) => {
+                self.nodes[i] = n;
+                i
+            }
+            None => {
+                self.nodes.push(n);
+                self.nodes.len() - 1
+            }
+        }
+    }
+
+    /// Kutu işaretli, seçenek seçili mi
+    pub fn is_checked(&self, n: NodeId) -> bool {
+        self.checks.get(&n).copied().unwrap_or_else(|| self.attr(n, if self.tag(n) == "option" { "selected" } else { "checked" }).is_some())
+    }
+
     pub fn tag(&self, n: NodeId) -> &str {
         match &self.nodes[n].kind {
             Kind::Element { tag, .. } => tag,
@@ -513,8 +547,7 @@ impl Builder {
                 _ => self.body = true,
             }
         }
-        let id = self.doc.nodes.len();
-        self.doc.nodes.push(Node { parent, children: Vec::new(), kind });
+        let id = self.doc.add(Node { parent, children: Vec::new(), kind });
         self.doc.nodes[parent].children.push(id);
         id
     }
@@ -791,27 +824,28 @@ pub fn parse(src: &str) -> Document {
 pub fn parse_with(src: &str, opt: Options) -> Document {
     let mut b = Builder { doc: Document::default(), body: false, stack: alloc::vec![BODY], reopen: Vec::new(), dead: Vec::new() };
     b.run(src, opt, None);
+    b.doc.scripted = opt.scripting;
     b.doc
 }
 
 /// `innerHTML`: metni `context` etiketli bir öğenin içindeymiş gibi çözer,
 /// sonucu yeni bir parçaya koyar. İç içe `<template>`ler dışında ağaca dokunmaz.
 pub fn parse_into(doc: &mut Document, context: &str, src: &str) -> NodeId {
-    let root = doc.nodes.len();
-    doc.nodes.push(Node { parent: NONE, children: Vec::new(), kind: Kind::Element { tag: context.to_string(), attrs: Vec::new() } });
+    let root = doc.add(Node { parent: NONE, children: Vec::new(), kind: Kind::Element { tag: context.to_string(), attrs: Vec::new() } });
     let mut b = Builder { doc: core::mem::take(doc), body: true, stack: alloc::vec![root], reopen: Vec::new(), dead: Vec::new() };
     let raw = is_raw(context).then(|| context.to_string());
     b.run(src, Options { scripting: true }, raw);
     *doc = b.doc;
     doc.nodes[root].kind = Kind::Fragment;
-    root
+    // Bağlam `<template>` ise içerik çoktan kendi parçasına ayrıldı
+    doc.contents.remove(&root).unwrap_or(root)
 }
 
 impl Builder {
     fn run(&mut self, src: &str, opt: Options, raw: Option<String>) {
         let mut t = Tokenizer { s: src, pos: 0, raw, doctype: false };
         while let Some(tok) = t.next() {
-            if self.doc.nodes.len() > MAX_NODES {
+            if self.doc.nodes.len() - self.doc.spare.len() > MAX_NODES {
                 break;
             }
             match tok {
@@ -848,4 +882,10 @@ impl Builder {
             self.doc.split_templates();
         }
     }
+}
+
+/// HTML'in tanımladığı etiketler (ötekiler `HTMLUnknownElement` olur)
+pub fn is_known(tag: &str) -> bool {
+    const TAGS: &str = " a abbr acronym address area article aside audio b base basefont bdi bdo big blink blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark marquee menu meta meter nav nobr noembed noframes noscript object ol optgroup option output p param picture plaintext pre progress q rb rp rt rtc ruby s samp script search section select slot small source span strike strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr xmp ";
+    TAGS.split(' ').any(|t| !t.is_empty() && t == tag)
 }

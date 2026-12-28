@@ -14,12 +14,15 @@
 //! [`boxes`] (kutu ağacı), [`flow`] (piksel yerleşimi), [`paint`] (çizim
 //! listesi) sırasıyla çalışır.
 //!
+//! [`computed`]: hesaplanmış stilin CSS metni (`getComputedStyle`).
+//!
 //! Hepsi yalnızca `core`/`alloc` kullanır ve birbirine `super::` ile bağlanır;
 //! ana makine testleri bu dizini olduğu gibi derler.
 
 pub mod boxes;
 pub mod charset;
 pub mod color;
+pub mod computed;
 pub mod cookie;
 pub mod css;
 pub mod dom;

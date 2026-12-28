@@ -48,6 +48,8 @@ pub enum Item {
     Image { url: String, loaded: bool, style: Rc<Style> },
     Field { index: u32, style: Rc<Style> },
     Gauge { value: f32, style: Rc<Style> },
+    /// Görünmeyen kutu: yalnızca betikli sayfalarda, fare olayları için
+    Ghost,
 }
 
 /// `background-clip: text`: yazının içini dolduran zemin ve kutusu
@@ -67,6 +69,15 @@ pub struct Draw {
     pub target: Option<Target>,
     /// Fareyi geçirir (`pointer-events: none`)
     pub inert: bool,
+    /// Ait olduğu öğe ya da [`NONE`]
+    pub node: NodeId,
+}
+
+/// Öğenin sayfadaki yeri: bütün kutularını saran dikdörtgen ve katmanı
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub r: Rect,
+    pub layer: usize,
 }
 
 /// Kırpma katmanı; 0 numara bütün belge
@@ -121,8 +132,8 @@ pub struct Page {
     pub layers: Vec<Layer>,
     /// Bütün sayfanın zemini
     pub canvas: Option<Rc<Style>>,
-    /// Düğümlerin sol üst köşesi (çıpalar için)
-    pub places: BTreeMap<NodeId, (f32, f32)>,
+    /// Düğümlerin yeri (çıpalar ve betikler için)
+    pub places: BTreeMap<NodeId, Place>,
 }
 
 impl Page {
@@ -190,14 +201,15 @@ type Later = Vec<(i32, Vec<Draw>)>;
 struct Painter {
     inks: Vec<Rc<Ink>>,
     layers: Vec<Layer>,
-    places: BTreeMap<NodeId, (f32, f32)>,
+    places: BTreeMap<NodeId, Place>,
+    /// Görünmeyen kutular da listeye girer
+    ghosts: bool,
     canvas: Option<(NodeId, Rc<Style>)>,
 }
 
 /// Çizim listesini üretir.
 pub fn paint(doc: &Document, root: &Frag, viewport: (f32, f32)) -> Page {
-    let _ = doc;
-    let mut p = Painter { inks: Vec::new(), layers: alloc::vec![Layer::default()], places: BTreeMap::new(), canvas: None };
+    let mut p = Painter { inks: Vec::new(), layers: alloc::vec![Layer::default()], places: BTreeMap::new(), ghosts: doc.scripted, canvas: None };
     // Kökün zemini bütün tuvali kaplar; yoksa gövdeninki kullanılır
     let filled = |s: &Style| s.bg >> 24 != 0 || !s.layers.is_empty();
     if filled(&root.block.style) {
@@ -246,6 +258,14 @@ fn is_context(s: &Style) -> bool {
 impl Painter {
     fn cx(&self, f: &Frag, cx: Cx) -> Cx {
         Cx { alpha: cx.alpha * f.block.style.opacity, ..cx }
+    }
+
+    fn locate(&mut self, node: NodeId, r: Rect, layer: usize) {
+        let p = self.places.entry(node).or_insert(Place { r, layer });
+        if p.layer == layer {
+            let (x, y) = (p.r.x.min(r.x), p.r.y.min(r.y));
+            p.r = Rect::new(x, y, p.r.right().max(r.right()) - x, p.r.bottom().max(r.bottom()) - y);
+        }
     }
 
     fn clipped(&self, mut l: usize) -> bool {
@@ -302,7 +322,7 @@ impl Painter {
     fn own_box(&mut self, f: &Frag, x: f32, y: f32, cx: Cx, out: &mut Vec<Draw>) {
         let b = f.block;
         if b.node != NONE {
-            self.places.entry(b.node).or_insert((x, y));
+            self.locate(b.node, Rect::new(x, y, f.w, f.h), cx.layer);
         }
         let s = &b.style;
         let is_canvas = self.canvas.as_ref().is_some_and(|c| c.0 == b.node);
@@ -319,10 +339,12 @@ impl Painter {
             } else {
                 s.clone()
             };
-            out.push(Draw { r: Rect::new(x, y, f.w, f.h), layer: cx.layer, alpha: cx.alpha, inert: s.inert, target: b.target.filter(|_| !s.inert), item: Item::Box { style, sides: (true, true) } });
+            out.push(Draw { r: Rect::new(x, y, f.w, f.h), layer: cx.layer, alpha: cx.alpha, inert: s.inert, target: b.target.filter(|_| !s.inert), item: Item::Box { style, sides: (true, true) }, node: b.node });
+        } else if self.ghosts && b.node != NONE && !s.inert {
+            out.push(Draw { r: Rect::new(x, y, f.w, f.h), layer: cx.layer, alpha: cx.alpha, inert: false, target: None, item: Item::Ghost, node: b.node });
         }
         for (by, bh, bx, bw, style) in &f.bands {
-            out.push(Draw { r: Rect::new(x + bx, y + by, *bw, *bh), layer: cx.layer, alpha: cx.alpha, inert: true, target: None, item: Item::Box { style: style.clone(), sides: (true, true) } });
+            out.push(Draw { r: Rect::new(x + bx, y + by, *bw, *bh), layer: cx.layer, alpha: cx.alpha, inert: true, target: None, item: Item::Box { style: style.clone(), sides: (true, true) }, node: b.node });
         }
     }
 
@@ -339,37 +361,38 @@ impl Painter {
         let e = &f.pad;
         let content = Rect::new(x + e[3], y + e[0], (f.w - e[1] - e[3]).max(0.0), (f.h - e[0] - e[2]).max(0.0));
         let target = f.block.target.filter(|_| !s.inert);
-        let mut push = |r: Rect, item: Item, target: Option<Target>, inert: bool| b.front.push(Draw { r, layer: cx.layer, alpha: cx.alpha, inert, target, item });
+        let own = f.block.node;
+        let mut push = |r: Rect, item: Item, target: Option<Target>, inert: bool, node: NodeId| b.front.push(Draw { r, layer: cx.layer, alpha: cx.alpha, inert, target, item, node });
         if !s.hidden && f.paint {
             match (&f.block.content, f.block.target) {
-                (Content::Image { url, loaded, .. }, _) => push(content, Item::Image { url: url.clone(), loaded: *loaded, style: s.clone() }, target, s.inert),
-                (Content::Field, Some(Target::Field(index))) => push(content, Item::Field { index, style: s.clone() }, target, s.inert),
-                (Content::Gauge(v), _) => push(content, Item::Gauge { value: *v, style: s.clone() }, target, s.inert),
+                (Content::Image { url, loaded, .. }, _) => push(content, Item::Image { url: url.clone(), loaded: *loaded, style: s.clone() }, target, s.inert, own),
+                (Content::Field, Some(Target::Field(index))) => push(content, Item::Field { index, style: s.clone() }, target, s.inert, own),
+                (Content::Gauge(v), _) => push(content, Item::Gauge { value: *v, style: s.clone() }, target, s.inert, own),
                 _ => {}
             }
         }
         for r in &f.runs {
             match r {
-                Run::Text { x: rx, base, w, text, style, deco, target, extra } if !style.hidden => {
+                Run::Text { x: rx, base, w, text, style, node, deco, target, extra } if !style.hidden => {
                     // Tıklama alanı satırın gövdesi kadar
                     let size = style.font_size;
                     let (mx, my) = (x + rx + w / 2.0, y + base - size * 0.3);
                     let ink = spans.iter().rev().find(|i| i.r.contains(mx, my)).or(around.as_ref()).cloned();
-                    push(Rect::new(x + rx, y + base - size * 0.95, *w, size * 1.25), Item::Text { base: y + base, text: text.clone(), style: style.clone(), deco: *deco, extra: *extra, ink }, target.filter(|_| !style.inert), style.inert);
+                    push(Rect::new(x + rx, y + base - size * 0.95, *w, size * 1.25), Item::Text { base: y + base, text: text.clone(), style: style.clone(), deco: *deco, extra: *extra, ink }, target.filter(|_| !style.inert), style.inert, *node);
                 }
                 Run::Box { x: rx, y: ry, w, h, style, node, target, left, right } => {
                     if *node != NONE {
-                        self.places.entry(*node).or_insert((x + rx, y + ry));
+                        self.locate(*node, Rect::new(x + rx, y + ry, *w, *h), cx.layer);
                     }
                     if style.bg_text {
                         spans.push(Rc::new(Ink { r: Rect::new(x + rx, y + ry, *w, *h), style: style.clone() }));
                     }
                     if !style.hidden && (flow::draws(style) || target.is_some()) {
-                        push(Rect::new(x + rx, y + ry, *w, *h), Item::Box { style: style.clone(), sides: (*left, *right) }, target.filter(|_| !style.inert), style.inert);
+                        push(Rect::new(x + rx, y + ry, *w, *h), Item::Box { style: style.clone(), sides: (*left, *right) }, target.filter(|_| !style.inert), style.inert, *node);
                     }
                 }
                 Run::Marker { x: rx, base, text, style } if !style.hidden => {
-                    push(Rect::new(x + rx, y + base - style.font_size, 0.0, style.font_size), Item::Marker { base: y + base, text: text.clone(), style: style.clone() }, None, true);
+                    push(Rect::new(x + rx, y + base - style.font_size, 0.0, style.font_size), Item::Marker { base: y + base, text: text.clone(), style: style.clone() }, None, true, own);
                 }
                 _ => {}
             }

@@ -30,6 +30,7 @@ pub struct Choice {
     pub value: String,
     pub selected: bool,
     pub disabled: bool,
+    pub node: NodeId,
 }
 
 #[derive(Debug, Clone)]
@@ -142,16 +143,21 @@ fn field(doc: &Document, n: NodeId, form: Option<NodeId>, disabled: bool) -> Opt
             options(doc, n, false, &mut choices);
             let multiple = attr("multiple").is_some();
             if !multiple {
-                // Birden çok seçili varsa sonuncusu; hiç yoksa ilk kullanılabilir seçenek
-                let pick = choices.iter().rposition(|c: &Choice| c.selected).or_else(|| choices.iter().position(|c| !c.disabled));
-                for (i, c) in choices.iter_mut().enumerate() {
-                    c.selected = Some(i) == pick;
-                }
+                settle_choice(&mut choices);
             }
             FieldKind::Select { multiple }
         }
         _ => return None,
     };
+    let first_choice: Vec<bool> = choices.iter().map(|c| c.selected).collect();
+    if let FieldKind::Select { multiple } = kind {
+        for c in choices.iter_mut() {
+            c.selected = doc.checks.get(&c.node).copied().unwrap_or(c.selected);
+        }
+        if !multiple {
+            settle_choice(&mut choices);
+        }
+    }
     let checked = attr("checked").is_some();
     if matches!(kind, FieldKind::Checkbox | FieldKind::Radio) && attr("value").is_none() {
         value = "on".to_string();
@@ -176,9 +182,9 @@ fn field(doc: &Document, n: NodeId, form: Option<NodeId>, disabled: bool) -> Opt
         form,
         kind,
         name: attr("name").unwrap_or("").to_string(),
-        initial: (value.clone(), checked, choices.iter().map(|c| c.selected).collect()),
-        value,
-        checked,
+        initial: (value.clone(), checked, first_choice),
+        value: doc.values.get(&n).cloned().unwrap_or(value),
+        checked: doc.checks.get(&n).copied().unwrap_or(checked),
         choices,
         placeholder,
         size: attr(if doc.tag(n) == "textarea" { "cols" } else { "size" }).and_then(|s| s.parse().ok()).unwrap_or(24usize).clamp(3, 50),
@@ -188,6 +194,42 @@ fn field(doc: &Document, n: NodeId, form: Option<NodeId>, disabled: bool) -> Opt
         disabled: disabled || attr("disabled").is_some(),
         readonly: attr("readonly").is_some(),
     })
+}
+
+/// Birden çok seçili varsa sonuncusu; hiç yoksa ilk kullanılabilir seçenek
+fn settle_choice(choices: &mut [Choice]) {
+    let pick = choices.iter().rposition(|c| c.selected).or_else(|| choices.iter().position(|c| !c.disabled));
+    for (i, c) in choices.iter_mut().enumerate() {
+        c.selected = Some(i) == pick;
+    }
+}
+
+/// Alanların o anki durumunu belgeye yazar: betikler ve yeniden toplama
+/// ([`collect`]) oradan okur.
+pub fn store(doc: &mut Document, fields: &[Field]) {
+    for f in fields {
+        match f.kind {
+            FieldKind::Checkbox | FieldKind::Radio => {
+                if doc.is_checked(f.node) != f.checked {
+                    doc.checks.insert(f.node, f.checked);
+                }
+            }
+            FieldKind::Select { .. } => {
+                for c in &f.choices {
+                    if doc.is_checked(c.node) != c.selected {
+                        doc.checks.insert(c.node, c.selected);
+                    }
+                }
+            }
+            FieldKind::Text | FieldKind::Password | FieldKind::TextArea => {
+                let old = doc.values.get(&f.node).unwrap_or(&f.initial.0);
+                if *old != f.value {
+                    doc.values.insert(f.node, f.value.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn options(doc: &Document, n: NodeId, disabled: bool, out: &mut Vec<Choice>) {
@@ -200,6 +242,7 @@ fn options(doc: &Document, n: NodeId, disabled: bool, out: &mut Vec<Choice>) {
                 label: doc.attr(c, "label").map(squeeze).unwrap_or(text),
                 selected: doc.attr(c, "selected").is_some(),
                 disabled,
+                node: c,
             });
         } else {
             options(doc, c, disabled, out);

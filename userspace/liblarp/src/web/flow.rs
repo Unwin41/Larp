@@ -30,7 +30,7 @@ pub trait Metrics {
 
 /// Bir satırdaki çizilecek parça; konumlar kutunun kenarlık kutusuna göre
 pub enum Run {
-    Text { x: f32, base: f32, w: f32, text: String, style: Rc<Style>, deco: Deco, target: Option<Target>, /** Boşluk başına ek genişlik (iki yana yaslama) */ extra: f32 },
+    Text { x: f32, base: f32, w: f32, text: String, style: Rc<Style>, node: NodeId, deco: Deco, target: Option<Target>, /** Boşluk başına ek genişlik (iki yana yaslama) */ extra: f32 },
     /// Satır içi öğenin zemini ve kenarlığı
     Box { x: f32, y: f32, w: f32, h: f32, style: Rc<Style>, node: NodeId, target: Option<Target>, left: bool, right: bool },
     /// Liste imi; `x` sağ kenarıdır
@@ -2195,12 +2195,13 @@ impl<'a> Flow<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn add_text(&self, o: &mut Body<'a>, items: &'a [Inl], p: &Piece<'a>, t: &str, x: f32, base: f32, add: f32) {
-        let Inl::Text { style, deco, target, .. } = &items[p.item] else { return };
+        let Inl::Text { style, deco, target, node, .. } = &items[p.item] else { return };
         // Aynı öğenin art arda parçaları tek yazı olur
-        if let Some(Run::Text { x: rx, base: rb, w, text, style: rs, extra, target: rt, deco: rd }) = o.runs.last_mut()
+        if let Some(Run::Text { x: rx, base: rb, w, text, style: rs, node: rn, extra, target: rt, deco: rd }) = o.runs.last_mut()
             && Rc::ptr_eq(rs, style)
             && *rb == base
             && rt == target
+            && rn == node
             && rd == deco
             && (*rx + *w - x).abs() < 0.05
             && (add == 0.0 && *extra == 0.0 || add == *extra || add == 0.0 && t != " " || *extra == 0.0 && !text.contains(' '))
@@ -2210,7 +2211,7 @@ impl<'a> Flow<'a> {
             *extra = extra.max(add);
             return;
         }
-        o.runs.push(Run::Text { x, base, w: p.w + add, text: String::from(t), style: style.clone(), deco: *deco, target: *target, extra: add });
+        o.runs.push(Run::Text { x, base, w: p.w + add, text: String::from(t), style: style.clone(), node: *node, deco: *deco, target: *target, extra: add });
     }
 
     /// Satır içi öğenin bu satırdaki kutusunu tamamlar.

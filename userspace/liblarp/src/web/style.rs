@@ -1154,7 +1154,7 @@ fn feature(c: &str, m: &Media) -> Option<bool> {
     })
 }
 
-fn supports(q: &str) -> bool {
+pub fn supports_query(q: &str) -> bool {
     condition(&q.to_ascii_lowercase(), &|c| {
         if let Some(s) = c.strip_prefix("selector(") {
             return Some(selector::parse(s.trim_end_matches(')')).is_some());
@@ -1231,7 +1231,7 @@ impl Sheet {
                 let mut inner = Scope { depth: sc.depth + 1, ..sc.clone() };
                 let enter = match name.as_str() {
                     "media" => media_matches(args, media),
-                    "supports" => supports(args),
+                    "supports" => supports_query(args),
                     "layer" => {
                         let anon = alloc::format!("#{}", self.layers.len());
                         let own = if args.is_empty() { &anon } else { args };
@@ -1331,12 +1331,15 @@ pub fn sources(doc: &Document, media: &Media) -> Vec<Source> {
     for n in doc.descendants(HTML) {
         let ok = || doc.attr(n, "media").is_none_or(|m| media_matches(m, media));
         match doc.tag(n) {
-            "style" if ok() => out.push(Source::Inline(doc.children(n).iter().map(|&c| if let Kind::Text(t) = &doc.nodes[c].kind { t.as_str() } else { "" }).collect())),
-            "link" if ok() => {
+            "style" if ok() && doc.attr(n, "disabled").is_none() => {
+                let text = doc.children(n).iter().map(|&c| if let Kind::Text(t) = &doc.nodes[c].kind { t.as_str() } else { "" });
+                out.push(Source::Inline(text.chain(doc.rules.get(&n).map(|s| s.as_str())).collect()));
+            }
+            "link" if ok() && !(doc.scripted && doc.attr(n, "disabled").is_some()) => {
                 let rel = doc.attr(n, "rel").unwrap_or("").to_ascii_lowercase();
                 let sheet = rel.split_ascii_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate");
                 // rel=preload as=style: betikle etkinleşir
-                let preload = rel == "preload" && doc.attr(n, "as").is_some_and(|a| a.eq_ignore_ascii_case("style")) && doc.attr(n, "onload").is_some();
+                let preload = !doc.scripted && rel == "preload" && doc.attr(n, "as").is_some_and(|a| a.eq_ignore_ascii_case("style")) && doc.attr(n, "onload").is_some();
                 if (sheet || preload)
                     && let Some(h) = doc.attr(n, "href").filter(|h| !h.trim().is_empty())
                 {
@@ -1346,6 +1349,7 @@ pub fn sources(doc: &Document, media: &Media) -> Vec<Source> {
             _ => {}
         }
     }
+    out.extend(doc.rules.get(&super::html::DOCUMENT).map(|r| Source::Inline(r.clone())));
     out
 }
 

@@ -46,6 +46,8 @@ pub trait Host {
     }
 }
 
+pub type ExoticGet = fn(&mut Vm, u32, u32, Key) -> Option<Value>;
+
 pub struct Args {
     pub this: Value,
     pub args: Vec<Value>,
@@ -177,6 +179,10 @@ pub struct Vm {
     pub user: Option<Rc<dyn core::any::Any>>,
     /// Ev sahibinin elinde tuttuğu değerler
     pub roots: Vec<Value>,
+    /// Çöp toplama sırasında: (yaşatılacakları işaretler, ölenleri unutur)
+    pub host_gc: Option<(fn(&mut Marker, &dyn core::any::Any), fn(&Heap, &dyn core::any::Any))>,
+    /// `EXOTIC` nesneler: (özelliğin değeri, sayısal özelliklerin sayısı)
+    pub exotic: Option<(ExoticGet, fn(&mut Vm, u32, u32) -> usize)>,
     root_free: Vec<usize>,
     /// Durduruldu: hiçbir `catch` yakalayamaz
     pub killed: bool,
@@ -217,6 +223,8 @@ impl Vm {
             user: None,
             intl: None,
             roots: Vec::new(),
+            host_gc: None,
+            exotic: None,
             root_free: Vec::new(),
             killed: false,
             fuel: FUEL,
@@ -290,7 +298,14 @@ impl Vm {
                 m.opt(k.promise);
             }
             self.imports.iter().for_each(|i| m.obj(i.promise));
+        }, |m| {
+            if let (Some(h), Some(u)) = (&self.host_gc, &self.user) {
+                (h.0)(m, &**u);
+            }
         });
+        if let (Some(h), Some(u)) = (&self.host_gc, &self.user) {
+            (h.1)(&heap, &**u);
+        }
         self.gc_at = (heap.live_bytes / 2).max(8 << 20);
         self.heap = heap;
     }
@@ -2178,6 +2193,7 @@ impl Vm {
                 if ob.lazy
                     || !matches!(ob.kind, Kind::Plain | Kind::Function(_) | Kind::Host(..) | Kind::Native { .. } | Kind::Map(_) | Kind::Set(_) | Kind::Error)
                         && !(matches!(ob.kind, Kind::Array(_)) && n != a::LENGTH)
+                    || ob.kind.exotic().is_some()
                 {
                     break;
                 }
@@ -2189,8 +2205,9 @@ impl Vm {
                 }
                 if let Some(i) = ob.props.find(k) {
                     let e = ob.props.at(i).expect("bulundu");
-                    if matches!(e.value, Value::Pair(..)) {
-                        break;
+                    if let Some((get, _)) = e.accessor() {
+                        let Some(g) = get else { return Ok(Value::Undefined) };
+                        return self.call(&g.into(), v.clone(), &[]);
                     }
                     if i < 65536 {
                         hint.set(i as u16);

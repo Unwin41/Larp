@@ -29,6 +29,6 @@ pub mod str;
 mod unicode;
 pub mod vm;
 
-pub use heap::{Key, Kind, Obj, Value};
+pub use heap::{Heap, Key, Kind, Marker, Obj, Value};
 pub use str::JsStr;
 pub use vm::{Args, Host, Res, Vm};

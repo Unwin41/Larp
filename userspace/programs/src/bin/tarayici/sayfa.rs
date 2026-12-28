@@ -318,7 +318,7 @@ impl Doc {
         let t = &self.tree;
         let n = (0..t.nodes.len()).find(|&n| t.attr(n, "id") == Some(name)).or_else(|| (0..t.nodes.len()).find(|&n| t.tag(n) == "a" && t.attr(n, "name") == Some(name)))?;
         // Kutusu olmayan boş çıpa: sonraki kutulu düğüm
-        self.page.places.get(&n).or_else(|| self.page.places.range(n..).next().map(|p| p.1)).map(|p| p.1)
+        self.page.places.get(&n).or_else(|| self.page.places.range(n..).next().map(|p| p.1)).map(|p| p.r.y)
     }
 
     pub fn is_internal(&self) -> bool {

@@ -6,7 +6,7 @@ mod array;
 mod binary;
 mod collections;
 mod date;
-mod json;
+pub mod json;
 mod math;
 mod text;
 

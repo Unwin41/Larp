@@ -195,7 +195,7 @@ impl Pseudo {
                 _ => false,
             }),
             Pseudo::Link => matches!(tag(t.doc, n), "a" | "area") && attr(t.doc, n, "href").is_some(),
-            Pseudo::Checked => attr(t.doc, n, "checked").is_some() || attr(t.doc, n, "selected").is_some(),
+            Pseudo::Checked => matches!(tag(t.doc, n), "input" | "option") && t.doc.is_checked(n),
             Pseudo::Disabled => attr(t.doc, n, "disabled").is_some(),
             Pseudo::Enabled => matches!(tag(t.doc, n), "input" | "button" | "select" | "textarea") && attr(t.doc, n, "disabled").is_none(),
             Pseudo::Never => false,
@@ -344,6 +344,11 @@ pub fn split_top(s: &str, sep: u8) -> Vec<&str> {
 /// Virgüllü seçici listesi; tanınmayanlar atlanır.
 pub fn parse_list(s: &str) -> Vec<Selector> {
     split_top(s, b',').into_iter().filter_map(parse).collect()
+}
+
+/// Betikler için: tanınmayan tek seçici bile listeyi geçersiz kılar.
+pub fn parse_strict(s: &str) -> Option<Vec<Selector>> {
+    split_top(s, b',').into_iter().map(parse).collect()
 }
 
 struct Parser<'a> {

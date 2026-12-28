@@ -273,6 +273,7 @@ impl View<'_> {
                 }
             }
             Item::Image { url, loaded, style: s } => self.image(c, r, url, *loaded, s, alpha, pics),
+            Item::Ghost => {}
             Item::Gauge { value, style: s } => {
                 let own = radii(s, r, z);
                 let rad = if s.plain || own != [0.0; 4] { own } else { [r.h as f32 / 2.0; 4] };

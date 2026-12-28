@@ -51,7 +51,8 @@ pub enum Inl {
     /// `first`: öğenin gerçek başı (bölünmüş devamı değil)
     Open { style: Rc<Style>, node: NodeId, target: Option<Target>, first: bool },
     Close { style: Rc<Style>, last: bool },
-    Text { style: Rc<Style>, text: String, deco: Deco, target: Option<Target> },
+    /// `node`: yazıyı içeren öğe
+    Text { style: Rc<Style>, text: String, deco: Deco, target: Option<Target>, node: NodeId },
     Atom(Block),
     Float(Block),
     Abs(Block),
@@ -155,6 +156,8 @@ struct Builder<'a> {
     /// (sıradaki numara, adım)
     lists: Vec<(i64, i64)>,
     turkish: bool,
+    /// İçi işlenen öğe
+    at: NodeId,
 }
 
 fn blank(s: &str) -> bool {
@@ -239,9 +242,11 @@ impl Builder<'_> {
     fn children(&mut self, n: NodeId, style: &Rc<Style>, ctx: Ctx, parent: &Rc<Style>, sink: &mut Sink) {
         self.generated(n, false, ctx, parent, sink);
         let doc = self.i.doc;
+        let up = core::mem::replace(&mut self.at, n);
         for &c in doc.children(n) {
             self.node(c, style, ctx, parent, sink);
         }
+        self.at = up;
         self.generated(n, true, ctx, parent, sink);
     }
 
@@ -307,7 +312,7 @@ impl Builder<'_> {
                 o
             }
         };
-        sink.run.push(Inl::Text { style: s.clone(), text, deco: ctx.deco, target: ctx.target });
+        sink.run.push(Inl::Text { style: s.clone(), text, deco: ctx.deco, target: ctx.target, node: self.at });
     }
 
     fn link(&mut self, href: &str) -> Option<Target> {
@@ -850,6 +855,7 @@ pub fn build(i: &Input) -> Tree {
         fields: i.fields.iter().enumerate().map(|(k, f)| (f.node, k as u32)).collect(),
         lists: Vec::new(),
         turkish: i.doc.lang().is_none_or(|l| l.to_ascii_lowercase().starts_with("tr")),
+        at: 0,
     };
     let ctx = Ctx { target: None, deco: Deco::default() };
     let body = i.styles.nodes[0].clone().and_then(|s| b.element(0, s, ctx));

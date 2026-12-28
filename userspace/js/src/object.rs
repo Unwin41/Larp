@@ -173,6 +173,14 @@ impl Vm {
                     return self.typed_get(o, i).and_then(|v| entry(k, v, ALL));
                 }
             }
+            &Kind::Host(c, i) if c >= EXOTIC => {
+                if let Some((get, _)) = self.exotic
+                    && let Some(v) = get(self, c, i, k)
+                {
+                    return entry(k, v, ALL);
+                }
+                return self.heap.get(o).props.get(k).cloned();
+            }
             Kind::Namespace(v) => {
                 if let Some(n) = k.as_atom() {
                     return v.iter().find(|x| x.0 == n).and_then(|x| entry(k, self.heap.cell_get(x.1).clone(), W | EN));
@@ -893,8 +901,12 @@ impl Vm {
             return self.proxy_keys(o);
         }
         self.settle(o);
+        let shown = match (self.heap.get(o).kind.exotic(), self.exotic) {
+            (Some((c, i)), Some((_, len))) => len(self, c, i),
+            _ => 0,
+        };
         let ob = self.heap.get(o);
-        let mut ints: Vec<Key> = Vec::new();
+        let mut ints: Vec<Key> = (0..shown as u32).map(Key::int).collect();
         let mut names = Vec::new();
         match &ob.kind {
             Kind::Array(ar) => {
@@ -972,7 +984,7 @@ impl Vm {
     pub fn enumerable_keys(&mut self, o: Obj) -> Res<Vec<Key>> {
         let mut v = self.own_keys(o)?;
         v.retain(|k| k.as_sym().is_none());
-        let simple = matches!(self.heap.get(o).kind, Kind::Plain | Kind::Host(..));
+        let simple = matches!(self.heap.get(o).kind, Kind::Plain | Kind::Host(..)) && self.heap.get(o).kind.exotic().is_none();
         let mut out = Vec::with_capacity(v.len());
         for k in v {
             let e = if simple { self.heap.get(o).props.get(k).map(|e| e.flags) } else { self.get_own(o, k)?.map(|e| e.flags) };

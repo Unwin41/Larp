@@ -112,3 +112,5 @@ mod aml_tests;
 mod tcp_tests;
 #[cfg(test)]
 mod js_tests;
+#[cfg(test)]
+mod betik_tests;

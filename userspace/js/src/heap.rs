@@ -611,9 +611,19 @@ pub enum Kind {
     ForIn(Obj, Vec<Key>, usize),
     /// Modül adalanı: ad → hücre
     Namespace(Vec<(u32, u32)>),
-    /// Ev sahibinin nesnesi (sınıf, numara)
+    /// Ev sahibinin nesnesi (sınıf, numara). Sınıf [`EXOTIC`] ya da büyükse
+    /// özellikleri `Vm::exotic` verir.
     Host(u32, u32),
 }
+
+impl Kind {
+    /// `EXOTIC` ev sahibi nesnesiyse (sınıf, numara)
+    pub fn exotic(&self) -> Option<(u32, u32)> {
+        if let Kind::Host(c, i) = self { (*c >= EXOTIC).then_some((*c, *i)) } else { None }
+    }
+}
+
+pub const EXOTIC: u32 = 1 << 16;
 
 pub struct Object {
     pub proto: Option<Obj>,
@@ -686,12 +696,19 @@ impl Heap {
         self.cells[c as usize] = v;
     }
 
+    /// Son toplamadan sağ çıktı mı (yeni nesne ayrılmadan sorulmalıdır)
+    pub fn is_live(&self, o: Obj) -> bool {
+        self.list.get(o.0 as usize).is_some_and(|x| x.is_some())
+    }
+
     pub fn count(&self) -> usize {
         self.list.len() - self.free.len()
     }
 
     /// Kökleri `roots` bildirir; ulaşılamayanlar silinir.
-    pub fn collect(&mut self, roots: impl FnOnce(&mut Marker)) {
+    /// `more`: kökler işaretlendikten sonra, yeni bir şey işaretlemez olana dek
+    /// yinelenir; yaşayanlara bakıp başka nesneleri de yaşatabilir.
+    pub fn collect(&mut self, roots: impl FnOnce(&mut Marker), more: impl Fn(&mut Marker)) {
         let mut marks = core::mem::take(&mut self.marks);
         marks.clear();
         marks.resize(self.list.len(), false);
@@ -704,6 +721,7 @@ impl Heap {
         // Zayıf tablolar: anahtarı yaşayan girdinin değeri de yaşar
         loop {
             let before = m.work.len();
+            more(&mut m);
             for i in 0..m.weak.len() {
                 if let Kind::WeakMap(t) = &m.heap.get(m.weak[i]).kind {
                     for (k, v) in &t.list {
@@ -796,6 +814,10 @@ impl Marker<'_> {
 
     pub fn opt(&mut self, o: Option<Obj>) {
         o.into_iter().for_each(|o| self.obj(o));
+    }
+
+    pub fn is_marked(&self, o: Obj) -> bool {
+        self.marks[o.0 as usize]
     }
 
     pub fn cell(&mut self, c: u32) {

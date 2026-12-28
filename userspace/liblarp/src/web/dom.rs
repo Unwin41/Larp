@@ -16,8 +16,7 @@ impl Document {
     }
 
     fn push(&mut self, kind: Kind) -> NodeId {
-        self.nodes.push(Node { parent: NONE, children: Vec::new(), kind });
-        self.nodes.len() - 1
+        self.add(Node { parent: NONE, children: Vec::new(), kind })
     }
 
     /// Ağaca bağlı olmayan yeni düğüm
@@ -139,14 +138,26 @@ impl Document {
         }
     }
 
-    pub fn copy(&mut self, n: NodeId, deep: bool) -> NodeId {
+    /// Alanların o anki değerleri de kopyalanır.
+    fn twin(&mut self, n: NodeId) -> NodeId {
         let c = self.create(self.nodes[n].kind.clone());
+        if let Some(v) = self.values.get(&n).cloned() {
+            self.values.insert(c, v);
+        }
+        if let Some(&v) = self.checks.get(&n) {
+            self.checks.insert(c, v);
+        }
+        c
+    }
+
+    pub fn copy(&mut self, n: NodeId, deep: bool) -> NodeId {
+        let c = self.twin(n);
         if deep {
             // Yığın: (kaynak, hedef)
             let mut todo = alloc::vec![(n, c)];
             while let Some((from, to)) = todo.pop() {
                 for k in self.nodes[from].children.clone() {
-                    let nk = self.create(self.nodes[k].kind.clone());
+                    let nk = self.twin(k);
                     self.nodes[nk].parent = to;
                     self.nodes[to].children.push(nk);
                     todo.push((k, nk));
@@ -264,9 +275,9 @@ impl Document {
         }
     }
 
-    /// `alive` olmayan kopuk ağaçların içeriğini bırakır; numaralar kullanılmaz
-    /// ama belleği geri verilir. Döndürdüğü: boşalan düğüm sayısı.
-    pub fn free(&mut self, alive: &dyn Fn(NodeId) -> bool) -> usize {
+    /// `alive` olmayan kopuk ağaçları siler; numaraları yeniden kullanılır.
+    /// Döndürdüğü: boşalan düğümler.
+    pub fn free(&mut self, alive: &dyn Fn(NodeId) -> bool) -> Vec<NodeId> {
         let mut keep = alloc::vec![false; self.nodes.len()];
         for n in 0..self.nodes.len() {
             if self.nodes[n].parent == NONE && (n == DOCUMENT || alive(n)) {
@@ -286,15 +297,17 @@ impl Document {
         for n in [BODY, HTML, HEAD] {
             keep[n] = true;
         }
-        let mut gone = 0;
-        for (n, k) in keep.iter().enumerate() {
-            let node = &mut self.nodes[n];
-            if !k && !matches!(&node.kind, Kind::Text(t) if t.capacity() == 0) {
-                *node = Node { parent: NONE, children: Vec::new(), kind: Kind::Text(String::new()) };
-                self.contents.remove(&n);
-                gone += 1;
-            }
+        // Zaten boş olanlar yeniden sayılmaz
+        self.spare.iter().for_each(|&n| keep[n] = true);
+        let gone: Vec<NodeId> = (0..keep.len()).filter(|&n| !keep[n]).collect();
+        for &n in &gone {
+            self.nodes[n] = Node { parent: NONE, children: Vec::new(), kind: Kind::Text(String::new()) };
+            self.contents.remove(&n);
+            self.values.remove(&n);
+            self.checks.remove(&n);
+            self.rules.remove(&n);
         }
+        self.spare.extend(gone.iter().rev());
         gone
     }
 }
