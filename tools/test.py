@@ -192,6 +192,19 @@ class Vm:
             time.sleep(0.1)
         return None
 
+    def boot(self, timeout):
+        """Açılışı bekler. Sistem masaüstüyle açılır; testler kabuğu kullandığı
+        için masaüstünden Ctrl+Alt+Backspace ile çıkılır."""
+        end = time.time() + timeout
+        if self.wait_for(r"/bin/init başlatıldı", timeout) is None:
+            return None
+        while time.time() < end:
+            m = self.wait_for(r"larp@larp", 5)
+            if m or self.proc.poll() is not None:
+                return m
+            self.keys("ctrl-alt-backspace")
+        return None
+
     def type(self, s):
         for ch in s.encode():
             self.ser.send(bytes([ch]))
@@ -479,7 +492,7 @@ def install_larp(vm):
 def boot_installed(img, work, bios=False, cpu="max"):
     os.makedirs(work, exist_ok=True)
     vm = Vm(None, work, bios=bios, boot_disk=img, cpu=cpu)
-    if not vm.wait_for(r"larp@larp", 120):
+    if not vm.boot(120):
         vm.proc.kill()
         raise Fail("kurulu diskten açılmadı:\n" + vm.text()[-2000:])
     time.sleep(1)
@@ -612,7 +625,7 @@ def t_random_not_ready(vm):
     poor = Vm(vm.iso, work, smp=1,
               cpu="max,rdrand=off,rdseed=off,x2apic=off,tsc-deadline=off", extra=["-accel", "tcg", "-icount", "shift=4"])
     try:
-        expect(poor.wait_for(r"larp@larp", 240) is not None, "entropisiz makine açılmadı")
+        expect(poor.boot(240) is not None, "entropisiz makine açılmadı")
         time.sleep(1)
         poor.run("keymap us")
         expect("üreteç henüz hazır değil" in poor.text(), "üreteç entropisiz makinede hazır oldu")
@@ -1904,36 +1917,6 @@ def t_clock(vm):
     ok_run(vm, f"rm -f {home}/.config/saat.conf")
 
 
-def t_games(vm):
-    """Oyunlar: menü açılır, Kuyruk oyunu kendi kendine ilerler."""
-    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
-    time.sleep(4)
-    ok_run(vm, "oyunlar & sleep 1; ps", contains=["oyunlar"])
-    time.sleep(2)
-    menu = vm.screenshot(os.path.join(vm.work, "oy_0.ppm"))
-    vm.keys("right")
-    vm.keys("ret")
-    time.sleep(1.5)
-    a = vm.screenshot(os.path.join(vm.work, "oy_1.ppm"))
-    # Üst panel (saat, işlemci yüzdesi) kendiliğinden değişir; yalnızca altı karşılaştırılır.
-    below = lambda img: img[2][40 * img[0] * 3:]
-    expect(below(a) != below(menu), "Kuyruk oyunu açılmadı")
-    # Oyun ilk yön tuşunu bekler; sonra tuşa basılmadan ilerlemeli.
-    vm.keys("down")
-    time.sleep(0.4)
-    b = vm.screenshot(os.path.join(vm.work, "oy_2.ppm"))
-    expect(below(b) != below(a), "Kuyruk oyunu yön tuşuyla başlamadı")
-    time.sleep(0.5)
-    c = vm.screenshot(os.path.join(vm.work, "oy_2b.ppm"))
-    expect(below(c) != below(b), "Kuyruk oyunu ilerlemiyor")
-    vm.keys("esc")
-    time.sleep(1)
-    back = vm.screenshot(os.path.join(vm.work, "oy_3.ppm"))
-    expect(below(back) != below(c), "Esc menüye dönmedi")
-    vm.keys("ctrl-alt-backspace")
-    time.sleep(3)
-
-
 def t_doom(vm):
     """DOOM: kayıtlı demo sonuna kadar oynar, konsolda ve masaüstünde açılır,
     tuşlara yanıt verir, kaydeder ve temiz kapanır; ayar aracı açılır."""
@@ -2165,18 +2148,21 @@ def t_sound_file(vm):
     win = rate // 100
     loud = [i for i in range(0, len(s) - win, win) if max(abs(x) for x in s[i:i + win]) > 3000]
     expect(loud, "ses kaydında duyulur ses yok")
-    a = loud[0]
-    seg = s[a:a + rate // 5]
-    zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
-    freq = zc / 2 / (len(seg) / rate)
-    expect(900 < freq < 1100, f"bip frekansı {freq:.0f} Hz (1000 bekleniyordu)")
+
+    def freq_at(i, n):
+        seg = s[i:i + n]
+        return sum(1 for k in range(1, len(seg)) if (seg[k - 1] < 0) != (seg[k] < 0)) / 2 / (len(seg) / rate)
+
+    # Kaydın başında masaüstünün açılış melodisi var; bip 400 ms'lik tek tondur:
+    # başındaki ve sonundaki parçaların ikisi de 1000 Hz olmalı.
+    a = next((i for i in loud if i + rate * 2 // 5 <= len(s)
+              and all(980 < freq_at(i + k * rate // 10, rate // 10) < 1020 for k in range(3))), None)
+    expect(a is not None, "ses kaydında 1000 Hz bip yok")
     if shutil.which("ffmpeg"):
         # Bipten sonraki ilk duyulur bölüm: FLAC'tan çalınan 660 Hz ton
         later = [i for i in loud if i > a + rate // 2]
         expect(later, "FLAC çalınmadı (bipten sonra ses yok)")
-        seg = s[later[0] + rate // 20:later[0] + rate // 20 + rate // 4]
-        zc = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
-        freq = zc / 2 / (len(seg) / rate)
+        freq = freq_at(later[0] + rate // 20, rate // 4)
         expect(620 < freq < 700, f"FLAC tonu {freq:.0f} Hz (660 bekleniyordu)")
 
 
@@ -2187,6 +2173,25 @@ def t_kernel_log(vm):
         expect(pat not in text, f"çekirdek günlüğünde '{pat}' var")
 
 
+def t_boot_desktop(vm):
+    """Açılışta masaüstü kendiliğinden geldi mi; `exit` ile yeniden açılıyor mu?"""
+    mark = "Masaüstüne dönmek için"
+    text = vm.text()
+    expect(mark in text and text.index(mark) < text.index("larp@larp"), "sistem masaüstüyle açılmadı")
+    start = len(vm.text())
+    vm.type("exit\r")
+    closed = vm.wait_for(r"oturum kapandı", 10, start)
+    expect(closed, "exit oturumu kapatmadı")
+    start = closed.end()
+    time.sleep(6)
+    expect("larp@larp" not in vm.text()[start:], "exit sonrası masaüstü yerine kabuk geldi")
+    img = vm.screenshot(os.path.join(vm.work, "ac_masa.ppm"))
+    expect(len(set(img[2][i:i + 3] for i in range(0, len(img[2]), 3 * 997))) > 50, "ekranda masaüstü yok")
+    vm.keys("ctrl-alt-backspace")
+    expect(vm.wait_for(r"larp@larp", 30, start) is not None, "masaüstünden kabuğa dönülmedi")
+    vm.run("keymap us")
+
+
 def t_swap(vm):
     """Takas: 192 MiB bellekli ayrı bir makinede takas dosyasıyla 150 MiB'lık
     bellek testi; sonra takas kapatılır (sayfalar geri okunur)."""
@@ -2194,7 +2199,7 @@ def t_swap(vm):
     os.makedirs(work, exist_ok=True)
     small = Vm(vm.iso, work, smp=2, mem="192M")
     try:
-        expect(small.wait_for(r"larp@larp", 120) is not None, "küçük makine açılmadı")
+        expect(small.boot(120) is not None, "küçük makine açılmadı")
         time.sleep(1)
         small.run("keymap us")
         rc, out = run_with_password(small, "su -c 'mkswap -s 96M /mnt/vdb/takas && swapon /mnt/vdb/takas'",
@@ -2272,7 +2277,7 @@ TESTS = [
     ("masaüstü2", t_desktop2),
     ("ayarlar", t_settings),
     ("saat", t_clock),
-    ("oyunlar", t_games),
+    ("açılış-masaüstü", t_boot_desktop),
     ("doom", t_doom),
     ("doom-ağ", t_doom_net),
     ("dosyalar", t_files),
@@ -2303,7 +2308,7 @@ def main():
 
     t0 = time.time()
     vm = Vm(os.path.abspath(a.iso), work, a.bios, a.smp, a.mem)
-    if not vm.wait_for(r"larp@larp", 120):
+    if not vm.boot(120):
         print("Kabuk istemi görünmedi. Seri günlük:", os.path.join(work, "serial.log"))
         vm.proc.kill()
         sys.exit(1)

@@ -5,6 +5,10 @@
 //! /etc/login.conf içinde `otomatik=larp` varsa parola sorulmadan o
 //! kullanıcıyla girilir (canlı sistem için). `login -f ad` (yalnızca kök) de
 //! parolasız giriş yapar.
+//!
+//! Kabuktan önce grafik masaüstü (`masa`) açılır; masaüstünden çıkılınca ya da
+//! açılamazsa kabuğa geçilir. /etc/login.conf içinde `masaustu=hayir` ya da
+//! çekirdek komut satırında `konsol` varsa masaüstü atlanır.
 
 #![no_std]
 #![no_main]
@@ -30,12 +34,38 @@ fn conf(key: &str) -> Option<String> {
     })
 }
 
+const DESKTOP: &str = "/bin/masa";
+
+fn wants_desktop() -> bool {
+    let console = fs::read_to_string("/proc/cmdline").is_ok_and(|s| s.split_whitespace().any(|w| w == "konsol"));
+    !console && conf("masaustu").as_deref() != Some("hayir") && fs::exists(DESKTOP)
+}
+
+/// Masaüstünü çalıştırır, kapanana kadar bekler.
+fn run_desktop() {
+    // Konsoldan (seri hat) gelen Ctrl+C login'i değil masaüstünü kapatsın.
+    let result = Command::new(DESKTOP).spawn().and_then(|child| {
+        tty::set_foreground(child.pid);
+        child.wait()
+    });
+    tty::set_foreground(larp::process::getpid());
+    match result {
+        Ok(0) => println!("\x1b[90mMasaüstüne dönmek için `masa` yazın.\x1b[0m"),
+        Ok(_) => println!("\x1b[33mMasaüstü açılamadı ya da beklenmedik biçimde kapandı; metin konsoluyla devam ediliyor.\x1b[0m"),
+        Err(e) => eprintln!("login: {DESKTOP}: {e}"),
+    }
+}
+
 fn start_session(u: &User) -> i32 {
+    let desktop = wants_desktop();
     if let Err(e) = users::become_user(u) {
         eprintln!("login: {}: kimlik değiştirilemedi: {e}", u.name);
         return 1;
     }
     let _ = env::set_current_dir(&u.home).or_else(|_| env::set_current_dir("/"));
+    if desktop {
+        run_desktop();
+    }
     let shell = if fs::exists(&u.shell) { u.shell.as_str() } else { "/bin/lsh" };
     let e = Command::new(shell).exec();
     eprintln!("login: {shell}: {e}");

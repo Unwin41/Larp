@@ -10,7 +10,7 @@ kernel or framework. The parts that come from elsewhere are listed under
 
 The system's own interface, command help and source comments are in Turkish.
 
-![Larp demo: boot, desktop, compiling C, browser and game](docs/screenshots/larp-demo.gif)
+![Larp demo: boot, desktop, compiling C and browser](docs/screenshots/larp-demo.gif)
 
 ## Try it now
 
@@ -22,8 +22,9 @@ curl -LO https://github.com/Unwin41/Larp/releases/download/v1.1.0/larp-v1.1.0.is
 qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.1.0.iso -nic user,model=e1000e
 ```
 
-When it has started, type `masa` for the graphical desktop, and `keymap us` if
-you have a US keyboard. On Linux, adding `-accel kvm` makes it faster.
+It boots straight into the graphical desktop. If you have a US keyboard, open
+the terminal and type `keymap us`. On Linux, adding `-accel kvm` makes it
+faster. For a text console only, choose "metin konsolu" in the boot menu.
 
 ## DOOM
 
@@ -100,7 +101,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Damage-tracked compositor, anti-aliased drawing, shadowed windows with rounded corners
 - Dragging, resizing, maximize/minimize, Alt+Tab, Alt+F4, Ctrl+Alt+T, start menu, taskbar
 - Applications are separate processes and talk to the desktop through shared memory and local sockets; if one crashes, the desktop keeps running
-- Terminal (VT100), Files, Text Editor, Image Viewer, Music (WAV, FLAC), Clock, Games, Screenshot, Settings, System Monitor, Calculator
+- Terminal (VT100), Files, Text Editor, Image Viewer, Music (WAV, FLAC), Clock, Screenshot, Settings, System Monitor, Calculator
 - Four virtual desktops, window snapping, lock screen, clipboard, drag and drop, notifications (`bildir`)
 - `gui` library: drawing, TrueType text, image decoders (PNG, JPEG, BMP) and widgets
 
@@ -147,7 +148,7 @@ passwords are `larp` (user `larp`) and `larp` (`root`); change them with
 ```sh
 help                        # list commands
 yardim ls                   # manual page of a command
-masa                        # graphical desktop (Ctrl+Alt+Backspace to exit)
+masa                        # back to the desktop from the console (Ctrl+Alt+Backspace to exit)
 larpfetch                   # system summary
 edit notes.txt              # text editor
 ping 10.0.2.2               # network (QEMU gateway)

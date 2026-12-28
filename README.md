@@ -8,7 +8,7 @@ metin editörü ve pencereli bir grafik masaüstü vardır. Hazır bir işletim
 sistemi çekirdeği ya da altyapısı kullanılmaz. Depodaki kodun dışından gelen
 parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde listelidir.
 
-![Larp tanıtımı: açılış, masaüstü, C derleme, tarayıcı ve oyun](docs/screenshots/larp-demo.gif)
+![Larp tanıtımı: açılış, masaüstü, C derleme ve tarayıcı](docs/screenshots/larp-demo.gif)
 
 ## Hemen dene
 
@@ -20,8 +20,9 @@ curl -LO https://github.com/Unwin41/Larp/releases/download/v1.1.0/larp-v1.1.0.is
 qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.1.0.iso -nic user,model=e1000e
 ```
 
-Açılınca grafik masaüstü için `masa` yazın. Linux'ta `-accel kvm` eklemek
-sistemi hızlandırır.
+Grafik masaüstü kendiliğinden açılır. Linux'ta `-accel kvm` eklemek sistemi
+hızlandırır. Yalnızca metin konsolu için önyükleme menüsünden "metin konsolu"nu
+seçin.
 
 ## DOOM
 
@@ -98,7 +99,7 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
 - Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
-- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Oyunlar, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
+- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
 - Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
 - `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, GIF, SVG, BMP) ve bileşenler
 
@@ -146,7 +147,7 @@ değiştirin.
 ```sh
 help                        # komutlar
 yardim ls                   # bir komutun kılavuzu
-masa                        # grafik masaüstü (Ctrl+Alt+Backspace ile çıkış)
+masa                        # konsoldan masaüstüne dön (Ctrl+Alt+Backspace ile çıkış)
 larpfetch                   # sistem özeti
 edit notlar.txt             # metin editörü
 ping 10.0.2.2               # ağ (QEMU ağ geçidi)

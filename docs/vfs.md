@@ -17,7 +17,7 @@ link itself. Following stops with `ELOOP` after 40 links.
 | File system | Location | Notes |
 |---|---|---|
 | ramfs | `fs/ramfs.rs` | Root of the live system, and `/tmp`. File contents are stored in separate pages (`fs/paged.rs`), so sparse files take no space for holes. |
-| initramfs | `fs/tar.rs` | USTAR archives loaded as Limine modules (`initrd.tar`, `oyunlar.tar`). The directory tree is built in ramfs; file contents are read in place. |
+| initramfs | `fs/tar.rs` | USTAR archives loaded as Limine modules (`initrd.tar`, `doom.tar`). The directory tree is built in ramfs; file contents are read in place. |
 | devfs | `fs/devfs.rs` | `/dev/tty`, `/dev/console`, `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/input`, `/dev/dsp`, and disks and partitions |
 | procfs | `fs/procfs.rs` | Read-only files generated on demand (`/proc/net`, `/proc/tasks`, ...) |
 | FAT32 | `fs/fat.rs` | Read/write, long names (`fs/fatname.rs`), directories, rename, truncate |

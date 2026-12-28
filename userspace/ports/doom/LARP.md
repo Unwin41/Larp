@@ -34,7 +34,7 @@ Crispy Doom normalde SDL2 kullanır. Larp'ta SDL yoktur; onun yerine:
 - `w_file_larp.c`: WAD okuma.
 
 `doom`, `doom-ayar` ve oyun dosyaları ISO'da ayrı bir arşivdedir
-(`oyunlar.tar`); açılış menüsündeki "az bellek" seçeneği onu yüklemez.
+(`doom.tar`); açılış menüsündeki "az bellek" seçeneği onu yüklemez.
 
 Müzik, kaynakla gelen OPL (Yamaha YMF262) öykünmesiyle çalınır. Ağ oyunu Larp'ın
 UDP soketlerini kullanır.

@@ -5,7 +5,7 @@ KULLANIM
     masa
 
 AÇIKLAMA
-    Grafik masaüstünü başlatır: pencereler, üst panel (saat, ses, ağ, pil),
+    Grafik masaüstünü başlatır (açılışta kendiliğinden açılır): pencereler, üst panel (saat, ses, ağ, pil),
     başlat menüsü, masaüstü simgeleri ve bildirimler.
 
     Her uygulama ayrı bir süreçtir. Uygulamalar "masa" adlı yerel sokete

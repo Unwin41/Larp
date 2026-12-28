@@ -38,7 +38,7 @@ pub const ACCENT: u32 = 0x7aa2f7;
 pub const ACCENT_STRONG: u32 = 0x3d63c4;
 pub const ACCENT_HOVER: u32 = 0x4a70d1;
 
-/// İçerikte ikinci renk (oyunlar, takvim, ses çubukları); kabukta kullanılmaz
+/// İçerikte ikinci renk (takvim, ses çubukları); kabukta kullanılmaz
 pub const ACCENT_2: u32 = 0xbb9af7;
 
 // Anlamsal ve ikon renkleri (yalnızca içerikte)

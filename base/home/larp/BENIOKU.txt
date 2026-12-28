@@ -15,7 +15,7 @@ Bazı komutlar:
   nc, httpd, netstat           TCP: bağlantı, dosya sunucusu, bağlantı listesi
   play dosya.wav, beep, volume ses (Intel HDA)
   larpfetch, date, calc        diğer
-  masa                         grafik masaüstü
+  masa                         metin konsolundan grafik masaüstüne dön
   doom                         DOOM (kılavuz: yardim doom)
   shutdown, reboot             güç
 

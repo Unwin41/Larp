@@ -181,7 +181,7 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 20] = [
+const MENU: [MenuItem; 19] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Globe, "Tarayıcı", AppKind::Browser),
@@ -190,7 +190,6 @@ const MENU: [MenuItem; 20] = [
     MenuItem::Launch(Icon::Music, "Müzik Çalar", AppKind::Music),
     MenuItem::Launch(Icon::Clock, "Saat ve Takvim", AppKind::Clock),
     MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
-    MenuItem::Launch(Icon::Games, "Oyunlar", AppKind::Games),
     MenuItem::Launch(Icon::Doom, "DOOM", AppKind::Doom),
     MenuItem::Launch(Icon::Screenshot, "Ekran Görüntüsü", AppKind::Screenshot),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),

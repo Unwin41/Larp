@@ -9,8 +9,13 @@ AÇIKLAMA
     init tarafından çalıştırılır. /etc/login.conf içinde `otomatik=larp`
     varsa parola sorulmadan o kullanıcıyla girilir (canlı sistem).
 
+    Girişten sonra grafik masaüstü (masa) açılır. Masaüstünden çıkılınca
+    kabuk gelir; kabuktan çıkılınca (exit) masaüstü yeniden açılır.
+    Masaüstü istemiyorsanız /etc/login.conf içine `masaustu=hayir` yazın
+    ya da önyükleme menüsünden "metin konsolu"nu seçin.
+
 SEÇENEKLER
     -f ad    (yalnızca kök) parolasız giriş
 
 BAKINIZ
-    su, passwd, init
+    su, passwd, init, masa

@@ -100,13 +100,12 @@ pub enum AppKind {
     Clock,
     Images,
     Screenshot,
-    Games,
     Browser,
     Doom,
 }
 
 impl AppKind {
-    pub const ALL: [AppKind; 14] = [
+    pub const ALL: [AppKind; 13] = [
         AppKind::Terminal,
         AppKind::Files,
         AppKind::Monitor,
@@ -118,7 +117,6 @@ impl AppKind {
         AppKind::Clock,
         AppKind::Images,
         AppKind::Screenshot,
-        AppKind::Games,
         AppKind::Browser,
         AppKind::Doom,
     ];
@@ -137,7 +135,6 @@ impl AppKind {
             AppKind::Clock => "saat",
             AppKind::Images => "resim",
             AppKind::Screenshot => "ekrangoruntusu",
-            AppKind::Games => "oyunlar",
             AppKind::Browser => "tarayici",
             AppKind::Doom => "doom",
         }
