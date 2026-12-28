@@ -18,6 +18,8 @@ pub struct Cookie {
     pub host_only: bool,
     pub path: String,
     pub secure: bool,
+    /// Betikler göremez
+    pub http_only: bool,
     /// Unix zamanı; None: oturum çerezi
     pub expires: Option<u64>,
 }
@@ -96,6 +98,15 @@ pub fn parse_date(s: &str) -> Option<u64> {
 impl Jar {
     /// Bir `Set-Cookie` başlığını işler.
     pub fn set(&mut self, url: &Url, header: &str, now: u64) {
+        self.put(url, header, now, false);
+    }
+
+    /// `document.cookie = …`: betikler gizli çerezleri yazamaz.
+    pub fn set_by_script(&mut self, url: &Url, line: &str, now: u64) {
+        self.put(url, line, now, true);
+    }
+
+    fn put(&mut self, url: &Url, header: &str, now: u64, script: bool) {
         if header.len() > MAX_SIZE || header.chars().any(|c| c.is_control() && c != '\t') {
             return;
         }
@@ -109,7 +120,7 @@ impl Jar {
             Some(i) if i > 0 => &url.path[..i],
             _ => "/",
         };
-        let mut c = Cookie { name: name.to_string(), value: value.to_string(), domain: url.host.clone(), host_only: true, path: dir.to_string(), secure: false, expires: None };
+        let mut c = Cookie { name: name.to_string(), value: value.to_string(), domain: url.host.clone(), host_only: true, path: dir.to_string(), secure: false, http_only: false, expires: None };
         let mut max_age = None;
         for a in parts {
             let (k, v) = a.split_once('=').map(|(k, v)| (k.trim(), v.trim())).unwrap_or((a.trim(), ""));
@@ -128,6 +139,7 @@ impl Jar {
                 "path" if v.starts_with('/') => c.path = v.to_string(),
                 "path" => c.path = dir.to_string(),
                 "secure" => c.secure = true,
+                "httponly" => c.http_only = true,
                 "expires" => c.expires = parse_date(v).or(c.expires),
                 "max-age" => max_age = v.parse::<i64>().ok(),
                 _ => {}
@@ -141,6 +153,9 @@ impl Jar {
             return;
         }
         let same = |o: &Cookie| o.name == c.name && o.domain == c.domain && o.path == c.path;
+        if script && (c.http_only || self.cookies.iter().any(|o| same(o) && o.http_only)) {
+            return;
+        }
         if url.scheme != "https" && self.cookies.iter().any(|o| same(o) && o.secure) {
             return;
         }
@@ -161,10 +176,20 @@ impl Jar {
 
     /// İstekte gönderilecek `Cookie` başlığının değeri
     pub fn header(&self, url: &Url, now: u64) -> Option<String> {
+        self.list(url, now, false)
+    }
+
+    /// `document.cookie`
+    pub fn visible(&self, url: &Url, now: u64) -> String {
+        self.list(url, now, true).unwrap_or_default()
+    }
+
+    fn list(&self, url: &Url, now: u64, script: bool) -> Option<String> {
         let mut v: Vec<&Cookie> = self
             .cookies
             .iter()
             .filter(|c| if c.host_only { url.host == c.domain } else { domain_match(&url.host, &c.domain) })
+            .filter(|c| !(script && c.http_only))
             .filter(|c| path_match(&url.path, &c.path) && (!c.secure || url.scheme == "https") && c.expires.is_none_or(|e| e > now))
             .collect();
         v.sort_by_key(|c| core::cmp::Reverse(c.path.len()));

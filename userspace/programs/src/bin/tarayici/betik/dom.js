@@ -1159,8 +1159,8 @@
     select() { this.setSelectionRange(0, this.value.length); fire(this, "select", { bubbles: true }); },
     setSelectionRange(a, b, dir) { if (!this[S]) hide(this, S, {}); const n = this.value.length; a = Math.min(a ?? 0, n); b = Math.min(b ?? 0, n); this[S].range = [Math.min(a, b), b, dir ?? "none"]; if (N.focused() === this) N.ask("select", this, this[S].range[0], b); },
     setRangeText(t, a = this.selectionStart, b = this.selectionEnd) { const v = this.value; this.value = v.slice(0, a) + t + v.slice(b); },
-    get selectionStart() { return this[S]?.range?.[0] ?? this.value.length; }, set selectionStart(v) { this.setSelectionRange(v, Math.max(v, this.selectionEnd)); },
-    get selectionEnd() { return this[S]?.range?.[1] ?? this.value.length; }, set selectionEnd(v) { this.setSelectionRange(Math.min(v, this.selectionStart), v); },
+    get selectionStart() { return N.caret(this)?.[0] ?? this[S]?.range?.[0] ?? this.value.length; }, set selectionStart(v) { this.setSelectionRange(v, Math.max(v, this.selectionEnd)); },
+    get selectionEnd() { return N.caret(this)?.[1] ?? this[S]?.range?.[1] ?? this.value.length; }, set selectionEnd(v) { this.setSelectionRange(Math.min(v, this.selectionStart), v); },
     get selectionDirection() { return this[S]?.range?.[2] ?? "none"; }, set selectionDirection(v) { },
   };
   const TYPESET = new Set(["hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time", "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button"]);
@@ -2150,7 +2150,8 @@
     },
     fetched(id, ...rest) { const f = requests.get(id); requests.delete(id); f?.(...rest); },
     tell(n, type) { fire(n, type); },
-    ready() { fire(document, "readystatechange"); fire(document, "DOMContentLoaded", { bubbles: true }); },
+    read() { fire(document, "readystatechange"); },
+    ready() { fire(document, "DOMContentLoaded", { bubbles: true }); },
     loaded() { fire(document, "readystatechange"); fire(G, "load"); fire(G, "pageshow", {}, PageTransitionEvent); },
     unload() { fire(document, "visibilitychange", { bubbles: true }); fire(G, "pagehide", {}, PageTransitionEvent); fire(G, "unload"); },
     failed: report,

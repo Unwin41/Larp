@@ -2,8 +2,8 @@
 //!
 //! Sayfaları `larp::web`in CSS motoruyla yerleştirir, `gui::webview` ile
 //! çizer. Sekmeler, geçmiş, yer imleri (`gez` ile ortak), sayfada arama,
-//! form doldurma, metin seçme, yakınlaştırma ve indirme. JavaScript
-//! çalıştırmaz.
+//! form doldurma, metin seçme, yakınlaştırma ve indirme. Sayfaların
+//! JavaScript'i Larp'ın kendi motoruyla ([`betik`], [`canli`]) çalışır.
 //!
 //! Ağ işleri arka plandadır ([`ag`]); yerleşim ve çizim pencere döngüsünde.
 
@@ -13,10 +13,13 @@
 extern crate alloc;
 
 mod ag;
+mod betik;
+mod canli;
 mod cizim;
 mod girdi;
 mod icsayfa;
 mod sayfa;
+mod soru;
 
 use larp::dil;
 use alloc::collections::BTreeMap;
@@ -41,6 +44,8 @@ const BAR_H: i32 = 44;
 const FIND_H: i32 = 44;
 /// Geçmişte belgesi bellekte tutulan komşu sayfa sayısı
 const KEEP_DOCS: usize = 4;
+/// Betikleri çalışan belgeler daha çok yer tutar
+const KEEP_LIVE: usize = 1;
 const MAX_PICTURES: usize = 500;
 /// Stil dosyaları bu süreden uzun gecikirse sayfa stilsiz gösterilir
 const SHEET_WAIT_MS: u64 = 4000;
@@ -62,6 +67,12 @@ struct Entry {
     doc: Option<Doc>,
     /// Kaydırma (ekran pikseli)
     scroll: (i32, i32),
+    /// Belgenin numarası; `pushState` girdileri aynı belgeyi paylaşır
+    doc_id: u64,
+    /// `history.state` (JSON)
+    state: String,
+    /// Sayfanın açtığı uyarı pencereleri
+    dialogs: u32,
 }
 
 struct Load {
@@ -88,11 +99,17 @@ struct Tab {
     born: u64,
     /// Zamanlı yönlendirme
     refresh: Option<(u64, Url)>,
+    /// Sırada çalışacak betik olabilir
+    pump: bool,
+    /// Sayfayı betik değiştirdi: yerleşim beklemez
+    soon: bool,
+    scrolled: bool,
+    session: canli::Areas,
 }
 
 impl Tab {
     fn new() -> Tab {
-        Tab { hist: Vec::new(), pos: 0, load: None, parts: Cancel::default(), status: String::new(), goal: None, stale: false, born: 0, refresh: None }
+        Tab { hist: Vec::new(), pos: 0, load: None, parts: Cancel::default(), status: String::new(), goal: None, stale: false, born: 0, refresh: None, pump: false, soon: false, scrolled: false, session: Default::default() }
     }
 
     fn entry(&self) -> Option<&Entry> {
@@ -199,6 +216,8 @@ struct Browser {
     /// İmlecin son yanıp sönmesi
     blinked: u64,
     last_layout: u64,
+    /// Son yerleşimin süresi
+    layout_cost: u64,
     w: i32,
     h: i32,
     focused: bool,
@@ -211,6 +230,26 @@ struct Browser {
     /// Son çizimdeki seçim, imleç ve alanların özeti
     page_state: String,
     scrolled_only: bool,
+
+    // Betikler
+    calls: BTreeMap<u64, canli::Call>,
+    replies: Vec<(u64, u64, Result<betik::Answer, String>)>,
+    /// İnen resim ve stiller: (belge, adres, başarılı, stil)
+    landed: Vec<(u64, String, bool, bool)>,
+    actions: Vec<Action>,
+    areas: canli::Areas,
+    /// Farenin üstündeki öğe
+    over: Option<larp::web::html::NodeId>,
+    /// Basılan öğe, düğme, çift tıklama
+    pressed: Option<(larp::web::html::NodeId, u8, bool)>,
+    /// Basılı fare düğmeleri (DOM biçiminde)
+    buttons: u32,
+    /// Basılı tutulan tuş
+    down: u16,
+    /// Son karenin zamanı
+    framed: u64,
+    /// Konsolun gösterdiği belge
+    console_doc: u64,
 }
 
 /// `from` sayfasındaki bir bağlantı `to` adresine gidebilir mi
@@ -260,6 +299,7 @@ impl Browser {
             anchor: (0, 0),
             blinked: 0,
             last_layout: 0,
+            layout_cost: 0,
             w: 1,
             h: 1,
             focused: false,
@@ -269,6 +309,17 @@ impl Browser {
             painted: None,
             page_state: String::new(),
             scrolled_only: false,
+            calls: BTreeMap::new(),
+            replies: Vec::new(),
+            landed: Vec::new(),
+            actions: Vec::new(),
+            areas: Default::default(),
+            over: None,
+            pressed: None,
+            buttons: 0,
+            down: 0,
+            framed: 0,
+            console_doc: 0,
         }
     }
 
@@ -324,6 +375,10 @@ impl Browser {
     }
 
     fn close_tab(&mut self, i: usize, ctx: &mut Ctx) {
+        self.leave_page(i);
+        if let Some(id) = self.tabs[i].doc().map(|d| d.id) {
+            self.drop_calls(id);
+        }
         self.tabs[i].stop();
         if let Some(u) = self.tabs[i].entry().map(|e| e.url.clone()).filter(|u| u.scheme != SCHEME) {
             self.closed.push(u);
@@ -352,6 +407,8 @@ impl Browser {
         self.suggest = None;
         self.hint.clear();
         self.drag = Drag::None;
+        self.over = None;
+        self.pressed = None;
         self.show_address();
         self.refind();
         self.tab_mut().stale = true;
@@ -407,15 +464,7 @@ impl Browser {
             && url.fragment.is_some()
             && tab.entry().is_some_and(|e| e.body.is_none() && e.doc.is_some() && e.url.same_document(&url))
         {
-            let e = &mut tab.hist[tab.pos];
-            let doc = e.doc.take();
-            let title = e.title.clone();
-            tab.hist.truncate(tab.pos + 1);
-            tab.hist.push(Entry { title, scroll: tab.hist[tab.pos].scroll, url: url.clone(), body: None, doc });
-            tab.pos += 1;
-            tab.goal = url.fragment.map(Goal::Anchor);
-            self.apply_goal(t);
-            self.show_address();
+            self.go_within(t, url, false);
             return;
         }
         tab.stop();
@@ -437,6 +486,10 @@ impl Browser {
         };
         match name.as_str() {
             "yardim" => icsayfa::help(),
+            "konsol" => {
+                let code = String::from_utf8_lossy(&percent_decode(&arg.strip_prefix("k=").unwrap_or("").replace('+', " "))).into_owned();
+                self.console(Some(code.as_str()).filter(|c| !c.trim().is_empty()))
+            }
             "yerimleri" => icsayfa::bookmark_page(),
             "gecmis" => icsayfa::history(&self.log),
             "indirilenler" => icsayfa::downloads(&self.downloads),
@@ -477,7 +530,7 @@ impl Browser {
     fn show(&mut self, t: usize, raw: Raw, body: Option<(String, Vec<u8>)>, replace: bool, fragment: Option<String>, hops: u32) {
         let id = self.next_doc;
         self.next_doc += 1;
-        let doc = match Doc::load(id, raw, &mut self.store) {
+        let doc = match Doc::load(id, raw, &mut self.store, true) {
             Ok(d) => d,
             Err(raw) => {
                 // Gösterilemeyen tür: kaydet
@@ -504,16 +557,32 @@ impl Browser {
             self.log.push((s, doc.title.clone()));
         }
         let now = time::uptime_ms();
+        self.leave_page(t);
+        if replace {
+            if let Some(id) = self.tabs[t].doc().map(|d| d.id) {
+                self.drop_calls(id);
+            }
+        } else {
+            self.shelve(t);
+        }
         let tab = &mut self.tabs[t];
         tab.stop();
         tab.refresh = doc.refresh.as_ref().filter(|(s, _)| *s > 0).map(|(s, u)| (now + *s as u64 * 1000, u.clone()));
         tab.goal = url.fragment.clone().filter(|_| !replace).map(Goal::Anchor);
-        let mut e = Entry { title: doc.title.clone(), url, body, doc: Some(doc), scroll: (0, 0) };
+        let mut e = Entry { title: doc.title.clone(), url, body, doc: Some(doc), scroll: (0, 0), doc_id: id, state: String::new(), dialogs: 0 };
         if replace && !tab.hist.is_empty() {
             let old = &mut tab.hist[tab.pos];
             e.scroll = old.scroll;
             tab.goal = Some(Goal::Pos(old.scroll.0, old.scroll.1));
+            // Yenilenen belgenin öteki girdileri yenisine bağlanır
+            let same = old.url.same_document(&e.url).then_some(old.doc_id);
+            if same.is_some() {
+                e.state = core::mem::take(&mut old.state);
+            }
             *old = e;
+            for h in tab.hist.iter_mut().filter(|h| Some(h.doc_id) == same) {
+                h.doc_id = id;
+            }
         } else {
             tab.hist.truncate(tab.pos + 1);
             tab.hist.push(e);
@@ -524,12 +593,19 @@ impl Browser {
         // Uzaktaki belgeler bellekten atılır; yeniden üretilemeyenler (POST) tutulur
         let pos = tab.pos;
         for (i, e) in tab.hist.iter_mut().enumerate() {
-            if i.abs_diff(pos) > KEEP_DOCS && e.body.is_none() && e.url.scheme != SCHEME {
+            let keep = if e.doc.as_ref().is_some_and(|d| d.script.is_some()) { KEEP_LIVE } else { KEEP_DOCS };
+            if i.abs_diff(pos) > keep && e.body.is_none() && e.url.scheme != SCHEME {
                 e.doc = None;
             }
         }
+        self.start_script(t);
+        if t == self.cur && !self.addr.focused {
+            self.autofocus();
+        }
         if t == self.cur {
             self.drag = Drag::None;
+            self.over = None;
+            self.pressed = None;
             self.hint.clear();
             self.last_layout = 0;
             self.show_address();
@@ -538,28 +614,78 @@ impl Browser {
         self.dirty = true;
     }
 
+    /// `autofocus` özniteliği olan ilk alana odaklanır.
+    fn autofocus(&mut self) {
+        let Some(d) = self.doc() else { return };
+        if let Some((i, n)) = d.fields.iter().enumerate().find(|(_, f)| d.tree.attr(f.node, "autofocus").is_some() && f.is_editable_text() && !f.disabled).map(|(i, f)| (i, f.value.len())) {
+            self.focus_field(i, n, n);
+        }
+    }
+
     fn travel(&mut self, back: bool) {
-        let t = self.cur;
-        let tab = &mut self.tabs[t];
+        let tab = self.tab();
         let to = if back { tab.pos.checked_sub(1) } else { Some(tab.pos + 1).filter(|&p| p < tab.hist.len()) };
-        let Some(to) = to else { return };
-        self.leave_field();
+        if let Some(to) = to {
+            self.jump(self.cur, to);
+        }
+    }
+
+    /// Geçmişin `to` girdisine gider.
+    fn jump(&mut self, t: usize, to: usize) {
+        if t == self.cur {
+            self.leave_field();
+        }
+        let tab = &mut self.tabs[t];
+        let from = tab.pos;
+        let (a, b) = (&tab.hist[from], &tab.hist[to]);
+        if from == to {
+            return;
+        }
+        let (sx, sy) = b.scroll;
+        // `pushState` ya da çıpa: belge aynıdır, yalnızca adresi değişir
+        if a.doc_id == b.doc_id && a.doc.is_some() {
+            let hash_only = a.url.same_document(&b.url) && a.url != b.url;
+            let (url, state) = (b.url.clone(), b.state.clone());
+            tab.hist[to].doc = tab.hist[from].doc.take();
+            tab.hist[to].dialogs = tab.hist[from].dialogs;
+            tab.pos = to;
+            tab.goal = Some(Goal::Pos(sx, sy));
+            if tab.doc_mut().is_some_and(|d| d.move_to(url.clone())) {
+                tab.stale = true;
+            }
+            self.show_address();
+            self.with_script(t, |s| s.popped(url, state, hash_only));
+            self.apply_goal(t);
+            self.dirty = true;
+            return;
+        }
+        self.leave_page(t);
+        self.shelve(t);
         let tab = &mut self.tabs[t];
         tab.stop();
-        let from = tab.pos;
         tab.pos = to;
-        let (sx, sy) = tab.hist[to].scroll;
         tab.goal = Some(Goal::Pos(sx, sy));
-        let (a, b) = (&tab.hist[from], &tab.hist[to]);
-        if b.doc.is_none() && a.body.is_none() && b.body.is_none() && a.url.same_document(&b.url) {
-            tab.hist[to].doc = tab.hist[from].doc.take();
-        }
         if tab.hist[to].doc.is_none() {
             // Daha önce açılmış girdi: yazılmış adres gibi güvenilir
             let req = Request { url: tab.hist[to].url.clone(), body: tab.hist[to].body.clone() };
             self.open(t, req, None, true);
         }
-        self.tab_changed();
+        if t == self.cur {
+            self.tab_changed();
+        }
+    }
+
+    /// Ayrılınan betikli belge: isteği yarım kalan yeniden kullanılmaz.
+    fn shelve(&mut self, t: usize) {
+        let tab = &mut self.tabs[t];
+        let pos = tab.pos;
+        let Some(id) = tab.doc().filter(|d| d.script.is_some()).map(|d| d.id) else { return };
+        if self.drop_calls(id) || !self.tabs[t].doc().is_some_and(|d| d.script.as_ref().is_some_and(|s| s.done())) {
+            let e = &mut self.tabs[t].hist[pos];
+            if e.body.is_none() {
+                e.doc = None;
+            }
+        }
     }
 
     fn reload(&mut self, sure: bool) {
@@ -686,24 +812,28 @@ impl Browser {
             }
             Event::Sheet(id, r) => {
                 let Some(p) = self.parts.remove(&id) else { return };
+                let ok = r.is_some();
                 if !p.cancel.load(Ordering::Relaxed) {
                     let css = r.map(|(u, css)| larp::web::style::absolute_urls(&css, &u).into());
                     self.store.sheets.insert(p.url.clone(), css);
                 }
-                self.arrived(&p);
+                self.arrived(&p, ok);
             }
+            Event::Answer(id, r) => self.answered(id, r),
             Event::Picture(id, r) => {
                 let Some(p) = self.parts.remove(&id) else { return };
                 if !p.cancel.load(Ordering::Relaxed) {
                     self.store.pictures.insert(p.url.clone(), r.and_then(Into::into));
                 }
-                self.arrived(&p);
+                let ok = self.store.size(&p.url).flatten().is_some();
+                self.arrived(&p, ok);
             }
         }
     }
 
     /// Bu parçayı kullanan sayfalar yeniden yerleştirilecek.
-    fn arrived(&mut self, p: &Part) {
+    fn arrived(&mut self, p: &Part, ok: bool) {
+        self.landed(&p.url, ok, p.sheet);
         for (i, t) in self.tabs.iter_mut().enumerate() {
             let Some(d) = t.doc_mut() else { continue };
             if p.sheet && d.sheets.contains(&p.url) {
@@ -761,7 +891,9 @@ impl Browser {
     fn settle(&mut self) {
         let now = time::uptime_ms();
         let first = self.doc().is_some_and(|d| d.page.draws.is_empty());
-        if self.tab().stale && !(self.waiting() && !first) && now >= self.last_layout + LAYOUT_MS {
+        // Betiğin değiştirdiği sayfa hemen, ama yerleşime zamanın yarısından çoğu gitmeden
+        let wait = if self.tab().soon { (self.layout_cost * 2).min(LAYOUT_MS) } else { LAYOUT_MS };
+        if self.tab().stale && !(self.waiting() && !first) && now >= self.last_layout + wait {
             self.relayout();
         }
     }
@@ -770,14 +902,22 @@ impl Browser {
         let (area, z) = (self.area(), self.zoomed());
         let t = &mut self.tabs[self.cur];
         t.stale = false;
+        t.soon = false;
+        let start = time::uptime_ms();
         let keep = t.doc().map(|d| d.pictures.clone()).unwrap_or_default();
         let Some(d) = t.doc_mut() else { return };
+        let first = !d.laid;
         d.layout((area.w as f32 / z, area.h as f32 / z), z, &self.store);
         self.store.trim(&keep);
         self.request_parts();
         // İstenen adres geçersiz çıktıysa stil beklemesi bitmiş olabilir
         self.apply_goal(self.cur);
         self.last_layout = time::uptime_ms();
+        self.layout_cost = self.last_layout - start;
+        if first {
+            self.first_layout();
+        }
+        self.observe();
         self.refind();
         self.painted = None;
         self.dirty = true;
@@ -797,6 +937,7 @@ impl Browser {
             let to = (x.clamp(0, m.0), y.clamp(0, m.1));
             if e.scroll != to {
                 e.scroll = to;
+                tab.scrolled = true;
                 self.dirty = true;
             }
         }
@@ -845,10 +986,21 @@ impl Browser {
 
     // ───────────────────────────── Formlar ─────────────────────────────
 
-    fn submit(&mut self, form: Option<usize>, button: Option<usize>) {
+    fn submit(&mut self, form: Option<larp::web::html::NodeId>, button: Option<usize>) {
         let Some(id) = form else { return self.say(dil!("Bu düğme bir forma bağlı değil", "This button does not belong to a form")) };
-        let Some(page) = self.tab().entry().map(|e| e.url.clone()) else { return };
-        let Some(d) = self.doc() else { return };
+        let button = button.and_then(|b| Some(self.doc()?.fields.get(b)?.node));
+        if self.scripted(self.cur) && !self.fire("submit", Some(id), &betik::Input { related: button, ..Default::default() }) {
+            return;
+        }
+        self.send(self.cur, id, button);
+    }
+
+    /// Formu olaysız gönderir.
+    fn send(&mut self, t: usize, id: larp::web::html::NodeId, button: Option<larp::web::html::NodeId>) {
+        let Some(page) = self.tabs[t].entry().map(|e| e.url.clone()) else { return };
+        let Some(d) = self.tabs[t].doc() else { return };
+        let form = Some(id);
+        let button = button.and_then(|b| d.field_of(b));
         let Some(s) = larp::web::form::submit(&d.tree, &d.fields, id, button, &d.base, &page) else {
             return self.say(dil!("Formun adresi geçersiz", "The form's address is invalid"));
         };
@@ -859,7 +1011,12 @@ impl Browser {
             self.dirty = true;
             return;
         }
-        self.send_form(s);
+        if t == self.cur {
+            self.send_form(s);
+        } else {
+            let from = self.tabs[t].doc().map(|d| d.url.clone());
+            self.open(t, Request { url: s.url, body: s.body }, from, false);
+        }
     }
 
     fn send_form(&mut self, s: Submission) {
@@ -907,6 +1064,9 @@ impl App for Browser {
         self.tab_mut().stale = true;
         self.last_layout = 0;
         self.settle();
+        if self.doc().is_some_and(|d| d.laid) {
+            self.with_script(self.cur, |s| s.resized());
+        }
         self.dirty = true;
     }
 
@@ -925,27 +1085,44 @@ impl App for Browser {
         self.mods = ev.mods;
         if ev.pressed {
             self.on_key(ev, ctx);
+        } else if self.page_has_keys() {
+            self.key_event(ev);
         }
+        self.flush(ctx);
     }
 
     fn mouse(&mut self, ev: &MouseEv, ctx: &mut Ctx) {
         self.mouse = (ev.x, ev.y);
+        let bit = match ev.button {
+            1 => 1,
+            2 => 2,
+            4 => 4,
+            _ => 0,
+        };
+        match ev.kind {
+            gui::app::MouseKind::Down => self.buttons |= bit,
+            gui::app::MouseKind::Up => self.buttons &= !bit,
+            _ => {}
+        }
         self.on_mouse(ev, ctx);
+        self.flush(ctx);
     }
 
     fn poll_fd(&self) -> Option<usize> {
         Some(self.loader.fd())
     }
 
-    fn readable(&mut self, _ctx: &mut Ctx) {
+    fn readable(&mut self, ctx: &mut Ctx) {
         for e in self.loader.take() {
             self.event(e);
         }
         self.settle();
+        self.flush(ctx);
     }
 
-    fn paste(&mut self, text: &str, _ctx: &mut Ctx) {
+    fn paste(&mut self, text: &str, ctx: &mut Ctx) {
         self.on_paste(text);
+        self.flush(ctx);
     }
 
     fn dropped(&mut self, _x: i32, _y: i32, kind: &str, data: &str, _ctx: &mut Ctx) {
@@ -957,21 +1134,36 @@ impl App for Browser {
     }
 
     fn frame_interval(&self) -> Option<u64> {
-        if self.tab().load.is_some() || self.tab().stale || self.was_waiting {
+        let script = self.script_interval();
+        let tab = self.tab();
+        if tab.soon || tab.pump && !self.waiting() {
+            Some(5)
+        } else if let Some(ms) = script.filter(|ms| *ms < 100) {
+            Some(ms)
+        } else if tab.load.is_some() || tab.stale || self.was_waiting {
             Some(100)
         } else if self.focused && self.doc().is_some_and(|d| d.caret.is_some()) || self.notice.1 != 0 {
-            Some(500)
+            Some(script.unwrap_or(500).min(500))
         } else {
-            None
+            script
         }
     }
 
-    fn frame(&mut self, _ctx: &mut Ctx) {
+    fn frame(&mut self, ctx: &mut Ctx) {
         self.settle();
+        self.run_scripts();
         self.animate();
+        self.flush(ctx);
     }
 
-    fn tick(&mut self, _ctx: &mut Ctx) {
+    fn close_requested(&mut self, ctx: &mut Ctx) {
+        (0..self.tabs.len()).for_each(|t| self.leave_page(t));
+        self.save_areas();
+        ctx.actions.push(Action::Close);
+    }
+
+    fn tick(&mut self, ctx: &mut Ctx) {
+        self.script_tick();
         let now = time::uptime_ms();
         for t in 0..self.tabs.len() {
             if let Some((at, to)) = self.tabs[t].refresh.clone()
@@ -982,12 +1174,26 @@ impl App for Browser {
                 self.open(t, Request { url: to, body: None }, from, false);
             }
         }
+        self.flush(ctx);
     }
 }
 
 larp::main!(main);
 
+/// Betikler iç içe çağrılarda yığını kullanır; sayfaları yalnızca dokunuldukça ayrılır.
+const STACK: usize = 64 << 20;
+
 fn main() -> i32 {
+    if let [_, "--sor", rest @ ..] = env::args() {
+        return soru::run(rest);
+    }
+    match larp::thread::Builder::new().stack_size(STACK).spawn(window) {
+        Ok(t) => t.join(),
+        Err(e) => cli::fail(e),
+    }
+}
+
+fn window() -> i32 {
     let a = cli::parse("c");
     if a.help_requested() {
         cli::usage(dil!("[-c KÖKLER.pem] [ADRES | DOSYA | DİZİN]…\n  Grafik web tarayıcısı; her adres bir sekmede açılır.\n  -c  ek güvenilen kök sertifikalar (PEM)\n  --guvensiz  sertifikaları denetleme (yalnızca deneme için)", "[-c ROOTS.pem] [ADDRESS | FILE | DIRECTORY]…\n  Graphical web browser; each address opens in a tab.\n  -c  extra trusted root certificates (PEM)\n  --guvensiz  do not verify certificates (for testing only)"));

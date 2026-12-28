@@ -16,10 +16,12 @@ use larp::thread::Builder;
 use larp::web::cookie::Jar;
 use larp::web::html::{self, Document};
 use larp::web::{charset, url::Url};
-use larp::webnet::{Fail, Net, Raw, Request, load, sniff};
+use larp::webnet::{Extra, Fail, Net, Raw, Request, load, sniff};
 use larp::{String, ToString, Vec};
 
-const WORKERS: usize = 4;
+use crate::betik::{Answer, Ask};
+
+const WORKERS: usize = 6;
 /// TLS ve resim çözme için yığın
 const STACK: usize = 1 << 20;
 /// Bundan geniş ya da uzun resimler küçültülerek saklanır
@@ -60,12 +62,15 @@ pub enum Kind {
     Page,
     Sheet,
     Picture,
+    /// Betik dosyası ya da `fetch`
+    Data,
 }
 
 struct Job {
     id: u64,
     kind: Kind,
     req: Request,
+    extra: Extra,
     cancel: Cancel,
 }
 
@@ -75,6 +80,7 @@ pub enum Event {
     /// Stil metni; adresler mutlaklaştırılmamıştır
     Sheet(u64, Option<(Url, String)>),
     Picture(u64, Option<Loaded>),
+    Answer(u64, Result<Answer, String>),
 }
 
 struct Shared {
@@ -99,6 +105,7 @@ pub struct Loader {
     shared: Arc<Shared>,
     wake: File,
     next: u64,
+    pub jar: Arc<Mutex<Jar>>,
 }
 
 impl Loader {
@@ -111,7 +118,7 @@ impl Loader {
             let (shared, jar) = (shared.clone(), jar.clone());
             Builder::new().stack_size(STACK).spawn(move || work(&shared, Net::shared(jar, AGENT, insecure, roots))).map_err(err)?;
         }
-        Ok(Loader { shared, wake, next: 1 })
+        Ok(Loader { shared, wake, next: 1, jar })
     }
 
     pub fn fd(&self) -> usize {
@@ -119,13 +126,23 @@ impl Loader {
     }
 
     pub fn start(&mut self, kind: Kind, req: Request, cancel: Cancel) -> u64 {
+        self.queue(kind, req, Extra::default(), cancel)
+    }
+
+    /// Betiğin isteği
+    pub fn ask(&mut self, ask: Ask, cancel: Cancel) -> u64 {
+        let extra = Extra { method: ask.method, headers: ask.headers, cookies: ask.cookies };
+        self.queue(Kind::Data, Request { url: ask.url, body: ask.body.map(|b| (String::new(), b)) }, extra, cancel)
+    }
+
+    fn queue(&mut self, kind: Kind, req: Request, extra: Extra, cancel: Cancel) -> u64 {
         let id = self.next;
         self.next += 1;
-        let job = Job { id, kind, req, cancel };
+        let job = Job { id, kind, req, extra, cancel };
         let mut jobs = self.shared.jobs.lock();
         match kind {
             Kind::Page => jobs.push_front(job),
-            Kind::Sheet => {
+            Kind::Sheet | Kind::Data => {
                 let at = jobs.iter().position(|j| j.kind == Kind::Picture).unwrap_or(jobs.len());
                 jobs.insert(at, job);
             }
@@ -153,7 +170,11 @@ fn work(s: &Shared, mut net: Net) {
             let mut jobs = s.ready.wait_while(s.jobs.lock(), |j| j.is_empty());
             jobs.pop_front()
         };
-        let Some(Job { id, kind, req, cancel }) = job else { continue };
+        let Some(Job { id, kind, req, extra, cancel }) = job else { continue };
+        if kind == Kind::Data {
+            s.send(Event::Answer(id, fetch(&mut net, req, extra, cancel)));
+            continue;
+        }
         let result = if cancel.load(Ordering::Relaxed) {
             Err(Fail::Cancelled)
         } else {
@@ -173,7 +194,25 @@ fn work(s: &Shared, mut net: Net) {
                     (r.url, css)
                 }),
             ),
-            Kind::Picture => Event::Picture(id, good(result).and_then(|r| decode(&r.body))),
+            Kind::Picture | Kind::Data => Event::Picture(id, good(result).and_then(|r| decode(&r.body))),
         });
     }
+}
+
+fn fetch(net: &mut Net, req: Request, extra: Extra, cancel: Cancel) -> Result<Answer, String> {
+    let why = |f| match f {
+        Fail::Cancelled => String::new(),
+        Fail::Message(m) => m,
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(String::new());
+    }
+    if !req.url.is_http() {
+        let r = load(net, req, cancel, &|_| {}).map_err(why)?;
+        let headers = alloc::vec![("content-type".to_string(), r.content_type)];
+        return Ok(Answer { status: 200, reason: "OK".to_string(), url: r.url, headers, body: r.body });
+    }
+    let r = net.exchange(req, extra, cancel, &|_| {}).map_err(why)?;
+    let headers = r.headers.into_iter().filter(|h| !h.0.to_ascii_lowercase().starts_with("set-cookie")).map(|(k, v)| (k.to_ascii_lowercase(), v)).collect();
+    Ok(Answer { status: r.status, reason: r.reason, url: r.url, headers, body: r.body })
 }

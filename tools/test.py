@@ -1466,6 +1466,36 @@ def t_http11(vm):
     ok_run(vm, "kill httpd")
 
 
+# Kendini sınayıp sonuçlarını POST eden sayfa
+BETIK_SAYFASI = """<!doctype html><html lang=tr><meta charset=utf-8><title>Betik</title>
+<style>body{margin:0;font:16px sans-serif} #renk{height:100px;background:#c41256} .dar{width:320px;padding:4px}</style>
+<div id=renk></div><button id=dugme>Bas</button><input id=metin><form id=form action=/gitmemeli><input name=ad><button>Gönder</button></form>
+<div id=kutu class=dar>kutu</div><noscript>BETİKSİZ</noscript><p id=yazi></p>
+<script>window.sira = ['satir']; const rapor = (ad, veri) => fetch('/rapor/' + ad, { method: 'POST', body: JSON.stringify(veri) });</script>
+<script src=/betik/sira.js></script>
+<script defer src=/betik/sonra.js></script>
+<script type=module src=/betik/modul.mjs></script>
+<script>
+sira.push('son');
+const $ = (id) => document.getElementById(id);
+let basma = 0, kare = 0;
+$('dugme').onclick = () => { basma++; $('renk').style.background = '#12c456'; rapor('dugme', { basma, odak: document.activeElement.id }); };
+$('metin').addEventListener('input', (e) => { $('yazi').textContent = e.target.value.toUpperCase(); if (e.target.value === 'abc') rapor('metin', [e.data, e.inputType, $('yazi').innerText]); });
+$('form').addEventListener('submit', (e) => { e.preventDefault(); rapor('form', Object.fromEntries(new FormData(e.target))); history.pushState({ adim: 1 }, '', '/ileri?x=1'); });
+addEventListener('popstate', (e) => rapor('geri', [location.pathname, e.state, confirm('Devam edilsin mi?')]));
+document.addEventListener('keydown', (e) => { if (e.key === 'q' && e.ctrlKey) { e.preventDefault(); rapor('tus', [e.code, e.keyCode]); } });
+requestAnimationFrame(function f() { if (++kare < 5) requestAnimationFrame(f); });
+addEventListener('load', async () => {
+  const j = await (await fetch('/betik/veri.json')).json();
+  await new Promise((r) => setTimeout(r, 300));
+  const eski = localStorage.getItem('ziyaret');
+  localStorage.setItem('ziyaret', +eski + 1);
+  document.cookie = 'betik=1';
+  rapor('acilis', { sira, j, kutu: $('kutu').offsetWidth, stil: getComputedStyle($('kutu')).paddingLeft, cerez: document.cookie, kare, eski, hazir: document.readyState, noscript: document.body.innerText.includes('BETİKSİZ') });
+});
+</script></html>"""
+
+
 class GezSite:
     """gez'in gezdiği küçük site: Türkçe kodlama, gzip, chunked, yönlendirme, çerez, form, resim."""
     def __init__(self, d, tls=None):
@@ -1494,6 +1524,12 @@ class GezSite:
             "/stil/ana.css": ("text/css", b"@import 'renk.css'; body{margin:0} .satir{display:flex;height:100px} .kutu{flex:1} .kutu:last-child{background:url(../kopru.png) center/cover}"),
             "/stil/renk.css": ("text/css", b".kutu:first-child{background:#12c456}"),
             "/giris.html": ("text/html; charset=utf-8", b"<title>Giris</title><form action=/gizli method=post><input type=password name=p><button>Gir</button></form>"),
+            "/betik.html": ("text/html; charset=utf-8", BETIK_SAYFASI.encode()),
+            "/betik/sira.js": ("text/javascript", b"sira.push('dis');"),
+            "/betik/sonra.js": ("text/javascript", b"sira.push('ertelenen:' + document.readyState);"),
+            "/betik/modul.mjs": ("text/javascript", b"import { iki } from './kardes.mjs'; sira.push('modul:' + iki(21)); window.modulBitti = true;"),
+            "/betik/kardes.mjs": ("text/javascript", b"export const iki = (x) => x * 2;"),
+            "/betik/veri.json": ("application/json", '{"ad": "Larp", "sayı": [1, 2, 3]}'.encode()),
             "/daire.svg": ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#c41256'/></svg>"),
         }
 
@@ -1775,6 +1811,68 @@ def t_browser(vm):
         vm.keys("ctrl-alt-backspace")
         time.sleep(3)
     ok_run(vm, "rm -rf ~/.gez ~/arsiv.bin")
+
+
+def t_browser_scripts(vm):
+    """tarayici: sayfa betikleri: sıra, olaylar, fetch, form, geçmiş, depo, uyarı penceresi, konsol."""
+    d = os.path.join(vm.work, "betik")
+    os.makedirs(d, exist_ok=True)
+    site = GezSite(d)
+
+    def report(name, nth=0, timeout=40):
+        end = time.time() + timeout
+        while time.time() < end:
+            got = [r for r in site.requests if r[1] == "/rapor/" + name]
+            if len(got) > nth:
+                return json.loads(got[nth][3])
+            time.sleep(0.1)
+        raise Fail(f"betik raporu gelmedi: {name}: {[r[:2] for r in site.requests]}")
+
+    def same(name, got, want):
+        expect(got == want, f"{name}: {got} (beklenen {want})")
+
+    try:
+        ok_run(vm, "rm -rf ~/.gez; masa & echo MASA=$!", contains=["MASA="])
+        time.sleep(4)
+        ok_run(vm, f"tarayici http://10.0.2.2:{site.port}/betik.html & echo T=$!", contains=["T="])
+        first = {"sira": ["satir", "dis", "son", "ertelenen:interactive", "modul:42"], "j": {"ad": "Larp", "sayı": [1, 2, 3]}, "kutu": 328, "stil": "4px",
+                 "cerez": "betik=1", "kare": 5, "eski": None, "hazir": "complete", "noscript": False}
+        same("açılış", report("acilis"), first)
+        # Klavyeyle düğme, metin alanı ve form
+        vm.keys("tab", "spc")
+        same("düğme", report("dugme"), {"basma": 1, "odak": "dugme"})
+        time.sleep(1)
+        px = vm.screenshot(os.path.join(vm.work, "betik.ppm"))[2]
+        expect(sum(px[i:i + 3] == bytes((0x12, 0xc4, 0x56)) for i in range(0, len(px), 3)) > 50000, "betiğin verdiği renk çizilmedi")
+        vm.keys("tab", "a", "b", "c")
+        same("metin", report("metin"), ["c", "insertText", "ABC"])
+        vm.keys("ctrl-q")
+        same("tuş", report("tus"), ["KeyQ", 81])
+        vm.keys("tab", "x", "y", "ret")
+        same("form", report("form"), {"ad": "xy"})
+        time.sleep(1)
+        vm.keys("esc", "alt-left")
+        time.sleep(3)
+        vm.keys("ret")
+        same("geri", report("geri"), ["/betik.html", None, True])
+        expect(not any(r[1].startswith("/gitmemeli") for r in site.requests), "engellenen form gönderildi")
+        # Yenileme: yerel depo kalır, sayfa baştan çalışır
+        vm.keys("f5")
+        same("yenileme", report("acilis", 1), first | {"eski": "1"})
+        # Konsoldaki ifade sayfada çalışır
+        vm.keys("f12")
+        time.sleep(2)
+        for c in "dugme.click()":
+            vm.keys({".": "dot", "(": "shift-9", ")": "shift-0"}.get(c, c))
+        vm.keys("ret")
+        same("konsol", report("dugme", 1)["basma"], 1)
+        ok_run(vm, "cat ~/.gez/yerel/*", contains=["ziyaret\t2"])
+        expect("tarayici" in ok_run(vm, "ps"), "tarayıcı kapandı")
+    finally:
+        site.close()
+        vm.keys("ctrl-alt-backspace")
+        time.sleep(3)
+    ok_run(vm, "rm -rf ~/.gez")
 
 
 def t_sound(vm):
@@ -2334,6 +2432,7 @@ TESTS = [
     ("doom-ağ", t_doom_net),
     ("dosyalar", t_files),
     ("tarayıcı", t_browser),
+    ("tarayıcı-betik", t_browser_scripts),
     ("terminal-pano", t_term_clip),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),

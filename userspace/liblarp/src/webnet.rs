@@ -134,6 +134,21 @@ pub struct Request {
     pub body: Option<(String, Vec<u8>)>,
 }
 
+/// Sayfa betiklerinin isteklerindeki ayrıntılar
+#[derive(Clone)]
+pub struct Extra {
+    /// Boşsa gövdeye göre GET ya da POST
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub cookies: bool,
+}
+
+impl Default for Extra {
+    fn default() -> Extra {
+        Extra { method: String::new(), headers: Vec::new(), cookies: true }
+    }
+}
+
 pub struct Response {
     /// Yönlendirmelerden sonraki adres
     pub url: Url,
@@ -379,11 +394,21 @@ impl Net {
 
     /// [`Net::fetch`]; `cancel` doğru olunca vazgeçilir.
     pub fn fetch_with(&mut self, req: Request, cancel: Arc<AtomicBool>, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
+        self.exchange(req, Extra::default(), cancel, ui)
+    }
+
+    /// Yöntemi ve başlıkları seçilen istek. Gövdenin türü boşsa başlıklardadır.
+    pub fn exchange(&mut self, req: Request, mut extra: Extra, cancel: Arc<AtomicBool>, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
+        let token = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if !extra.method.is_empty() && !token(&extra.method) {
+            return Err(dil!("geçersiz istek yöntemi", "invalid request method").to_string().into());
+        }
+        extra.headers.retain(|(k, v)| token(k) && !v.chars().any(|c| c.is_control() && c != '\t'));
         *self.ctl.cancelled.borrow_mut() = cancel;
         self.ctl.timed_out.set(false);
         let Request { mut url, mut body } = req;
         for _ in 0..=MAX_REDIRECTS {
-            let r = self.request(&url, body.as_ref(), ui);
+            let r = self.request(&url, body.as_ref(), &extra, ui);
             if r.is_err() {
                 self.pool = None;
             }
@@ -398,6 +423,13 @@ impl Net {
             next.fragment = next.fragment.or(url.fragment.take());
             if r.status == 303 || matches!(r.status, 301 | 302) {
                 body = None;
+                if extra.method != "HEAD" {
+                    extra.method.clear();
+                }
+                extra.headers.retain(|h| !h.0.eq_ignore_ascii_case("content-type"));
+            }
+            if !next.same_origin(&url) {
+                extra.headers.retain(|h| !h.0.eq_ignore_ascii_case("authorization"));
             }
             ui(&dil!(format!("yönlendiriliyor: {next}" => "redirecting: {next}")));
             url = next;
@@ -405,24 +437,39 @@ impl Net {
         Err(dil!("çok fazla yönlendirme", "too many redirects").to_string().into())
     }
 
-    fn request(&mut self, url: &Url, body: Option<&(String, Vec<u8>)>, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
+    fn request(&mut self, url: &Url, body: Option<&(String, Vec<u8>)>, extra: &Extra, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
         let https = url.scheme == "https";
         let key = format!("{}://{}", url.scheme, url.authority());
         // POST yeniden denenemez: boşta kapanmış olabilecek bağlantıya güvenilmez
-        let mut reuse = body.is_none() && self.pool.as_ref().is_some_and(|p| p.key == key);
+        let method = if !extra.method.is_empty() { &extra.method } else if body.is_some() { "POST" } else { "GET" };
+        let mut reuse = matches!(method, "GET" | "HEAD") && self.pool.as_ref().is_some_and(|p| p.key == key);
         let absolute = !https && self.proxy_for(false)?.is_some();
         let target = if absolute { format!("{key}{}", url.target()) } else { url.target() };
         let mut req = format!(
-            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: text/html,application/xhtml+xml,text/plain;q=0.9,image/png,image/jpeg,*/*;q=0.5\r\nAccept-Language: tr,en;q=0.5\r\nAccept-Encoding: gzip, deflate\r\n",
-            if body.is_some() { "POST" } else { "GET" },
+            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept-Encoding: gzip, deflate\r\n",
+            method,
             url.authority(),
             self.agent,
         );
-        if let Some(c) = self.jar.lock().header(url, time::unix_time()) {
+        let fixed = [
+            ("Accept", if extra.method.is_empty() { "text/html,application/xhtml+xml,text/plain;q=0.9,image/png,image/jpeg,*/*;q=0.5" } else { "*/*" }),
+            ("Accept-Language", dil!("tr,en;q=0.5", "en,tr;q=0.5")),
+        ];
+        for (k, v) in fixed.into_iter().filter(|f| !extra.headers.iter().any(|h| h.0.eq_ignore_ascii_case(f.0))).chain(extra.headers.iter().map(|h| (h.0.as_str(), h.1.as_str()))) {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if extra.cookies
+            && let Some(c) = self.jar.lock().header(url, time::unix_time())
+        {
             req.push_str(&format!("Cookie: {c}\r\n"));
         }
         if let Some((ty, b)) = body {
-            req.push_str(&format!("Content-Type: {ty}\r\nContent-Length: {}\r\n", b.len()));
+            if !ty.is_empty() {
+                req.push_str(&format!("Content-Type: {ty}\r\n"));
+            }
+            req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+        } else if !matches!(method, "GET" | "HEAD" | "OPTIONS") {
+            req.push_str("Content-Length: 0\r\n");
         }
         req.push_str("\r\n");
         let head = loop {
@@ -452,18 +499,18 @@ impl Net {
                 Err(e) => return Err(self.failure(e.to_string())),
             }
         };
-        self.receive(url, head, ui)
+        self.receive(url, head, method == "HEAD", extra.cookies, ui)
     }
 
-    fn receive(&mut self, url: &Url, head: Head, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
+    fn receive(&mut self, url: &Url, head: Head, bodyless: bool, cookies: bool, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
         let Some((version, status, reason)) = head.status_line().map(|(v, s, r)| (v.to_string(), s, r.to_string())) else {
             return Err(dil!("geçersiz HTTP yanıtı", "invalid HTTP response").to_string().into());
         };
         let now = time::unix_time();
-        for (_, v) in head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")) {
+        for (_, v) in head.headers.iter().filter(|(k, _)| cookies && k.eq_ignore_ascii_case("set-cookie")) {
             self.jar.lock().set(url, v, now);
         }
-        let kind = http::response_body(&head, false).map_err(|e| Fail::Message(e.to_string()))?;
+        let kind = http::response_body(&head, bodyless).map_err(|e| Fail::Message(e.to_string()))?;
         let total = if let Body::Length(n) = kind { n } else { 0 };
         let mut data = Vec::new();
         let mut last = time::uptime_ms();

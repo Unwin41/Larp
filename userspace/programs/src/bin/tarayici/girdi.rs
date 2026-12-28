@@ -22,6 +22,7 @@ const F1: u16 = 0x3B;
 const F3: u16 = 0x3D;
 const F5: u16 = 0x3F;
 const F6: u16 = 0x40;
+const F12: u16 = 0x58;
 
 const M_NEW: u32 = 1;
 const M_BOOKMARKS: u32 = 2;
@@ -45,6 +46,7 @@ const M_LINK_COPY: u32 = 21;
 const M_LINK_SAVE: u32 = 22;
 const M_CUT: u32 = 23;
 const M_PASTE: u32 = 24;
+const M_CONSOLE: u32 = 25;
 
 /// Aramada harf eşleme: büyük/küçük ve ı/i ayrımı yapılmaz
 fn fold(c: char) -> char {
@@ -128,6 +130,11 @@ impl Browser {
             }
             return;
         }
+        // Sayfa, tarayıcının kendine ayırdıkları dışındaki kısayolları alabilir
+        let reserved = ev.ctrl() && !ev.alt() && (ev.code == key::TAB || matches!(ev.ctrl_letter(), Some('t' | 'w' | 'l'))) || matches!(ev.code, F5 | F6 | F12);
+        if !reserved && self.page_has_keys() && !self.key_event(ev) {
+            return;
+        }
         if self.shortcut(ev, ctx) {
             return;
         }
@@ -150,6 +157,11 @@ impl Browser {
         self.page_key(ev, ctx);
     }
 
+    /// Tuşlar sayfaya mı gidiyor
+    pub fn page_has_keys(&self) -> bool {
+        matches!(self.modal, Modal::None) && !self.menu.open && !self.addr.focused && !(self.finding && self.find.focused)
+    }
+
     fn shortcut(&mut self, ev: &KeyEv, ctx: &mut Ctx) -> bool {
         if ev.alt() && !ev.ctrl() {
             match ev.code {
@@ -166,6 +178,7 @@ impl Browser {
             F3 => self.open_find(),
             F5 => self.reload(false),
             F6 => self.focus_address(),
+            F12 => self.open_console(),
             key::TAB if ev.ctrl() => {
                 let n = self.tabs.len();
                 self.switch(if ev.shift() { (self.cur + n - 1) % n } else { (self.cur + 1) % n });
@@ -244,6 +257,9 @@ impl Browser {
 
     /// Klavyeyle odaklanmış öğeyi etkinleştirir.
     fn enter(&mut self, ctx: &mut Ctx) {
+        if self.click_key(ctx) {
+            return;
+        }
         if let Some(t) = self.doc().and_then(|d| d.focus) {
             self.activate(t, false, ctx);
         }
@@ -367,7 +383,7 @@ impl Browser {
         d.field_scroll.insert(c.field, new);
     }
 
-    fn focus_field(&mut self, i: usize, at: usize, anchor: usize) {
+    pub fn focus_field(&mut self, i: usize, at: usize, anchor: usize) {
         self.addr.focused = false;
         self.find.focused = false;
         if let Some(d) = self.tab_mut().doc_mut() {
@@ -408,6 +424,16 @@ impl Browser {
         self.reveal_caret();
     }
 
+    /// Kullanıcının yaptığı değişiklik: sayfa engelleyebilir ya da izleyebilir.
+    fn edit(&mut self, text: &str, how: &'static str) {
+        let data = (!text.is_empty()).then_some(text);
+        let open = self.doc().is_some_and(|d| d.caret.is_some_and(|c| !d.fields[c.field].readonly && !d.fields[c.field].disabled));
+        if open && self.before_typing(data, how) {
+            self.replace(text);
+            self.typed(data, how);
+        }
+    }
+
     pub fn on_paste(&mut self, text: &str) {
         self.dirty = true;
         match &mut self.modal {
@@ -422,7 +448,11 @@ impl Browser {
             self.find.paste(text);
             self.search();
         } else {
-            self.replace(text);
+            let n = self.active_node();
+            let i = crate::betik::Input { data: Some(text.to_string()), ..Default::default() };
+            if self.fire("paste", Some(n), &i) {
+                self.edit(text, "insertFromPaste");
+            }
         }
     }
 
@@ -455,11 +485,11 @@ impl Browser {
                 return true;
             }
             key::ENTER | key::KP_ENTER if area => {
-                self.replace("\n");
+                self.edit("\n", "insertLineBreak");
                 return true;
             }
             key::ENTER | key::KP_ENTER => {
-                self.submit(f.form, None);
+                self.enter_field(f.form, ctx);
                 return true;
             }
             key::LEFT if selected && !shift && !ctrl => c.at.min(c.anchor),
@@ -484,7 +514,7 @@ impl Browser {
                         c.anchor = to;
                     }
                 }
-                self.replace("");
+                self.edit("", if ev.code == key::BACKSPACE { "deleteContentBackward" } else { "deleteContentForward" });
                 return true;
             }
             _ => {
@@ -497,7 +527,7 @@ impl Browser {
                         if let Some(s) = self.field_selection() {
                             ctx.actions.push(Action::CopyText(s));
                             if l == 'x' {
-                                self.replace("");
+                                self.edit("", "deleteByCut");
                             }
                         }
                         return true;
@@ -510,7 +540,7 @@ impl Browser {
                 }
                 // AltGr (Ctrl+Alt) ile yazılan karakterler de metindir
                 let Some(ch) = ev.ch.filter(|c| !c.is_control() && (!ctrl || ev.alt())) else { return false };
-                self.replace(ch.encode_utf8(&mut [0; 4]));
+                self.edit(ch.encode_utf8(&mut [0; 4]), "insertText");
                 return true;
             }
         };
@@ -562,7 +592,7 @@ impl Browser {
                 self.sync_checked();
             }
             FieldKind::Submit => self.submit(f.form, Some(i)),
-            FieldKind::Button => self.say(dil!("Bu düğme JavaScript ister", "This button needs JavaScript")),
+            FieldKind::Button => self.say(dil!("Bu düğmenin yaptığı bir iş yok", "This button does nothing")),
             FieldKind::File => self.say(dil!("Dosya gönderme desteklenmiyor", "Uploading files is not supported")),
             FieldKind::Select { .. } => self.pick(i),
             FieldKind::Hidden => {}
@@ -579,8 +609,10 @@ impl Browser {
         for (j, c) in f.choices.iter_mut().enumerate() {
             c.selected = if multiple { c.selected != (j == k) } else { j == k };
         }
+        let node = f.node;
         self.modal = Modal::None;
         self.dirty = true;
+        self.chosen(node);
         if multiple && keep_open {
             self.pick(field);
             if let Modal::Pick(l, _) = &mut self.modal {
@@ -591,11 +623,11 @@ impl Browser {
 
     // ───────────────────────────── Etkinleştirme ─────────────────────────────
 
-    fn activate(&mut self, t: Target, new_tab: bool, _ctx: &mut Ctx) {
+    pub fn activate(&mut self, t: Target, new_tab: bool, _ctx: &mut Ctx) {
         match t {
             Target::Link(i) => match self.doc().and_then(|d| d.links.get(i as usize).cloned()).flatten() {
                 Some(u) => self.follow(u, new_tab),
-                None => self.say(dil!("Bağlantının adresi geçersiz ya da JavaScript ister", "The link's address is invalid or needs JavaScript")),
+                None => self.say(dil!("Bağlantının adresi geçersiz", "The link's address is invalid")),
             },
             Target::Field(i) => self.use_field(i as usize),
             Target::Toggle(n) => {
@@ -653,7 +685,7 @@ impl Browser {
     }
 
     /// Belgenin [y0, y1] aralığını görünür yapar.
-    fn reveal(&mut self, y0: f32, y1: f32) {
+    pub fn reveal(&mut self, y0: f32, y1: f32) {
         let (z, h) = (self.zoomed(), self.area().h);
         let Some((x, y)) = self.tab().entry().map(|e| e.scroll) else { return };
         let (a, b) = ((y0 * z) as i32, (y1 * z) as i32);
@@ -816,6 +848,7 @@ impl Browser {
             MenuItem::new(M_SAVE, dil!("Sayfayı kaydet…", "Save page…")).key("Ctrl+S"),
             MenuItem::new(M_SOURCE, dil!("Sayfa kaynağı", "Page source")).key("Ctrl+U"),
             MenuItem::new(M_INFO, dil!("Sayfa bilgisi", "Page information")).key("Ctrl+I"),
+            MenuItem::new(M_CONSOLE, dil!("Betik konsolu", "Script console")).key("F12"),
             MenuItem::separator(),
             MenuItem::new(M_HELP, dil!("Yardım", "Help")).key("F1"),
         ];
@@ -893,13 +926,14 @@ impl Browser {
                     self.open_raw(raw);
                 }
             }
+            M_CONSOLE => self.open_console(),
             M_BACK => self.travel(true),
             M_FORWARD => self.travel(false),
             M_RELOAD => self.reload(false),
             M_COPY => self.copy(ctx),
             M_CUT => {
                 self.copy(ctx);
-                self.replace("");
+                self.edit("", "deleteByCut");
             }
             M_PASTE => ctx.actions.push(Action::RequestPaste),
             M_ALL => self.select_all(),
@@ -1135,17 +1169,30 @@ impl Browser {
                 if self.mods & larp::fb::input_mods::CTRL != 0 {
                     return self.set_zoom(if n < 0 { self.zoom + 1 } else { self.zoom.saturating_sub(1) });
                 }
-                self.wheel(ev.x, ev.y, n * WHEEL);
+                let i = crate::betik::Input { delta: (0.0, (n * WHEEL) as f32 / self.zoomed()), ..self.mouse_input(ev) };
+                if self.fire("wheel", self.node_at(ev.x, ev.y), &i) {
+                    self.wheel(ev.x, ev.y, n * WHEEL);
+                }
             }
             MouseKind::Move => {
+                self.point(ev);
                 self.track(ev, inside);
             }
             MouseKind::Down if inside && !self.waiting() => {
+                let node = self.node_at(ev.x, ev.y);
+                self.pressed = node.map(|n| (n, ev.button, ev.double));
+                let i = self.mouse_input(ev);
+                let go = self.fire("mousedown", node, &i);
                 let target = self.hit(ev.x, ev.y).and_then(|h| h.target);
                 match ev.button {
-                    1 => self.press(ev, target),
-                    2 => self.page_menu(ev.x, ev.y),
-                    4 => {
+                    1 if go => {
+                        self.press(ev, target);
+                        if self.scripted(self.cur) {
+                            self.press_focus(node);
+                        }
+                    }
+                    2 if self.fire("contextmenu", node, &i) => self.page_menu(ev.x, ev.y),
+                    4 if go => {
                         if let Some(t @ Target::Link(_)) = target {
                             self.activate(t, true, ctx);
                         }
@@ -1155,6 +1202,26 @@ impl Browser {
             }
             MouseKind::Up => {
                 let drag = core::mem::replace(&mut self.drag, Drag::None);
+                let pressed = self.pressed.take();
+                if self.scripted(self.cur) {
+                    let Some((from, button, double)) = pressed else { return };
+                    let n = self.node_at(ev.x, ev.y);
+                    let i = crate::betik::Input { detail: if double { 2.0 } else { 1.0 }, ..self.mouse_input(ev) };
+                    self.fire("mouseup", Some(n.unwrap_or(from)), &i);
+                    // Basılan ve bırakılan yerin ortak atası tıklanmış sayılır
+                    let Some(to) = n.and_then(|n| self.common(from, n)) else { return };
+                    match button {
+                        1 => {
+                            self.click(to, &i, ctx);
+                            if double {
+                                self.fire("dblclick", Some(to), &i);
+                            }
+                        }
+                        4 => drop(self.fire("auxclick", Some(to), &i)),
+                        _ => {}
+                    }
+                    return;
+                }
                 if let Drag::Press(t) = drag
                     && inside
                     && self.hit(ev.x, ev.y).and_then(|h| h.target) == Some(t)
@@ -1239,7 +1306,7 @@ impl Browser {
             Target::Link(i) => match self.doc().and_then(|d| d.links.get(i as usize)) {
                 Some(Some(u)) if u.scheme == SCHEME => String::new(),
                 Some(Some(u)) => u.to_string(),
-                _ => dil!("geçersiz adres ya da JavaScript", "invalid address or JavaScript").to_string(),
+                _ => dil!("geçersiz adres", "invalid address").to_string(),
             },
             _ => String::new(),
         }
@@ -1267,6 +1334,7 @@ impl Browser {
                     d.layer_scroll.insert(node, to);
                     self.painted = None;
                     self.dirty = true;
+                    self.with_script(self.cur, |s| s.scrolled(Some(node)));
                     return;
                 }
                 l = up;

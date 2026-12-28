@@ -101,6 +101,8 @@ pub struct Scripts {
     pending: BTreeMap<u64, Pending>,
     imports: Vec<(String, usize)>,
     inline: usize,
+    /// Ayrıştırmayı durduran, henüz bitmemiş betikler
+    early: BTreeSet<NodeId>,
     /// Ayrıştırıcının betikleri sıraya girdi
     begun: bool,
 }
@@ -108,6 +110,11 @@ pub struct Scripts {
 impl Scripts {
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.queue.iter().chain(&self.loose).map(|i| i.node)
+    }
+
+    /// Belge okundu; yalnızca ertelenen betikler bekliyor
+    pub fn read(&self) -> bool {
+        self.begun && self.early.is_empty()
     }
 
     fn busy(&self) -> bool {
@@ -265,6 +272,7 @@ impl Script {
         };
         let (last, first): (Vec<NodeId>, Vec<NodeId>) = all.into_iter().partition(|&n| late(n));
         let mut maps = Vec::new();
+        st.scripts.early = first.iter().copied().filter(|&n| st.tree().attr(n, "async").is_none()).collect();
         for n in first.into_iter().chain(last) {
             if let Some((_, m)) = st.enqueue(n, true, true) {
                 maps.push(m);
@@ -322,6 +330,16 @@ impl Script {
                     None
                 }
             };
+            {
+                // Sıradaki betik ertelenmişse belge okunmuş sayılır
+                let mut st = self.state();
+                let s = &mut st.scripts;
+                if !s.early.is_empty() && !s.queue.iter().chain(&next).any(|i| s.early.contains(&i.node)) {
+                    s.early.clear();
+                    drop(st);
+                    self.hook("read", &[]);
+                }
+            }
             let Some(item) = next else { break };
             if let Some((item, front)) = self.run_item(item) {
                 // Bağımlılıkları bekleyen modül
@@ -337,6 +355,9 @@ impl Script {
         let phase = self.state().phase;
         if phase == 0 && self.state().scripts.queue.is_empty() {
             self.state().phase = 1;
+            if !core::mem::take(&mut self.state().scripts.early).is_empty() {
+                self.hook("read", &[]);
+            }
             self.hook("ready", &[]);
         }
         if self.state().phase == 1 && !busy && !self.state().scripts.busy() {

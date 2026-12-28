@@ -10,14 +10,15 @@ use gui::webview::{Caret, Fonts, Pictures, Point};
 use larp::web::boxes::{self, Img};
 use larp::web::flow::Flow;
 use larp::web::form::{self, Field};
-use larp::web::html::{self, Document, NodeId};
+use larp::web::html::{self, DOCUMENT, Document, NONE, NodeId};
 use larp::web::paint::{self, Page};
-use larp::web::style::{self, Media, Picture, Sheet, Source, Styles};
+use larp::web::style::{self, Media, Picture, Sheet, Source, Style, Styles};
 use larp::web::{charset, url::Url};
 use larp::webnet::{Raw, escape, sniff};
 use larp::{String, ToString, Vec, format};
 
 use crate::ag::{self, Loaded};
+use crate::betik::{self, Script};
 
 /// Ölçeklenmiş resim önbelleği (piksel)
 const SCALED_MAX: usize = 12 << 20;
@@ -57,6 +58,17 @@ impl Store {
     pub fn forget_scaled(&mut self) {
         self.scaled.clear();
         self.scaled_px = 0;
+    }
+
+    /// Sayfanın içindeki SVG'ler değişmiş olabilir.
+    pub fn forget_inline(&mut self, id: u64) {
+        let p = format!("{id}/");
+        self.scaled.retain(|k, _| !k.0.starts_with(&p));
+    }
+
+    /// Resmin doğal boyutu. Dış: bilinmiyor; iç `None`: yüklenemedi.
+    pub fn size(&self, url: &str) -> Option<Option<(f32, f32)>> {
+        self.pictures.get(url).map(|p| p.as_ref().map(natural))
     }
 
     /// Bellek sınırı aşıldıysa `keep` dışındaki resimleri atar.
@@ -145,6 +157,14 @@ pub struct Doc {
     pub sheets: Vec<String>,
     styles: Option<Styles>,
     media: (f32, f32),
+    /// Sayfanın betikleri (varsa)
+    pub script: Option<alloc::boxed::Box<Script>>,
+    /// Betikler çalışır: `<noscript>` gizlenir
+    scripting: bool,
+    /// Betiklere en son bildirilen odak
+    pub told: Option<NodeId>,
+    /// En az bir kez yerleştirildi
+    pub laid: bool,
 
     // Görünüm durumu
     pub caret: Option<Caret>,
@@ -165,7 +185,7 @@ const PICTURE_CSS: &str = "<style>html{background:#16171b}body{margin:0;min-heig
 
 impl Doc {
     /// Gösterilemeyen türlerde `Err(raw)` döner (kaydetmek için).
-    pub fn load(id: u64, raw: Raw, store: &mut Store) -> Result<Doc, Raw> {
+    pub fn load(id: u64, raw: Raw, store: &mut Store, scripts: bool) -> Result<Doc, Raw> {
         let ty = sniff(&raw.content_type, &raw.body);
         let label = charset::from_content_type(&raw.content_type);
         let html = matches!(ty.as_str(), "text/html" | "application/xhtml+xml");
@@ -184,7 +204,8 @@ impl Doc {
         } else {
             return Err(raw);
         };
-        let tree = html::parse(&src);
+        let scripts = scripts && html && raw.url.scheme != crate::SCHEME;
+        let tree = html::parse_with(&src, html::Options { scripting: scripts, ..Default::default() });
         let base = tree.base_href().and_then(|h| raw.url.join(h)).filter(|b| b.is_http() || b.scheme == raw.url.scheme).unwrap_or_else(|| raw.url.clone());
         let refresh = tree.refresh().filter(|_| html).and_then(|(s, to)| Some((s, base.join(&to)?))).filter(|(_, to)| !to.same_document(&raw.url));
         let title = tree.title().unwrap_or_else(|| if raw.url.scheme == "file" { raw.url.file_path() } else { raw.url.to_string() });
@@ -210,6 +231,10 @@ impl Doc {
             sheets: Vec::new(),
             styles: None,
             media: (0.0, 0.0),
+            script: None,
+            scripting: scripts,
+            told: None,
+            laid: false,
             caret: None,
             focus: None,
             field_scroll: BTreeMap::new(),
@@ -247,6 +272,94 @@ impl Doc {
         }
     }
 
+    /// Betik çalıştırmak gerekiyor mu
+    pub fn needs_script(&self) -> bool {
+        betik::needed(&self.tree)
+    }
+
+    pub fn tree_mut(&mut self) -> &mut Document {
+        Rc::make_mut(&mut self.tree)
+    }
+
+    /// Alanlardaki değerleri ağaca yazar; `:checked` kuralları ve betikler oradan okur.
+    pub fn store_fields(&mut self) {
+        form::store(Rc::make_mut(&mut self.tree), &self.fields);
+    }
+
+    pub fn style(&self, n: NodeId) -> Option<Rc<Style>> {
+        self.styles.as_ref()?.nodes.get(n)?.clone()
+    }
+
+    pub fn pseudo(&self, n: NodeId, after: bool) -> Option<Rc<Style>> {
+        let s = self.styles.as_ref()?;
+        if after { s.after.get(&n) } else { s.before.get(&n) }.cloned()
+    }
+
+    pub fn field_of(&self, n: NodeId) -> Option<usize> {
+        self.fields.iter().position(|f| f.node == n)
+    }
+
+    /// Düğümün içinde bulunduğu bağlantı
+    fn link_of(&self, mut n: NodeId) -> Option<NodeId> {
+        while n != NONE {
+            if matches!(self.tree.tag(n), "a" | "area") {
+                return Some(n);
+            }
+            n = self.tree.nodes[n].parent;
+        }
+        None
+    }
+
+    /// Tarayıcının odakladığı öğe
+    pub fn focus_node(&self) -> Option<NodeId> {
+        match self.focus? {
+            t @ boxes::Target::Link(_) => self.page.draws.iter().find(|d| d.target == Some(t)).and_then(|d| self.link_of(d.node)),
+            boxes::Target::Field(i) => self.fields.get(i as usize).map(|f| f.node),
+            boxes::Target::Toggle(_) => None,
+        }
+    }
+
+    /// Bağlantı düğümünün çizimdeki hedefi
+    pub fn link_target(&self, n: NodeId) -> Option<boxes::Target> {
+        self.page.draws.iter().filter(|d| matches!(d.target, Some(boxes::Target::Link(_)))).find(|d| self.link_of(d.node) == Some(n))?.target
+    }
+
+    /// Ağaç ya da alan değerleri değişti: alanlar yeniden toplanır, imleç ve
+    /// kaydırmalar öğeleriyle birlikte taşınır.
+    pub fn recollect(&mut self) {
+        let node = |i: usize| self.fields.get(i).map(|f| f.node);
+        let caret = self.caret.and_then(|c| Some((node(c.field)?, c)));
+        let focus = if let Some(boxes::Target::Field(i)) = self.focus { Some(node(i as usize)) } else { None };
+        let scrolls: Vec<(NodeId, i32)> = self.field_scroll.iter().filter_map(|(i, y)| Some((node(*i)?, *y))).collect();
+        self.fields = form::collect(&self.tree);
+        self.caret = caret.and_then(|(n, mut c)| {
+            c.field = self.field_of(n)?;
+            let v = &self.fields[c.field].value;
+            let fit = |mut at: usize| {
+                at = at.min(v.len());
+                while !v.is_char_boundary(at) {
+                    at -= 1;
+                }
+                at
+            };
+            (c.at, c.anchor) = (fit(c.at), fit(c.anchor));
+            self.fields[c.field].is_editable_text().then_some(c)
+        });
+        if let Some(n) = focus {
+            self.focus = n.and_then(|n| self.field_of(n)).map(|i| boxes::Target::Field(i as u32));
+        }
+        self.field_scroll = scrolls.into_iter().filter_map(|(n, y)| Some((self.field_of(n)?, y))).collect();
+    }
+
+    /// Belge aynı kalırken adresi değişti; göreli bağlantılar da değiştiyse `true`
+    pub fn move_to(&mut self, url: Url) -> bool {
+        let base = self.tree.base_href().and_then(|h| url.join(h)).unwrap_or_else(|| url.clone());
+        let moved = !base.same_document(&self.base);
+        self.base = base;
+        self.url = url;
+        moved
+    }
+
     /// Bekleyen stil dosyası var mı
     pub fn waits_for_sheets(&self, store: &Store) -> bool {
         self.sheets.iter().any(|u| !store.sheets.contains_key(u))
@@ -257,6 +370,9 @@ impl Doc {
         let media = Media { width: view.0, height: view.1 };
         if self.styles.is_none() || self.media != view {
             let mut sheet = Sheet::default();
+            if self.scripting {
+                sheet.add("noscript{display:none!important}", &media);
+            }
             let mut wanted = Vec::new();
             for s in style::sources(&self.tree, &media) {
                 match s {
@@ -272,6 +388,10 @@ impl Doc {
             self.styles = Some(style::compute(&self.tree, &style::user_agent(&media), &sheet, media));
             self.media = view;
         }
+        // Bağlantı odağı ve yazı seçimi yeni yerleşimde aynı öğelerde kalsın
+        let link = self.focus.filter(|f| matches!(f, boxes::Target::Link(_))).map(|_| self.focus_node());
+        let words = |p: &Page, i: usize| if let Some(paint::Item::Text { text, .. }) = p.draws.get(i).map(|d| &d.item) { Some(text.clone()) } else { None };
+        let chosen = self.selection.map(|s| (s, words(&self.page, s.0.0), words(&self.page, s.1.0)));
         let Some(styles) = &self.styles else { return };
         let size = |u: &str| match u.starts_with("svg:") || store.pictures.contains_key(u) {
             true => find(store, &self.tree, u).map_or(Img::Failed, |p| {
@@ -296,14 +416,17 @@ impl Doc {
                 }
             }
         }
-        // Yeniden yerleşen yazıda eski konumlar geçersizdir
-        self.selection = None;
+        self.selection = chosen.filter(|(s, a, b)| a.is_some() && words(&self.page, s.0.0) == *a && words(&self.page, s.1.0) == *b).map(|c| c.0);
+        if let Some(n) = link {
+            self.focus = n.and_then(|n| self.link_target(n));
+        }
+        self.laid = true;
         self.marks.clear();
     }
 
     /// `<details>` düğümünü açar ya da kapar.
     pub fn toggle(&mut self, n: NodeId) {
-        let tree = Rc::make_mut(&mut self.tree);
+        let tree = self.tree_mut();
         if let html::Kind::Element { attrs, .. } = &mut tree.nodes[n].kind {
             match attrs.iter().position(|(k, _)| k == "open") {
                 Some(i) => drop(attrs.remove(i)),
@@ -316,7 +439,7 @@ impl Doc {
     /// Çıpanın sayfadaki yüksekliği
     pub fn anchor(&self, name: &str) -> Option<f32> {
         let t = &self.tree;
-        let n = (0..t.nodes.len()).find(|&n| t.attr(n, "id") == Some(name)).or_else(|| (0..t.nodes.len()).find(|&n| t.tag(n) == "a" && t.attr(n, "name") == Some(name)))?;
+        let n = t.descendants(DOCUMENT).find(|&n| t.attr(n, "id") == Some(name)).or_else(|| t.descendants(DOCUMENT).find(|&n| t.tag(n) == "a" && t.attr(n, "name") == Some(name)))?;
         // Kutusu olmayan boş çıpa: sonraki kutulu düğüm
         self.page.places.get(&n).or_else(|| self.page.places.range(n..).next().map(|p| p.1)).map(|p| p.r.y)
     }

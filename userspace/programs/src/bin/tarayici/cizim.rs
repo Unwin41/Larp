@@ -419,7 +419,7 @@ impl Browser {
 }
 
 /// Katman içeriğinin kayması: kendi kaydırması ya da ekranda kalma payı
-fn layer_scroll(d: &Doc, l: usize, page: f32, view: f32) -> (f32, f32) {
+pub fn layer_scroll(d: &Doc, l: usize, page: f32, view: f32) -> (f32, f32) {
     let y = &d.page.layers[l];
     match &y.sticky {
         Some(s) => (0.0, -s.shift(page, view)),

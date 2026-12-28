@@ -177,13 +177,18 @@ pub struct St {
     phase: u8,
     scripts: yukle::Scripts,
     clock: Rc<dyn Clock>,
+    deadline: Rc<Cell<f64>>,
+    /// Odaktaki metin alanının seçimi (UTF-16)
+    pub caret: Option<(NodeId, usize, usize)>,
+    /// Çıkışta: ağaç son yerleşimden sonra değişti
+    pub stale: bool,
 }
 
 pub struct State(pub RefCell<St>, RefCell<Option<Vec<(NodeId, Obj)>>>);
 
 struct Machine {
     clock: Rc<dyn Clock>,
-    deadline: Cell<f64>,
+    deadline: Rc<Cell<f64>>,
 }
 
 impl Host for Machine {
@@ -277,7 +282,8 @@ fn sweep(h: &js::Heap, any: &dyn Any) {
 impl Script {
     /// Belgenin betik dünyasını kurar; hiçbir sayfa betiği çalışmaz.
     pub fn new(clock: Rc<dyn Clock>, setup: Setup, view: Box<dyn View>) -> (Script, Box<dyn View>) {
-        let machine = Rc::new(Machine { clock: clock.clone(), deadline: Cell::new(f64::MAX) });
+        let deadline = Rc::new(Cell::new(f64::MAX));
+        let machine = Rc::new(Machine { clock: clock.clone(), deadline: deadline.clone() });
         let mut vm = Vm::new(machine.clone());
         vm.limit = HEAP_MAX;
         let st = St {
@@ -310,6 +316,9 @@ impl Script {
             phase: 0,
             scripts: Default::default(),
             clock,
+            deadline,
+            caret: None,
+            stale: false,
         };
         let st = Rc::new(State(RefCell::new(st), RefCell::new(None)));
         vm.user = Some(st.clone());
@@ -355,6 +364,10 @@ impl Script {
         self.machine.deadline.set(self.machine.clock.uptime() + RUN_MS);
         let r = f(self);
         self.vm.gc_if_needed();
+        {
+            let mut st = self.st.0.borrow_mut();
+            st.stale = st.laid != st.version;
+        }
         self.free_nodes();
         let view = self.st.0.borrow_mut().view.take().expect("sayfa");
         (view, r)
@@ -593,16 +606,6 @@ impl Script {
         self.hook("unload", &[]);
     }
 
-    /// `javascript:` bağlantısı
-    pub fn run_url(&mut self, code: &str) {
-        match self.vm.eval("javascript:", code) {
-            Ok(_) => self.settle(),
-            Err(e) => {
-                self.fail(e);
-                self.settle();
-            }
-        }
-    }
 
     /// Sınama ve konsol için: ifadenin metni
     pub fn eval(&mut self, code: &str) -> String {
@@ -677,7 +680,7 @@ fn install(vm: &mut Vm, o: Obj) {
         let n = with(vm, |s| s.current);
         Ok(dugum::wrap_opt(vm, n))
     });
-    vm.method(o, "phase", 0, |vm, _| Ok((with(vm, |s| s.phase) as usize).into()));
+    vm.method(o, "phase", 0, |vm, _| Ok((with(vm, |s| if s.phase == 0 && s.scripts.read() { 1 } else { s.phase }) as usize).into()));
     vm.method(o, "info", 1, |vm, a| {
         let k = arg(vm, a, 0)?;
         Ok(with(vm, |s| match k.as_str() {
@@ -760,7 +763,12 @@ fn install(vm: &mut Vm, o: Obj) {
     vm.method(o, "dialog", 3, |vm, a| {
         let k = vm.to_num(&a.get(0))? as u32;
         let (t, d) = (arg(vm, a, 1)?, arg(vm, a, 2)?);
-        let r = with(vm, |s| s.view.as_mut().expect("sayfa").dialog(k, &t, &d));
+        let r = with(vm, |s| {
+            let start = s.clock.uptime();
+            let r = s.view.as_mut().expect("sayfa").dialog(k, &t, &d);
+            s.deadline.set(s.deadline.get() + s.clock.uptime() - start);
+            r
+        });
         // Kullanıcının düşündüğü süre betiğin süresinden sayılmaz
         Ok(r.map_or(Value::Null, |r| Value::str(&r)))
     });
@@ -817,7 +825,11 @@ fn install(vm: &mut Vm, o: Obj) {
                             Command::Focus(Some(n))
                         }
                         "reveal" => Command::Reveal(n),
-                        _ => Command::Select(n, vm.to_num(&b)? as usize, vm.to_num(&a.get(3))? as usize),
+                        _ => {
+                            let (from, to) = (vm.to_num(&b)? as usize, vm.to_num(&a.get(3))? as usize);
+                            with(vm, |s| s.caret = Some((n, from, to)));
+                            Command::Select(n, from, to)
+                        }
                     }
                 }
             }
@@ -825,6 +837,13 @@ fn install(vm: &mut Vm, o: Obj) {
         };
         with(vm, |s| s.out.push(c));
         Ok(true.into())
+    });
+    vm.method(o, "caret", 1, |vm, a| {
+        let n = node(vm, &a.get(0))?;
+        match with(vm, |s| s.caret.filter(|c| c.0 == n)) {
+            Some((_, from, to)) => Ok(vm.array(alloc::vec![from.into(), to.into()]).into()),
+            None => Ok(Value::Undefined),
+        }
     });
     // Alan denetiminin kullanıcıya görünen iletileri
     vm.method(o, "say", 1, |vm, a| {

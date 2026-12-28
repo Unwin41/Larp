@@ -38,7 +38,7 @@ pre{margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:
 </style>";
 
 /// Kısayol tablosu; yardım sayfası ve menü aynı tuşları gösterir
-fn keys() -> [(&'static str, &'static str); 14] {
+fn keys() -> [(&'static str, &'static str); 15] {
     [
     ("Ctrl+L", dil!("adres çubuğu", "address bar")),
     ("Ctrl+T, Ctrl+W", dil!("yeni sekme, sekmeyi kapat", "new tab, close tab")),
@@ -54,6 +54,7 @@ fn keys() -> [(&'static str, &'static str); 14] {
     (dil!("Ctrl+tıklama, orta düğme", "Ctrl+click, middle button"), dil!("bağlantıyı yeni sekmede aç", "open link in new tab")),
     (dil!("Boşluk, PgDn, PgUp, Home, End", "Space, PgDn, PgUp, Home, End"), dil!("kaydır", "scroll")),
     ("Ctrl+S, Ctrl+U, Ctrl+I", dil!("sayfayı kaydet, kaynağı, bilgisi", "save page, its source, its information")),
+    ("F12", dil!("betik konsolu", "script console")),
 ]
 }
 
@@ -103,7 +104,7 @@ pub fn help() -> Raw {
             dil!("Web sayfalarını kendi yazı tipleri, renkleri ve resimleriyle gösterir. http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.", "Shows web pages with their own fonts, colours and pictures. Opens http, https (TLS 1.3 and 1.2), local files and directories."),
             dil!("Kısayollar", "Shortcuts"),
             dil!("Bilinmesi gerekenler", "Good to know"),
-            dil!("JavaScript çalıştırılmaz; içeriğini betikle kuran siteler eksik ya da boş görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Yer imleri <code>gez</code> ile ortaktır.", "JavaScript is not run; sites that build their content with scripts look incomplete or empty. Cookies are kept only in memory and disappear when the window is closed. Bookmarks are shared with <code>gez</code>."),
+            dil!("Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır. Çerçeve, video, canvas ve WebAssembly desteklenmez; bunlara dayanan siteler eksik görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir; sitelerin yerel deposu <code>~/.gez/yerel</code> içindedir. Yer imleri <code>gez</code> ile ortaktır.", "The JavaScript of pages runs in Larp's own engine. Frames, video, canvas and WebAssembly are not supported, so sites that rely on them look incomplete. Cookies are kept only in memory and disappear when the window is closed; the local storage of sites is in <code>~/.gez/yerel</code>. Bookmarks are shared with <code>gez</code>."),
         ),
     )
 }
@@ -164,4 +165,34 @@ pub fn error(url: &Url, msg: &str) -> Raw {
     // Yenile düğmesi asıl adresi denesin
     r.url = url.clone();
     r
+}
+
+/// Betiklerin yazdıkları. `log` yoksa sayfada betik yoktur.
+pub fn console(title: &str, log: Option<&[(char, String)]>) -> Raw {
+    let rows: String = log
+        .unwrap_or_default()
+        .iter()
+        .map(|(k, s)| {
+            let color = match k {
+                '!' => "#f7768e",
+                '?' | 'w' => "#e0af68",
+                '>' => "#7aa2f7",
+                '<' => "#9ece6a",
+                _ => "#c8ccd4",
+            };
+            let sign = if matches!(k, '>' | '<') { format!("{k} ") } else { String::new() };
+            format!("<div style='color:{color}'>{}{}</div>", escape(&sign), escape(s))
+        })
+        .collect();
+    let empty = match log {
+        None => dil!("Bu sayfada betik çalışmıyor.", "No scripts are running on this page."),
+        Some([]) => dil!("Betikler henüz bir şey yazmadı.", "The scripts have not written anything yet."),
+        _ => "",
+    };
+    let form = if log.is_none() {
+        String::new()
+    } else {
+        dil!(format!("<form class=kutu action={SCHEME}:konsol><input name=k autofocus placeholder='Denenecek ifade'><button>Çalıştır</button></form>" => "<form class=kutu action={SCHEME}:konsol><input name=k autofocus placeholder='Expression to try'><button>Run</button></form>"))
+    };
+    raw("konsol", dil!("Betik konsolu", "Script console"), &format!("<h1>{}</h1><p class=soluk>{} {empty}</p>{form}<pre style='padding:16px 0'>{rows}</pre>", dil!("Betik konsolu", "Script console"), escape(title)))
 }
