@@ -32,6 +32,7 @@ pub mod svg;
 pub mod text;
 pub mod theme;
 pub mod ttf;
+pub mod tuval;
 pub mod webview;
 pub mod widgets;
 

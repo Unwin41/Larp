@@ -104,7 +104,7 @@ pub fn help() -> Raw {
             dil!("Web sayfalarını kendi yazı tipleri, renkleri ve resimleriyle gösterir. http, https (TLS 1.3 ve 1.2), yerel dosya ve dizinleri açar.", "Shows web pages with their own fonts, colours and pictures. Opens http, https (TLS 1.3 and 1.2), local files and directories."),
             dil!("Kısayollar", "Shortcuts"),
             dil!("Bilinmesi gerekenler", "Good to know"),
-            dil!("Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır. Çerçeve, video, canvas ve WebAssembly desteklenmez; bunlara dayanan siteler eksik görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir; sitelerin yerel deposu <code>~/.gez/yerel</code> içindedir. Yer imleri <code>gez</code> ile ortaktır.", "The JavaScript of pages runs in Larp's own engine. Frames, video, canvas and WebAssembly are not supported, so sites that rely on them look incomplete. Cookies are kept only in memory and disappear when the window is closed; the local storage of sites is in <code>~/.gez/yerel</code>. Bookmarks are shared with <code>gez</code>."),
+            dil!("Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır. Çerçeve, video, WebGL ve WebAssembly desteklenmez; bunlara dayanan siteler eksik görünür. Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir; sitelerin yerel deposu <code>~/.gez/yerel</code> içindedir. Yer imleri <code>gez</code> ile ortaktır.", "The JavaScript of pages runs in Larp's own engine. Frames, video, WebGL and WebAssembly are not supported, so sites that rely on them look incomplete. Cookies are kept only in memory and disappear when the window is closed; the local storage of sites is in <code>~/.gez/yerel</code>. Bookmarks are shared with <code>gez</code>."),
         ),
     )
 }

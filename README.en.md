@@ -216,7 +216,7 @@ the output of `larp-rapor` helps with bug reports.
 ### Known gaps
 
 - No SSH or Wi-Fi yet (see [PLAN.md](PLAN.md)).
-- `tarayici` does not support frames, canvas, WebAssembly, WOFF2 fonts, WebP,
+- `tarayici` does not support frames, WebGL, WebAssembly, WOFF2 fonts, WebP,
   audio or video, so many script-heavy sites look incomplete.
 - The cryptography and TLS code is specific to this project and has had no
   outside security audit; do not rely on it for sensitive data.

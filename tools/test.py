@@ -1470,7 +1470,7 @@ def t_http11(vm):
 BETIK_SAYFASI = """<!doctype html><html lang=tr><meta charset=utf-8><title>Betik</title>
 <style>body{margin:0;font:16px sans-serif} #renk{height:100px;background:#c41256} .dar{width:320px;padding:4px}</style>
 <div id=renk></div><button id=dugme>Bas</button><input id=metin><form id=form action=/gitmemeli><input name=ad><button>Gönder</button></form>
-<div id=kutu class=dar>kutu</div><noscript>BETİKSİZ</noscript><p id=yazi></p>
+<canvas id=tuval width=200 height=60></canvas><div id=kutu class=dar>kutu</div><noscript>BETİKSİZ</noscript><p id=yazi></p>
 <script>window.sira = ['satir']; const rapor = (ad, veri) => fetch('/rapor/' + ad, { method: 'POST', body: JSON.stringify(veri) });</script>
 <script src=/betik/sira.js></script>
 <script defer src=/betik/sonra.js></script>
@@ -1479,7 +1479,7 @@ BETIK_SAYFASI = """<!doctype html><html lang=tr><meta charset=utf-8><title>Betik
 sira.push('son');
 const $ = (id) => document.getElementById(id);
 let basma = 0, kare = 0;
-$('dugme').onclick = () => { basma++; $('renk').style.background = '#12c456'; rapor('dugme', { basma, odak: document.activeElement.id }); };
+$('dugme').onclick = () => { basma++; $('renk').style.background = '#12c456'; const c = $('tuval').getContext('2d'); c.fillStyle = '#c4a612'; c.fillRect(20, 10, 160, 40); rapor('dugme', { basma, odak: document.activeElement.id }); };
 $('metin').addEventListener('input', (e) => { $('yazi').textContent = e.target.value.toUpperCase(); if (e.target.value === 'abc') rapor('metin', [e.data, e.inputType, $('yazi').innerText]); });
 $('form').addEventListener('submit', (e) => { e.preventDefault(); rapor('form', Object.fromEntries(new FormData(e.target))); history.pushState({ adim: 1 }, '', '/ileri?x=1'); });
 addEventListener('popstate', (e) => rapor('geri', [location.pathname, e.state, confirm('Devam edilsin mi?')]));
@@ -1843,7 +1843,9 @@ def t_browser_scripts(vm):
         same("düğme", report("dugme"), {"basma": 1, "odak": "dugme"})
         time.sleep(1)
         px = vm.screenshot(os.path.join(vm.work, "betik.ppm"))[2]
-        expect(sum(px[i:i + 3] == bytes((0x12, 0xc4, 0x56)) for i in range(0, len(px), 3)) > 50000, "betiğin verdiği renk çizilmedi")
+        count = lambda *c: sum(px[i:i + 3] == bytes(c) for i in range(0, len(px), 3))
+        expect(count(0x12, 0xc4, 0x56) > 50000, "betiğin verdiği renk çizilmedi")
+        same("tuval", count(0xc4, 0xa6, 0x12), 160 * 40)
         vm.keys("tab", "a", "b", "c")
         same("metin", report("metin"), ["c", "insertText", "ABC"])
         vm.keys("ctrl-q")

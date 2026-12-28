@@ -14,6 +14,7 @@ use core::cell::RefCell;
 use core::sync::atomic::Ordering;
 
 use gui::app::{Action, Ctx, KeyEv, MouseEv, key};
+use gui::image::Image;
 use larp::dil;
 use larp::fb::input_mods;
 use larp::fs;
@@ -30,7 +31,7 @@ use larp::webnet::Request;
 use larp::{String, ToString, Vec, env, format, time};
 
 use crate::ag::{AGENT, Cancel, Kind};
-use crate::betik::{self, Answer, Area, Clock, Command, Input, Script, Setup, View};
+use crate::betik::{self, Answer, Area, Clock, Command, Input, Script, Setup, Surfaces, View};
 use crate::cizim::layer_scroll;
 use crate::sayfa::{Doc, Store};
 use crate::{Browser, Entry, Part, SCHEME};
@@ -99,6 +100,7 @@ impl View for Live {
     fn forget(&mut self, gone: &[NodeId]) {
         for n in gone {
             self.doc.layer_scroll.remove(n);
+            self.doc.surfaces.borrow_mut().remove(n);
         }
         if self.doc.told.is_some_and(|n| gone.contains(&n)) {
             self.doc.told = None;
@@ -106,6 +108,12 @@ impl View for Live {
     }
     fn picture(&self, url: &str) -> Option<Option<(f32, f32)>> {
         self.store.size(url)
+    }
+    fn bitmap(&mut self, url: &str) -> Option<(Rc<Image>, f32, f32)> {
+        self.store.bitmap(url)
+    }
+    fn surfaces(&self) -> Surfaces {
+        self.doc.surfaces.clone()
     }
     fn cookie(&self) -> String {
         self.jar.lock().visible(&self.doc.url, time::unix_time())
@@ -292,9 +300,9 @@ impl Browser {
         let Ok(live) = view.into_any().downcast::<Live>() else { return None };
         let mut live = *live;
         self.store = live.store;
-        let (changed, fields, late, out) = {
+        let (changed, fields, late, painted, out) = {
             let mut s = script.state();
-            (s.changed, s.fields, s.stale, core::mem::take(&mut s.out))
+            (s.changed, s.fields, s.stale, core::mem::take(&mut s.painted), core::mem::take(&mut s.out))
         };
         if changed {
             live.doc.restyle();
@@ -324,6 +332,7 @@ impl Browser {
         let id = live.doc.id;
         live.doc.script = Some(script);
         e.doc = Some(live.doc);
+        self.repaint(&painted);
         for c in out {
             self.obey(id, c);
         }

@@ -17,29 +17,29 @@ use crate::image::Image;
 use crate::text::{Family, Type};
 use crate::ttf::{ceil, floor};
 
-type Pt = (f32, f32);
-type Poly = Vec<Pt>;
+pub(crate) type Pt = (f32, f32);
+pub(crate) type Poly = Vec<Pt>;
 
 /// x' = a·x + c·y + e, y' = b·x + d·y + f
 #[derive(Clone, Copy, Debug)]
-struct Matrix([f32; 6]);
+pub struct Matrix(pub [f32; 6]);
 
 impl Matrix {
-    const ID: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    pub const ID: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
-    fn then(self, m: Matrix) -> Matrix {
+    pub fn then(self, m: Matrix) -> Matrix {
         let ([a, b, c, d, e, f], n) = (self.0, m.0);
         Matrix([a * n[0] + c * n[1], b * n[0] + d * n[1], a * n[2] + c * n[3], b * n[2] + d * n[3], a * n[4] + c * n[5] + e, b * n[4] + d * n[5] + f])
     }
-    fn at(&self, p: Pt) -> Pt {
+    pub fn at(&self, p: (f32, f32)) -> (f32, f32) {
         let m = &self.0;
         (m[0] * p.0 + m[2] * p.1 + m[4], m[1] * p.0 + m[3] * p.1 + m[5])
     }
-    fn scale(&self) -> f32 {
+    pub fn scale(&self) -> f32 {
         let m = &self.0;
         libm::sqrtf(libm::fabsf(m[0] * m[3] - m[1] * m[2]))
     }
-    fn inverse(&self) -> Option<Matrix> {
+    pub fn inverse(&self) -> Option<Matrix> {
         let [a, b, c, d, e, f] = self.0;
         let k = a * d - b * c;
         if libm::fabsf(k) < 1e-9 {
@@ -149,26 +149,26 @@ fn transform(s: &str) -> Matrix {
 // ─────────────────────────────── Yollar ───────────────────────────────
 
 /// Çizgi parçalarına açılmış yol; `bool`: kapalı mı
-#[derive(Default)]
-struct Path {
-    subs: Vec<(Poly, bool)>,
+#[derive(Default, Clone)]
+pub(crate) struct Path {
+    pub subs: Vec<(Poly, bool)>,
 }
 
 impl Path {
-    fn start(&mut self, p: Pt) {
+    pub fn start(&mut self, p: Pt) {
         self.subs.push((vec![p], false));
     }
-    fn line(&mut self, p: Pt) {
+    pub fn line(&mut self, p: Pt) {
         if let Some(s) = self.subs.last_mut() {
             s.0.push(p);
         }
     }
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         if let Some(s) = self.subs.last_mut() {
             s.1 = true;
         }
     }
-    fn cubic(&mut self, a: Pt, b: Pt, c: Pt, d: Pt, tol: f32) {
+    pub fn cubic(&mut self, a: Pt, b: Pt, c: Pt, d: Pt, tol: f32) {
         let len = dist(a, b) + dist(b, c) + dist(c, d);
         let n = (libm::sqrtf(len * tol) as usize + 2).min(64);
         for i in 1..=n {
@@ -220,7 +220,7 @@ impl Path {
         self.close();
     }
 
-    fn data(d: &str, tol: f32) -> Path {
+    pub fn data(d: &str, tol: f32) -> Path {
         let mut p = Path::default();
         let mut n = Numbers { s: d.as_bytes(), i: 0 };
         let (mut cur, mut begin) = ((0.0f32, 0.0f32), (0.0, 0.0));
@@ -307,19 +307,20 @@ impl Path {
     }
 }
 
-fn dist(a: Pt, b: Pt) -> f32 {
+pub(crate) fn dist(a: Pt, b: Pt) -> f32 {
     libm::hypotf(a.0 - b.0, a.1 - b.1)
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Cap {
+pub enum Cap {
     Butt,
     Round,
     Square,
 }
 
 /// Çizgiyi dolgu çokgenlerine çevirir (hepsi aynı yönde: birleşimleri dolar).
-fn stroke(p: &Path, w: f32, cap: Cap, join: Cap, miter: f32, dash: &[f32], tol: f32) -> Vec<Poly> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stroke(p: &Path, w: f32, cap: Cap, join: Cap, miter: f32, dash: &[f32], shift: f32, tol: f32) -> Vec<Poly> {
     let r = w / 2.0;
     let mut out = Vec::new();
     let mut add = |mut q: Poly| {
@@ -344,7 +345,15 @@ fn stroke(p: &Path, w: f32, cap: Cap, join: Cap, miter: f32, dash: &[f32], tol: 
             if *closed {
                 pts.push(pts[0]);
             }
-            let (mut k, mut left, mut on) = (0usize, dash[0], true);
+            // Desenin başlangıcı
+            let whole = dash.iter().sum::<f32>() * if dash.len() % 2 == 1 { 2.0 } else { 1.0 };
+            let mut skip = shift - floor(shift / whole) * whole;
+            let mut k = 0usize;
+            while skip >= dash[k % dash.len()] && k < dash.len() * 2 {
+                skip -= dash[k % dash.len()];
+                k += 1;
+            }
+            let (mut left, mut on) = ((dash[k % dash.len()] - skip).max(0.001), k % 2 == 0);
             let mut cur = vec![pts[0]];
             for s in pts.windows(2) {
                 let len = dist(s[0], s[1]);
@@ -439,7 +448,7 @@ fn stroke(p: &Path, w: f32, cap: Cap, join: Cap, miter: f32, dash: &[f32], tol: 
 // ─────────────────────────────── Tarama ───────────────────────────────
 
 /// Çokgenlerin kaplama maskesi: (x, y, w, h, 0..255)
-fn mask(polys: &[Poly], even_odd: bool, w: i32, h: i32) -> Option<(i32, i32, i32, i32, Vec<u8>)> {
+pub(crate) fn mask(polys: &[Poly], even_odd: bool, w: i32, h: i32) -> Option<(i32, i32, i32, i32, Vec<u8>)> {
     const SUB: i32 = 5;
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for p in polys.iter().flatten() {
@@ -533,6 +542,7 @@ struct State {
     join: Cap,
     miter: f32,
     dash: Vec<f32>,
+    shift: f32,
     even_odd: bool,
     /// Maskesi zaten uygulanıyor
     bare: bool,
@@ -612,6 +622,7 @@ pub fn render(doc: &Document, n: NodeId, w: i32, h: i32, color: u32, fill: Optio
         join: Cap::Butt,
         miter: 4.0,
         dash: Vec::new(),
+        shift: 0.0,
         even_odd: false,
         bare: false,
         opacity: 1.0,
@@ -655,8 +666,8 @@ impl Render<'_> {
     }
 
     fn apply(&self, n: NodeId, s: &mut State) {
-        const NAMES: [&str; 20] = [
-            "color", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "fill-rule", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-weight", "font-family", "text-anchor", "stop-color", "stop-opacity", "display", "visibility",
+        const NAMES: [&str; 21] = [
+            "color", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-weight", "font-family", "text-anchor", "stop-color", "stop-opacity", "display", "visibility",
         ];
         for k in NAMES {
             if let Some(v) = self.doc.attr(n, k) {
@@ -706,6 +717,7 @@ impl Render<'_> {
             "stroke-linecap" => s.cap = cap,
             "stroke-linejoin" => s.join = cap,
             "stroke-miterlimit" => s.miter = num().unwrap_or(4.0),
+            "stroke-dashoffset" => s.shift = num().unwrap_or(0.0),
             "stroke-dasharray" => s.dash = numbers(v).into_iter().map(|v| v.max(0.0)).collect(),
             "fill-rule" => s.even_odd = low == "evenodd",
             "opacity" => s.opacity *= num().unwrap_or(1.0).clamp(0.0, 1.0),
@@ -898,7 +910,7 @@ impl Render<'_> {
             self.fill(&polys, &s.fill, s.fill_opacity * s.opacity, s.even_odd, s);
         }
         if s.stroke != Paint::None && s.width > 0.0 {
-            let st = stroke(p, s.width, s.cap, s.join, s.miter, &s.dash, tol);
+            let st = stroke(p, s.width, s.cap, s.join, s.miter, &s.dash, s.shift, tol);
             self.fill(&st, &s.stroke, s.stroke_opacity * s.opacity, false, s);
         }
     }

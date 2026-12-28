@@ -18,7 +18,7 @@ use larp::webnet::{Raw, escape, sniff};
 use larp::{String, ToString, Vec, format};
 
 use crate::ag::{self, Loaded};
-use crate::betik::{self, Script};
+use crate::betik::{self, Script, Surfaces};
 
 /// Ölçeklenmiş resim önbelleği (piksel)
 const SCALED_MAX: usize = 12 << 20;
@@ -71,6 +71,20 @@ impl Store {
         self.pictures.get(url).map(|p| p.as_ref().map(natural))
     }
 
+    /// Betiğin çizeceği resim ve doğal boyutu; SVG'ler doğal boyutunda çizilir
+    pub fn bitmap(&mut self, url: &str) -> Option<(Rc<Image>, f32, f32)> {
+        let p = self.pictures.get(url)?.clone()?;
+        let (w, h) = natural(&p);
+        let (d, n) = match p {
+            Pic::Bitmap { img, .. } => return Some((img, w, h)),
+            Pic::Vector(d, n) => (d, n),
+        };
+        let size = ((w + 0.5) as i32, (h + 0.5) as i32);
+        let key = (url.to_string(), size.0, size.1, 0);
+        let img = self.scaled.entry(key).or_insert_with(|| Rc::new(svg::render(&d, n, size.0, size.1, 0xff00_0000, None)));
+        Some((img.clone(), w, h))
+    }
+
     /// Bellek sınırı aşıldıysa `keep` dışındaki resimleri atar.
     pub fn trim(&mut self, keep: &[String]) {
         let used: usize = self.pictures.values().flatten().map(|p| if let Pic::Bitmap { img, .. } = p { img.px.len() } else { 0 }).sum();
@@ -89,6 +103,7 @@ pub struct Shown<'a> {
     pub store: &'a mut Store,
     pub tree: &'a Rc<Document>,
     pub id: u64,
+    pub surfaces: &'a Surfaces,
 }
 
 fn find(store: &Store, tree: &Rc<Document>, url: &str) -> Option<Pic> {
@@ -105,12 +120,30 @@ fn natural(p: &Pic) -> (f32, f32) {
     }
 }
 
+impl Shown<'_> {
+    /// `<canvas>`ın pikselleri
+    fn surface(&self, url: &str) -> Option<Rc<Image>> {
+        self.surfaces.borrow().get(&url.strip_prefix("canvas:")?.parse::<NodeId>().ok()?).cloned()
+    }
+}
+
 impl Pictures for Shown<'_> {
     fn size(&self, url: &str) -> Option<(f32, f32)> {
+        if let Some(i) = self.surface(url) {
+            return Some((i.w as f32, i.h as f32));
+        }
         find(self.store, self.tree, url).map(|p| natural(&p))
     }
 
     fn get(&mut self, url: &str, w: i32, h: i32, s: &style::Style) -> Option<Rc<Image>> {
+        if let Some(i) = self.surface(url) {
+            // İçeriği sürekli değişir, saklanmaz
+            return Some(match (i.w, i.h) == (w, h) {
+                true => i,
+                false if s.pixelated => Rc::new(i.scaled_sharp(w, h)),
+                false => Rc::new(i.scaled(w, h)),
+            });
+        }
         let p = find(self.store, self.tree, url)?;
         if let Pic::Bitmap { img, .. } = &p
             && (img.w, img.h) == (w, h)
@@ -118,12 +151,13 @@ impl Pictures for Shown<'_> {
             return Some(img.clone());
         }
         let inline = url.starts_with("svg:");
-        let tint = if matches!(p, Pic::Vector(..)) { s.color ^ s.fill.unwrap_or(0).rotate_left(7) } else { 0 };
+        let tint = if matches!(p, Pic::Vector(..)) { s.color ^ s.fill.unwrap_or(0).rotate_left(7) } else { s.pixelated as u32 };
         let key = (if inline { format!("{}/{url}", self.id) } else { url.to_string() }, w, h, tint);
         if let Some(i) = self.store.scaled.get(&key) {
             return Some(i.clone());
         }
         let i = Rc::new(match &p {
+            Pic::Bitmap { img, .. } if s.pixelated => img.scaled_sharp(w, h),
             Pic::Bitmap { img, .. } => img.scaled(w, h),
             Pic::Vector(d, n) => svg::render(d, *n, w, h, s.color, s.fill),
         });
@@ -143,6 +177,8 @@ pub struct Doc {
     pub title: String,
     pub tree: Rc<Document>,
     pub fields: Vec<Field>,
+    /// `<canvas>` yüzeyleri
+    pub surfaces: Surfaces,
     pub source: Vec<u8>,
     pub content_type: String,
     pub info: Vec<(String, String)>,
@@ -232,6 +268,7 @@ impl Doc {
             styles: None,
             media: (0.0, 0.0),
             script: None,
+            surfaces: Default::default(),
             scripting: scripts,
             told: None,
             laid: false,

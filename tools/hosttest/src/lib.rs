@@ -9,6 +9,7 @@
 extern crate alloc;
 // gui modülleri liblarp'a `larp::` adıyla ulaşır; burada bu kasanın kendisi.
 extern crate self as larp;
+extern crate self as gui;
 
 /// Test edilen modüller metinleri `crate::dil` ile seçer.
 pub use larp_abi::dil;
@@ -54,6 +55,8 @@ pub mod webview;
 mod glyphs;
 #[path = "../../../userspace/gui/src/svg.rs"]
 pub mod svg;
+#[path = "../../../userspace/gui/src/tuval.rs"]
+pub mod tuval;
 #[path = "../../../userspace/gui/src/gif.rs"]
 pub mod gif;
 #[path = "../../../userspace/gui/src/ttf.rs"]

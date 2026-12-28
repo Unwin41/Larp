@@ -417,6 +417,7 @@
     N.muteScripts(f);
     return f;
   };
+  const CX = Symbol("canvas"), RESET = Symbol("reset");
   const setAttr = (n, k, v) => {
     const old = N.setAttr(n, k, v);
     attrChanged(n, k, old, v);
@@ -429,6 +430,7 @@
       if (t === "img") picture(n);
       else if (t === "script" && k === "src" && n.isConnected) runScripts(n);
     } else if (k[0] === "o" && k[1] === "n" && old === null && v !== null) N.listen(k.slice(2), 1);
+    if (n[CX] && (k === "width" || k === "height")) n[CX][RESET]();
   };
   const delAttr = (n, k) => {
     const old = N.delAttr(n, k);
@@ -1083,9 +1085,21 @@
   });
   html("HTMLVideoElement", "video", { base: media, url: "poster", number: "width height", flag: "playsInline" }, { get videoWidth() { return 0; }, get videoHeight() { return 0; } });
   html("HTMLAudioElement", "audio", { base: media });
-  html("HTMLCanvasElement", "canvas", {}, { getContext() { return null; }, toDataURL() { return "data:,"; }, toBlob(f) { later(() => f(null)); } });
-  reflect(classes.HTMLCanvasElement.prototype, "width", asNumber(300));
-  reflect(classes.HTMLCanvasElement.prototype, "height", asNumber(150));
+  html("HTMLCanvasElement", "canvas", {}, {
+    getContext(kind, opt) {
+      if (str(kind) !== "2d") return null;
+      return this[CX] ??= new Drawing(this, opt);
+    },
+    toDataURL() {
+      const b = pngOf(this);
+      return b ? `data:image/png;base64,${base64(b)}` : "data:,";
+    },
+    toBlob(f) { const b = pngOf(this); later(() => f(b ? new Blob([b], { type: "image/png" }) : null)); },
+    captureStream() { throw fault("NotSupportedError", "Canvas capture is not supported."); },
+  });
+  const extent = (d) => (a) => ({ get() { const m = /^\s*\+?(\d+)/.exec(this.getAttribute(a) ?? ""); return m ? +m[1] : d; }, set(v) { v = +v; setAttr(this, a, str(v > 0 && v < 2 ** 31 ? Math.trunc(v) : v >= 0 ? 0 : d)); } });
+  reflect(classes.HTMLCanvasElement.prototype, "width", extent(300));
+  reflect(classes.HTMLCanvasElement.prototype, "height", extent(150));
 
   // Bağlantıların adres parçaları
   const PARTS = ["href", "protocol", "host", "hostname", "port", "pathname", "search", "hash"];
@@ -2044,6 +2058,305 @@
   const Audio = function Audio(src) { const a = N.create(0, "audio"); if (src !== undefined) a.src = src; return a; };
   Audio.prototype = classes.HTMLAudioElement.prototype;
 
+  // ───────────────────────────── Tuval ─────────────────────────────
+
+  const pngOf = (c) => {
+    if (!c.width || !c.height) return null;
+    const b = N.cvPng(c);
+    if (b === null) throw fault("SecurityError", "Tainted canvases may not be exported.");
+    return b ?? null;
+  };
+  // DOMMatrix: yalnızca iki boyutlu bölüm hesaplanır
+  const matrix6 = (m) => m === undefined || m === null ? [1, 0, 0, 1, 0, 0] : [m.a ?? m.m11 ?? 1, m.b ?? m.m12 ?? 0, m.c ?? m.m21 ?? 0, m.d ?? m.m22 ?? 1, m.e ?? m.m41 ?? 0, m.f ?? m.m42 ?? 0].map(Number);
+  const times = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
+  const turn = (deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [c, s, -s, c, 0, 0]; };
+  class DOMPointReadOnly {
+    constructor(x = 0, y = 0, z = 0, w = 1) { assign(this, { x: +x, y: +y, z: +z, w: +w }); }
+    static fromPoint(p) { return new this(p?.x, p?.y, p?.z, p?.w); }
+    matrixTransform(m) { return new DOMMatrix(matrix6(m)).transformPoint(this); }
+    toJSON() { return { x: this.x, y: this.y, z: this.z, w: this.w }; }
+  }
+  class DOMPoint extends DOMPointReadOnly { }
+  class DOMMatrixReadOnly {
+    constructor(v) {
+      let m = [1, 0, 0, 1, 0, 0];
+      if (typeof v === "string") {
+        for (const [, name, args] of v.matchAll(/([\w-]+)\s*\(([^)]*)\)/g)) {
+          const a = args.split(/[\s,]+/).filter(Boolean).map(parseFloat), rad = /rad/.test(args) ? 180 / Math.PI : 1;
+          m = times(m, { matrix: a, translate: [1, 0, 0, 1, a[0], a[1] ?? 0], translateX: [1, 0, 0, 1, a[0], 0], translateY: [1, 0, 0, 1, 0, a[0]], scale: [a[0], 0, 0, a[1] ?? a[0], 0, 0], rotate: turn(a[0] * rad) }[name] ?? [1, 0, 0, 1, 0, 0]);
+        }
+      } else if (v?.length === 6) m = [...v].map(Number);
+      else if (v?.length === 16) m = [v[0], v[1], v[4], v[5], v[12], v[13]].map(Number);
+      else if (v !== undefined) throw new TypeError("Failed to construct 'DOMMatrix': The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.");
+      hide(this, S, m);
+    }
+    static fromMatrix(m) { return new this(matrix6(m)); } static fromFloat32Array(a) { return new this(a); } static fromFloat64Array(a) { return new this(a); }
+    get is2D() { return true; } get isIdentity() { return this[S].every((v, i) => v === (i === 0 || i === 3 ? 1 : 0)); }
+    multiply(m) { return new DOMMatrix(times(this[S], matrix6(m))); }
+    translate(x = 0, y = 0) { return new DOMMatrix(times(this[S], [1, 0, 0, 1, +x, +y])); }
+    scale(x = 1, y = x, _z, ox = 0, oy = 0) { return new DOMMatrix(times(times(times(this[S], [1, 0, 0, 1, +ox, +oy]), [+x, 0, 0, +y, 0, 0]), [1, 0, 0, 1, -ox, -oy])); }
+    rotate(x = 0, y, z) { return new DOMMatrix(times(this[S], turn(z ?? (y === undefined ? x : 0)))); }
+    rotateFromVector(x = 0, y = 0) { return this.rotate(Math.atan2(y, x) * 180 / Math.PI); }
+    skewX(a = 0) { return new DOMMatrix(times(this[S], [1, 0, Math.tan(a * Math.PI / 180), 1, 0, 0])); } skewY(a = 0) { return new DOMMatrix(times(this[S], [1, Math.tan(a * Math.PI / 180), 0, 1, 0, 0])); }
+    flipX() { return this.scale(-1, 1); } flipY() { return this.scale(1, -1); }
+    inverse() { const [a, b, c, d, e, f] = this[S], k = a * d - b * c; return new DOMMatrix(k ? [d / k, -b / k, -c / k, a / k, (c * f - d * e) / k, (b * e - a * f) / k] : [NaN, NaN, NaN, NaN, NaN, NaN]); }
+    transformPoint(p = {}) { const m = this[S], x = p.x ?? 0, y = p.y ?? 0; return new DOMPoint(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], p.z ?? 0, p.w ?? 1); }
+    toFloat32Array() { return new Float32Array(this.toFloat64Array()); } toFloat64Array() { const m = this[S]; return new Float64Array([m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1]); }
+    toString() { return `matrix(${this[S].join(", ")})`; } toJSON() { const o = { is2D: true, isIdentity: this.isIdentity }; for (const k of "abcdef") o[k] = this[k]; return o; }
+  }
+  class DOMMatrix extends DOMMatrixReadOnly {
+    #set(m) { this[S] = m[S]; return this; }
+    multiplySelf(m) { return this.#set(this.multiply(m)); } preMultiplySelf(m) { this[S] = times(matrix6(m), this[S]); return this; } translateSelf(...a) { return this.#set(this.translate(...a)); } scaleSelf(...a) { return this.#set(this.scale(...a)); }
+    rotateSelf(...a) { return this.#set(this.rotate(...a)); } rotateFromVectorSelf(...a) { return this.#set(this.rotateFromVector(...a)); } skewXSelf(a) { return this.#set(this.skewX(a)); } skewYSelf(a) { return this.#set(this.skewY(a)); }
+    invertSelf() { return this.#set(this.inverse()); } setMatrixValue(s) { return this.#set(new DOMMatrix(s)); }
+  }
+  "abcdef".split("").forEach((k, i) => {
+    for (const n of [k, ["m11", "m12", "m21", "m22", "m41", "m42"][i]]) {
+      const get = { get() { return this[S][i]; }, configurable: true, enumerable: true };
+      defineProperty(DOMMatrixReadOnly.prototype, n, get);
+      defineProperty(DOMMatrix.prototype, n, { ...get, set(v) { this[S][i] = +v; } });
+    }
+  });
+
+  class ImageData {
+    constructor(a, b, c, d) {
+      let data, w, h, opt;
+      if (typeof a === "object") {
+        [data, w, h, opt] = [a, b >>> 0, c, d];
+        if (!w || data.length % (4 * w)) throw fault(w ? "InvalidStateError" : "IndexSizeError", "The input data length is not a multiple of (4 * width).");
+        h ??= data.length / 4 / w;
+        if (data.length !== w * h * 4) throw fault("IndexSizeError", "The input data length is not equal to (4 * width * height).");
+      } else {
+        [w, h, opt] = [a >>> 0, b >>> 0, c];
+        if (!w || !h) throw fault("IndexSizeError", "The source width or height is zero.");
+        data = new Uint8ClampedArray(w * h * 4);
+      }
+      for (const [k, v] of Object.entries({ data, width: w, height: h, colorSpace: opt?.colorSpace ?? "srgb" })) defineProperty(this, k, { value: v, enumerable: true, configurable: true });
+    }
+  }
+
+  const fine = (...v) => { for (const x of v) if (!Number.isFinite(+x)) return false; return true; };
+  const badRadius = (r) => { if (r < 0) throw fault("IndexSizeError", `The radius provided (${r}) is negative.`); };
+  const radii = (r) => {
+    const one = (v) => typeof v === "object" && v ? [+(v.x ?? 0), +(v.y ?? 0)] : [+v, +v];
+    const l = (r === undefined ? [0] : typeof r === "object" && r?.[Symbol.iterator] ? [...r] : [r]).map(one);
+    if (!l.length || l.length > 4) throw new RangeError(`${l.length} radii provided. Between one and four radii are necessary.`);
+    if (l.some((p) => p[0] < 0 || p[1] < 0)) throw new RangeError("Radius value is negative.");
+    const [a, b = a, c = a, d = b] = l;
+    return [...a, ...b, ...c, ...d];
+  };
+  // Yol komutları `put(işlem, …sayılar)` üzerinden: bağlamda hemen, Path2D'de kayda
+  const PathOps = (Base) => class extends Base {
+    moveTo(x, y) { if (fine(x, y)) this[PUT](10, x, y); } lineTo(x, y) { if (fine(x, y)) this[PUT](11, x, y); }
+    quadraticCurveTo(a, b, x, y) { if (fine(a, b, x, y)) this[PUT](12, a, b, x, y); }
+    bezierCurveTo(a, b, c, d, x, y) { if (fine(a, b, c, d, x, y)) this[PUT](13, a, b, c, d, x, y); }
+    rect(x, y, w, h) { if (fine(x, y, w, h)) this[PUT](14, x, y, w, h); }
+    roundRect(x, y, w, h, r) { r = radii(r); if (fine(x, y, w, h, ...r)) this[PUT](19, x, y, w, h, ...r); }
+    arc(x, y, r, a, b, back) { if (fine(x, y, r, a, b)) { badRadius(r); this[PUT](15, x, y, r, r, 0, a, b, back ? 1 : 0); } }
+    ellipse(x, y, rx, ry, t, a, b, back) { if (fine(x, y, rx, ry, t, a, b)) { badRadius(rx); badRadius(ry); this[PUT](15, x, y, rx, ry, t, a, b, back ? 1 : 0); } }
+    arcTo(a, b, c, d, r) { if (fine(a, b, c, d, r)) { badRadius(r); this[PUT](16, a, b, c, d, r); } }
+    closePath() { this[PUT](17); }
+  };
+  const PUT = Symbol("put");
+  class Path2D extends PathOps(Object) {
+    constructor(p) { super(); hide(this, S, p instanceof Path2D ? [...p[S]] : p === undefined ? [] : [[0, str(p)]]); }
+    [PUT](...a) { this[S].push(a); }
+    addPath(p, m) { this[S].push([1, matrix6(m), [...p[S]]]); }
+  }
+  class CanvasGradient {
+    constructor(k, v) { if (k === undefined) illegal(); hide(this, S, { k, v, stops: [] }); }
+    addColorStop(t, c) {
+      if (!(t >= 0 && t <= 1)) throw fault("IndexSizeError", `The provided value (${t}) is outside the range (0.0, 1.0).`);
+      const v = N.color(str(c));
+      if (!v) throw fault("SyntaxError", `The value provided ('${c}') could not be parsed as a color.`);
+      this[S].stops.push(+t, v[0]);
+    }
+  }
+  class CanvasPattern {
+    constructor(v) { if (v === undefined) illegal(); hide(this, S, v); }
+    setTransform(m) { this[S].m = matrix6(m); }
+  }
+  class TextMetrics { constructor(v) { if (v === undefined) illegal(); const k = ["width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "actualBoundingBoxAscent", "actualBoundingBoxDescent", "fontBoundingBoxAscent", "fontBoundingBoxDescent"]; k.forEach((n, i) => this[n] = v[i]); assign(this, { emHeightAscent: v[5], emHeightDescent: v[6], alphabeticBaseline: 0, hangingBaseline: v[5] * 0.8, ideographicBaseline: -v[6] }); } }
+  // Çizilebilen kaynak: öğenin kendisi ya da resim adresi
+  const pictureOf = (v) => {
+    if (v instanceof OffscreenCanvas || v instanceof ImageBitmap) return v[S];
+    if (v?.[S] === undefined && !(v instanceof Node)) throw new TypeError("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.");
+    if (v instanceof classes.HTMLCanvasElement) return v;
+    if (v instanceof classes.HTMLImageElement) return v.currentSrc;
+    return null;
+  };
+  const sizeOf = (v, what) => {
+    const p = pictureOf(v);
+    if (p !== null && typeof p !== "string" && !(p.width && p.height)) throw fault("InvalidStateError", "The image argument is a canvas element with a width or height of 0.");
+    if (typeof p === "string" && p && N.picture(p) === null) throw fault("InvalidStateError", `Failed to execute '${what}': The HTMLImageElement provided is in the 'broken' state.`);
+    return [p, p ? N.cvSize(p) : null];
+  };
+
+  const START = { fillStyle: "#000000", strokeStyle: "#000000", globalAlpha: 1, globalCompositeOperation: "source-over", lineWidth: 1, lineCap: "butt", lineJoin: "miter", miterLimit: 10, lineDashOffset: 0, shadowColor: "rgba(0, 0, 0, 0)", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, imageSmoothingEnabled: true, imageSmoothingQuality: "low", font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", direction: "ltr", filter: "none", letterSpacing: "0px", wordSpacing: "0px", fontKerning: "auto", fontStretch: "normal", fontVariantCaps: "normal", textRendering: "auto" };
+  class CanvasRenderingContext2D extends PathOps(Object) {
+    #c; #now = { ...START }; #dash = []; #stack = []; #opt;
+    constructor(c, opt) { super(); if (new.target === CanvasRenderingContext2D) illegal(); this.#c = c; this.#opt = opt; }
+    get canvas() { return this.#c[S]?.offscreen ?? this.#c; }
+    getContextAttributes() { return { alpha: true, colorSpace: "srgb", desynchronized: false, willReadFrequently: !!this.#opt?.willReadFrequently }; }
+    [PUT](op, ...a) { N.cv(this.#c, op, 0, ...a); }
+    [RESET]() { N.cv(this.#c, 0); this.#now = { ...START }; this.#dash = []; this.#stack = []; }
+    reset() { this[RESET](); } isContextLost() { return false; }
+    save() { N.cv(this.#c, 1); this.#stack.push([{ ...this.#now }, this.#dash]); }
+    restore() { if (this.#stack.length) { N.cv(this.#c, 2); [this.#now, this.#dash] = this.#stack.pop(); } }
+
+    // Dönüşüm
+    #turn(...m) { if (fine(...m)) N.cv(this.#c, 41, ...m); }
+    transform(a, b, c, d, e, f) { this.#turn(a, b, c, d, e, f); } translate(x, y) { this.#turn(1, 0, 0, 1, x, y); } scale(x, y) { this.#turn(x, 0, 0, y, 0, 0); }
+    rotate(r) { const c = Math.cos(r), s = Math.sin(r); this.#turn(c, s, -s, c, 0, 0); }
+    setTransform(...a) { const m = a.length > 1 ? a.slice(0, 6) : matrix6(a[0]); if (fine(...m)) N.cv(this.#c, 40, ...m); }
+    resetTransform() { N.cv(this.#c, 40, 1, 0, 0, 1, 0, 0); } getTransform() { return new DOMMatrix(N.cvMatrix(this.#c)); }
+
+    // Renkler; geçiş ve desenler sonradan değişebildiği için çizerken aktarılır
+    #style(k, i, v) {
+      if (v instanceof CanvasGradient || v instanceof CanvasPattern) { this.#now[k] = v; return; }
+      if (v === this.#now[k]) return;
+      const c = N.color(str(v));
+      if (c) { this.#now[k] = c[1]; N.cvInk(this.#c, i, c[0]); }
+    }
+    #ink(k, i) {
+      const v = this.#now[k];
+      if (typeof v === "string") return;
+      const s = v[S];
+      if (v instanceof CanvasGradient) N.cvBlend(this.#c, i, s.k, s.v, s.stops);
+      else N.cvTile(this.#c, i, s.id, s.x, s.y, ...s.m);
+    }
+    get fillStyle() { return this.#now.fillStyle; } set fillStyle(v) { this.#style("fillStyle", 0, v); }
+    get strokeStyle() { return this.#now.strokeStyle; } set strokeStyle(v) { this.#style("strokeStyle", 1, v); }
+    get shadowColor() { return this.#now.shadowColor; } set shadowColor(v) { const c = N.color(str(v)); if (c) { this.#now.shadowColor = c[1]; N.cvInk(this.#c, 2, c[0]); } }
+    createLinearGradient(...a) { return this.#grade(0, a, 4); }
+    createRadialGradient(...a) { if (a[2] < 0 || a[5] < 0) throw fault("IndexSizeError", "The radius provided is less than 0."); return this.#grade(1, a, 6); }
+    createConicGradient(...a) { return this.#grade(2, a, 3); }
+    #grade(k, a, n) { a = a.slice(0, n).map(Number); if (a.length < n || !fine(...a)) throw new TypeError("The provided double value is non-finite."); return new CanvasGradient(k, a); }
+    createPattern(v, how) {
+      how = how === null || how === "" ? "repeat" : str(how);
+      if (!["repeat", "repeat-x", "repeat-y", "no-repeat"].includes(how)) throw fault("SyntaxError", `The provided type ('${how}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
+      const [p, size] = sizeOf(v, "createPattern"), id = size ? N.cvPattern(p) : null;
+      return id === null ? null : new CanvasPattern({ id, x: how === "repeat" || how === "repeat-x" ? 1 : 0, y: how === "repeat" || how === "repeat-y" ? 1 : 0, m: [1, 0, 0, 1, 0, 0] });
+    }
+
+    // Yollar
+    beginPath() { this[PUT](18); }
+    /** Path2D geçici yola yeniden oynatılır; sonuç: yol numarası */
+    #path(p) {
+      if (!(p instanceof Path2D)) return 0;
+      const c = this.#c, play = (l) => {
+        for (const o of l) {
+          if (o[0] === 0) N.cvData(c, o[1]);
+          else if (o[0] === 1) { const old = N.cvMatrix(c); N.cv(c, 41, ...o[1]); play(o[2]); N.cv(c, 40, ...old); }
+          else N.cv(c, o[0], 1, ...o.slice(1));
+        }
+      };
+      N.cv(c, 18, 1);
+      play(p[S]);
+      return 1;
+    }
+    #paint(op, a) { const i = this.#path(a[0]); this.#ink("fillStyle", 0); N.cv(this.#c, op, i, a[i] === "evenodd" ? 1 : 0); }
+    fill(...a) { this.#paint(20, a); }
+    clip(...a) { const i = this.#path(a[0]); N.cv(this.#c, 22, i, a[i] === "evenodd" ? 1 : 0); }
+    stroke(p) { const i = this.#path(p); this.#ink("strokeStyle", 1); N.cv(this.#c, 21, i); }
+    isPointInPath(...a) { const i = this.#path(a[0]), [x, y, r] = a.slice(i); return fine(x, y) && !!N.cv(this.#c, 23, i, x, y, r === "evenodd" ? 1 : 0, 0); }
+    isPointInStroke(...a) { const i = this.#path(a[0]), [x, y] = a.slice(i); return fine(x, y) && !!N.cv(this.#c, 23, i, x, y, 0, 1); }
+    drawFocusIfNeeded() { }
+    fillRect(x, y, w, h) { if (fine(x, y, w, h)) { this.#ink("fillStyle", 0); N.cv(this.#c, 30, x, y, w, h); } }
+    strokeRect(x, y, w, h) { if (fine(x, y, w, h)) { this.#ink("strokeStyle", 1); N.cv(this.#c, 31, x, y, w, h); } }
+    clearRect(x, y, w, h) { if (fine(x, y, w, h)) N.cv(this.#c, 32, x, y, w, h); }
+    setLineDash(v) { v = [...v].map(Number); if (v.some((x) => !(x >= 0 && x < Infinity))) return; this.#dash = v.length % 2 ? [...v, ...v] : v; N.cvDash(this.#c, this.#dash); }
+    getLineDash() { return [...this.#dash]; }
+
+    // Sayısal ve sözcük değerli özellikler
+    #number(k, op, v, ok) { v = +v; if (Number.isFinite(v) && ok(v)) { this.#now[k] = v; N.cv(this.#c, op, v); } }
+    #word(k, op, v, list) { const i = list.indexOf(str(v)); if (i >= 0) { this.#now[k] = list[i]; if (op) N.cv(this.#c, op, i); } }
+    get globalAlpha() { return this.#now.globalAlpha; } set globalAlpha(v) { this.#number("globalAlpha", 50, v, (v) => v >= 0 && v <= 1); }
+    get lineWidth() { return this.#now.lineWidth; } set lineWidth(v) { this.#number("lineWidth", 51, v, (v) => v > 0); }
+    get miterLimit() { return this.#now.miterLimit; } set miterLimit(v) { this.#number("miterLimit", 54, v, (v) => v > 0); }
+    get lineDashOffset() { return this.#now.lineDashOffset; } set lineDashOffset(v) { this.#number("lineDashOffset", 55, v, () => true); }
+    get shadowBlur() { return this.#now.shadowBlur; } set shadowBlur(v) { this.#number("shadowBlur", 56, v, (v) => v >= 0); }
+    #offset(k, v) { v = +v; if (Number.isFinite(v)) { this.#now[k] = v; N.cv(this.#c, 57, this.#now.shadowOffsetX, this.#now.shadowOffsetY); } }
+    get shadowOffsetX() { return this.#now.shadowOffsetX; } set shadowOffsetX(v) { this.#offset("shadowOffsetX", v); }
+    get shadowOffsetY() { return this.#now.shadowOffsetY; } set shadowOffsetY(v) { this.#offset("shadowOffsetY", v); }
+    get lineCap() { return this.#now.lineCap; } set lineCap(v) { this.#word("lineCap", 52, v, ["butt", "round", "square"]); }
+    get lineJoin() { return this.#now.lineJoin; } set lineJoin(v) { this.#word("lineJoin", 53, v, ["miter", "round", "bevel"]); }
+    get imageSmoothingEnabled() { return this.#now.imageSmoothingEnabled; } set imageSmoothingEnabled(v) { this.#now.imageSmoothingEnabled = !!v; N.cv(this.#c, 58, v ? 1 : 0); }
+    get imageSmoothingQuality() { return this.#now.imageSmoothingQuality; } set imageSmoothingQuality(v) { this.#word("imageSmoothingQuality", 0, v, ["low", "medium", "high"]); }
+    get globalCompositeOperation() { return this.#now.globalCompositeOperation; } set globalCompositeOperation(v) { if (N.cvMode(this.#c, str(v))) this.#now.globalCompositeOperation = str(v); }
+
+    // Yazı
+    get font() { return this.#now.font; } set font(v) { const f = N.cvFont(this.#c, str(v)); if (f) this.#now.font = f.replace(/[\w-]+$/, () => /^.*?(?:px|pt|em|rem|%|vw|vh|cm|mm|in|pc|ex|ch|small|medium|large|larger|smaller)(?:\s*\/\s*\S+)?\s+(.+)$/i.exec(str(v).trim())?.[1] ?? "sans-serif"); }
+    get textAlign() { return this.#now.textAlign; }
+    set textAlign(v) { v = str(v); const i = { start: 0, left: 0, center: 1, end: 2, right: 2 }[v]; if (i !== undefined) { this.#now.textAlign = v; N.cv(this.#c, 59, i); } }
+    get textBaseline() { return this.#now.textBaseline; }
+    set textBaseline(v) { v = str(v); const i = { alphabetic: 0, top: 1, hanging: 2, middle: 3, bottom: 4, ideographic: 4 }[v]; if (i !== undefined) { this.#now.textBaseline = v; N.cv(this.#c, 60, i); } }
+    fillText(t, x, y, m) { if (fine(x, y) && !(m <= 0)) { this.#ink("fillStyle", 0); N.cvText(this.#c, str(t), x, y, 0, m); } }
+    strokeText(t, x, y, m) { if (fine(x, y) && !(m <= 0)) { this.#ink("strokeStyle", 1); N.cvText(this.#c, str(t), x, y, 1, m); } }
+    measureText(t) { return new TextMetrics(N.cvMeasure(this.#c, str(t))); }
+
+    // Resimler
+    drawImage(v, ...a) {
+      if (![2, 4, 8].includes(a.length)) throw new TypeError(`Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Valid arities are: [3, 5, 9], but ${a.length + 1} arguments provided.`);
+      const [p, size] = sizeOf(v, "drawImage");
+      if (!size || !fine(...a)) return;
+      if (a.length === 2) a.push(...size);
+      if (a.length === 4) a.unshift(0, 0, ...size);
+      N.cvDraw(this.#c, p, ...a);
+    }
+    createImageData(w, h) { return w instanceof ImageData ? new ImageData(w.width, w.height) : new ImageData(Math.abs(w | 0), Math.abs(h | 0)); }
+    getImageData(x, y, w, h) {
+      [x, y, w, h] = [x, y, w, h].map((v) => v | 0);
+      if (!w || !h) throw fault("IndexSizeError", `The source ${w ? "height" : "width"} is 0.`);
+      if (w < 0) [x, w] = [x + w, -w];
+      if (h < 0) [y, h] = [y + h, -h];
+      const b = N.cvGet(this.#c, x, y, w, h);
+      if (b === null) throw fault("SecurityError", "The canvas has been tainted by cross-origin data.");
+      return new ImageData(new Uint8ClampedArray(b), w, h);
+    }
+    putImageData(d, x, y, sx = 0, sy = 0, sw = d.width, sh = d.height) {
+      [x, y, sx, sy, sw, sh] = [x, y, sx, sy, sw, sh].map((v) => v | 0);
+      if (sw < 0) [sx, sw] = [sx + sw, -sw];
+      if (sh < 0) [sy, sh] = [sy + sh, -sh];
+      N.cvPut(this.#c, d.data, d.width, d.height, x, y, sx, sy, sw, sh);
+    }
+  }
+  for (const k of ["direction", "filter", "letterSpacing", "wordSpacing", "fontKerning", "fontStretch", "fontVariantCaps", "textRendering"]) CanvasRenderingContext2D.prototype[k] = START[k];
+  const Drawing = class extends CanvasRenderingContext2D { };
+  defineProperty(Drawing.prototype, "constructor", { value: CanvasRenderingContext2D });
+
+  // Belge dışı tuvaller gizli bir öğeye çizer
+  class OffscreenCanvas extends EventTarget {
+    constructor(w, h) { super(); const c = N.create(0, "canvas"); hide(c, S, { offscreen: this }); hide(this, S, c); c.width = w; c.height = h; }
+    get width() { return this[S].width; } set width(v) { this[S].width = v; } get height() { return this[S].height; } set height(v) { this[S].height = v; }
+    getContext(k, o) { return this[S].getContext(k, o); }
+    convertToBlob() { return new Promise((ok) => this[S].toBlob(ok)); }
+    transferToImageBitmap() { const b = copyOf(this, 0, 0, this.width, this.height); this[S][CX]?.clearRect(0, 0, this.width, this.height); return b; }
+  }
+  class ImageBitmap {
+    constructor(c) { if (!c) illegal(); hide(this, S, c); }
+    get width() { return this[S].width; } get height() { return this[S].height; } close() { this[S].width = 0; }
+  }
+  const copyOf = (v, x, y, w, h, tw = w, th = h) => {
+    const c = N.create(0, "canvas");
+    c.width = tw; c.height = th;
+    if (v instanceof ImageData) { const d = new OffscreenCanvas(v.width, v.height); d.getContext("2d").putImageData(v, 0, 0); v = d; }
+    c.getContext("2d").drawImage(v, x, y, w, h, 0, 0, tw, th);
+    return new ImageBitmap(c);
+  };
+  const createImageBitmap = async (v, ...a) => {
+    if (v instanceof Blob) {
+      const i = N.create(0, "img");
+      i.src = `data:${v.type || "image/png"};base64,${base64(await v.arrayBuffer())}`;
+      try { await i.decode(); } catch { throw fault("InvalidStateError", "The source image could not be decoded."); }
+      v = i;
+    }
+    const opt = typeof a.at(-1) === "object" ? a.pop() : {}, size = v instanceof ImageData ? [v.width, v.height] : sizeOf(v, "createImageBitmap")[1];
+    if (!size) throw fault("InvalidStateError", "The provided image is not available.");
+    const [x = 0, y = 0, w = size[0], h = size[1]] = a;
+    return copyOf(v, x, y, w, h, opt?.resizeWidth, opt?.resizeHeight);
+  };
+
   // Örneği olmayan ama `instanceof` ile sorulan sınıflar
   for (const [n, C] of Object.entries({ ShadowRoot: DocumentFragment, XMLDocument: Document, DocumentType: Node, ProcessingInstruction: CharacterData, CDATASection: Text, SVGGraphicsElement: SVGElement, SVGGeometryElement: SVGElement, SVGPathElement: SVGElement, SVGTextElement: SVGElement, SVGUseElement: SVGElement, SVGImageElement: SVGElement, SVGAnimatedString: Object, HTMLFrameSetElement: HTMLElement, HTMLFrameElement: HTMLElement, HTMLFormControlsCollection: HTMLCollection, HTMLOptionsCollection: HTMLCollection, RadioNodeList: NodeList, FileList: Object, DataTransfer: Object, DataTransferItemList: Object, StaticRange: Object, CSSFontFaceRule: CSSRule, CSSKeyframesRule: CSSRule, CSSImportRule: CSSRule, CSSSupportsRule: CSSRule, StyleSheetList: Object, DOMStringMap: Object, Screen: EventTarget, VisualViewport: EventTarget, ElementInternals: Object, Clipboard: EventTarget, XPathResult: Object, Animation: EventTarget }))
     hide(G, n, { [n]: class extends C { constructor() { super(); illegal(); } } }[n]);
@@ -2060,7 +2373,7 @@
   expose({
     DOMException, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, DragEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, CompositionEvent, TouchEvent, SubmitEvent, MessageEvent, ProgressEvent, PopStateEvent, HashChangeEvent, ErrorEvent, PromiseRejectionEvent, StorageEvent, PageTransitionEvent, TransitionEvent, AnimationEvent, ClipboardEvent, ToggleEvent, MediaQueryListEvent, FormDataEvent, CloseEvent,
     EventTarget, Node, CharacterData, Text, Comment, Element, HTMLElement, SVGElement, SVGSVGElement, Document, HTMLDocument, DocumentFragment, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, MutationObserver, MutationRecord, CustomElementRegistry, CSSStyleDeclaration, StyleSheet, CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, ValidityState, ...classes,
-    DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
+    DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, CanvasRenderingContext2D, OffscreenCanvas, OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics, Path2D, ImageData, ImageBitmap, createImageBitmap, DOMMatrix, DOMMatrixReadOnly, WebKitCSSMatrix: DOMMatrix, DOMPoint, DOMPointReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
     webkitURL: URL, WebKitMutationObserver: MutationObserver,
     fetch, structuredClone, btoa, atob, matchMedia, getComputedStyle, console, crypto, customElements: new CustomElementRegistry(), performance: new Performance(), navigator: create(Navigator.prototype), clientInformation: null, history: create(History.prototype), localStorage: storage(true), sessionStorage: storage(false),
     setTimeout: setTimer(false), setInterval: setTimer(true), clearTimeout: clearTimer, clearInterval: clearTimer, setImmediate: undefined,
@@ -2090,7 +2403,7 @@
   for (const k of ["self", "top", "parent", "frames"]) defineProperty(G, k, { value: G, enumerable: true, writable: true, configurable: true });
   defineProperty(G, "location", { enumerable: true, get: () => location, set(v) { location.href = v; } });
   handlers(G, GLOBAL_EVENTS + " " + WINDOW_EVENTS);
-  for (const [C, name] of [[Window, "Window"], [HTMLDocument, "HTMLDocument"], [Navigator, "Navigator"], [Location, "Location"], [History, "History"], [Storage, "Storage"], [Text, "Text"], [Comment, "Comment"], [DocumentFragment, "DocumentFragment"], [HTMLElement, "HTMLElement"], [SVGElement, "SVGElement"], [Event, "Event"], [URL, "URL"], [URLSearchParams, "URLSearchParams"], [FormData, "FormData"], [Blob, "Blob"], [File, "File"], [Headers, "Headers"], [Request, "Request"], [Response, "Response"], [CSSStyleDeclaration, "CSSStyleDeclaration"], [ReadableStream, "ReadableStream"], [AbortSignal, "AbortSignal"], [XMLHttpRequest, "XMLHttpRequest"], ...Object.entries(classes).map(([k, c]) => [c, k])]) defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
+  for (const [C, name] of [[CanvasRenderingContext2D, "CanvasRenderingContext2D"], [OffscreenCanvas, "OffscreenCanvas"], [ImageData, "ImageData"], [ImageBitmap, "ImageBitmap"], [CanvasGradient, "CanvasGradient"], [CanvasPattern, "CanvasPattern"], [Path2D, "Path2D"], [TextMetrics, "TextMetrics"], [DOMMatrix, "DOMMatrix"], [DOMPoint, "DOMPoint"], [Window, "Window"], [HTMLDocument, "HTMLDocument"], [Navigator, "Navigator"], [Location, "Location"], [History, "History"], [Storage, "Storage"], [Text, "Text"], [Comment, "Comment"], [DocumentFragment, "DocumentFragment"], [HTMLElement, "HTMLElement"], [SVGElement, "SVGElement"], [Event, "Event"], [URL, "URL"], [URLSearchParams, "URLSearchParams"], [FormData, "FormData"], [Blob, "Blob"], [File, "File"], [Headers, "Headers"], [Request, "Request"], [Response, "Response"], [CSSStyleDeclaration, "CSSStyleDeclaration"], [ReadableStream, "ReadableStream"], [AbortSignal, "AbortSignal"], [XMLHttpRequest, "XMLHttpRequest"], ...Object.entries(classes).map(([k, c]) => [c, k])]) defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
 
   // ───────────────────────────── Rust'tan çağrılanlar ─────────────────────────────
 

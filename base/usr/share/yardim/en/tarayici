@@ -14,7 +14,7 @@ DESCRIPTION
     variables, media queries), PNG, JPEG, GIF, BMP and SVG pictures, forms,
     text selection, find in page, zoom, downloads.
     The JavaScript of pages runs in Larp's own engine.
-    Not supported: frames, canvas, WebAssembly, web fonts, WebP, sound and
+    Not supported: frames, WebGL, WebAssembly, web fonts, WebP, sound and
     video, CSS rotation and animation, uploading files with forms.
 
     Cookies are kept only in memory and disappear when the window is closed.

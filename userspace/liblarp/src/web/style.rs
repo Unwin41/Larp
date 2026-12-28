@@ -630,6 +630,8 @@ pub struct Style {
     pub valign: VAlign,
     pub fit: Fit,
     pub fit_pos: (Len, Len),
+    /// Resim büyütülürken pikseller yumuşatılmaz
+    pub pixelated: bool,
     /// translate()
     pub shift: (Len, Len),
     /// Çizilmeyecek hâle getiren dönüşüm (scale(0) gibi) ya da maske
@@ -742,6 +744,7 @@ impl Style {
             valign: VAlign::Baseline,
             fit: Fit::Fill,
             fit_pos: (Len::pct(0.5), Len::pct(0.5)),
+            pixelated: false,
             shift: (Z, Z),
             vanish: false,
             masked: false,
@@ -837,7 +840,7 @@ static PROPS: &[&str] = &[
     "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width", "border-width", "bottom", "box-shadow", "box-sizing",
     "caption-side", "clear", "clip", "clip-path", "color", "column-count", "column-gap", "columns", "content", "content-visibility", "counter-increment", "counter-reset", "counter-set", "display", "empty-cells", "fill", "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float",
     "font", "font-family", "font-size", "font-style", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
-    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
+    "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "image-rendering", "inset", "inset-block", "inset-inline", "justify-content", "justify-items",
     "justify-self", "left", "letter-spacing", "line-clamp", "line-height", "list-style", "list-style-position", "list-style-type", "margin", "margin-block", "margin-bottom", "margin-inline", "margin-left", "margin-right", "margin-top", "mask",
     "mask-image", "max-height", "max-width", "min-height", "min-width", "object-fit", "object-position", "opacity", "order", "outline", "outline-color", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y",
     "padding", "padding-block", "padding-bottom", "padding-inline", "padding-left", "padding-right", "padding-top", "place-content", "place-items", "place-self", "pointer-events", "position", "right", "row-gap", "table-layout", "text-align",
@@ -2017,6 +2020,7 @@ fn copy(s: &mut Style, name: &str, from: &Style) {
         "overflow" => c!(clip_x, clip_y, scroll_x, scroll_y),
         "flex" => c!(grow, shrink, basis),
         "object-fit" => c!(fit),
+        "image-rendering" => c!(pixelated),
         "all" => {
             let (vars, display) = (s.vars.clone(), s.display);
             *s = from.clone();
@@ -2113,6 +2117,14 @@ fn font(s: &mut Style, v: &str, parent: &Style, u: &Units) -> Option<()> {
     s.family = family(&fam).unwrap_or(parent.family);
     (s.font_size, s.weight, s.italic, s.line_height) = (f.font_size, f.weight, f.italic, f.line_height);
     Some(())
+}
+
+/// `font` kısaltması tek başına (canvas): aile, boyut, kalınlık, eğiklik
+pub fn font_of(v: &str, parent: &Style, m: &Media) -> Option<Style> {
+    let mut s = parent.child();
+    let u = Units { em: parent.font_size, rem: 16.0, vw: m.width, vh: m.height };
+    font(&mut s, &v.trim().to_ascii_lowercase(), parent, &u)?;
+    Some(s)
 }
 
 /// Öğenin çevresi
@@ -2434,6 +2446,7 @@ impl Env<'_> {
                 "scale-down" => Fit::ScaleDown,
                 _ => return None,
             },
+            "image-rendering" => s.pixelated = matches!(v, "pixelated" | "crisp-edges" | "-moz-crisp-edges" | "optimize-contrast"),
             "object-position" => s.fit_pos = position(v, u)?,
             "transform" => {
                 s.shift = (Len::ZERO, Len::ZERO);

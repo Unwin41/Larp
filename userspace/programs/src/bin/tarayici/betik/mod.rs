@@ -7,6 +7,7 @@
 //!
 //! - [`dugum`]: ağacın yerel işlevleri, düğüm nesneleri, canlı listeler
 //! - [`gorunum`]: yerleşim, stil ve kaydırma soruları
+//! - [`yuzey`]: `<canvas>` çizimi
 //! - [`yukle`]: betiklerin sırası, modüller, ağ istekleri
 //! - `dom.js`: olaylar, öğe sınıfları, `fetch` ve ötekiler
 
@@ -19,6 +20,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::cell::{Cell, RefCell};
 
+use gui::image::Image;
 use js::{Host, Marker, Obj, Value, Vm};
 use larp::web::html::{DOCUMENT, Document, NONE, NodeId};
 use larp::web::paint::Page;
@@ -29,7 +31,9 @@ use larp::web::url::Url;
 mod dugum;
 mod gorunum;
 mod yukle;
+mod yuzey;
 
+pub use yuzey::Surfaces;
 pub use yukle::{Answer, Ask, Wanted, local, needed};
 
 use dugum::Query;
@@ -65,6 +69,10 @@ pub trait View: Any {
     fn forget(&mut self, gone: &[NodeId]);
     /// Dış: bilinmiyor; iç None: yüklenemedi
     fn picture(&self, url: &str) -> Option<Option<(f32, f32)>>;
+    /// Yüklenmiş resmin pikselleri ve doğal boyutu
+    fn bitmap(&mut self, url: &str) -> Option<(Rc<Image>, f32, f32)>;
+    /// `<canvas>` öğelerinin yüzeyleri
+    fn surfaces(&self) -> Surfaces;
     fn cookie(&self) -> String;
     fn set_cookie(&mut self, line: &str);
     /// 0 uyarı, 1 onay, 2 soru. Onayda boş metin "evet", None "vazgeç" demektir.
@@ -180,6 +188,10 @@ pub struct St {
     deadline: Rc<Cell<f64>>,
     /// Odaktaki metin alanının seçimi (UTF-16)
     pub caret: Option<(NodeId, usize, usize)>,
+    contexts: BTreeMap<NodeId, yuzey::Drawing>,
+    tiles: Vec<Rc<Image>>,
+    /// Üzerine çizilen `<canvas>`lar
+    pub painted: BTreeSet<NodeId>,
     /// Çıkışta: ağaç son yerleşimden sonra değişti
     pub stale: bool,
 }
@@ -319,6 +331,9 @@ impl Script {
             deadline,
             caret: None,
             stale: false,
+            contexts: BTreeMap::new(),
+            tiles: Vec::new(),
+            painted: BTreeSet::new(),
         };
         let st = Rc::new(State(RefCell::new(st), RefCell::new(None)));
         vm.user = Some(st.clone());
@@ -328,6 +343,7 @@ impl Script {
         dugum::install(&mut vm, natives);
         gorunum::install(&mut vm, natives);
         yukle::install(&mut vm, natives);
+        yuzey::install(&mut vm, natives);
         install(&mut vm, natives);
         let g = vm.global;
         let hooks = vm.compile("dom.js", include_str!("dom.js"), true);
@@ -399,6 +415,7 @@ impl Script {
         }
         let gone = t.free(&|n| alive.contains(&n));
         for n in &gone {
+            st.contexts.remove(n);
             st.foreign.remove(n);
             st.docs.remove(n);
         }

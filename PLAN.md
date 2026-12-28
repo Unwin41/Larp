@@ -262,7 +262,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] TCP SACK — **M** ✅ (`tcpsack`: aralık listesi ve kayıp hesabı, RFC 6675 kurtarma + PRR; `cubic`: kayıptan sonra CUBIC büyümesi; benzetimle 40 dağınık kayıp ve uydurma blok testleri)
 - [x] IPv6 — **L** ✅ (`ip6`, `ip6wire`: komşu bulma, adres denetimi, SLAAC, RDNSS, MLDv2, ICMPv6, yol MTU'su, parçalama; TCP/UDP/soketler tek adres türüyle iki sürümü de taşır; AAAA, `ping`, `fetch`, `httpd`, `gez`). Yok: DHCPv6, elle IPv6 ayarı, yönlendirme iletileri
 - [x] DHCP: kira yenileme, süresiz deneme, kablo takılınca yeniden sorma, birden çok kart (`dhcpwire` durum makinesi)
-- [x] Tarayıcıda JavaScript — **XL+** ✅ (`userspace/js`: kendi motoru, test262 ile ölçülür; `tarayici/betik`: DOM, olaylar, `fetch`, geçmiş, depo, gözlemciler, modüller; React, Vue, Preact, Alpine, htmx, jQuery ve D3 ile denendi; F12 konsolu; bkz. `docs/javascript.md`). Yok: BigInt, iframe, gölge DOM, canvas, işçiler, WebSocket
+- [x] Tarayıcıda JavaScript — **XL+** ✅ (`userspace/js`: kendi motoru, test262 ile ölçülür; `tarayici/betik`: DOM, olaylar, `fetch`, geçmiş, depo, gözlemciler, modüller; React, Vue, Preact, Alpine, htmx, jQuery ve D3 ile denendi; F12 konsolu; bkz. `docs/javascript.md`). Yok: BigInt, iframe, gölge DOM, WebGL, işçiler, WebSocket
 - [ ] SSH istemcisi — **XL**
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
 

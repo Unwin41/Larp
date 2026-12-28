@@ -15,7 +15,7 @@ AÇIKLAMA
     kutular, değişkenler, ortam sorguları), PNG, JPEG, GIF, BMP ve SVG
     resimler, formlar, metin seçme, sayfada arama, yakınlaştırma, indirme.
     Sayfaların JavaScript'i Larp'ın kendi motoruyla çalışır.
-    Desteklenmeyenler: çerçeve, canvas, WebAssembly, web yazı tipleri, WebP,
+    Desteklenmeyenler: çerçeve, WebGL, WebAssembly, web yazı tipleri, WebP,
     ses ve video, CSS döndürme ve canlandırmaları, formla dosya gönderme.
 
     Çerezler yalnızca bellekte tutulur, pencere kapanınca silinir. Sitelerin

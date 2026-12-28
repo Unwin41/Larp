@@ -1381,6 +1381,9 @@ impl Browser {
         if let Some(c) = self.tab_mut().doc_mut().and_then(|d| d.caret.as_mut()) {
             c.on = !c.on;
         }
-        self.dirty_rect = r;
+        self.dirty_rect = match (self.dirty_rect, r) {
+            (Some(a), Some(b)) => Some(a.union(&b)),
+            (a, b) => a.or(b),
+        };
     }
 }

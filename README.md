@@ -212,7 +212,7 @@ sorun bildirmek için yardımcı olur.
 ### Bilinen eksikler
 
 - SSH ve Wi-Fi henüz yok (bkz. [PLAN.md](PLAN.md)).
-- `tarayici` çerçeve (iframe), canvas, WebAssembly, WOFF2 yazı tipleri, WebP,
+- `tarayici` çerçeve (iframe), WebGL, WebAssembly, WOFF2 yazı tipleri, WebP,
   ses ve video desteklemez; büyük betikli sitelerin çoğu bu yüzden eksik görünür.
 - Kriptografi ve TLS kodu bu projeye özeldir ve dışarıdan bir güvenlik
   denetiminden geçmemiştir; hassas veriler için güvenmeyin.

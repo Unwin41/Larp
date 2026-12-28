@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::image::Image;
 use crate::web::boxes::{self, Img};
 use crate::web::html::{self, Document, NodeId};
 use crate::web::paint::{self, Page};
@@ -32,6 +33,7 @@ pub struct World {
     pictures: BTreeMap<String, Option<(f32, f32)>>,
     answers: Vec<Option<String>>,
     asked: Vec<(u32, String, String)>,
+    surfaces: betik::Surfaces,
 }
 
 impl World {
@@ -48,6 +50,7 @@ impl World {
             pictures: BTreeMap::new(),
             answers: Vec::new(),
             asked: Vec::new(),
+            surfaces: Default::default(),
         };
         w.layout();
         w
@@ -113,6 +116,16 @@ impl View for World {
     fn forget(&mut self, _gone: &[NodeId]) {}
     fn picture(&self, url: &str) -> Option<Option<(f32, f32)>> {
         self.pictures.get(url).copied()
+    }
+    fn bitmap(&mut self, url: &str) -> Option<(Rc<Image>, f32, f32)> {
+        // Sınama resmi: sol yarısı kırmızı, sağ yarısı yarı saydam mavi
+        let (w, h) = self.pictures.get(url).copied()??;
+        let mut i = Image::new(w as i32, h as i32, 0xffff_0000);
+        i.px.iter_mut().enumerate().filter(|(k, _)| *k as i32 % i.w >= i.w / 2).for_each(|(_, p)| *p = 0x8000_00ff);
+        Some((Rc::new(i), w, h))
+    }
+    fn surfaces(&self) -> betik::Surfaces {
+        self.surfaces.clone()
     }
     fn cookie(&self) -> String {
         self.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
@@ -844,4 +857,81 @@ fn runs_d3() {
     assert_eq!(s.log(), ["3 30 http://www.w3.org/2000/svg 3", "bitti 1"]);
     s.click("rect");
     assert_eq!(s.log(), ["d 3"]);
+}
+
+#[test]
+fn draws_on_canvas() {
+    let mut s = Site::open(
+        r##"<canvas id=c width=40 height=30>yedek</canvas><canvas id=d></canvas><script>
+        const c = document.getElementById("c"), x = c.getContext("2d");
+        const px = (a, b, k = x) => [...k.getImageData(a, b, 1, 1).data].join();
+        console.log(x === c.getContext("2d"), c.getContext("webgl"), x.canvas === c, c.offsetWidth, c.offsetHeight, document.getElementById("d").width, String(x));
+        x.fillStyle = "red"; x.fillRect(0, 0, 10, 10); x.fillStyle = "rgba(0,0,255,.5)"; x.fillRect(5, 5, 10, 10);
+        console.log(px(1, 1), px(6, 6), px(12, 12), px(20, 20), x.fillStyle);
+        x.clearRect(0, 0, 40, 30); console.log(px(1, 1)); x.fillStyle = "yok"; console.log(x.fillStyle);
+        x.save(); x.translate(20, 15); x.rotate(Math.PI / 2); x.scale(2, 1); x.fillStyle = "#0f0"; x.fillRect(0, 0, 5, 3); x.restore();
+        console.log(px(19, 16), px(18, 24), px(16, 20), px(21, 16), x.fillStyle, x.getTransform().isIdentity);
+        x.reset(); x.beginPath(); x.arc(20, 15, 10, 0, Math.PI * 2); x.fill(); console.log(px(20, 15), px(11, 6), px(11, 15), x.isPointInPath(20, 15), x.isPointInPath(11, 6));
+        x.reset(); x.lineWidth = 4; x.strokeStyle = "blue"; x.moveTo(0, 10); x.lineTo(40, 10); x.stroke(); console.log(px(5, 8), px(5, 11), px(5, 12));
+        x.reset(); const g = x.createLinearGradient(0, 0, 40, 0); g.addColorStop(0, "black"); g.addColorStop(1, "white"); x.fillStyle = g; x.fillRect(0, 0, 40, 30);
+        const v = x.getImageData(0, 5, 40, 1).data; console.log(v[0] < 8, v[4 * 39] > 247, Math.abs(v[4 * 20] - 129) < 4, x.fillStyle === g);
+        x.reset(); x.beginPath(); x.rect(5, 5, 10, 10); x.clip(); x.fillRect(0, 0, 40, 30); console.log(px(4, 4), px(6, 6), px(16, 6));
+        x.reset(); x.fillStyle = "red"; x.fillRect(0, 0, 20, 20); x.globalCompositeOperation = "destination-out"; x.fillRect(10, 0, 10, 20); console.log(px(5, 5), px(15, 5));
+        x.globalCompositeOperation = "copy"; x.fillStyle = "lime"; x.fillRect(0, 0, 5, 5); console.log(px(2, 2), px(8, 8), x.globalCompositeOperation); x.globalCompositeOperation = "olmaz"; console.log(x.globalCompositeOperation);
+        x.reset(); x.shadowColor = "black"; x.shadowOffsetX = 10; x.fillStyle = "red"; x.fillRect(0, 0, 5, 5); console.log(px(2, 2), px(12, 2), px(7, 2));
+        x.reset(); const e = document.createElement("canvas"); e.width = e.height = 4; const y = e.getContext("2d"); y.fillStyle = "#123456"; y.fillRect(0, 0, 2, 4);
+        x.drawImage(e, 10, 10); x.imageSmoothingEnabled = false; x.drawImage(e, 0, 0, 2, 2, 20, 0, 8, 8); console.log(px(10, 10), px(12, 10), px(27, 7), px(28, 7));
+        x.fillStyle = x.createPattern(e, "repeat"); x.fillRect(0, 20, 40, 10); console.log(px(4, 24), px(6, 24));
+        const d = x.createImageData(2, 2); d.data.set([1, 2, 3, 255, 4, 5, 6, 128]); x.putImageData(d, 30, 0); console.log(px(30, 0), px(31, 0), px(30, 1), d.width, d.data.length);
+        x.reset(); x.font = "bold 20px Arial, sans-serif"; const m = x.measureText("Larp"); console.log(x.font, m.width > 30 && m.width < 60, m.actualBoundingBoxAscent > 10, new Set(["left", "center"].map((a) => { x.textAlign = a; return x.measureText("Larp").actualBoundingBoxLeft | 0; })).size);
+        x.textAlign = "left"; x.fillText("■", 0, 25); let dolu = 0; for (const [i, b] of x.getImageData(0, 0, 40, 30).data.entries()) if (i % 4 === 3 && b > 128) dolu++; console.log(dolu > 60);
+        x.reset(); const p = new Path2D("M0 0h10v10h-10z"), q = new Path2D(); q.addPath(p, new DOMMatrix([1, 0, 0, 1, 20, 0])); x.fill(q); console.log(px(5, 5), px(25, 5), x.isPointInPath(p, 5, 5));
+        console.log(c.toDataURL().slice(0, 30)); c.width = 40; console.log(px(25, 5), x.fillStyle);
+        c.setAttribute("width", "50"); console.log(c.width, c.offsetWidth); c.toBlob((b) => console.log("blob", b.type, b.size > 50));
+        const o = new OffscreenCanvas(3, 3); o.getContext("2d").fillRect(0, 0, 3, 3); x.drawImage(o.transferToImageBitmap(), 0, 0); console.log(px(1, 1), px(3, 3));
+        for (const f of [() => x.getImageData(0, 0, 0, 1), () => x.arc(0, 0, -1, 0, 1), () => g.addColorStop(2, "red"), () => g.addColorStop(0, "olmaz"), () => x.drawImage({}, 0, 0), () => new CanvasRenderingContext2D()]) try { f(); console.log("hata yok"); } catch (h) { console.log(h.name); }
+        for (const u of ["/yerli.png", "http://baska.com/r.png"]) { const i = new Image(); i.src = u; i.onload = () => { x.reset(); x.drawImage(i, 0, 0); try { console.log(px(1, 1), px(30, 1)); } catch (h) { console.log(h.name); } }; }
+        </script>"##,
+        &[],
+    );
+    let clear = "0,0,0,0";
+    let want = [
+        "true null true 40 30 300 [object CanvasRenderingContext2D]",
+        "255,0,0,255 127,0,128,255 0,0,255,128 0,0,0,0 rgba(0, 0, 255, 0.5)",
+        clear,
+        "rgba(0, 0, 255, 0.5)",
+        "0,255,0,255 0,255,0,255 0,0,0,0 0,0,0,0 rgba(0, 0, 255, 0.5) true",
+        "0,0,0,255 0,0,0,0 0,0,0,255 true false",
+        "0,0,255,255 0,0,255,255 0,0,0,0",
+        "true true true true",
+        "0,0,0,0 0,0,0,255 0,0,0,0",
+        "255,0,0,255 0,0,0,0",
+        "0,255,0,255 0,0,0,0 copy",
+        "copy",
+        "255,0,0,255 0,0,0,255 0,0,0,0",
+        "18,52,86,255 0,0,0,0 18,52,86,255 0,0,0,0",
+        "18,52,86,255 0,0,0,0",
+        "1,2,3,255 4,5,6,128 0,0,0,0 2 16",
+        "bold 20px Arial, sans-serif true true 2",
+        "true",
+        "0,0,0,0 0,0,0,255 true",
+        "data:image/png;base64,iVBORw0K",
+        "0,0,0,0 #000000",
+        "50 50",
+        "0,0,0,255 0,0,0,0",
+        "IndexSizeError",
+        "IndexSizeError",
+        "IndexSizeError",
+        "SyntaxError",
+        "TypeError",
+        "TypeError",
+        "255,0,0,255 0,0,255,128",
+        "SecurityError",
+        "blob image/png true",
+    ];
+    let log = s.log();
+    for (g, w) in log.iter().zip(want) {
+        assert_eq!(g, w, "{log:#?}");
+    }
+    assert_eq!(log.len(), want.len(), "{log:#?}");
 }

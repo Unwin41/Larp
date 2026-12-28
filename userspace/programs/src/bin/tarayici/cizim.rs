@@ -1,12 +1,15 @@
 //! Pencerenin çizimi: sekmeler, araç çubuğu, sayfa, durum balonu.
 
-use larp::dil;
+use alloc::collections::BTreeSet;
+
 use gui::gfx::{Canvas, Font, Rect, Style, mix};
 use gui::icons::{self, Icon};
 use gui::text::{Family, Type};
 use gui::theme::*;
 use gui::webview::View;
 use gui::widgets::ScrollBar;
+use larp::dil;
+use larp::web::html::NodeId;
 use larp::web::paint::{Draw, Item};
 use larp::{ToString, format, time};
 
@@ -207,7 +210,7 @@ impl Browser {
         }
         let old = c.clip;
         c.clip = old.intersect(&strip);
-        let mut pics = Shown { store: &mut self.store, tree: &d.tree, id: d.id };
+        let mut pics = Shown { store: &mut self.store, tree: &d.tree, id: d.id, surfaces: &d.surfaces };
         view(d, z, area, e.scroll, |v| {
             v.paint(c, &mut pics);
             // Klavyeyle odaklanan bağlantı
@@ -225,6 +228,27 @@ impl Browser {
     }
 
     // ───────────────────────────── Pencere ─────────────────────────────
+
+    /// Üzerine çizilen `<canvas>`ların yerini yeniler; sayfanın kalanı durur.
+    pub fn repaint(&mut self, nodes: &BTreeSet<NodeId>) {
+        if self.dirty || nodes.is_empty() {
+            return;
+        }
+        if self.covered() {
+            self.dirty = true;
+            return;
+        }
+        let (area, z) = (self.area(), self.zoomed());
+        let tab = &self.tabs[self.cur];
+        let (Some(d), Some(e)) = (tab.doc(), tab.entry()) else { return };
+        let all = view(d, z, area, e.scroll, |v| {
+            let each = nodes.iter().filter_map(|n| d.page.places.get(n)).map(|p| v.rect(&p.r, p.layer).intersect(&area));
+            each.filter(|r| !r.is_empty()).reduce(|a, b| a.union(&b))
+        });
+        if let Some(r) = all {
+            self.dirty_rect = Some(self.dirty_rect.map_or(r, |o| o.union(&r)));
+        }
+    }
 
     pub fn draw(&mut self, c: &mut Canvas, full: bool) -> Option<Rect> {
         self.place();

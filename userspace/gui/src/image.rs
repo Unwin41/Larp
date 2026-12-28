@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use crate::gfx::{Canvas, Rect, mix};
 
+#[derive(Clone)]
 pub struct Image {
     pub w: i32,
     pub h: i32,
@@ -67,6 +68,18 @@ impl Image {
                 let top = lerp4(p(x0, y0), p(x1, y0), tx);
                 let bot = lerp4(p(x0, y1), p(x1, y1), tx);
                 out.px[(y * w + x) as usize] = lerp4(top, bot, ty);
+            }
+        }
+        out
+    }
+
+    /// Ara değer hesaplamadan ölçekler (piksel sanatı)
+    pub fn scaled_sharp(&self, w: i32, h: i32) -> Image {
+        let mut out = Image::new(w.max(1), h.max(1), 0);
+        for y in 0..out.h {
+            let row = (y as i64 * self.h as i64 / out.h as i64) as i32 * self.w;
+            for x in 0..out.w {
+                out.px[(y * out.w + x) as usize] = self.px[(row + (x as i64 * self.w as i64 / out.w as i64) as i32) as usize];
             }
         }
         out

@@ -8,6 +8,7 @@
 use crate::dil;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -82,6 +83,17 @@ pub struct Table {
     pub cols: usize,
     /// `<col>` genişlikleri
     pub widths: Vec<style::Len>,
+}
+
+/// `<canvas>`ın çizim yüzeyi, piksel
+pub fn canvas_size(doc: &Document, n: NodeId) -> (u32, u32) {
+    let d = |k: &str, or: u32| {
+        let v = doc.attr(n, k).unwrap_or("").trim();
+        let digits = v.strip_prefix('+').unwrap_or(v);
+        let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+        digits[..end].parse().unwrap_or(or)
+    };
+    (d("width", 300), d("height", 150))
 }
 
 /// Resmin yüklenme durumu
@@ -461,6 +473,10 @@ impl Builder<'_> {
                 return self.image(n, s, ctx, url);
             }
             "svg" => return self.image(n, s, ctx, svg_url(n)),
+            "canvas" if doc.scripted => {
+                let natural = Some(canvas_size(doc, n)).map(|(w, h)| (w as f32, h as f32));
+                return Some(self.block(n, s, ctx.target, Content::Image { url: format!("canvas:{n}"), natural, loaded: true }));
+            }
             "video" => {
                 if let Some(u) = doc.attr(n, "poster").and_then(|p| self.i.base.join(p)) {
                     let src = doc.attr(n, "src").or_else(|| doc.children(n).iter().find_map(|&c| doc.attr(c, "src")));

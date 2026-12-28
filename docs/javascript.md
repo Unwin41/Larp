@@ -43,7 +43,7 @@ are not implemented are skipped and not counted.
 ## Bridge
 
 `dom.js` implements the Web API classes on top of a small set of native
-functions (`dugum.rs` for the tree, `gorunum.rs` for layout and styles,
+functions (`dugum.rs` for the tree, `yuzey.rs` for canvas, `gorunum.rs` for layout and styles,
 `yukle.rs` for scripts and requests). It runs once for every page.
 
 The browser and the bridge meet in one place, `Script::enter`. The browser
@@ -60,13 +60,15 @@ What works, among other things:
 - `fetch`, `XMLHttpRequest`, `Headers`, `FormData`, `Blob`, `URL`, with CORS checks
 - `setTimeout`, `requestAnimationFrame`, mutation, resize and intersection observers
 - `history`, `location`, `localStorage`, `sessionStorage`, `document.cookie`
+- `<canvas>` with the full 2D context: paths, text, gradients, patterns, shadows,
+  blend modes, pixel access, `Path2D`, `OffscreenCanvas` (no WebGL)
 - `alert`, `confirm` and `prompt`, shown by a separate process while the script waits
 - Classic, deferred, async and module scripts, dynamic `import()` and import maps
 
 The host tests run React 18, Vue 3, Preact, Alpine, htmx, jQuery and D3 on this
-bridge.
+bridge. Chart.js was tried in the browser itself.
 
-Not supported: frames, shadow DOM, canvas, workers, WebSocket, audio, video,
+Not supported: frames, shadow DOM, WebGL, workers, WebSocket, audio, video,
 `contenteditable` editing.
 
 ## Limits and safety
