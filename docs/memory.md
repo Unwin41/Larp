@@ -19,6 +19,9 @@ kernel builds its own page tables; it does not keep the bootloader's tables.
 allocator is built from the Limine memory map at boot; memory below 1 MiB is
 not handed to it. Bootloader-reclaimable memory is returned to the allocator
 after the initrd has been unpacked (except the pages holding the kernel file).
+The initrd modules themselves stay in place: files in the root ramfs read their
+contents directly from them, and only pages that are written to are copied
+(`fs/paged.rs`).
 
 ## Paging
 

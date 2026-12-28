@@ -73,11 +73,18 @@ impl RamInode {
         self.mtime.store(crate::time::now_unix(), Ordering::Relaxed);
     }
 
-    /// Kernel içinden doğrudan içerik yazma (initramfs açma).
+    /// Kernel içinden doğrudan içerik yazma.
     pub fn set_contents(&self, bytes: &[u8]) {
         if let Data::File(v) = &mut *self.data.lock() {
             v.clear();
             let _ = v.write_at(0, bytes);
+        }
+    }
+
+    /// İçeriği kopyalamadan `bytes`'a bağlar (initrd dosyaları).
+    pub fn set_static(&self, bytes: &'static [u8]) {
+        if let Data::File(v) = &mut *self.data.lock() {
+            *v = PagedBuf::from_static(bytes);
         }
     }
 

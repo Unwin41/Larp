@@ -1,0 +1,13 @@
+AD
+    doom-ayar - DOOM ayarları ve ağ oyunu
+
+KULLANIM
+    doom-ayar
+
+AÇIKLAMA
+    Ekran, ses, klavye ve fare ayarlarını değiştirir. Ağ oyunu kurma ve
+    yerel ağdaki bir oyuna katılma da buradadır (arayüzü İngilizcedir).
+    Ayarlar ~/.config/doom altına yazılır.
+
+BAKINIZ
+    doom

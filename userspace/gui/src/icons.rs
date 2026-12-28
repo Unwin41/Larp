@@ -28,10 +28,11 @@ pub enum Icon {
     Network,
     Keyboard,
     Globe,
+    Doom,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 23] = [
+    pub const ALL: [Icon; 24] = [
         Icon::Terminal,
         Icon::Folder,
         Icon::File,
@@ -55,6 +56,7 @@ impl Icon {
         Icon::Network,
         Icon::Keyboard,
         Icon::Globe,
+        Icon::Doom,
     ];
 
     /// Protokolde taşınan numara
@@ -291,6 +293,30 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
                 }
             }
             c.fill(Rect::new(x + px(14), y + px(29), px(20), px(3).max(1)), TEXT);
+        }
+        Icon::Doom => {
+            // Boynuzlu bir iblis kafası
+            let (dark, skin) = (0x7a1f1a, 0xc23a2b);
+            for side in [-1, 1] {
+                let at = |v: i32| qx + q(24) + side * q(v);
+                c.line_q(at(11), qy + q(15), at(17), qy + q(10), lw * 2, 0xe8dcc0);
+                c.line_q(at(17), qy + q(10), at(17), qy + q(4), lw * 3 / 2, 0xe8dcc0);
+            }
+            c.round_rect(Rect::new(x + px(7), y + px(11), s - px(14), px(27)), px(12).max(2), skin);
+            c.round_rect(Rect::new(x + px(12), y + px(27), s - px(24), px(18)), px(7).max(2), skin);
+            // Çatık kaşların altında parlayan gözler
+            for side in [-1, 1] {
+                let cx = x + s / 2 + side * px(8);
+                c.circle(cx, y + px(24), px(4).max(1), 0xffd34d);
+                c.circle(cx - side * px(1), y + px(25), px(1).max(1), 0x1a0806);
+                let at = |v: i32| qx + q(24) + side * q(v);
+                c.line_q(at(3), qy + q(23), at(14), qy + q(18), lw * 3 / 2, dark);
+            }
+            // Dişli ağız
+            c.round_rect(Rect::new(x + px(15), y + px(33), s - px(30), px(8).max(2)), px(3).max(1), 0x1a0806);
+            for t in 0..4 {
+                c.fill(Rect::new(x + px(17 + t * 4), y + px(33), px(2).max(1), px(4).max(1)), 0xf4ecd8);
+            }
         }
         Icon::Globe => {
             let (cx, cy, rr) = (x + s / 2, y + s / 2, px(18));

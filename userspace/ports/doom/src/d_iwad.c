@@ -21,6 +21,7 @@
 #include <ctype.h>
 #include <string.h>
 
+#include "SDL.h"
 #include "deh_str.h"
 #include "doomkeys.h"
 #include "d_iwad.h"
@@ -713,6 +714,9 @@ static void AddXdgDirs(void)
     // ~/.local/share/games/doom) as a user-writeable extension to
     // the usual /usr/share/games/doom location.
     AddIWADDir(M_StringJoin(env, "/games/doom", NULL));
+#ifdef LARP_PORT // ayarların ve kayıtların yanı
+    AddIWADDir(SDL_GetPrefPath("", "doom"));
+#endif
     free(tmp_env);
 
     // Quote:

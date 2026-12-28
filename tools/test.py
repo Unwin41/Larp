@@ -1934,6 +1934,68 @@ def t_games(vm):
     time.sleep(3)
 
 
+def t_doom(vm):
+    """DOOM: kayıtlı demo sonuna kadar oynar, konsolda ve masaüstünde açılır,
+    tuşlara yanıt verir, kaydeder ve temiz kapanır; ayar aracı açılır."""
+    out = vm.run("doom -iwad freedoom1.wad -timedemo demo1 -nodraw -nosound", timeout=120)[1]
+    expect(re.search(r"timed 7117 gametics", out), "demo sonuna kadar oynamadı:\n" + out[-600:])
+    ok_run(vm, "rm -r ~/.config/doom; masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    below = lambda img: img[2][40 * img[0] * 3:]
+    desk = vm.screenshot(os.path.join(vm.work, "doom_0.ppm"))
+    ok_run(vm, "doom -iwad freedoom1.wad -warp 1 1 -nomonsters & echo DOOM=$!", contains=["DOOM="])
+    time.sleep(8)
+    a = vm.screenshot(os.path.join(vm.work, "doom_1.ppm"))
+    expect(below(a) != below(desk), "DOOM penceresi açılmadı")
+    vm.keys("tab")
+    time.sleep(1.5)
+    b = vm.screenshot(os.path.join(vm.work, "doom_2.ppm"))
+    diff = sum(1 for i in range(0, len(a[2]), 301) if a[2][i] != b[2][i]) * 301 / len(a[2])
+    expect(diff > 0.1, f"Tab haritayı açmadı (fark %{100 * diff:.1f})")
+    vm.keys("tab", "f2")
+    time.sleep(1)
+    vm.keys("ret")
+    time.sleep(0.5)
+    vm.keys("ret")
+    time.sleep(2)
+    ok_run(vm, "ls ~/.config/doom/savegames/freedoom1.wad", contains=["doomsav0.dsg"])
+    vm.keys("f10")
+    time.sleep(1)
+    vm.keys("y")
+    time.sleep(3)
+    c = vm.screenshot(os.path.join(vm.work, "doom_3.ppm"))
+    diff = sum(1 for i in range(0, len(c[2]), 301) if c[2][i] != desk[2][i]) * 301 / len(c[2])
+    expect(diff < 0.02, f"DOOM penceresi kapanmadı (fark %{100 * diff:.1f})")
+    ok_run(vm, "doom-ayar & echo AYAR=$!", contains=["AYAR="])
+    time.sleep(4)
+    d = vm.screenshot(os.path.join(vm.work, "doom_4.ppm"))
+    diff = sum(1 for i in range(0, len(d[2]), 301) if d[2][i] != desk[2][i]) * 301 / len(d[2])
+    expect(diff > 0.1, "ayar aracının penceresi açılmadı")
+    vm.keys("esc")
+    time.sleep(1)
+    vm.keys("ret")
+    time.sleep(2)
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+
+
+def t_doom_net(vm):
+    """DOOM ağ oyunu: aynı makinede sunucu ve istemci UDP üzerinden buluşup oynar."""
+    ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+    time.sleep(4)
+    opts = "-iwad freedoom1.wad -nosound -warp 1 1 -deathmatch"
+    ok_run(vm, f"doom -server -privateserver -nodes 2 {opts} > /tmp/d1 2>&1 & echo A=$!", contains=["A="])
+    time.sleep(5)
+    ok_run(vm, f"doom -connect 127.0.0.1 {opts} > /tmp/d2 2>&1 & echo B=$!", contains=["B="])
+    time.sleep(12)
+    vm.screenshot(os.path.join(vm.work, "doom_ag.ppm"))
+    for f, n in (("/tmp/d1", 1), ("/tmp/d2", 2)):
+        ok_run(vm, f"cat {f}", contains=[f"player {n} of 2 (2 nodes)"])
+    vm.keys("ctrl-alt-backspace")
+    time.sleep(3)
+    ok_run(vm, "sleep 1; ps", contains=["ps"])
+
+
 def t_files(vm):
     """Dosyalar: kopyala/yapıştır, yeniden adlandır, sil, yeni klasör (klavyeyle)."""
     out = ok_run(vm, "echo H=$HOME")
@@ -2126,11 +2188,11 @@ def t_kernel_log(vm):
 
 
 def t_swap(vm):
-    """Takas: 160 MiB bellekli ayrı bir makinede takas dosyasıyla 150 MiB'lık
+    """Takas: 192 MiB bellekli ayrı bir makinede takas dosyasıyla 150 MiB'lık
     bellek testi; sonra takas kapatılır (sayfalar geri okunur)."""
     work = os.path.join(vm.work, "takas")
     os.makedirs(work, exist_ok=True)
-    small = Vm(vm.iso, work, smp=2, mem="160M")
+    small = Vm(vm.iso, work, smp=2, mem="192M")
     try:
         expect(small.wait_for(r"larp@larp", 120) is not None, "küçük makine açılmadı")
         time.sleep(1)
@@ -2211,6 +2273,8 @@ TESTS = [
     ("ayarlar", t_settings),
     ("saat", t_clock),
     ("oyunlar", t_games),
+    ("doom", t_doom),
+    ("doom-ağ", t_doom_net),
     ("dosyalar", t_files),
     ("tarayıcı", t_browser),
     ("terminal-pano", t_term_clip),

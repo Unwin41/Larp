@@ -41,10 +41,11 @@ pub fn c_environ() -> Vec<&'static str> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _Exit(code: c_int) -> ! {
-    larp::sys::exit(code)
+    // POSIX: yalnızca düşük 8 bit görünür (`exit(-1)` → 255).
+    larp::sys::exit(code & 0xff)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _exit(code: c_int) -> ! {
-    larp::sys::exit(code)
+    _Exit(code)
 }

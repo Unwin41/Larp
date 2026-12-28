@@ -31,6 +31,7 @@ static crispy_t crispy_s = {
 	.smoothlight = 1,
 	.truecolor = 1,
 #endif
+	.uncapped = 1, // [larp] akıcı kare hızı (en çok 60)
 	.vsync = 1,
 	.widescreen = 1, // match screen by default
 };

@@ -722,7 +722,7 @@ pub unsafe extern "C" fn uname(u: *mut UtsName) -> c_int {
     let u = unsafe { &mut *u };
     put(&mut u.sysname, "Larp");
     put(&mut u.nodename, &hostname());
-    put(&mut u.release, "1.0.0");
+    put(&mut u.release, "1.1.0");
     put(&mut u.version, "Larp 1.0");
     put(&mut u.machine, "x86_64");
     0

@@ -20,7 +20,7 @@ pub const UDP: u8 = 17;
 
 static NEXT_ID: AtomicU16 = AtomicU16::new(1);
 /// Ethernet MTU'sunda bir IP paketinin taşıyabileceği en büyük yük
-const MTU_PAYLOAD: usize = 1480;
+pub const MTU_PAYLOAD: usize = 1480;
 
 static REASM: IrqMutex<Reassembler> = IrqMutex::new(Reassembler::new());
 

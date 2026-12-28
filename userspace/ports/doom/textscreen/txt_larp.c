@@ -52,6 +52,7 @@ typedef struct
 #define BLINK_PERIOD 250
 
 SDL_Window *TXT_SDLWindow;
+static char window_title[128] = "DOOM"; // pencere açılmadan da verilebilir
 static unsigned char *screendata;
 
 // Sol üst köşe ve büyütme (tam sayı kat)
@@ -161,7 +162,7 @@ int TXT_Init(void)
     MakeTurkishGlyphs();
     font = &turkish_font;
     larp_window_set_icon(LARP_ICON_DOOM);
-    TXT_SDLWindow = larp_window_open("DOOM", TXT_SCREEN_W * font->w, TXT_SCREEN_H * font->h, 0);
+    TXT_SDLWindow = larp_window_open(window_title, TXT_SCREEN_W * font->w, TXT_SCREEN_H * font->h, 0);
     if (TXT_SDLWindow == NULL)
         return 0;
     larp_window_screen_size(TXT_SDLWindow, &w, &h);
@@ -656,7 +657,9 @@ void TXT_SetInputMode(txt_input_mode_t mode)
 
 void TXT_SetWindowTitle(const char *title)
 {
-    larp_window_set_title(TXT_SDLWindow, title);
+    TXT_snprintf(window_title, sizeof(window_title), "%s", title);
+    if (TXT_SDLWindow != NULL)
+        larp_window_set_title(TXT_SDLWindow, title);
 }
 
 void TXT_SDL_SetEventCallback(TxtSDLEventCallbackFunc callback, void *user_data)

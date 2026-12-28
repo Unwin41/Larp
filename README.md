@@ -13,15 +13,26 @@ parçalar [Üçüncü taraf parçalar](#üçüncü-taraf-parçalar) bölümünde
 ## Hemen dene
 
 Derlemeden denemek için [son sürümün](https://github.com/Unwin41/Larp/releases/latest)
-hazır ISO'sunu (35 MB) QEMU'da açın:
+hazır ISO'sunu (60 MB) QEMU'da açın:
 
 ```sh
-curl -LO https://github.com/Unwin41/Larp/releases/download/v1.0.0/larp-v1.0.0.iso
-qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.0.0.iso -nic user,model=e1000e
+curl -LO https://github.com/Unwin41/Larp/releases/download/v1.1.0/larp-v1.1.0.iso
+qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.1.0.iso -nic user,model=e1000e
 ```
 
 Açılınca grafik masaüstü için `masa` yazın. Linux'ta `-accel kvm` eklemek
 sistemi hızlandırır.
+
+## DOOM
+
+![Larp'ta DOOM: menüden açılış, oyun ve ağ üzerinden iki kişilik oyun](docs/screenshots/larp-doom.gif)
+
+Evet, DOOM çalışıyor. Masaüstündeki simgeden ya da `doom` yazarak açılır; satın
+alınacak bir şey yoktur, ücretsiz [Freedoom](https://freedoom.github.io) içeriği
+ISO'yla gelir. Müzik ve ses, tam ekran, kayıt, 60 kare hızı ve ağ üzerinden dört
+kişilik oyun desteklenir. Sende asıl oyun varsa `doom.wad` dosyasını
+`~/.config/doom` dizinine koy. Ayrıntılar: `yardim doom` ve
+[taşıma notları](userspace/ports/doom/LARP.md).
 
 ## Ekran görüntüleri
 
@@ -34,7 +45,7 @@ sistemi hızlandırır.
 | ![Grafik tarayıcı](docs/screenshots/browser-graphical.png) | ![Metin tarayıcısı](docs/screenshots/browser.png) |
 
 Çekirdek yaklaşık 35 500, kullanıcı alanı yaklaşık 72 000 satır Rust (boş
-satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
+satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılmaz) ·
 117 Rust programı · 93 sistem çağrısı
 
 ## Özellikler
@@ -80,6 +91,8 @@ satırlar ve yorumlar dahil; taşınan Lua ve TinyCC C kaynakları sayılmaz) ·
 - `yardim`: Türkçe kılavuz sayfaları (`yardim tar`, `yardim -k disk`)
 - `liblarp`: programlar için Rust standart kütüphanesi (dosya, süreç, iş parçacığı, terminal, ağ, ses, matematik)
 - C kütüphanesi (`liblarp-c`), `tools/larp-cc` çapraz derleyicisi, Lua 5.4 ve TinyCC: C programları Larp üzerinde derlenip çalışır
+- `<larp/pencere.h>`: C programları için pencere, klavye, fare ve ses (örnek: `/usr/share/c/plazma.c`)
+- `doom`, `doom-ayar`: DOOM (Crispy Doom) ve ayar aracı
 
 **Grafik masaüstü (`masa`)**
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
@@ -239,7 +252,7 @@ Larp/
 │   ├── liblarp/          kullanıcı programları için kütüphane
 │   ├── gui/              grafik arayüz kütüphanesi
 │   ├── libc/             C kütüphanesi
-│   ├── ports/            Lua, TinyCC
+│   ├── ports/            Lua, TinyCC, DOOM
 │   ├── c/                C ile yazılmış programlar
 │   └── programs/src/bin/ programlar (lsh, edit, masa, ...)
 ├── base/                 kök dosya sistemine kopyalanan dosyalar
@@ -260,6 +273,8 @@ Mimari belgeler (İngilizce): [bellek](docs/memory.md),
 | [Limine](https://github.com/limine-bootloader/limine) önyükleyicisi | derlemede indirilir, ISO'ya ve `kur` için initrd'ye kopyalanır | kendi deposundaki `LICENSE` |
 | Lua 5.4.7 | [`userspace/ports/lua`](userspace/ports/lua/LARP.md) | MIT ([`LICENSE`](userspace/ports/lua/LICENSE)) |
 | TinyCC 0.9.28rc | [`userspace/ports/tcc`](userspace/ports/tcc/LARP.md) | GNU LGPL 2.1 ([`COPYING`](userspace/ports/tcc/COPYING)) |
+| Crispy Doom 7.2.0 | [`userspace/ports/doom`](userspace/ports/doom/LARP.md) | GNU GPL 2+ ([`COPYING.md`](userspace/ports/doom/COPYING.md)) |
+| [Freedoom](https://freedoom.github.io) 0.13.0 oyun içeriği | derlemede indirilir, initrd'ye kopyalanır | BSD-3-Clause |
 | Instrument Sans yazı tipi | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
 | Liberation yazı tipleri | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
 | DejaVu Sans yazı tipi | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |

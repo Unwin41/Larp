@@ -2,7 +2,9 @@
 //!
 //! İçerik 4 KiB'lık ayrı sayfalarda tutulur; büyük dosyalar için bitişik
 //! bellek gerekmez, büyürken kopyalanmaz. Hiç yazılmamış sayfalar (seyrek
-//! dosyalar) yer kaplamaz ve sıfır okunur. Yalnızca `alloc` kullanır;
+//! dosyalar) yer kaplamaz ve sıfır okunur. İçerik zaten bellekte duruyorsa
+//! (initrd) kopyalanmaz: `from_static` onu taban alır, yalnızca yazılan sayfa
+//! ayrılır. Yalnızca `alloc` kullanır;
 //! ana makinede birim testleriyle de derlenir (tools/hosttest).
 
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
@@ -43,11 +45,26 @@ impl Drop for Page {
 pub struct PagedBuf {
     len: usize,
     pages: Vec<Option<Page>>,
+    /// Ayrılmamış sayfaların içeriği; bittiği yerden sonrası sıfırdır.
+    base: &'static [u8],
+}
+
+/// `base`'in `pos`'tan başlayan kısmını `out`'a kopyalar, kalanını sıfırlar.
+fn copy_base(base: &[u8], pos: usize, out: &mut [u8]) {
+    let rest = base.get(pos..).unwrap_or(&[]);
+    let k = rest.len().min(out.len());
+    out[..k].copy_from_slice(&rest[..k]);
+    out[k..].fill(0);
 }
 
 impl PagedBuf {
     pub const fn new() -> PagedBuf {
-        PagedBuf { len: 0, pages: Vec::new() }
+        PagedBuf { len: 0, pages: Vec::new(), base: &[] }
+    }
+
+    /// İçeriği `data` olan depo; yazılana kadar yer ayrılmaz.
+    pub const fn from_static(data: &'static [u8]) -> PagedBuf {
+        PagedBuf { len: data.len(), pages: Vec::new(), base: data }
     }
 
     pub fn len(&self) -> usize {
@@ -58,9 +75,10 @@ impl PagedBuf {
         self.len == 0
     }
 
-    /// Bellekte gerçekten ayrılmış sayfa sayısı.
+    /// İçerik için bellekte tutulan sayfa sayısı (tabandakiler dahil).
     pub fn resident_pages(&self) -> usize {
-        self.pages.iter().filter(|p| p.is_some()).count()
+        let base = self.base.len().div_ceil(PAGE);
+        base + self.pages.iter().skip(base).filter(|p| p.is_some()).count()
     }
 
     pub fn read_at(&self, off: usize, buf: &mut [u8]) -> usize {
@@ -75,7 +93,7 @@ impl PagedBuf {
             let k = (PAGE - po).min(n - done);
             match self.pages.get(pi).and_then(|p| p.as_ref()) {
                 Some(p) => buf[done..done + k].copy_from_slice(&p.bytes()[po..po + k]),
-                None => buf[done..done + k].fill(0),
+                None => copy_base(self.base, pos, &mut buf[done..done + k]),
             }
             done += k;
         }
@@ -96,7 +114,9 @@ impl PagedBuf {
             let k = (PAGE - po).min(buf.len() - done);
             let slot = &mut self.pages[pi];
             if slot.is_none() {
-                *slot = Some(Page::new()?);
+                let mut p = Page::new()?;
+                copy_base(self.base, pi * PAGE, p.bytes_mut());
+                *slot = Some(p);
             }
             if let Some(p) = slot {
                 p.bytes_mut()[po..po + k].copy_from_slice(&buf[done..done + k]);
@@ -110,12 +130,13 @@ impl PagedBuf {
     /// Boyu değiştirir; büyütülen kısım sıfırdır (yer ayrılmaz).
     pub fn truncate(&mut self, size: usize) {
         if size < self.len {
+            self.base = &self.base[..size.min(self.base.len())];
             let keep = size.div_ceil(PAGE);
             self.pages.truncate(keep);
             self.pages.shrink_to_fit();
             // Son sayfanın kesilen kuyruğunu sıfırla: sonra büyütülürse sıfır okunmalı.
             if size % PAGE != 0
-                && let Some(Some(p)) = self.pages.last_mut()
+                && let Some(Some(p)) = self.pages.get_mut(keep - 1)
             {
                 p.bytes_mut()[size % PAGE..].fill(0);
             }
@@ -125,6 +146,7 @@ impl PagedBuf {
 
     pub fn clear(&mut self) {
         self.pages.clear();
+        self.base = &[];
         self.len = 0;
     }
 }

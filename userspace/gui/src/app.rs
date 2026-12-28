@@ -102,10 +102,11 @@ pub enum AppKind {
     Screenshot,
     Games,
     Browser,
+    Doom,
 }
 
 impl AppKind {
-    pub const ALL: [AppKind; 13] = [
+    pub const ALL: [AppKind; 14] = [
         AppKind::Terminal,
         AppKind::Files,
         AppKind::Monitor,
@@ -119,6 +120,7 @@ impl AppKind {
         AppKind::Screenshot,
         AppKind::Games,
         AppKind::Browser,
+        AppKind::Doom,
     ];
 
     /// Programın adı (`/bin` altında)
@@ -137,6 +139,7 @@ impl AppKind {
             AppKind::Screenshot => "ekrangoruntusu",
             AppKind::Games => "oyunlar",
             AppKind::Browser => "tarayici",
+            AppKind::Doom => "doom",
         }
     }
 
@@ -236,6 +239,7 @@ pub fn program_for(path: &str) -> Option<&'static str> {
         "txt" | "md" | "rs" | "c" | "h" | "lua" | "sh" | "conf" | "cfg" | "ini" | "log" | "json" | "toml" | "csv"
         | "css" => "notdefteri",
         "html" | "htm" | "svg" | "gif" => "tarayici",
+        "wad" => "doom",
         _ => return None,
     })
 }

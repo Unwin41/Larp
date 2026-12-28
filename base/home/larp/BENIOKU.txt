@@ -16,6 +16,7 @@ Bazı komutlar:
   play dosya.wav, beep, volume ses (Intel HDA)
   larpfetch, date, calc        diğer
   masa                         grafik masaüstü
+  doom                         DOOM (kılavuz: yardim doom)
   shutdown, reboot             güç
 
 Kabuk özellikleri: a | b, a > dosya, a >> dosya, a 2>&1, a && b, a || b, a &

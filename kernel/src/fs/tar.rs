@@ -24,7 +24,8 @@ fn cstr(field: &[u8]) -> &str {
 }
 
 /// Arşivi `root` altına açar; oluşturulan dosya sayısını döner.
-pub fn unpack(data: &[u8], root: &Arc<RamInode>) -> usize {
+/// Dosya içerikleri kopyalanmaz, arşivdeki yerlerinden okunur.
+pub fn unpack(data: &'static [u8], root: &Arc<RamInode>) -> usize {
     let mut off = 0;
     let mut count = 0;
     while off + 512 <= data.len() {
@@ -78,7 +79,7 @@ pub fn unpack(data: &[u8], root: &Arc<RamInode>) -> usize {
                     b'0' | 0 => {
                         if let Ok(f) = dir.create_child(last, FileType::File) {
                             let end = (body + size).min(data.len());
-                            f.set_contents(&data[body..end]);
+                            f.set_static(&data[body..end]);
                             let _ = f.set_attr(Some(mode), Some(uid), Some(gid));
                             count += 1;
                         }

@@ -50,6 +50,7 @@ jobs:
             userspace/target
             tools/hosttest/target
             build/limine
+            build/freedoom
           key: larp-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'Makefile') }}
           restore-keys: larp-${{ runner.os }}-
 

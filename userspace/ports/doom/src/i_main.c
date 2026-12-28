@@ -43,6 +43,11 @@ void Larp_ChooseIWAD (void); // [larp] larp_secici.c
 
 int main(int argc, char **argv)
 {
+#ifdef LARP_PORT
+    // Çıktı dosyaya ya da boruya giderken de satır satır yazılsın.
+    setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
+
     // save arguments
 
     myargc = argc;

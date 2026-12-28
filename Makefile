@@ -226,8 +226,11 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI $(FREEDOOM)/hazir-$(FREEDOOM_VERS
 	@chmod 0700 $(INITRD_ROOT)/root
 	@python3 tools/mkshadow.py root=larp larp=larp > $(INITRD_ROOT)/etc/shadow
 	@chmod 0600 $(INITRD_ROOT)/etc/shadow
-	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 --exclude=./home/larp -cf ../initrd.tar . \
+	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 --exclude=./home/larp --exclude=./usr/share/games --exclude='./bin/doom*' -cf ../initrd.tar . \
 		&& tar --format=ustar --numeric-owner --owner=1000 --group=1000 -rf ../initrd.tar ./home/larp
+	@# DOOM ayrı arşivde: az bellekli makinede menüden oyunsuz açılabilsin.
+	@# Çekirdek bütün .tar modüllerini açar.
+	@cd $(INITRD_ROOT) && tar --format=ustar --numeric-owner --owner=0 --group=0 -cf ../oyunlar.tar ./usr/share/games ./bin/doom ./bin/doom-ayar
 	@echo "→ initrd: $(words $(USER_BINS)) Rust + $(words $(C_BINS) $(PORT_NAMES)) C programı, $$(du -h $(INITRD) | cut -f1)"
 
 release:
@@ -246,7 +249,7 @@ iso: kernel initrd $(LIMINE)/limine
 	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
 	@# Hata ayıklama bölümleri (~9 MB) önyükleyicide boşuna bellek tutar; .symtab kalır (geri izleme).
 	llvm-objcopy --strip-debug $(KERNEL) $(ISO_ROOT)/boot/larp-kernel
-	cp $(INITRD) $(ISO_ROOT)/boot/initrd.tar
+	cp $(INITRD) $(BUILD)/oyunlar.tar $(ISO_ROOT)/boot/
 	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 	cp $(LIMINE)/limine-bios.sys $(LIMINE)/limine-bios-cd.bin $(LIMINE)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
 	cp $(LIMINE)/BOOTX64.EFI $(LIMINE)/BOOTIA32.EFI $(ISO_ROOT)/EFI/BOOT/

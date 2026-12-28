@@ -135,7 +135,7 @@ static int fast = 0;
 static int respawn = 0;
 static int udpport = 2342;
 static int timer = 0;
-static int privateserver = 0;
+static int privateserver = 1; // [larp] yalnızca yerel ağ
 
 static txt_dropdown_list_t *skillbutton;
 static txt_button_t *warpbutton;
@@ -281,6 +281,10 @@ static void StartGame(int multiplayer)
         if (privateserver)
         {
             AddCmdLineParameter(exec, "-privateserver");
+        }
+        else
+        {
+            AddCmdLineParameter(exec, "-publicserver");
         }
     }
 

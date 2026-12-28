@@ -149,7 +149,7 @@ enum Launch {
     Readme,
 }
 
-const DESK_ICONS: [(Icon, &str, Launch); 8] = [
+const DESK_ICONS: [(Icon, &str, Launch); 9] = [
     (Icon::Terminal, "Terminal", Launch::App(AppKind::Terminal)),
     (Icon::Folder, "Dosyalar", Launch::App(AppKind::Files)),
     (Icon::Notepad, "Not Defteri", Launch::App(AppKind::Notepad)),
@@ -158,6 +158,7 @@ const DESK_ICONS: [(Icon, &str, Launch); 8] = [
     (Icon::TextFile, "BENİOKU", Launch::Readme),
     (Icon::About, "Larp Hakkında", Launch::App(AppKind::About)),
     (Icon::Globe, "Tarayıcı", Launch::App(AppKind::Browser)),
+    (Icon::Doom, "DOOM", Launch::App(AppKind::Doom)),
 ];
 
 /// Sanal masaüstü sayısı
@@ -180,7 +181,7 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-const MENU: [MenuItem; 19] = [
+const MENU: [MenuItem; 20] = [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, "Dosyalar", AppKind::Files),
     MenuItem::Launch(Icon::Globe, "Tarayıcı", AppKind::Browser),
@@ -190,6 +191,7 @@ const MENU: [MenuItem; 19] = [
     MenuItem::Launch(Icon::Clock, "Saat ve Takvim", AppKind::Clock),
     MenuItem::Launch(Icon::Calculator, "Hesap Makinesi", AppKind::Calculator),
     MenuItem::Launch(Icon::Games, "Oyunlar", AppKind::Games),
+    MenuItem::Launch(Icon::Doom, "DOOM", AppKind::Doom),
     MenuItem::Launch(Icon::Screenshot, "Ekran Görüntüsü", AppKind::Screenshot),
     MenuItem::Launch(Icon::Monitor, "Sistem İzleyici", AppKind::Monitor),
     MenuItem::Launch(Icon::Settings, "Ayarlar", AppKind::Settings),
@@ -950,17 +952,26 @@ impl Desk {
         ids.iter().enumerate().map(|(i, &id)| (id, Rect::new(start + i as i32 * (w + 4), 3, w, PANEL_H - 6))).collect()
     }
 
+    /// Alçak ekranlarda (800x600) menünün sonu taşmasın diye satırlar sıkışır.
+    fn menu_item_h(&self) -> i32 {
+        let seps = MENU.iter().filter(|m| matches!(m, MenuItem::Sep)).count() as i32;
+        let room = self.sh - PANEL_H - 6 - 12 - 6 - seps * MENU_SEP_H;
+        (room / (MENU.len() as i32 - seps)).clamp(20, MENU_ITEM_H)
+    }
+
     fn menu_rect(&self) -> Rect {
-        let h: i32 = MENU.iter().map(|m| if matches!(m, MenuItem::Sep) { MENU_SEP_H } else { MENU_ITEM_H }).sum();
+        let item = self.menu_item_h();
+        let h: i32 = MENU.iter().map(|m| if matches!(m, MenuItem::Sep) { MENU_SEP_H } else { item }).sum();
         Rect::new(6, PANEL_H + 6, MENU_W, h + 12)
     }
 
     fn menu_item_rects(&self) -> Vec<Rect> {
         let m = self.menu_rect();
+        let item = self.menu_item_h();
         let mut y = m.y + 6;
         MENU.iter()
             .map(|it| {
-                let h = if matches!(it, MenuItem::Sep) { MENU_SEP_H } else { MENU_ITEM_H };
+                let h = if matches!(it, MenuItem::Sep) { MENU_SEP_H } else { item };
                 let r = Rect::new(m.x + 6, y, m.w - 12, h);
                 y += h;
                 r
@@ -2522,6 +2533,9 @@ fn main() -> i32 {
             {
                 let mut ctx = Ctx::default();
                 desk.wins[i].app.readable(&mut ctx);
+                // Kapat isteğinden sonra ses verdi: donmamış, "kaydedilsin mi?"
+                // gibi bir soru soruyor olabilir; zorla kapatılmaz.
+                desk.wins[i].close_deadline = None;
                 desk.handle_actions(Some(id), ctx);
             }
         }

@@ -1956,7 +1956,8 @@ void NET_SV_RegisterWithMaster(void)
     // Implies -server.
     //
 
-    if (!M_CheckParm("-privateserver"))
+    // [larp] internetteki sunucu listesine yalnızca istenirse yazılır
+    if (M_CheckParm("-publicserver") && !M_CheckParm("-privateserver"))
     {
         master_server = NET_Query_ResolveMaster(server_context);
     }

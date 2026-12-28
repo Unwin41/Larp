@@ -14,16 +14,27 @@ The system's own interface, command help and source comments are in Turkish.
 
 ## Try it now
 
-To try Larp without building it, open the ready-made ISO (35 MB) from the
+To try Larp without building it, open the ready-made ISO (60 MB) from the
 [latest release](https://github.com/Unwin41/Larp/releases/latest) in QEMU:
 
 ```sh
-curl -LO https://github.com/Unwin41/Larp/releases/download/v1.0.0/larp-v1.0.0.iso
-qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.0.0.iso -nic user,model=e1000e
+curl -LO https://github.com/Unwin41/Larp/releases/download/v1.1.0/larp-v1.1.0.iso
+qemu-system-x86_64 -M q35 -cpu max -m 1G -smp 2 -cdrom larp-v1.1.0.iso -nic user,model=e1000e
 ```
 
 When it has started, type `masa` for the graphical desktop, and `keymap us` if
 you have a US keyboard. On Linux, adding `-accel kvm` makes it faster.
+
+## DOOM
+
+![DOOM on Larp: starting it from the desktop, playing, and a two-player game over the network](docs/screenshots/larp-doom.gif)
+
+Yes, it runs DOOM. Start it from the desktop icon or type `doom`. There is
+nothing to buy: the free [Freedoom](https://freedoom.github.io) game data ships
+with the ISO. Music and sound, full screen, saved games, 60 frames per second
+and network games for up to four players all work. If you own the original game,
+put `doom.wad` in `~/.config/doom`. See the
+[porting notes](userspace/ports/doom/LARP.md) (in Turkish) for the details.
 
 ## Screenshots
 
@@ -36,7 +47,7 @@ you have a US keyboard. On Linux, adding `-accel kvm` makes it faster.
 | ![Graphical browser](docs/screenshots/browser-graphical.png) | ![Text browser](docs/screenshots/browser.png) |
 
 About 35,500 lines of Rust in the kernel and 72,000 in userspace (blank lines
-and comments included; the ported Lua and TinyCC C sources are not counted) ·
+and comments included; the ported Lua, TinyCC and DOOM C sources are not counted) ·
 117 Rust programs · 93 system calls
 
 ## Features
@@ -82,6 +93,8 @@ and comments included; the ported Lua and TinyCC C sources are not counted) ·
 - `yardim`: manual pages in Turkish (`yardim tar`, `yardim -k disk`)
 - `liblarp`: Rust standard library for programs (files, processes, threads, terminal, network, sound, math)
 - C library (`liblarp-c`), the `tools/larp-cc` cross compiler, Lua 5.4 and TinyCC: C programs compile and run on Larp
+- `<larp/pencere.h>`: windows, keyboard, mouse and sound for C programs (example: `/usr/share/c/plazma.c`)
+- `doom`, `doom-ayar`: DOOM (Crispy Doom) and its setup tool
 
 **Graphical desktop (`masa`)**
 - Damage-tracked compositor, anti-aliased drawing, shadowed windows with rounded corners
@@ -239,7 +252,7 @@ Larp/
 │   ├── liblarp/          library for user programs
 │   ├── gui/              GUI library
 │   ├── libc/             C library
-│   ├── ports/            Lua, TinyCC
+│   ├── ports/            Lua, TinyCC, DOOM
 │   ├── c/                programs written in C
 │   └── programs/src/bin/ programs (lsh, edit, masa, ...)
 ├── base/                 files copied into the root file system
@@ -259,6 +272,8 @@ Architecture docs: [memory](docs/memory.md), [scheduler](docs/scheduler.md),
 | [Limine](https://github.com/limine-bootloader/limine) boot loader | downloaded at build time, copied into the ISO and, for `kur`, into the initrd | `LICENSE` in its repository |
 | Lua 5.4.7 | [`userspace/ports/lua`](userspace/ports/lua/LARP.md) | MIT ([`LICENSE`](userspace/ports/lua/LICENSE)) |
 | TinyCC 0.9.28rc | [`userspace/ports/tcc`](userspace/ports/tcc/LARP.md) | GNU LGPL 2.1 ([`COPYING`](userspace/ports/tcc/COPYING)) |
+| Crispy Doom 7.2.0 | [`userspace/ports/doom`](userspace/ports/doom/LARP.md) | GNU GPL 2+ ([`COPYING.md`](userspace/ports/doom/COPYING.md)) |
+| [Freedoom](https://freedoom.github.io) 0.13.0 game data | downloaded at build time, copied into the initrd | BSD-3-Clause |
 | Instrument Sans font | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
 | Liberation fonts | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
 | DejaVu Sans font | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |

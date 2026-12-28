@@ -112,6 +112,17 @@ impl UdpSock {
 
 /// UDP datagramı gönderir.
 pub fn send(sport: u16, dst: Ip, dport: u16, data: &[u8]) -> KResult<()> {
+    if dst == super::BROADCAST_IP && data.len() + 8 <= ip::MTU_PAYLOAD {
+        // Yayın, bağlı bütün ağlara gider (yönlendirme yalnızca ilkini seçerdi).
+        let mut sent = Err(ENETUNREACH);
+        for i in super::interfaces() {
+            let c = i.config();
+            if c.configured() && send_raw(&i, c.ip, dst, sport, dport, data).is_ok() {
+                sent = Ok(());
+            }
+        }
+        return sent;
+    }
     let src = ip::source_for(dst).ok_or(ENETUNREACH)?;
     let seg = segment(src, dst, sport, dport, data);
     ip::send(dst, ip::UDP, &seg)

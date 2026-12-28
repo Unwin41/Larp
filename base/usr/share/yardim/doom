@@ -1,0 +1,49 @@
+AD
+    doom - DOOM oyunu (Crispy Doom, Freedoom içeriğiyle)
+
+KULLANIM
+    doom
+    doom -iwad oyun.wad [-merge harita.wad...] [seçenekler]
+    doom /yol/harita.wad
+
+AÇIKLAMA
+    Argümansız çağrılırsa hangi oyunun açılacağını sorar. Oyun dosyaları
+    /usr/share/games/doom altındadır: Freedoom 1 (dört bölüm) ve Freedoom 2
+    (32 harita). Sende asıl DOOM varsa `doom.wad` ya da `doom2.wad` dosyasını
+    ~/.config/doom dizinine koymak yeter.
+
+    Masaüstünde pencerede, konsolda tam ekranda çalışır. Kayıtlar ve ayarlar
+    ~/.config/doom altında tutulur. Dosya yöneticisinde bir .wad dosyasına
+    çift tıklamak haritayı doğru oyunla açar.
+
+TUŞLAR
+    W A S D, oklar      yürü, dön
+    fare, sol düğme     nişan al, ateş et (Ctrl de olur)
+    boşluk              kapı aç, düğmeye bas
+    Shift               koş
+    1-7, tekerlek       silah seç
+    Tab                 harita
+    Esc                 menü
+    F2, F3              kaydet, yükle
+    F6, F9              hızlı kaydet, hızlı yükle
+    Alt+Enter           tam ekran
+    F10                 çık
+
+SEÇENEKLER
+    -iwad dosya         oyun dosyası
+    -merge dosya        ek harita ya da değişiklik paketi
+    -warp B H           doğrudan haritaya gir (Freedoom 2'de tek sayı)
+    -skill 1-5          zorluk
+    -server             ağ oyunu kur
+    -connect adres      ağ oyununa katıl
+    -autojoin           yerel ağda bulunan ilk oyuna katıl
+    -deathmatch         birbirinize karşı
+    -nosound            ses yok
+
+ÖRNEKLER
+    doom -iwad freedoom2.wad -warp 7 -skill 4
+    doom -server -iwad freedoom1.wad
+    doom -autojoin -iwad freedoom1.wad
+
+BAKINIZ
+    doom-ayar, oyunlar

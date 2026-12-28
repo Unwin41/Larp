@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "gui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "liblarp",
  "libm",
@@ -13,11 +13,11 @@ dependencies = [
 
 [[package]]
 name = "larp-abi"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "larpc"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "gui",
  "larp-abi",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "liblarp"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "larp-abi",
 ]
@@ -46,7 +46,7 @@ checksum = "09b7b72dee69e4110d1b91fb8d497c1b74a54082da5738dff84136142c4f767b"
 
 [[package]]
 name = "programs"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "gui",
  "liblarp",

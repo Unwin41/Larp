@@ -392,6 +392,48 @@ mod paged_tests {
         b.read_at(0, &mut out);
         assert_eq!(&out, b"merhaba larp!");
     }
+
+    /// Durağan tabanlı depo, aynı işlemlerin uygulandığı düz bir Vec ile hep aynı okunur.
+    #[test]
+    fn static_base_matches_plain_vec() {
+        static BASE: [u8; 3 * PAGE + 77] = {
+            let mut a = [0; 3 * PAGE + 77];
+            let mut i = 0;
+            while i < a.len() {
+                a[i] = (i % 251) as u8 + 1;
+                i += 1;
+            }
+            a
+        };
+        let mut seed = 1u64;
+        let mut rnd = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..200 {
+            let mut b = PagedBuf::from_static(&BASE);
+            let mut v = BASE.to_vec();
+            assert_eq!((b.len(), b.resident_pages()), (BASE.len(), 4));
+            for step in 0..12 {
+                if rnd(3) == 0 {
+                    let n = rnd(6 * PAGE);
+                    b.truncate(n);
+                    v.resize(n, 0);
+                } else {
+                    let (off, n) = (rnd(5 * PAGE), rnd(PAGE + 200) + 1);
+                    b.write_at(off, &vec![step as u8; n]).unwrap();
+                    if v.len() < off + n {
+                        v.resize(off + n, 0);
+                    }
+                    v[off..off + n].fill(step as u8);
+                }
+                let mut out = vec![0xEE; v.len()];
+                assert_eq!(b.read_at(0, &mut out), v.len());
+                assert!(out == v);
+            }
+        }
+        assert!(BASE.iter().enumerate().all(|(i, &x)| x == (i % 251) as u8 + 1));
+    }
 }
 
 // ───────────────────────────── Yollar ─────────────────────────────

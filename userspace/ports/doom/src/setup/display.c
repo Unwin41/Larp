@@ -135,6 +135,8 @@ static txt_radiobutton_t *SizeSelectButton(window_size_t *size)
     txt_radiobutton_t *result;
 
     M_snprintf(buf, sizeof(buf), "%ix%i", size->w, size->h);
+    if (size->w == 0) // [larp] masaüstüne göre
+        M_StringCopy(buf, "Automatic", sizeof(buf));
     result = TXT_NewRadioButton(buf, &window_width, size->w);
     TXT_SignalConnect(result, "selected", WindowSizeSelected, size);
 
