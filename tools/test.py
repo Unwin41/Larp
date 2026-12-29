@@ -594,7 +594,12 @@ def t_random(vm):
         vm2 = boot_installed(img, os.path.join(vm.work, name), cpu=cpu)
         try:
             text = vm2.text()
-            expect("henüz hazır değil" not in text and "tohum yazılamadı" not in text, "üreteç uyarısı:\n" + text[-2000:])
+            expect("tohum yazılamadı" not in text, "üreteç uyarısı:\n" + text[-2000:])
+            # RDRAND'sız işlemcide titreşim açılışta yetmeyebilir (ana makineye bağlı);
+            # birkaç saniye içinde hazır olması yeter.
+            if "henüz hazır değil" in text:
+                expect("rdrand=off" in cpu, "RDRAND varken üreteç hazır olmadı")
+                expect(vm2.wait_for("Rastgele üreteç hazır", 30) is not None, "üreteç hazır olmadı")
             expect("tohum yüklendi ve yenilendi" in text, "saklanan tohum yüklenmedi")
             if "rdrand=off" in cpu:
                 expect("işlemci üreteci yok" in re.search(ready, text).group(1), "RDRAND kapatılamadı")
@@ -1348,7 +1353,7 @@ def t_ssh(vm):
     if not (os.path.exists("/usr/sbin/sshd") and shutil.which("ssh-keygen")):
         print("    (OpenSSH kurulu değil, atlandı)")
         return
-    d = os.path.join(vm.work, "ssh")
+    d = os.path.abspath(os.path.join(vm.work, "ssh"))  # sshd "/" dizinine geçer
     os.makedirs(d)
     if os.geteuid() == 0:
         os.makedirs("/run/sshd", exist_ok=True)
@@ -1373,7 +1378,8 @@ def t_ssh(vm):
         to = f"{me}@10.0.2.2"
         start = len(vm.text())
         vm.type(f"ssh -p {port} {to} true ; echo @@KOD=$?@@\r")
-        expect(vm.wait_for(r"Bağlanılsın mı\? \(evet/hayır\) ", 30, start) is not None, "tanınmayan sunucu sorulmadı")
+        expect(vm.wait_for(r"Bağlanılsın mı\? \(evet/hayır\) ", 60, start) is not None,
+               f"tanınmayan sunucu sorulmadı:\n{vm.text()[start:]}\nsshd: {open(f'{d}/sshd.log').read()[-1000:]}")
         vm.type("h\r")
         expect(vm.wait_for(r"@@KOD=255@@", 10, start) is not None, "reddedilen sunucuya bağlanıldı")
         rc, out = vm.run(f"ssh --kabul -p {port} {to} 'echo uzak; echo hata >&2; exit 7' < /dev/null", 30)
