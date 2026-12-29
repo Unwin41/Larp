@@ -9,7 +9,7 @@ yazar), xHCI + USB klavye.
 Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
 Çıkış kodu: tüm testler geçerse 0.
 """
-import argparse, base64, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, http.server, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -1453,11 +1453,109 @@ def t_ssh(vm):
         batch = "cd /tmp\nmkdir sftpd\nput {0}/blob sftpd/x\nrename sftpd/x sftpd/y\nchmod 600 sftpd/y\nls -l sftpd\nrm sftpd/y\nrmdir sftpd\npwd\n".format(d)
         r = subprocess.run(["sftp", "-b", "-", *known, "-P", str(vm.ssh_port), "larp@127.0.0.1"], input=batch.encode(), capture_output=True, timeout=60)
         expect(r.returncode == 0 and b"-rw-------" in r.stdout and b"2000000" in r.stdout, f"sftp: {r}")
+        # git, ssh üzerinden: ana makine Larp'tan kopyalar ve gönderir, Larp ana makineden
+        if shutil.which("git"):
+            ok_run(vm, "cd ; rm -rf depo ; git config --global user.name Larp ; git config --global user.email l@larp ; git init depo ; cd depo ; echo bir > a ; git add a ; git commit -m ilk ; git config receive.denyCurrentBranch ignore ; cd")
+            genv = {**os.environ, "HOME": d, "GIT_SSH_COMMAND": " ".join(["ssh", *known]), **{f"GIT_{w}_{k}": "a@b" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
+            r = subprocess.run(["sh", "-ec", f"git clone -q ssh://larp@127.0.0.1:{vm.ssh_port}/home/larp/depo k; cd k; echo iki > b; git add b; git commit -qm iki; git push -q origin HEAD:yan; git fsck"],
+                               cwd=d, env=genv, capture_output=True, text=True, timeout=90)
+            expect(r.returncode == 0, f"git, Larp'ın sshd'si ile: {r.stderr}")
+            ok_run(vm, f"cd depo ; git show yan:b ; git fetch ssh://{to}:{port}{d}/k ; git log -1 --format=%s FETCH_HEAD ; cd ; rm -rf depo .gitconfig", 60, ["iki"])
         rc, out = run_with_password(vm, "su -c 'cat /var/log/sshd.log; kill $(ps | grep sshd | head -n 1 | tr -s \" \" | sed \"s/^ //\" | cut -d \" \" -f 1)'", ["larp"])
         expect("larp bağlandı" in out, f"günlükte giriş yok:\n{out}")
     finally:
         srv.terminate()
         srv.wait()
+
+
+class GitHttp(http.server.BaseHTTPRequestHandler):
+    """`git http-backend` önünde küçük bir sunucu; gönderim için parola ister."""
+    root = ""
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n)
+        who = {}
+        if "receive-pack" in self.path:
+            if self.headers.get("Authorization") != "Basic " + base64.b64encode("ada:gizli sey".encode()).decode():
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="depo"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            who = {"REMOTE_USER": "ada"}
+        env = {"PATH": os.environ["PATH"], "GIT_PROJECT_ROOT": self.root, "GIT_HTTP_EXPORT_ALL": "1", "PATH_INFO": path, "QUERY_STRING": query,
+               "REQUEST_METHOD": self.command, "CONTENT_TYPE": self.headers.get("Content-Type", ""), "CONTENT_LENGTH": str(n), "REMOTE_ADDR": "x", **who}
+        head, _, body = subprocess.run(["git", "http-backend"], env=env, input=body, capture_output=True).stdout.partition(b"\r\n\r\n")
+        head = dict(l.split(": ", 1) for l in head.decode().split("\r\n"))
+        self.send_response(int(head.pop("Status", "200").split()[0]))
+        for k, v in head.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_GET
+
+
+def t_git(vm):
+    """git: yerel çalışma, http ile kopyalama ve gönderme; sonucu gerçek git okur."""
+    if not shutil.which("git"):
+        return
+    d = os.path.abspath(os.path.join(vm.work, "git"))
+    os.makedirs(d)
+    env = {"PATH": os.environ["PATH"], "HOME": d, "GIT_CONFIG_NOSYSTEM": "1", **{f"GIT_{w}_{k}": "ana@ornek" for w in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
+
+    def git(*a, cwd=d):
+        r = subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True)
+        expect(r.returncode == 0, f"ana makinede git {a}: {r.stderr}")
+        return r.stdout.strip()
+    git("init", "-q", "-b", "main", "w")
+    for i in range(40):
+        with open(f"{d}/w/d{i % 7}.txt", "w") as f:
+            f.write("\n".join(f"satır {j} {i if j % 11 == 0 else ''}" for j in range(300)) + "\n")
+        git("add", ".", cwd=f"{d}/w")
+        git("commit", "-qm", f"işleme {i}", cwd=f"{d}/w")
+    git("clone", "-q", "--bare", "w", "u.git")
+    git("config", "http.receivepack", "true", cwd=f"{d}/u.git")
+    GitHttp.root = d
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), GitHttp)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://ada@10.0.2.2:{srv.server_address[1]}/u.git"
+    try:
+        ok_run(vm, "cd ; rm -rf k .gitconfig ; git config --global user.name Larp ; git config --global user.email l@larp")
+        ok_run(vm, f"git clone {url} k ; cd k ; git log --oneline | wc -l", 60, ["40"])
+        ok_run(vm, "git status", contains=["main", "origin/main"])
+        ok_run(vm, "sed -i 's/satır 5 /SATIR 5 /' d1.txt ; echo yeni > yeni.txt ; git add . ; git commit -m 'Larp içinden'", contains=["Larp içinden"])
+        ok_run(vm, "git diff HEAD~1 --stat ; git show HEAD:yeni.txt ; git blame d1.txt | grep Larp", contains=["yeni.txt", "Larp"])
+        # Bu arada başkası da göndermiş: aynı dosyanın başka yeri
+        with open(f"{d}/w/d1.txt", "a") as f:
+            f.write("sondaki\n")
+        git("commit", "-qam", "ana makineden", cwd=f"{d}/w")
+        git("push", "-q", "../u.git", "main", cwd=f"{d}/w")
+        rc, out = run_with_password(vm, "git push", ["gizli sey"])
+        expect(rc not in (0, None), f"geride kalan dal gönderildi: {out}")
+        ok_run(vm, "git pull --rebase", 60)
+        rc, out = run_with_password(vm, "git push", ["gizli sey"])
+        expect(rc == 0, f"git push: {out}")
+        expect(git("log", "-2", "--format=%an:%s", "main", cwd=f"{d}/u.git").splitlines() == ["Larp:Larp içinden", "ana@ornek:ana makineden"], "gönderilen geçmiş yanlış")
+        text = git("show", "main:d1.txt", cwd=f"{d}/u.git")
+        expect("SATIR 5 " in text and text.endswith("sondaki"), "birleşen dosya yanlış")
+        git("fsck", "--strict", cwd=f"{d}/u.git")
+        # Dal, çakışma, vazgeçme, paketleme
+        ok_run(vm, "git switch -c dal ; echo a > yeni.txt ; git commit -am a ; git switch main ; echo b > yeni.txt ; git commit -am b")
+        rc, out = vm.run("git merge dal")
+        expect(rc == 1 and "yeni.txt" in out, f"çakışma: {rc} {out}")
+        ok_run(vm, "cat yeni.txt", contains=["<<<<<<< HEAD", ">>>>>>> dal"])
+        ok_run(vm, "echo ab > yeni.txt ; git add yeni.txt ; git commit --no-edit ; git gc ; git log --graph --oneline -4 ; git status -s", 60)
+        ok_run(vm, "echo x > x ; git stash -u ; git stash pop ; git clean -f ; git status -s | wc -l", contains=["0"])
+        ok_run(vm, "cd ; rm -rf k .gitconfig")
+    finally:
+        srv.shutdown()
 
 
 def t_early_data(vm, d):
@@ -2601,6 +2699,7 @@ TESTS = [
     ("https", t_https),
     ("http11", t_http11),
     ("ssh", t_ssh),
+    ("git", t_git),
     ("gez", t_gez),
     ("resim", t_image),
     ("ses", t_sound),

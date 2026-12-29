@@ -1,0 +1,73 @@
+AD
+    git - dosyaların sürümlerini saklar, başka bilgisayarlarla paylaşır
+
+KULLANIM
+    git [-C dizin] [-c ayar=değer] komut [seçenekler]
+
+AÇIKLAMA
+    Bir dizindeki dosyaların geçmişini tutar. Kayıtların biçimi git ile
+    aynıdır: GitHub gibi yerlerdeki depolar kopyalanır, değiştirilir ve geri
+    gönderilir; disk başka bir sistemde açılırsa oradaki git de okur.
+
+    Yapılan değişiklik önce hazırlanır (add), sonra bir iletiyle işlenir
+    (commit). Her işleme geri dönülebilen bir noktadır.
+
+    Başlamadan önce adınızı yazın:
+        git config --global user.name "Ada"
+        git config --global user.email ada@ornek.com
+
+BAŞLANGIÇ
+    init [dizin]            boş depo kurar
+    clone adres [dizin]     depoyu kopyalar (--depth N: yalnızca son N işleme)
+
+GÜNLÜK İŞLER
+    status                  neler değişti
+    add dosya...            hazırlar; hepsi için: git add .
+    commit -m "ileti"       hazırlananları işler (-a: izlenenlerin hepsi,
+                            --amend: son işlemeyi düzeltir)
+    diff [--cached]         henüz hazırlanmamış (hazırlanmış) farklar
+    log [-p] [--oneline] [--graph] [-N] [dosya]
+    show [işleme]           bir işlemenin içeriği
+    blame dosya             her satırı en son kim değiştirdi
+    restore dosya           dosyayı eski haline döndürür
+                            (--staged: hazırlıktan çeker)
+    rm, mv, clean, tag, reflog, gc
+
+DALLAR
+    branch                  dalları listeler (-d ad: siler)
+    switch dal              dala geçer (-c ad: yeni dal açar)
+    merge dal               dalı bu dala katar
+    rebase [-i] dal         işlemeleri başka tabana taşır
+    cherry-pick, revert     bir işlemeyi uygular, geri alır
+    reset [--hard] işleme   dalın ucunu değiştirir
+    stash [pop]             değişiklikleri kenara koyar, geri getirir
+
+UZAK DEPOLAR
+    remote [add ad adres]   uzak depolar
+    fetch, pull, push       getirir, getirip birleştirir, gönderir
+
+    Adres https://, http://, ssh:// (ya da git@sunucu:yol) veya bir dizin
+    olabilir. https'te parola sorulur; GitHub parola yerine erişim anahtarı
+    (token) ister. ssh, ~/.ssh altındaki anahtarları kullanır.
+
+ÇAKIŞMALAR
+    İki yan aynı satırları değiştirdiyse dosyaya <<<<<<<, ======= ve >>>>>>>
+    satırları konur. Dosyayı düzeltin, git add ile hazırlayın ve git commit
+    (rebase sırasında git rebase --continue) yazın. Vazgeçmek için: --abort.
+
+NOTLAR
+    Ayarlar ~/.gitconfig ve deponun .git/config dosyasındadır. .gitignore
+    desteklenir. Alt modüller, git lfs, imzalama ve parça parça ekleme
+    (add -p) yoktur.
+
+    sshd açıkken başka bilgisayarlar buradaki depoları kopyalayabilir:
+        git clone ssh://larp@ADRES/home/larp/proje
+
+ÖRNEKLER
+    git clone https://github.com/Unwin41/Larp
+    git switch -c deneme
+    git add . && git commit -m "ilk deneme"
+    git push -u origin deneme
+
+AYRICA
+    diff, ssh, ssh-keygen, sshd

@@ -1,6 +1,6 @@
 //! /bin/diff — iki dosyayı (ya da dizini) satır satır karşılaştırır.
 //!
-//! Myers'ın O(ND) algoritması, doğrusal bellekli "orta yılan" bölmesiyle.
+//! Karşılaştırma `larp::linediff`tedir (Myers).
 //! Çıktı biçimleri: olağan (`3c3,4`), birleşik (`-u`, `-U N`) ve kısa (`-q`).
 //! `-r` dizinleri özyinelemeli karşılaştırır; `-N` eksik dosyaları boş sayar.
 //! `-i` büyük/küçük harfi, `-w` tüm boşlukları, `-b` boşluk miktarını, `-B`
@@ -12,10 +12,10 @@
 extern crate alloc;
 
 use larp::dil;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use larp::linediff::{self, Change};
 use larp::{cli, fs, io};
 
 larp::main!(main);
@@ -74,177 +74,17 @@ fn normalize(l: &str, o: &Opts) -> String {
     s
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Op {
-    Equal(usize, usize),
-    Delete(usize),
-    Insert(usize),
-}
-
-struct Myers<'a> {
-    a: &'a [u32],
-    b: &'a [u32],
-    vf: Vec<isize>,
-    vb: Vec<isize>,
-    off: isize,
-    ops: Vec<Op>,
-}
-
-impl Myers<'_> {
-    fn middle_snake(&mut self, a0: usize, a1: usize, b0: usize, b1: usize) -> Option<(usize, usize)> {
-        let n = (a1 - a0) as isize;
-        let m = (b1 - b0) as isize;
-        let delta = n - m;
-        let odd = delta & 1 != 0;
-        let off = self.off;
-        let d_max = (n + m + 1) / 2 + 1;
-        self.vf[(off + 1) as usize] = 0;
-        self.vb[(off + 1) as usize] = 0;
-        for d in 0..d_max {
-            let mut k = d;
-            while k >= -d {
-                let i = (off + k) as usize;
-                let mut x = if k == -d || (k != d && self.vf[i - 1] < self.vf[i + 1]) { self.vf[i + 1] } else { self.vf[i - 1] + 1 };
-                let mut y = x - k;
-                let (x0, y0) = (x, y);
-                while x < n && y < m && self.a[a0 + x as usize] == self.b[b0 + y as usize] {
-                    x += 1;
-                    y += 1;
-                }
-                self.vf[i] = x;
-                if odd && (k - delta).abs() <= d - 1 && self.vf[i] + self.vb[(off - (k - delta)) as usize] >= n {
-                    return Some((a0 + x0 as usize, b0 + y0 as usize));
-                }
-                k -= 2;
-            }
-            let mut k = d;
-            while k >= -d {
-                let i = (off + k) as usize;
-                let mut x = if k == -d || (k != d && self.vb[i - 1] < self.vb[i + 1]) { self.vb[i + 1] } else { self.vb[i - 1] + 1 };
-                let mut y = x - k;
-                while x < n && y < m && self.a[a0 + (n - x - 1) as usize] == self.b[b0 + (m - y - 1) as usize] {
-                    x += 1;
-                    y += 1;
-                }
-                self.vb[i] = x;
-                if !odd && (k - delta).abs() <= d && self.vb[i] + self.vf[(off - (k - delta)) as usize] >= n {
-                    return Some((a0 + (n - x) as usize, b0 + (m - y) as usize));
-                }
-                k -= 2;
-            }
-        }
-        None
-    }
-
-    fn conquer(&mut self, mut a0: usize, mut a1: usize, mut b0: usize, mut b1: usize) {
-        // Ortak önek
-        let s = a0;
-        while a0 < a1 && b0 < b1 && self.a[a0] == self.b[b0] {
-            a0 += 1;
-            b0 += 1;
-        }
-        if a0 > s {
-            for k in 0..a0 - s {
-                self.ops.push(Op::Equal(s + k, b0 - (a0 - s) + k));
-            }
-        }
-        // Ortak sonek
-        let mut suffix = 0;
-        while a1 > a0 && b1 > b0 && self.a[a1 - 1] == self.b[b1 - 1] {
-            a1 -= 1;
-            b1 -= 1;
-            suffix += 1;
-        }
-        if a0 == a1 {
-            for j in b0..b1 {
-                self.ops.push(Op::Insert(j));
-            }
-        } else if b0 == b1 {
-            for i in a0..a1 {
-                self.ops.push(Op::Delete(i));
-            }
-        } else {
-            match self.middle_snake(a0, a1, b0, b1) {
-                Some((x, y)) if (x, y) != (a0, b0) && (x, y) != (a1, b1) => {
-                    self.conquer(a0, x, b0, y);
-                    self.conquer(x, a1, y, b1);
-                }
-                _ => {
-                    for i in a0..a1 {
-                        self.ops.push(Op::Delete(i));
-                    }
-                    for j in b0..b1 {
-                        self.ops.push(Op::Insert(j));
-                    }
-                }
-            }
-        }
-        for k in 0..suffix {
-            self.ops.push(Op::Equal(a1 + k, b1 + k));
-        }
-    }
-}
-
-/// Bir değişiklik bloğu: a[a0..a1] yerine b[b0..b1]
-#[derive(Clone, Copy)]
-struct Change {
-    a0: usize,
-    a1: usize,
-    b0: usize,
-    b1: usize,
-}
-
 fn diff_lines(a: &Text, b: &Text, o: &Opts) -> Vec<Change> {
-    // Satırları kimliklere çevir; sondaki satır sonu eksikliği de farktır.
-    let mut ids: BTreeMap<String, u32> = BTreeMap::new();
-    let mut intern = |t: &Text| -> Vec<u32> {
-        let n = t.lines.len();
-        t.lines
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let mut key = normalize(l, o);
-                if t.no_eol && i + 1 == n {
-                    key.push('\0');
-                }
-                let next = ids.len() as u32;
-                *ids.entry(key).or_insert(next)
-            })
-            .collect()
-    };
-    let ia = intern(a);
-    let ib = intern(b);
-    let size = ia.len() + ib.len() + 4;
-    let mut m = Myers { a: &ia, b: &ib, vf: alloc::vec![0; 2 * size + 2], vb: alloc::vec![0; 2 * size + 2], off: size as isize + 1, ops: Vec::new() };
-    m.conquer(0, ia.len(), 0, ib.len());
-    // İşlemleri bloklara topla
-    let mut out: Vec<Change> = Vec::new();
-    let (mut ai, mut bi) = (0, 0);
-    let mut cur: Option<Change> = None;
-    for op in &m.ops {
-        match *op {
-            Op::Equal(x, y) => {
-                if let Some(c) = cur.take() {
-                    out.push(c);
-                }
-                ai = x + 1;
-                bi = y + 1;
-            }
-            Op::Delete(x) => {
-                let c = cur.get_or_insert(Change { a0: x, a1: x, b0: bi, b1: bi });
-                c.a1 = x + 1;
-                ai = x + 1;
-            }
-            Op::Insert(y) => {
-                let c = cur.get_or_insert(Change { a0: ai, a1: ai, b0: y, b1: y });
-                c.b1 = y + 1;
-                bi = y + 1;
-            }
+    // Sondaki satır sonu eksikliği de farktır.
+    let keys = |t: &Text| -> Vec<String> {
+        let mut v: Vec<String> = t.lines.iter().map(|l| normalize(l, o)).collect();
+        if let Some(l) = v.last_mut().filter(|_| t.no_eol) {
+            l.push('\0');
         }
-    }
-    if let Some(c) = cur {
-        out.push(c);
-    }
+        v
+    };
+    let (x, y) = linediff::number(keys(a).into_iter(), keys(b).into_iter());
+    let mut out = linediff::changes(&x, &y);
     if o.blank {
         out.retain(|c| {
             !(a.lines[c.a0..c.a1].iter().all(|l| l.trim().is_empty()) && b.lines[c.b0..c.b1].iter().all(|l| l.trim().is_empty()))

@@ -193,6 +193,10 @@ pub struct Net {
     checked: Vec<String>,
     /// Son TLS bağlantısının açıklaması
     security: String,
+    /// En büyük yanıt (bayt)
+    pub limit: usize,
+    /// Gelen bayt sayısı değiştikçe çağrılır
+    pub on_data: Option<Rc<dyn Fn(usize)>>,
 }
 
 fn env_proxy(https: bool) -> Option<String> {
@@ -221,6 +225,8 @@ impl Net {
             proxy,
             checked: Vec::new(),
             security: String::new(),
+            limit: MAX_BODY,
+            on_data: None,
         }
     }
 
@@ -514,11 +520,15 @@ impl Net {
         let total = if let Body::Length(n) = kind { n } else { 0 };
         let mut data = Vec::new();
         let mut last = time::uptime_ms();
-        let res = self.pool.as_mut().unwrap().reader.body(kind, MAX_BODY as u64, &mut |d| {
+        let (max, on_data) = (self.limit, self.on_data.clone());
+        let res = self.pool.as_mut().unwrap().reader.body(kind, max as u64, &mut |d| {
             data.extend_from_slice(d);
             let t = time::uptime_ms();
             if t - last > 200 {
                 last = t;
+                if let Some(f) = &on_data {
+                    f(data.len());
+                }
                 let kb = data.len() / 1024;
                 ui(&if total > 0 { dil!(format!("{}: {kb} / {} KB (%{})  Esc: durdur" => "{}: {kb} / {} KB ({}%)  Esc: stop", url.host, total / 1024, data.len() as u64 * 100 / total)) } else { dil!(format!("{}: {kb} KB  Esc: durdur" => "{}: {kb} KB  Esc: stop", url.host)) });
             }
@@ -531,7 +541,7 @@ impl Net {
                     self.close();
                 }
             }
-            Err(http::Error::TooLarge) => return Err(dil!(format!("yanıt çok büyük (sınır {} MB); indirmek için: fetch -O {url}" => "the response is too large (limit {} MB); to download it: fetch -O {url}", MAX_BODY >> 20)).into()),
+            Err(http::Error::TooLarge) => return Err(dil!(format!("yanıt çok büyük (sınır {} MB); indirmek için: fetch -O {url}" => "the response is too large (limit {} MB); to download it: fetch -O {url}", max >> 20)).into()),
             // Gelen kadarını göster
             Err(e) if data.is_empty() => return Err(self.failure(e.to_string())),
             Err(_) => {
@@ -546,9 +556,9 @@ impl Net {
                 break;
             }
             let out = match c {
-                "gzip" | "x-gzip" => deflate::gunzip_limit(&data, MAX_BODY),
-                "br" => brotli::decompress_limit(&data, MAX_BODY),
-                "deflate" => deflate::zlib_decompress_limit(&data, MAX_BODY).or_else(|_| deflate::inflate_limit(&data, MAX_BODY).map(|r| r.0)),
+                "gzip" | "x-gzip" => deflate::gunzip_limit(&data, max),
+                "br" => brotli::decompress_limit(&data, max),
+                "deflate" => deflate::zlib_decompress_limit(&data, max).or_else(|_| deflate::inflate_limit(&data, max).map(|r| r.0)),
                 _ => return Err(dil!(format!("desteklenmeyen sıkıştırma: {c}" => "unsupported compression: {c}")).into()),
             };
             data = out.map_err(|e| self.failure(dil!(format!("sıkıştırılmış veri açılamadı: {e}" => "could not decompress the data: {e}"))))?;

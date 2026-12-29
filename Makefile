@@ -220,6 +220,7 @@ initrd: userspace cprogs $(LIMINE)/BOOTX64.EFI $(FREEDOOM)/hazir-$(FREEDOOM_VERS
 	@cp $(DOOM_DIR)/COPYING.md $(INITRD_ROOT)/usr/share/games/doom/DOOM-LISANS
 	@ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.ext2 && ln -sf mkfs $(INITRD_ROOT)/bin/mkfs.fat
 	@ln -sf gzip $(INITRD_ROOT)/bin/gunzip && ln -sf gzip $(INITRD_ROOT)/bin/zcat
+	@ln -sf git $(INITRD_ROOT)/bin/git-upload-pack && ln -sf git $(INITRD_ROOT)/bin/git-receive-pack
 	@# İzinler: sistem dosyaları kökün (0644/0755), parolalar yalnızca kökün,
 	@# su, passwd, kilitac ve sistemayar setuid kök, /home/larp kullanıcının (uid 1000).
 	@chmod -R u=rwX,go=rX $(INITRD_ROOT)
@@ -298,6 +299,8 @@ test: iso
 HOST_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 unit:
 	cd tools/hosttest && cargo test --target $(HOST_TRIPLE)
+	cd tools/hosttest && cargo build --release --target $(HOST_TRIPLE) --bin gitlarp
+	python3 tools/gittest.py
 
 clean:
 	cargo clean

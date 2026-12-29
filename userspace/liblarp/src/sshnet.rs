@@ -79,7 +79,7 @@ fn terminal() -> Option<usize> {
 }
 
 /// Terminalden satır okur; terminal yoksa None
-fn ask(prompt: &str, echo: bool) -> Option<String> {
+pub fn ask(prompt: &str, echo: bool) -> Option<String> {
     use crate::abi::ioctl::{TTY_GET_MODE, TTY_SET_MODE};
     let fd = terminal()?;
     eprint!("{prompt}");

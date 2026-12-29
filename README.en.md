@@ -80,6 +80,7 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - `tarayici`: graphical web browser for the desktop, with its own CSS and layout engine (flex, grid, tables, floats, media queries, variables), web fonts (WOFF2), PNG/JPEG/WebP/GIF/SVG images, Brotli, tabs, forms, bookmarks, history, downloads, find in page and zoom; page JavaScript runs in an engine written for this project ([details](docs/javascript.md))
 - Tools: `ifconfig`, `ping`, `host`, `fetch` (HTTP and HTTPS), `nc`, `httpd` (web server, CGI-like scripts), `netstat`, `ntp`
 - SSH: client (`ssh`, `scp`, port forwarding) and server (`sshd`, SFTP), tested against OpenSSH in both directions. Ed25519, ECDSA and RSA keys, ChaCha20-Poly1305 and AES-GCM
+- `git`: clone, commit, branches, merge, `rebase`, `stash`, `fetch`/`push` over https and ssh. Repositories use git's own format, and every change is tested side by side with the real git
 
 **Sound**
 - Intel HD Audio: codec discovery, output path setup, jack detection, HDMI/DP outputs, 48 kHz/16-bit stereo DMA, mixing across programs

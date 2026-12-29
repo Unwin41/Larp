@@ -33,6 +33,8 @@ pub mod sync {
         }
     }
 
+    pub use IrqMutex as Mutex;
+
     pub struct WaitQueue;
 
     impl WaitQueue {

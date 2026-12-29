@@ -100,6 +100,12 @@ pub mod tls;
 #[path = "../../../userspace/liblarp/src/ssh/mod.rs"]
 pub mod ssh;
 
+#[path = "../../../userspace/liblarp/src/linediff.rs"]
+pub mod linediff;
+/// liblarp::git, Linux'un dosya sistemi üzerinde
+#[path = "git_mod.rs"]
+pub mod git;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

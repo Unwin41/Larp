@@ -265,6 +265,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] Tarayıcıda JavaScript — **XL+** ✅ (`userspace/js`: kendi motoru, test262 ile ölçülür; `tarayici/betik`: DOM, olaylar, `fetch`, geçmiş, depo, gözlemciler, modüller; React, Vue, Preact, Alpine, htmx, jQuery ve D3 ile denendi; F12 konsolu; bkz. `docs/javascript.md`). Yok: BigInt, iframe, gölge DOM, WebGL, işçiler, WebSocket
 - [x] Güncel web biçimleri — **L** ✅ (Brotli: `liblarp::brotli`; WOFF/WOFF2: `gui::woff`, `@font-face`, `FontFace`, bitişik harfler; WebP: `gui::webp`, kayıplı ve kayıpsız, çıktısı libwebp ile bayt bayt aynı; hareketli WebP ve GIF. Eksik: CFF çizgili yazı tipleri)
 - [x] SSH istemcisi ve sunucusu (`ssh`, `scp`, `sshd`, `ssh-keygen`) — **XL**
+- [x] git (`git`): nesne ve paket biçimi, birleştirme, rebase, http/ssh/yerel uzak depolar, sunucu yanı — **XL**
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
 
 ### Sürekli işler

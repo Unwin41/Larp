@@ -1,0 +1,73 @@
+NAME
+    git - keeps versions of files and shares them with other computers
+
+USAGE
+    git [-C directory] [-c setting=value] command [options]
+
+DESCRIPTION
+    Keeps the history of the files in a directory. The records use git's own
+    format: repositories on places such as GitHub can be cloned, changed and
+    pushed back, and git on another system can read them from this disk.
+
+    A change is first staged (add) and then recorded with a message (commit).
+    Every commit is a point you can return to.
+
+    Set your name before you start:
+        git config --global user.name "Ada"
+        git config --global user.email ada@example.com
+
+GETTING STARTED
+    init [directory]        creates an empty repository
+    clone url [directory]   copies a repository (--depth N: last N commits)
+
+EVERYDAY WORK
+    status                  what has changed
+    add file...             stages files; for all of them: git add .
+    commit -m "message"     records what is staged (-a: all tracked files,
+                            --amend: corrects the last commit)
+    diff [--cached]         changes not yet staged (staged)
+    log [-p] [--oneline] [--graph] [-N] [file]
+    show [commit]           the contents of a commit
+    blame file              who last changed each line
+    restore file            puts a file back as it was
+                            (--staged: takes it out of the staging area)
+    rm, mv, clean, tag, reflog, gc
+
+BRANCHES
+    branch                  lists branches (-d name: deletes one)
+    switch branch           moves to a branch (-c name: creates it)
+    merge branch            joins a branch into this one
+    rebase [-i] branch      moves commits on top of another base
+    cherry-pick, revert     applies a commit, undoes one
+    reset [--hard] commit   moves the tip of the branch
+    stash [pop]             puts changes aside, brings them back
+
+REMOTES
+    remote [add name url]   remote repositories
+    fetch, pull, push       downloads, downloads and merges, uploads
+
+    The address can be https://, http://, ssh:// (or git@host:path) or a
+    directory. https asks for a password; GitHub wants an access token in its
+    place. ssh uses the keys in ~/.ssh.
+
+CONFLICTS
+    When both sides changed the same lines, the file gets <<<<<<<, ======= and
+    >>>>>>> lines. Correct the file, stage it with git add and run git commit
+    (git rebase --continue during a rebase). To give up: --abort.
+
+NOTES
+    Settings are in ~/.gitconfig and in .git/config of the repository.
+    .gitignore works. There are no submodules, git lfs, signing or adding
+    hunk by hunk (add -p).
+
+    While sshd is running, other computers can clone repositories from here:
+        git clone ssh://larp@ADDRESS/home/larp/project
+
+EXAMPLES
+    git clone https://github.com/Unwin41/Larp
+    git switch -c trial
+    git add . && git commit -m "first try"
+    git push -u origin trial
+
+SEE ALSO
+    diff, ssh, ssh-keygen, sshd
