@@ -1,0 +1,48 @@
+NAME
+    pdf - PDF reader
+
+USAGE
+    pdf [FILE]
+    pdf -i [-p PASSWORD] FILE...
+    pdf -m [-s PAGES] [-p PASSWORD] FILE...
+    pdf -o OUTPUT.png [-s PAGES] [-d DPI] [-p PASSWORD] FILE
+
+DESCRIPTION
+    Opens PDF documents on the desktop. Pages are laid out one below the
+    other; text can be selected with the mouse and copied, links and the
+    table of contents can be clicked. Double-click selects a word, dragging
+    an empty spot moves the page. PDFs clicked in the browser open here too.
+
+    Protected documents ask for their password. Scripts and programs inside
+    a document are never run.
+
+    Shortcuts
+      PgUp / PgDn, Space    scroll
+      Left / Right          previous / next page
+      Ctrl+G                go to page
+      + / -                 zoom in / out (Ctrl+wheel works too)
+      0 / 9 / 1             fit width / fit page, 100%
+      Ctrl+F, F3, Shift+F3  find, next, previous
+      Ctrl+C                copy the selected text
+      Backspace, Alt+Left   return to where a link was clicked
+      F11                   full screen (presentation)
+      K                     dark view
+      Ctrl+O                open a file
+
+    -i, -m and -o also work without the desktop.
+
+OPTIONS
+    -i           print the page count, size and document information
+    -m           print the text
+    -o FILE      draw a page to PNG (a number is added for several pages)
+    -s PAGES     only these pages: 3, 1-5, 2,7-9, 10-
+    -d DPI       drawing resolution (10-600, default 96)
+    -p PASSWORD  password of the document
+
+EXAMPLES
+    pdf book.pdf
+    pdf -m -s 1-3 book.pdf | grep -i larp
+    pdf -o cover.png -d 150 book.pdf
+
+SEE ALSO
+    resim, tarayici, dosyalar

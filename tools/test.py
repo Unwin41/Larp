@@ -1619,6 +1619,118 @@ def t_image(vm):
     ok_run(vm, "resim -i /tmp/rs/kesik.jpg ; kill httpd ; echo bitti", 30, ["bitti"])
 
 
+def t_pdf(vm):
+    """pdf: komut satırı (bilgi, metin, PNG), masaüstünde okuyucu, arama, tam ekran, parola; tarayıcıdan açma."""
+    from PIL import Image, ImageChops, ImageStat
+    import functools, http.server, io, urllib.request
+    data = os.path.join(ROOT, "tools/hosttest/data/pdf")
+
+    class Site(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path != "/":
+                return super().do_GET()
+            page = b"<!doctype html><title>Belgeler</title><a href=belge.pdf>Belge</a>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Site, directory=data))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://10.0.2.2:{srv.server_address[1]}"
+    shots = iter(range(100))
+
+    def look(what, want, timeout=20):
+        """`want(resim)` doğru olana kadar ekrana bakar."""
+        name, end = os.path.join(vm.work, f"pdf_{next(shots)}.ppm"), time.time() + timeout
+        while True:
+            vm.screenshot(name)
+            im = Image.open(name).convert("RGB")
+            if want(im):
+                return im
+            expect(time.time() < end, f"{what} ({name})")
+            time.sleep(0.3)
+
+    def count(im, test):
+        px = im.tobytes()
+        return sum(map(test, px[::3], px[1::3], px[2::3]))
+
+    white = lambda r, g, b: r == g == b == 255
+    marked = lambda r, g, b: r > 245 and 150 < g < 215 and b < 175
+    warm = lambda im: count(im.resize((320, 200)), lambda r, g, b: r > 220 and 110 < g < 160 and b < 80)
+    try:
+        ok_run(vm, "kill httpd ; rm -rf /tmp/pd ; mkdir /tmp/pd")
+        for f in ("belge.pdf", "resimler.pdf", "parola-aes256.pdf"):
+            ok_run(vm, f"fetch -o /tmp/pd/{f} {url}/{f}", 30)
+        ok_run(vm, "pdf -i /tmp/pd/belge.pdf", contains=["3 sayfa, 148 × 106 mm", "Larp örnek belgesi"])
+        ok_run(vm, "pdf -m -s 3 /tmp/pd/belge.pdf", contains=["Bu sayfa yan duruyor: ğüşıöç"])
+        rc, out = vm.run("pdf -m /tmp/pd/parola-aes256.pdf")
+        expect(rc == 1 and "parolayla korunuyor" in out, f"parolasız: {rc} {out}")
+        ok_run(vm, "pdf -m -s 1 -p larp /tmp/pd/parola-aes256.pdf", contains=["Şırıl şırıl İğde ağacı"])
+        rc, out = vm.run("echo merhaba > /tmp/pd/x.pdf; pdf -i /tmp/pd/x.pdf")
+        expect(rc == 1 and "pdf:" in out, f"bozuk dosya: {rc} {out}")
+        ok_run(vm, "pdf -o /tmp/pd/s.png -s 1-2 -d 72 /tmp/pd/belge.pdf && pdf -o /tmp/pd/r.png -d 72 /tmp/pd/resimler.pdf", 60)
+        ok_run(vm, "httpd /tmp/pd > /dev/null &")
+        time.sleep(1)
+        for got, want, most in (("s-1", "belge-1", 2.5), ("s-2", "belge-2", 2.5), ("r", "resimler-1", 9)):
+            a = Image.open(io.BytesIO(urllib.request.urlopen(f"http://127.0.0.1:{vm.http_port}/{got}.png", timeout=30).read())).convert("RGB")
+            b = Image.open(os.path.join(data, want + ".png")).convert("RGB")
+            diff = max(ImageStat.Stat(ImageChops.difference(a, b)).mean) if a.size == b.size else 999
+            expect(diff < most, f"{got}: poppler'dan farklı ({diff:.2f})")
+        ok_run(vm, "masa & echo MASA=$!", contains=["MASA="])
+        time.sleep(4)
+        ok_run(vm, "pdf /tmp/pd/belge.pdf & echo P=$!", contains=["P="])
+        look("ilk sayfa görünmedi", lambda im: count(im, white) > 300_000)
+        vm.keys("right")
+        look("ikinci sayfa görünmedi", lambda im: warm(im) > 1500)
+        # Arama birinci sayfaya döndürür ve bulduğunu boyar
+        vm.keys("ctrl-f")
+        for ch in "zlarp":
+            vm.keys(ch)
+        time.sleep(1.5)
+        vm.keys("home")
+        vm.keys("delete")
+        look("arama sonucu görünmedi", lambda im: warm(im) < 300 and count(im, marked) > 500)
+        vm.keys("esc")
+        vm.keys("f11")
+        full = look("tam ekran olmadı", lambda im: im.getpixel((im.width // 2, 2)) == (255, 255, 255))
+        expect(full.getpixel((2, 2)) == (0, 0, 0), "tam ekranda kenar siyah olmalı")
+        vm.keys("spc")
+        look("tam ekranda sayfa ilerlemedi", lambda im: warm(im) > 3000)
+        vm.keys("esc")
+        look("tam ekrandan çıkmadı", lambda im: im.getpixel((im.width // 2, 2)) != (255, 255, 255) and im.getpixel((2, 60)) != (0, 0, 0))
+        vm.keys("alt-f4")
+        ok_run(vm, "pdf /tmp/pd/parola-aes256.pdf & echo P=$!", contains=["P="])
+        time.sleep(3)
+        for ch in "larp":
+            vm.keys(ch)
+        vm.keys("ret")
+        look("parola kabul edilmedi", lambda im: count(im, white) > 300_000)
+        vm.keys("alt-f4")
+        look("pencere kapanmadı", lambda im: count(im, white) < 100_000)
+        # Tarayıcıda tıklanan PDF okuyucuda açılır; geçici dosya tarayıcıyla birlikte silinir
+        ok_run(vm, f"tarayici {url}/ & echo T=$!", contains=["T="])
+        time.sleep(5)
+        vm.keys("tab")
+        vm.keys("ret")
+        end = time.time() + 20
+        while "pdf" not in vm.run("ps")[1]:
+            expect(time.time() < end, "tarayıcı PDF'i açmadı")
+            time.sleep(0.5)
+        ok_run(vm, "ls /tmp", contains=["tarayici-"])
+    finally:
+        srv.shutdown()
+        vm.keys("ctrl-alt-backspace")
+        time.sleep(3)
+    ok_run(vm, "kill httpd")
+    out = ok_run(vm, "ls /tmp")
+    expect("tarayici-" not in out, f"geçici dosya kaldı:\n{out}")
+
+
 def t_http11(vm):
     """httpd HTTP/1.1 (kalıcı bağlantı, ardışık istekler, chunked, CGI) ve fetch HTTP/1.1."""
     import http.client
@@ -2702,6 +2814,7 @@ TESTS = [
     ("git", t_git),
     ("gez", t_gez),
     ("resim", t_image),
+    ("pdf", t_pdf),
     ("ses", t_sound),
     ("stres", t_stress),
     ("takas", t_swap),

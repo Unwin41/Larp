@@ -63,6 +63,9 @@ class Pair:
             cmd = "git for-each-ref; git rev-parse -q --verify HEAD; git symbolic-ref -q HEAD; git ls-files -s; git status --porcelain -uall; git fsck --strict 2>&1 | grep -v 'dangling\\|invalid sha1 pointer 0000'; test -z \"$TEXT\" || git reflog 2>/dev/null; find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 -r sha1sum; find . -path ./.git -prune -o -type l -printf '%p %l\\n' | sort; find . -path ./.git -prune -o -type f -perm -100 -print | sort"
             p = subprocess.run(["bash", "-c", cmd], cwd=f"{d}/{s.cwd}", env=s.env(d, TEXT="1" if TEXT else ""), capture_output=True)
             r.append(s.norm(p.stdout, d, d == s.d[1]))
+        # git 2.48'den beri `fetch` de origin/HEAD yazar; eskisi gibi olan da doğru
+        head = [l for l in r[0].splitlines(True) if "\trefs/remotes/origin/HEAD" in l]
+        if head and "\trefs/remotes/origin/HEAD" not in r[1]: r[0] = r[0].replace(head[0], "", 1)
         if r[0] != r[1]:
             bad += 1; print(f"✗ [{s.name}] durum farklı {what}"); print("   " + "\n   ".join(list(difflib.unified_diff(r[0].splitlines(), r[1].splitlines(), "git", "larp", lineterm="", n=1))[:14]))
 

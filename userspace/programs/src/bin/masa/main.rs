@@ -184,13 +184,14 @@ enum MenuItem {
     Quit(Icon, &'static str, Quit),
 }
 
-fn menu() -> [MenuItem; 19] {
+fn menu() -> [MenuItem; 20] {
     [
     MenuItem::Launch(Icon::Terminal, "Terminal", AppKind::Terminal),
     MenuItem::Launch(Icon::Folder, dil!("Dosyalar", "Files"), AppKind::Files),
     MenuItem::Launch(Icon::Globe, dil!("Tarayıcı", "Browser"), AppKind::Browser),
     MenuItem::Launch(Icon::Notepad, dil!("Not Defteri", "Notepad"), AppKind::Notepad),
     MenuItem::Launch(Icon::Image, dil!("Resim Görüntüleyici", "Image Viewer"), AppKind::Images),
+    MenuItem::Launch(Icon::Pdf, dil!("PDF Okuyucu", "PDF Reader"), AppKind::Pdf),
     MenuItem::Launch(Icon::Music, dil!("Müzik Çalar", "Music Player"), AppKind::Music),
     MenuItem::Launch(Icon::Clock, dil!("Saat ve Takvim", "Clock and Calendar"), AppKind::Clock),
     MenuItem::Launch(Icon::Calculator, dil!("Hesap Makinesi", "Calculator"), AppKind::Calculator),

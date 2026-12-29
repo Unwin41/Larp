@@ -181,6 +181,16 @@ enum Drag {
     Field,
 }
 
+/// Geçici dosya ve klasörü
+struct Temp(String, String);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove(&self.0);
+        let _ = fs::remove(&self.1);
+    }
+}
+
 struct Browser {
     loader: Loader,
     store: Store,
@@ -191,6 +201,8 @@ struct Browser {
     /// Gezilenler: (adres, başlık), eskiden yeniye
     log: Vec<(String, String)>,
     downloads: Vec<(String, usize)>,
+    /// Okuyucuda açılan PDF'ler; pencere kapanınca silinir
+    temps: Vec<Temp>,
     marks: Vec<(String, String)>,
     next_doc: u64,
 
@@ -284,6 +296,7 @@ impl Browser {
             closed: Vec::new(),
             log: Vec::new(),
             downloads: Vec::new(),
+            temps: Vec::new(),
             marks: bookmarks(),
             next_doc: 1,
             addr: TextInput::new(dil!("Adres ya da aranacak sözcükler", "Address or words to search for")),
@@ -548,7 +561,7 @@ impl Browser {
                     self.show(t, start, None, false, None, 0);
                 }
                 self.show_address();
-                return self.save_as(&raw.url, raw.body);
+                return if raw.body[..raw.body.len().min(1024)].windows(5).any(|w| w == b"%PDF-") { self.open_pdf(raw) } else { self.save_as(&raw.url, raw.body) };
             }
         };
         let mut url = doc.url.clone();
@@ -769,6 +782,25 @@ impl Browser {
                 self.say(dil!(format!("Kaydedildi: {path} ({})" => "Saved: {path} ({})", gui::app::human(data.len() as u64))));
             }
             Err(e) => self.modal = Modal::Info(MessageBox::new(dil!("Kaydedilemedi", "Could not save"), &format!("{path}: {e}"), &[dil!("Tamam", "OK")])),
+        }
+    }
+
+    /// PDF'i geçici bir dosyaya yazıp okuyucuda açar.
+    fn open_pdf(&mut self, raw: Raw) {
+        let dir = format!("/tmp/tarayici-{}-{}", larp::sys::getpid(), self.next_doc);
+        let name = raw.url.file_name();
+        let path = fs::join(&dir, if name.to_lowercase().ends_with(".pdf") { &name } else { "belge.pdf" });
+        // Klasör yeni olmalı: başkasının hazırladığı bir yere yazılmaz
+        let done = fs::create_dir(&dir).and_then(|()| {
+            self.temps.push(Temp(path.clone(), dir));
+            fs::File::create_private(&path)?.write_all(&raw.body)
+        });
+        match done {
+            Ok(()) => {
+                self.actions.push(Action::Launch { program: "pdf".into(), arg: path });
+                self.say(dil!("PDF okuyucuda açılıyor", "Opening in the PDF reader"));
+            }
+            Err(_) => self.save_as(&raw.url, raw.body),
         }
     }
 

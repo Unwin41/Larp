@@ -26,6 +26,8 @@ pub enum Ink {
     Color(u32),
     Blend(Rc<Blend>),
     Tile(Rc<Tile>),
+    /// Tuvalin her pikseli için renk
+    Each(Rc<dyn Fn(i32, i32) -> u32>),
 }
 
 pub enum Shape {
@@ -82,11 +84,39 @@ pub enum Mode {
 
 impl Mode {
     pub const NAMES: [&str; 26] = [
-        "source-over", "source-in", "source-out", "source-atop", "destination-over", "destination-in", "destination-out", "destination-atop", "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+        "source-over",
+        "source-in",
+        "source-out",
+        "source-atop",
+        "destination-over",
+        "destination-in",
+        "destination-out",
+        "destination-atop",
+        "lighter",
+        "copy",
+        "xor",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
     ];
     const ALL: [Mode; 26] = {
         use Mode::*;
-        [Over, In, Out, Atop, BehindOver, BehindIn, BehindOut, BehindAtop, Lighter, Copy, Xor, Multiply, Screen, Overlay, Darken, Lighten, Dodge, Burn, HardLight, SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity]
+        [
+            Over, In, Out, Atop, BehindOver, BehindIn, BehindOut, BehindAtop, Lighter, Copy, Xor, Multiply, Screen, Overlay, Darken, Lighten, Dodge, Burn, HardLight, SoftLight,
+            Difference, Exclusion, Hue, Saturation, Color, Luminosity,
+        ]
     };
 
     pub fn named(s: &str) -> Option<usize> {
@@ -137,6 +167,8 @@ pub struct State {
     pub align: u8,
     /// 0 taban, 1 üst, 2 asılı, 3 orta, 4 alt
     pub base: u8,
+    /// Tuval boyunda ek saydamlık maskesi
+    pub soft: Option<Rc<Vec<u8>>>,
     clip: Option<Clip>,
 }
 
@@ -190,6 +222,7 @@ impl Context {
             style: Style::Regular,
             align: 0,
             base: 0,
+            soft: None,
             clip: None,
         };
         Context { st, stack: Vec::new(), paths: Default::default() }
@@ -331,7 +364,8 @@ impl Context {
         let r = r.map(|c| (c.0 * k, c.1 * k));
         let q = TAU / 4.0;
         self.move_to(slot, (x + r[0].0, y));
-        let corners = [(x + w - r[1].0, y + r[1].1, r[1], 3.0), (x + w - r[2].0, y + h - r[2].1, r[2], 0.0), (x + r[3].0, y + h - r[3].1, r[3], 1.0), (x + r[0].0, y + r[0].1, r[0], 2.0)];
+        let corners =
+            [(x + w - r[1].0, y + r[1].1, r[1], 3.0), (x + w - r[2].0, y + h - r[2].1, r[2], 0.0), (x + r[3].0, y + h - r[3].1, r[3], 1.0), (x + r[0].0, y + r[0].1, r[0], 2.0)];
         for (cx, cy, c, a) in corners {
             if c.0 > 0.0 && c.1 > 0.0 {
                 self.ellipse(slot, (cx, cy), c.0, c.1, 0.0, a * q, (a + 1.0) * q, false);
@@ -350,6 +384,65 @@ impl Context {
         for (pts, closed) in Path::data(d, m.scale().max(0.01)).subs {
             self.paths[slot].subs.push((pts.into_iter().map(|p| m.at(p)).collect(), closed));
         }
+    }
+
+    /// Aygıt koordinatındaki noktaları olduğu gibi ekler.
+    pub fn push(&mut self, slot: usize, pts: Vec<Pt>, closed: bool) {
+        self.paths[slot].subs.push((pts, closed));
+    }
+
+    pub fn is_empty(&self, slot: usize) -> bool {
+        self.paths[slot].subs.is_empty()
+    }
+
+    /// Kırpma alanının sınırları: x0 y0 x1 y1
+    pub fn clip_box(&self, img: &Image) -> [i32; 4] {
+        self.st.clip.as_ref().map_or([0, 0, img.w, img.h], |c| c.r)
+    }
+
+    /// Kırpmanın yalnızca sınırlarını bırakır: katmana çizilirken kenar
+    /// yumuşatması bir kez, katman yerine konurken uygulanır.
+    pub fn loosen_clip(&mut self) {
+        if let Some(c) = &mut self.st.clip {
+            c.mask = None;
+        }
+    }
+
+    /// Resmi, üstünde değişiklik yapılmış kopyasına (`top`) doğru `alpha` kadar kaydırır.
+    /// Kopya zemini zaten içerdiğinden bindirme değil ara değerdir.
+    pub fn mix(&self, img: &mut Image, top: &Image, alpha: f32) {
+        let all = Cover { x: 0, y: 0, w: img.w, h: img.h, a: None };
+        let (w, alpha) = (img.w, (alpha * 255.0 + 0.5) as u32);
+        self.each(img, &all, |d, k, x, y| {
+            let s = top.px[(y * w + x) as usize];
+            let k = mul(k, alpha);
+            if d == s || k == 0 {
+                return d;
+            }
+            let (da, sa) = ((d >> 24) * (255 - k), (s >> 24) * k);
+            if da + sa == 255 * 255 {
+                return fade(d, s, k);
+            }
+            let a = da + sa;
+            if a == 0 {
+                return 0;
+            }
+            let ch = |i: u32| ((d >> i & 0xff) * da + (s >> i & 0xff) * sa + a / 2) / a << i;
+            (a + 127) / 255 << 24 | ch(16) | ch(8) | ch(0)
+        });
+    }
+
+    /// Hazır bir kaplamayı (harf) dolgu rengiyle basar.
+    pub fn stamp(&self, img: &mut Image, x: i32, y: i32, b: &crate::ttf::Bitmap) {
+        let c = Cover { x: x + b.left, y: y + b.top, w: b.w, h: b.h, a: None };
+        let at = |px: i32, py: i32| b.data[((py - c.y) * c.w + px - c.x) as usize] as u32;
+        // Harflerin çoğu düz renk ve maskesizdir
+        if let (Ink::Color(v), Mode::Over, 255) = (&self.st.fill, self.st.mode, (self.st.alpha * 255.0 + 0.5) as u32) {
+            let v = *v;
+            return self.each(img, &c, |d, k, x, y| over(d, v, mul(k, at(x, y))));
+        }
+        let a = b.data.clone();
+        self.lay_cover(img, &Cover { a: Some(a), ..c }, &self.st.fill);
     }
 
     // ───────────────────────────── Kaplama ─────────────────────────────
@@ -394,9 +487,7 @@ impl Context {
 
     pub fn clear_rect(&self, img: &mut Image, x: f32, y: f32, w: f32, h: f32) {
         let Some(c) = cover(&[self.quad(x, y, w, h)], false, img) else { return };
-        self.each(img, &c, |d, k, _, _| {
-            if k == 255 { 0 } else { (d & 0xff_ffff) | mul(d >> 24, 255 - k) << 24 }
-        });
+        self.each(img, &c, |d, k, _, _| if k == 255 { 0 } else { (d & 0xff_ffff) | mul(d >> 24, 255 - k) << 24 });
     }
 
     pub fn clip(&mut self, img: &Image, slot: usize, even_odd: bool) {
@@ -428,12 +519,16 @@ impl Context {
     fn each(&self, img: &mut Image, c: &Cover, f: impl Fn(u32, u32, i32, i32) -> u32) {
         let r = self.st.clip.as_ref().map_or([0, 0, img.w, img.h], |c| c.r);
         let mask = self.st.clip.as_ref().and_then(|c| c.mask.clone());
+        let soft = self.st.soft.as_ref().filter(|s| s.len() == img.px.len());
         let (x0, x1) = (c.x.max(r[0]), (c.x + c.w).min(r[2]));
         for y in c.y.max(r[1])..(c.y + c.h).min(r[3]) {
             for x in x0..x1 {
                 let i = (y * img.w + x) as usize;
                 let mut k = c.a.as_ref().map_or(255, |a| a[((y - c.y) * c.w + x - c.x) as usize] as u32);
                 if let Some(m) = &mask {
+                    k = mul(k, m[i] as u32);
+                }
+                if let Some(m) = soft {
                     k = mul(k, m[i] as u32);
                 }
                 if k > 0 {
@@ -513,19 +608,24 @@ impl Context {
             None if self.st.mode.wide() => Cover { x: 0, y: 0, w: 0, h: 0, a: None },
             None => return,
         };
+        self.lay_cover(img, &c, ink);
+    }
+
+    fn lay_cover(&self, img: &mut Image, c: &Cover, ink: &Ink) {
         match ink {
             Ink::Color(v) => {
                 let v = *v;
-                self.put(img, &c, |_, _| v);
+                self.put(img, c, |_, _| v);
             }
+            Ink::Each(f) => self.put(img, c, |x, y| f(x, y)),
             Ink::Blend(b) => {
                 let Some(m) = self.st.m.inverse() else { return };
-                self.put(img, &c, |x, y| b.at(m.at((x as f32 + 0.5, y as f32 + 0.5))));
+                self.put(img, c, |x, y| b.at(m.at((x as f32 + 0.5, y as f32 + 0.5))));
             }
             Ink::Tile(t) => {
                 let Some(m) = self.st.m.then(t.m).inverse() else { return };
                 let (w, h) = (t.img.w as f32, t.img.h as f32);
-                self.put(img, &c, |x, y| {
+                self.put(img, c, |x, y| {
                     let (mut u, mut v) = m.at((x as f32 + 0.5, y as f32 + 0.5));
                     if t.across {
                         u -= floor(u / w) * w;
@@ -686,11 +786,7 @@ impl Context {
 impl Blend {
     pub fn new(shape: Shape, mut stops: Vec<(f32, u32)>) -> Blend {
         stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let shades = if stops.is_empty() {
-            Vec::new()
-        } else {
-            (0..SHADES).map(|i| shade_at(&stops, i as f32 / (SHADES - 1) as f32)).collect()
-        };
+        let shades = if stops.is_empty() { Vec::new() } else { (0..SHADES).map(|i| shade_at(&stops, i as f32 / (SHADES - 1) as f32)).collect() };
         Blend { shape, shades }
     }
 
@@ -907,8 +1003,24 @@ fn blend(mode: Mode, d: [f32; 3], s: [f32; 3]) -> [f32; 3] {
         Mode::Overlay => each(|b, s| hard(s, b)),
         Mode::Darken => each(f32::min),
         Mode::Lighten => each(f32::max),
-        Mode::Dodge => each(|b, s| if b == 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { (b / (1.0 - s)).min(1.0) }),
-        Mode::Burn => each(|b, s| if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - b) / s).min(1.0) }),
+        Mode::Dodge => each(|b, s| {
+            if b == 0.0 {
+                0.0
+            } else if s >= 1.0 {
+                1.0
+            } else {
+                (b / (1.0 - s)).min(1.0)
+            }
+        }),
+        Mode::Burn => each(|b, s| {
+            if b >= 1.0 {
+                1.0
+            } else if s <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - b) / s).min(1.0)
+            }
+        }),
         Mode::HardLight => each(hard),
         Mode::SoftLight => each(|b, s| {
             if s <= 0.5 {

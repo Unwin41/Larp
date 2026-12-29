@@ -57,6 +57,7 @@ pub struct Face {
     pub descent: f32,
     pub line_gap: f32,
     loca: usize,
+    loca_len: usize,
     glyf: usize,
     glyf_len: usize,
     hmtx: usize,
@@ -72,7 +73,15 @@ pub struct Face {
 
 impl Face {
     pub fn parse(data: Vec<u8>) -> Option<Face> {
-        let data = crate::woff::unpack(data)?;
+        Face::read(crate::woff::unpack(data)?, false)
+    }
+
+    /// Belgelere gömülü yazı tipleri: karakter tablosu eksik, tablolar kesik olabilir.
+    pub fn parse_loose(data: Vec<u8>) -> Option<Face> {
+        Face::read(data, true)
+    }
+
+    fn read(data: Vec<u8>, loose: bool) -> Option<Face> {
         let d = &data[..];
         let ver = rd32(d, 0);
         if ver != 0x0001_0000 && ver != 0x7472_7565 {
@@ -89,27 +98,44 @@ impl Face {
                     let off = rd32(d, r + 8) as usize;
                     let len = rd32(d, r + 12) as usize;
                     if off.checked_add(len)? > d.len() {
-                        return None;
+                        return (loose && off < d.len()).then(|| (off, d.len() - off));
                     }
                     return Some((off, len));
                 }
             }
             None
         };
+        // Dosyanın sonu sıfır okunur
+        let need = |tag| tbl(tag).or(loose.then_some((d.len(), 0)));
         let (head, _) = tbl(b"head")?;
-        let (hhea, _) = tbl(b"hhea")?;
+        let (hhea, _) = need(b"hhea")?;
         let (maxp, _) = tbl(b"maxp")?;
-        let (hmtx, _) = tbl(b"hmtx")?;
-        let (loca, _) = tbl(b"loca")?;
+        let (hmtx, _) = need(b"hmtx")?;
+        let (loca, loca_len) = tbl(b"loca")?;
         let (glyf, glyf_len) = tbl(b"glyf")?;
-        let (cmap, _) = tbl(b"cmap")?;
+        let (cmap, _) = need(b"cmap")?;
         let gpos = tbl(b"GPOS");
 
         let units_per_em = rd16(d, head + 18) as f32;
         if units_per_em < 16.0 {
             return None;
         }
-        let long_loca = rdi16(d, head + 50) != 0;
+        let mut long_loca = rdi16(d, head + 50) != 0;
+        let num_glyphs = rd16(d, maxp + 4);
+        if loose && num_glyphs > 0 {
+            // Başlık yanlış söylüyorsa tablonun boyu belirler
+            // Kesik tablolar da olur: uzun okununca sıra bozulmuyorsa uzundur
+            let in_order = || {
+                let mut last = 0;
+                (0..loca_len / 4).all(|i| {
+                    let v = rd32(d, loca + i * 4) as usize;
+                    let ok = v >= last && v <= glyf_len;
+                    last = v;
+                    ok
+                })
+            };
+            long_loca = loca_len >= num_glyphs as usize * 4 || long_loca && in_order();
+        }
 
         // cmap: tercihen tam Unicode (biçim 12), yoksa BMP (biçim 4)
         let nsub = rd16(d, cmap + 2) as usize;
@@ -127,17 +153,18 @@ impl Face {
                 best = Some((off, fmt));
             }
         }
-        let (cmap, cmap_fmt) = best?;
+        let (cmap, cmap_fmt) = best.or(loose.then_some((d.len(), 4)))?;
 
         let mut face = Face {
             units_per_em,
             long_loca,
-            num_glyphs: rd16(d, maxp + 4),
+            num_glyphs,
             num_hmetrics: rd16(d, hhea + 34),
             ascent: rdi16(d, hhea + 4) as f32,
             descent: rdi16(d, hhea + 6) as f32,
             line_gap: rdi16(d, hhea + 8) as f32,
             loca,
+            loca_len,
             glyf,
             glyf_len,
             hmtx,
@@ -180,7 +207,20 @@ impl Face {
         g
     }
 
-    fn lookup_cmap(&self, cp: u32) -> u16 {
+    /// Dosyanın ham içeriği
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub fn glyphs(&self) -> u16 {
+        self.num_glyphs
+    }
+
+    pub fn units(&self) -> f32 {
+        self.units_per_em
+    }
+
+    pub fn lookup_cmap(&self, cp: u32) -> u16 {
         let d = &self.data[..];
         let t = self.cmap;
         if self.cmap_fmt == 12 {
@@ -309,6 +349,9 @@ impl Face {
             return None;
         }
         let d = &self.data[..];
+        if (gid as usize + 2) * if self.long_loca { 4 } else { 2 } > self.loca_len {
+            return None;
+        }
         let (s, e) = if self.long_loca {
             (rd32(d, self.loca + gid as usize * 4) as usize, rd32(d, self.loca + gid as usize * 4 + 4) as usize)
         } else {
@@ -819,6 +862,29 @@ impl Raster {
         }
         out
     }
+}
+
+/// Aygıt koordinatındaki (y aşağı) kapalı çokgenlerin kaplaması. Eğrileri
+/// düzleştirilmiş harfler için; `max` pikselden büyükse `None`.
+pub fn cover(polys: &[Vec<(f32, f32)>], max: i32) -> Option<Bitmap> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in polys.iter().flatten() {
+        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
+    }
+    if !(x1 - x0 < max as f32 && y1 - y0 < max as f32) || !(libm::fabsf(x0) < 1e6 && libm::fabsf(y0) < 1e6) {
+        return None;
+    }
+    let (left, top) = (floor(x0) as i32 - 1, floor(y0) as i32 - 1);
+    let (w, h) = (ceil(x1) as i32 - left + 2, ceil(y1) as i32 - top + 2);
+    let mut r = Raster::new(w as usize, h as usize);
+    for c in polys {
+        for i in 0..c.len() {
+            let (a, b) = (c[i], c[(i + 1) % c.len()]);
+            r.line(Pt { x: a.0 - left as f32, y: a.1 - top as f32 }, Pt { x: b.0 - left as f32, y: b.1 - top as f32 });
+        }
+    }
+    let gamma = core::array::from_fn(|i| i as u8);
+    Some(Bitmap { left, top, w, h, data: r.finish(&gamma) })
 }
 
 /// Bir glifi `px` boyutunda, `sub` (0..1) piksel altı yatay kaymayla çizer.

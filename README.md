@@ -102,8 +102,9 @@ satırlar ve yorumlar dahil; taşınan Lua, TinyCC ve DOOM C kaynakları sayılm
 - Hasar takipli birleştirici, kenar yumuşatmalı çizim, gölgeli ve yuvarlak köşeli pencereler
 - Sürükleme, boyutlandırma, büyütme/küçültme, Alt+Tab, Alt+F4, Ctrl+Alt+T, başlat menüsü, görev çubuğu
 - Uygulamalar ayrı süreçtir ve masaüstüyle paylaşılan bellek + yerel soket üzerinden konuşur; biri çökerse masaüstü ayakta kalır
-- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, Müzik (WAV, FLAC), Saat, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
+- Terminal (VT100), Dosyalar, Tarayıcı, Not Defteri, Resim, PDF Okuyucu, Müzik (WAV, FLAC), Saat, Ekran Görüntüsü, Ayarlar, Sistem İzleyici, Hesap Makinesi
 - Dört sanal masaüstü, pencere yaslama, kilit ekranı, pano, sürükle-bırak, bildirimler (`bildir`)
+- `pdf`: PDF okuyucu; kendi çizicisi (saydamlık, renk geçişleri, gömülü yazı tipleri, JPEG 2000, JBIG2, parolalı belgeler), metin seçme ve arama, içindekiler, bağlantılar, tam ekran. Terminalden metin ve PNG çıkarır
 - `gui` kütüphanesi: çizim, TrueType yazı, resim çözücüler (PNG, JPEG, WebP, GIF, SVG, BMP) ve bileşenler
 
 ## Derleme ve çalıştırma
@@ -283,6 +284,7 @@ Mimari belgeler (İngilizce): [bellek](docs/memory.md),
 | Instrument Sans yazı tipi | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
 | Liberation yazı tipleri | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
 | DejaVu Sans yazı tipi | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |
+| Adobe Glyph List | `userspace/gui/src/pdf/glifler.txt` | BSD-3-Clause ([`LICENSE-AGL.txt`](base/usr/share/fonts/LICENSE-AGL.txt)) |
 | Mozilla kök sertifikaları | [`base/etc/ssl/certs.pem`](base/etc/ssl/certs.pem) | MPL 2.0 |
 
 Ayrıca derleme sırasında birkaç Rust crate'i (`limine`, `spin`, `log`,

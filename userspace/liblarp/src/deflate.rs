@@ -263,6 +263,12 @@ pub fn inflate(data: &[u8]) -> Result<(Vec<u8>, usize)> {
 /// [`inflate`] gibi, ama açılan veri `limit` baytı aşarsa hata döndürür.
 pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
     let mut out = Vec::with_capacity(data.len().saturating_mul(3).min(limit));
+    let used = inflate_into(data, limit, &mut out)?;
+    Ok((out, used))
+}
+
+/// Veriyi `out`un sonuna açar; hatada o ana dek açılan orada kalır.
+pub fn inflate_into(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<usize> {
     let mut b = Bits { data, pos: 0, buf: 0, cnt: 0, over: 0 };
     let mut fixed: Option<(Table, Table)> = None;
     loop {
@@ -287,7 +293,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
             }
             1 => {
                 let (l, d) = fixed.get_or_insert_with(fixed_tables);
-                inflate_block(&mut b, &mut out, l, d, limit)?;
+                inflate_block(&mut b, out, l, d, limit)?;
             }
             2 => {
                 let hlit = b.bits(5)? as usize + 257;
@@ -327,7 +333,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
                 }
                 let lt = Table::new(&lens[..hlit])?;
                 let dt = Table::new(&lens[hlit..])?;
-                inflate_block(&mut b, &mut out, &lt, &dt, limit)?;
+                inflate_block(&mut b, out, &lt, &dt, limit)?;
             }
             _ => return Err(Error::Corrupt(dil!("geçersiz blok türü", "invalid block type"))),
         }
@@ -339,7 +345,7 @@ pub fn inflate_limit(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
         return Err(Error::TooLarge);
     }
     b.align();
-    Ok((out, b.byte_pos().min(data.len())))
+    Ok(b.byte_pos().min(data.len()))
 }
 
 // ─────────────────────────── Sıkıştırma ───────────────────────────

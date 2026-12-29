@@ -6,7 +6,7 @@
 use larp::dil;
 use alloc::vec::Vec;
 
-use crate::image::{Image, Result, check_size};
+use crate::image::{MAX_PIXELS, Image, Result, check_size};
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     (a as u32) << 24 | (r as u32) << 16 | (g as u32) << 8 | b as u32
@@ -157,7 +157,9 @@ struct Comp {
     /// Blok ızgarası (MCU dolgusuyla)
     bw: usize,
     bh: usize,
+    /// Yalnızca aşamalı dosyalarda: katsayılar taramalar arasında birikir
     coefs: Vec<i16>,
+    plane: Vec<u8>,
     dc: usize,
     ac: usize,
     pred: i32,
@@ -171,29 +173,40 @@ fn cosm(m: usize) -> f32 {
     if m > 8 { -C[16 - m] } else { C[m] }
 }
 
-/// Ters DCT (ayrık, kayan noktalı), sonuç 0..255
-fn idct(block: &[i32; 64], out: &mut [u8; 64], table: &[[f32; 8]; 8]) {
-    let mut tmp = [0f32; 64];
-    for x in 0..8 {
-        for y in 0..8 {
-            let mut s = 0f32;
-            for v in 0..8 {
-                let c = block[v * 8 + x];
-                if c != 0 {
-                    s += table[y][v] * c as f32;
-                }
-            }
-            tmp[y * 8 + x] = s;
+/// Ters DCT'nin tabanı: ilk `8 / shrink` satır, komşu `shrink` satırın ortalamasıdır.
+/// Böylece küçültülmüş blok doğrudan hesaplanır.
+fn cosines(shrink: usize) -> [[f32; 8]; 8] {
+    let mut table = [[0f32; 8]; 8];
+    for (i, row) in table.iter_mut().take(8 / shrink).enumerate() {
+        for (u, t) in row.iter_mut().enumerate() {
+            let sum: f32 = (0..shrink).map(|k| cosm((2 * (i * shrink + k) + 1) * u)).sum();
+            *t = if u == 0 { core::f32::consts::FRAC_1_SQRT_2 } else { 1.0 } * sum / shrink as f32;
         }
     }
-    for y in 0..8 {
+    table
+}
+
+impl Comp {
+    /// Bloğu çözüp düzleme yazar; `q` zikzak sırasındadır
+    fn put(&mut self, coefs: &[i16; 64], q: &[u16; 64], at: (usize, usize), side: usize, table: &[[f32; 8]; 8]) {
+        let mut block = [0f32; 64];
+        for k in 0..64 {
+            block[ZZ[k]] = (coefs[ZZ[k]] as i32 * q[k] as i32) as f32;
+        }
+        let mut tmp = [0f32; 64];
         for x in 0..8 {
-            let mut s = 0f32;
-            for u in 0..8 {
-                s += table[x][u] * tmp[y * 8 + u];
+            for y in 0..side {
+                tmp[y * 8 + x] = (0..8).map(|v| if block[v * 8 + x] == 0.0 { 0.0 } else { table[y][v] * block[v * 8 + x] }).sum();
             }
-            let v = s / 4.0 + 128.5;
-            out[y * 8 + x] = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v as u8 };
+        }
+        let pw = self.bw * side;
+        for y in 0..side {
+            let row = &mut self.plane[(at.1 * side + y) * pw + at.0 * side..][..side];
+            for (x, o) in row.iter_mut().enumerate() {
+                let s: f32 = (0..8).map(|u| table[x][u] * tmp[y * 8 + u]).sum();
+                let v = s / 4.0 + 128.5;
+                *o = if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v as u8 };
+            }
         }
     }
 }
@@ -203,6 +216,36 @@ fn be16(d: &[u8], i: usize) -> Result<usize> {
 }
 
 pub fn decode(d: &[u8]) -> Result<Image> {
+    let s = samples(d, None, None)?;
+    let px = s
+        .data
+        .chunks_exact(s.n)
+        .map(|c| match *c {
+            [g] => argb(255, g, g, g),
+            [r, g, b] => argb(255, r, g, b),
+            // Adobe CMYK'yi ters çevrilmiş saklar
+            [c, m, y, k] => {
+                let f = |v: u8| ((v as u32 * k as u32 + 127) / 255) as u8;
+                argb(255, f(c), f(m), f(y))
+            }
+            _ => 0,
+        })
+        .collect();
+    Ok(Image { w: s.w as i32, h: s.h as i32, px })
+}
+
+/// Çözülmüş örnekler: gri, RGB ya da dosyadaki haliyle CMYK
+pub struct Samples {
+    pub w: usize,
+    pub h: usize,
+    pub n: usize,
+    pub data: Vec<u8>,
+}
+
+/// `transform`: dosyada Adobe işareti yoksa renk dönüşümü (0 yok, 1 var).
+/// `need`: gösterileceği boy; bunun iki katından büyük resimler çözülürken
+/// 2, 4 ya da 8 kat küçültülür, böylece dev fotoğraflar belleğe sığar.
+pub fn samples(d: &[u8], transform: Option<u8>, need: Option<(f32, f32)>) -> Result<Samples> {
     if !d.starts_with(&[0xff, 0xd8]) {
         return Err(dil!("JPEG değil", "not a JPEG"));
     }
@@ -217,6 +260,9 @@ pub fn decode(d: &[u8]) -> Result<Image> {
     let (mut hmax, mut vmax, mut mcux, mut mcuy) = (1, 1, 0, 0);
     let mut i = 2;
     let mut frame = false;
+    let mut shrink = 1;
+    let mut scans = 0;
+    let mut table = cosines(1);
     loop {
         // Sonraki işaret (dolgu 0xFF'leri atlanır)
         while i < d.len() && d[i] != 0xff {
@@ -236,8 +282,14 @@ pub fn decode(d: &[u8]) -> Result<Image> {
         if (0xd0..=0xd7).contains(&m) || m == 0x01 {
             continue;
         }
-        let len = be16(d, i)?;
-        let seg = d.get(i + 2..i + len).ok_or(dil!("bozuk JPEG: kesik bölüt", "corrupt JPEG: truncated segment"))?;
+        let len = be16(d, i).unwrap_or(0);
+        let Some(seg) = d.get(i + 2..i + len) else {
+            // Resmin ardındaki çöp, okunmuş resmi bozmaz
+            if scans > 0 {
+                break;
+            }
+            return Err(dil!("bozuk JPEG: kesik bölüt", "corrupt JPEG: truncated segment"));
+        };
         i += len;
         match m {
             0xdb => {
@@ -284,7 +336,20 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                 }
                 height = be16(seg, 1)?;
                 width = be16(seg, 3)?;
-                check_size(width as u64, height as u64)?;
+                if let Some((w, h)) = need {
+                    while shrink < 8 && width as f32 / w.max(1.0) >= shrink as f32 * 4.0 && height as f32 / h.max(1.0) >= shrink as f32 * 4.0 {
+                        shrink *= 2;
+                    }
+                    // Yer yoksa inceliğinden vazgeçilir
+                    while shrink < 8 && (width / shrink) as u64 * (height / shrink) as u64 > MAX_PIXELS {
+                        shrink *= 2;
+                    }
+                }
+                table = cosines(shrink);
+                check_size(width.div_ceil(shrink) as u64, height.div_ceil(shrink) as u64)?;
+                if progressive {
+                    check_size(width as u64, height as u64)?;
+                }
                 let n = *seg.get(5).ok_or(dil!("bozuk JPEG: SOF", "corrupt JPEG: SOF"))? as usize;
                 if !matches!(n, 1 | 3 | 4) {
                     return Err(dil!("JPEG desteklenmiyor: bileşen sayısı", "JPEG not supported: component count"));
@@ -304,7 +369,11 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                 for c in comps.iter_mut() {
                     c.bw = mcux * c.h;
                     c.bh = mcuy * c.v;
-                    c.coefs = alloc::vec![0; c.bw * c.bh * 64];
+                    if progressive {
+                        c.coefs = alloc::vec![0; c.bw * c.bh * 64];
+                    }
+                    let side = 8 / shrink;
+                    c.plane = alloc::vec![128; c.bw * side * c.bh * side];
                 }
             }
             0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(dil!("JPEG desteklenmiyor: kayıpsız ya da aritmetik JPEG", "JPEG not supported: lossless or arithmetic JPEG")),
@@ -323,9 +392,6 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                 }
                 let p = seg.get(1 + 2 * ns..4 + 2 * ns).ok_or(dil!("bozuk JPEG: SOS", "corrupt JPEG: SOS"))?;
                 let (ss, se, ah, al) = (p[0] as usize, (p[1] as usize).min(63), p[2] >> 4, (p[2] & 15).min(13) as u32);
-                if !progressive && (ss != 0 || se != 63) {
-                    return Err(dil!("bozuk JPEG: temel taramada spektral seçim", "corrupt JPEG: spectral selection in baseline scan"));
-                }
                 // Entropi kodlu veri
                 let mut br = Bits { d, pos: i, acc: 0, n: 0, marker: false };
                 for c in comps.iter_mut() {
@@ -342,8 +408,8 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                 let total = ux * uy;
                 let decode_block = |br: &mut Bits, c: &mut Comp, bx: usize, by: usize, eobrun: &mut u32| -> Result<()> {
                     let base = (by * c.bw + bx) * 64;
-                    let blk = &mut c.coefs[base..base + 64];
                     if !progressive {
+                        let mut blk = [0i16; 64];
                         let t = br.decode(&dc_tables[c.dc])? as u32;
                         if t > 16 {
                             return Err(dil!("bozuk JPEG: DC", "corrupt JPEG: DC"));
@@ -368,7 +434,11 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                             blk[ZZ[k]] = extend(br.bits(s), s) as i16;
                             k += 1;
                         }
-                    } else if ss == 0 {
+                        c.put(&blk, &qt[c.tq], (bx, by), 8 / shrink, &table);
+                        return Ok(());
+                    }
+                    let blk = &mut c.coefs[base..base + 64];
+                    if ss == 0 {
                         // DC taraması
                         if ah == 0 {
                             let t = br.decode(&dc_tables[c.dc])? as u32;
@@ -464,7 +534,8 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                     }
                     Ok(())
                 };
-                for u in 0..total {
+                let mut u = 0;
+                while u < total {
                     if restart > 0 && u > 0 && u % restart == 0 {
                         // RSTn: bitleri at, işareti geç, kestirimleri sıfırla
                         br.reset();
@@ -478,22 +549,36 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                         eobrun = 0;
                     }
                     let (mx, my) = (u % ux, u / ux);
-                    if single {
-                        decode_block(&mut br, &mut comps[sc[0]], mx, my, &mut eobrun)?;
-                    } else {
+                    let unit: Result<()> = (|| {
+                        if single {
+                            return decode_block(&mut br, &mut comps[sc[0]], mx, my, &mut eobrun);
+                        }
                         for &ci in &sc {
                             let c = &mut comps[ci];
                             for v in 0..c.v {
                                 for h in 0..c.h {
-                                    let (bx, by) = (mx * c.h + h, my * c.v + v);
-                                    decode_block(&mut br, c, bx, by, &mut eobrun)?;
+                                    decode_block(&mut br, c, mx * c.h + h, my * c.v + v, &mut eobrun)?;
                                 }
                             }
+                        }
+                        Ok(())
+                    })();
+                    u += 1;
+                    if let Err(e) = unit {
+                        // Bozuk ya da yarım veri: sonraki yeniden başlatma işaretinden
+                        // sürdürülür, yoksa buraya kadar okunan gösterilir
+                        if restart > 0 {
+                            u = u.next_multiple_of(restart);
+                        } else if u == 1 {
+                            return Err(e);
+                        } else {
+                            break;
                         }
                     }
                 }
                 // Taramanın sonu: bir sonraki işarete git
                 i = br.pos;
+                scans += 1;
             }
             _ => {} // APPn, COM vb.
         }
@@ -501,44 +586,25 @@ pub fn decode(d: &[u8]) -> Result<Image> {
     if !frame {
         return Err(dil!("bozuk JPEG: çerçeve yok", "corrupt JPEG: no frame"));
     }
-    // Ters niceleme ve IDCT: her bileşen kendi çözünürlüğünde düzleme
-    let mut table = [[0f32; 8]; 8];
-    for (x, row) in table.iter_mut().enumerate() {
-        for (u, t) in row.iter_mut().enumerate() {
-            *t = if u == 0 { core::f32::consts::FRAC_1_SQRT_2 } else { 1.0 } * cosm((2 * x + 1) * u);
-        }
-    }
-    let mut planes: Vec<(Vec<u8>, usize)> = Vec::new();
-    for c in &comps {
-        let pw = c.bw * 8;
-        let mut plane = alloc::vec![0u8; pw * c.bh * 8];
-        let q = &qt[c.tq];
-        let mut blk = [0i32; 64];
-        let mut out = [0u8; 64];
-        for by in 0..c.bh {
-            for bx in 0..c.bw {
-                let base = (by * c.bw + bx) * 64;
-                for k in 0..64 {
-                    // Katsayılar doğal konumda; niceleme tablosu zikzak sırasında
-                    blk[ZZ[k]] = c.coefs[base + ZZ[k]] as i32 * q[k] as i32;
-                }
-                idct(&blk, &mut out, &table);
-                for y in 0..8 {
-                    plane[(by * 8 + y) * pw + bx * 8..(by * 8 + y) * pw + bx * 8 + 8].copy_from_slice(&out[y * 8..y * 8 + 8]);
-                }
+    if progressive {
+        for c in comps.iter_mut() {
+            let coefs = core::mem::take(&mut c.coefs);
+            for (i, blk) in coefs.chunks_exact(64).enumerate() {
+                c.put(blk.try_into().unwrap(), &qt[c.tq], (i % c.bw, i / c.bw), 8 / shrink, &table);
             }
         }
-        planes.push((plane, pw));
     }
+    let (width, height) = (width.div_ceil(shrink), height.div_ceil(shrink));
     // Renk dönüşümü (alt örneklenmiş bileşenler en yakın örnekle büyütülür)
-    let mut px = alloc::vec![0u32; width * height];
-    let transform = adobe.unwrap_or(if comps.len() == 3 { 1 } else { 0 });
+    let mut data = Vec::with_capacity(width * height * comps.len());
+    let ids: Vec<u8> = comps.iter().map(|c| c.id).collect();
+    let transform = adobe.or(transform).unwrap_or(if comps.len() == 3 && ids != *b"RGB" { 1 } else { 0 });
     let clamp = |v: f32| -> u8 { if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { (v + 0.5) as u8 } };
     for y in 0..height {
         for x in 0..width {
             let s = |ci: usize| -> f32 {
                 let c = &comps[ci];
-                let (pl, pw) = &planes[ci];
+                let (pl, pw) = (&c.plane, c.bw * 8 / shrink);
                 if c.h == hmax && c.v == vmax {
                     return pl[y * pw + x] as f32;
                 }
@@ -555,30 +621,21 @@ pub fn decode(d: &[u8]) -> Result<Image> {
                 let bot = p(x0, y1) * (1.0 - tx) + p(x1, y1) * tx;
                 top * (1.0 - ty) + bot * ty
             };
-            px[y * width + x] = match comps.len() {
-                1 => {
-                    let g = s(0) as u8;
-                    argb(255, g, g, g)
-                }
-                3 if transform == 0 => argb(255, s(0) as u8, s(1) as u8, s(2) as u8),
-                3 => {
+            match comps.len() {
+                1 => data.push(s(0) as u8),
+                n if transform == 0 => data.extend((0..n).map(|i| s(i) as u8)),
+                n => {
                     let (yy, cb, cr) = (s(0), s(1) - 128.0, s(2) - 128.0);
-                    argb(255, clamp(yy + 1.402 * cr), clamp(yy - 0.344_136 * cb - 0.714_136 * cr), clamp(yy + 1.772 * cb))
-                }
-                _ => {
-                    // Adobe CMYK (ters çevrilmiş) ya da YCCK
-                    let (mut c0, mut c1, mut c2) = (s(0), s(1), s(2));
-                    let k = s(3);
-                    if transform == 2 {
-                        let (yy, cb, cr) = (c0, c1 - 128.0, c2 - 128.0);
-                        c0 = 255.0 - (yy + 1.402 * cr).clamp(0.0, 255.0);
-                        c1 = 255.0 - (yy - 0.344_136 * cb - 0.714_136 * cr).clamp(0.0, 255.0);
-                        c2 = 255.0 - (yy + 1.772 * cb).clamp(0.0, 255.0);
+                    let rgb = [clamp(yy + 1.402 * cr), clamp(yy - 0.344_136 * cb - 0.714_136 * cr), clamp(yy + 1.772 * cb)];
+                    if n == 3 {
+                        data.extend_from_slice(&rgb);
+                    } else {
+                        data.extend(rgb.map(|v| 255 - v));
+                        data.push(s(3) as u8);
                     }
-                    argb(255, clamp(c0 * k / 255.0), clamp(c1 * k / 255.0), clamp(c2 * k / 255.0))
                 }
-            };
+            }
         }
     }
-    Ok(Image { w: width as i32, h: height as i32, px })
+    Ok(Samples { w: width, h: height, n: comps.len(), data })
 }

@@ -266,6 +266,7 @@ testlerle denendi; QEMU'da bu donanımlar yok. Gerçek makinede deneyen olursa
 - [x] Güncel web biçimleri — **L** ✅ (Brotli: `liblarp::brotli`; WOFF/WOFF2: `gui::woff`, `@font-face`, `FontFace`, bitişik harfler; WebP: `gui::webp`, kayıplı ve kayıpsız, çıktısı libwebp ile bayt bayt aynı; hareketli WebP ve GIF. Eksik: CFF çizgili yazı tipleri)
 - [x] SSH istemcisi ve sunucusu (`ssh`, `scp`, `sshd`, `ssh-keygen`) — **XL**
 - [x] git (`git`): nesne ve paket biçimi, birleştirme, rebase, http/ssh/yerel uzak depolar, sunucu yanı — **XL**
+- [x] PDF okuyucu (`pdf`) — **XL** ✅ (`gui::pdf`: bozuk dosya onarımı, şifreleme (RC4, AES-128/256), Type 1/CFF/TrueType/Type 3 yazı tipleri, renk uzayları, desenler, 7 tür renk geçişi, karışım kipleri, yumuşak maskeler, CCITT/JBIG2/JPEG 2000; 1136 örnek belgede poppler'la karşılaştırıldı). Yok: form doldurma, imza denetimi
 - [ ] Wi-Fi: donanım yazılımı (firmware) ve WPA2 gerektirdiği için en son ve isteğe bağlı — **XL+**
 
 ### Sürekli işler

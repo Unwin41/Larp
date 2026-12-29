@@ -1181,6 +1181,7 @@ fn kind_name(path: &str, dir: bool, mode: u32) -> &'static str {
     }
     match program_for(path) {
         Some("resim") => dil!("Resim", "Image"),
+        Some("pdf") => dil!("PDF belgesi", "PDF document"),
         Some("tarayici") if path.to_lowercase().ends_with("html") || path.to_lowercase().ends_with("htm") => dil!("Web sayfası", "Web page"),
         Some("tarayici") => dil!("Resim", "Image"),
         Some("muzik") => dil!("Ses", "Sound"),

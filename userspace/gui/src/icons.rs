@@ -29,10 +29,11 @@ pub enum Icon {
     Keyboard,
     Globe,
     Doom,
+    Pdf,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 24] = [
+    pub const ALL: [Icon; 25] = [
         Icon::Terminal,
         Icon::Folder,
         Icon::File,
@@ -57,6 +58,7 @@ impl Icon {
         Icon::Keyboard,
         Icon::Globe,
         Icon::Doom,
+        Icon::Pdf,
     ];
 
     /// Protokolde taşınan numara
@@ -316,6 +318,24 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, s: i32) {
             c.round_rect(Rect::new(x + px(15), y + px(33), s - px(30), px(8).max(2)), px(3).max(1), 0x1a0806);
             for t in 0..4 {
                 c.fill(Rect::new(x + px(17 + t * 4), y + px(33), px(2).max(1), px(4).max(1)), 0xf4ecd8);
+            }
+        }
+        Icon::Pdf => {
+            // Köşesi kıvrık kâğıt, altında kırmızı şerit
+            let (page, fold) = (Rect::new(x + px(9), y + px(4), px(30), px(40)), px(10));
+            c.round_rect(page, px(3).max(1), 0xe9ebf0);
+            for i in 0..fold {
+                c.fill(Rect::new(page.right() - fold + i, page.y + i, fold - i, 1), 0x9aa0ad);
+            }
+            for i in 0..3 {
+                c.fill(Rect::new(page.x + px(5), page.y + px(8 + i * 5), px(if i == 0 { 11 } else { 20 }), px(2).max(1)), 0xa9afbd);
+            }
+            let band = Rect::new(x + px(5), y + px(26), px(38), px(13));
+            c.round_rect(band, px(3).max(1), 0xd13a3f);
+            if s >= 40 {
+                c.text_center(band, "PDF", WHITE, Font::Small);
+            } else {
+                c.fill(Rect::new(band.x + px(6), band.y + band.h / 2 - px(1), band.w - px(12), px(3).max(1)), WHITE);
             }
         }
         Icon::Globe => {

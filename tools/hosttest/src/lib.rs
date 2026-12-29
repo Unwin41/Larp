@@ -75,6 +75,10 @@ pub mod ttf;
 pub mod image;
 #[path = "../../../userspace/gui/src/jpeg.rs"]
 pub mod jpeg;
+#[path = "../../../userspace/gui/src/cff.rs"]
+pub mod cff;
+#[path = "../../../userspace/gui/src/pdf/mod.rs"]
+pub mod pdf;
 
 /// Yukarıdaki modüllerin Larp'a bağlı küçük parçalarının ana makine karşılıkları
 #[path = "shim.rs"]
@@ -114,6 +118,8 @@ mod crypto_tests;
 mod rng_tests;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod pdf_tests;
 #[cfg(test)]
 mod audio_tests;
 #[cfg(test)]

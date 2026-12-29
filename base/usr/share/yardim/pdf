@@ -1,0 +1,48 @@
+AD
+    pdf - PDF okuyucu
+
+KULLANIM
+    pdf [DOSYA]
+    pdf -i [-p PAROLA] DOSYA...
+    pdf -m [-s SAYFALAR] [-p PAROLA] DOSYA...
+    pdf -o ÇIKTI.png [-s SAYFALAR] [-d DPI] [-p PAROLA] DOSYA
+
+AÇIKLAMA
+    PDF belgelerini masaüstünde açar. Sayfalar alt alta dizilir; metin
+    fareyle seçilip kopyalanır, bağlantılar ve içindekiler tıklanabilir.
+    Çift tıklama sözcüğü seçer, boş bir yerden tutup çekmek sayfayı kaydırır.
+    Tarayıcıda tıklanan PDF'ler de burada açılır.
+
+    Parolalı belgelerde parola sorulur. Belgedeki betikler ve programlar
+    hiçbir zaman çalıştırılmaz.
+
+    Kısayollar
+      PgUp / PgDn, Boşluk   kaydır
+      ← / →                 önceki / sonraki sayfa
+      Ctrl+G                sayfaya git
+      + / -                 yakınlaştır / uzaklaştır (Ctrl+tekerlek de olur)
+      0 / 9 / 1             genişliğe / sayfaya sığdır, %100
+      Ctrl+F, F3, Shift+F3  bul, sonraki, önceki
+      Ctrl+C                seçili metni kopyala
+      Geri silme, Alt+←     bağlantıdan önceki yere dön
+      F11                   tam ekran (sunum)
+      K                     koyu görünüm
+      Ctrl+O                dosya aç
+
+    -i, -m ve -o masaüstü olmadan da çalışır.
+
+SEÇENEKLER
+    -i           sayfa sayısını, boyutunu ve belge bilgilerini yaz
+    -m           metni yaz
+    -o DOSYA     sayfayı PNG'ye çiz (birden çok sayfada ada numara eklenir)
+    -s SAYFALAR  yalnızca bu sayfalar: 3, 1-5, 2,7-9, 10-
+    -d DPI       çizim çözünürlüğü (10-600, varsayılan 96)
+    -p PAROLA    belgenin parolası
+
+ÖRNEKLER
+    pdf kitap.pdf
+    pdf -m -s 1-3 kitap.pdf | grep -i larp
+    pdf -o kapak.png -d 150 kitap.pdf
+
+AYRICA
+    resim, tarayici, dosyalar

@@ -21,6 +21,7 @@ AÇIKLAMA
       hesap        Hesap makinesi
       notdefteri   Not Defteri
       resim        Resim görüntüleyici
+      pdf          PDF okuyucu
       hakkinda     Larp hakkında
 
     Kısayollar
@@ -43,4 +44,4 @@ AYARLAR
     Duvar kâğıtları /usr/share/duvar klasöründedir.
 
 BAKINIZ
-    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, hakkinda
+    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, pdf, hakkinda

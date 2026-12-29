@@ -21,6 +21,7 @@ DESCRIPTION
       hesap        Calculator
       notdefteri   Notepad
       resim        Image Viewer
+      pdf          PDF Reader
       hakkinda     About Larp
 
     Shortcuts
@@ -43,4 +44,4 @@ SETTINGS
     /usr/share/duvar.
 
 SEE ALSO
-    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, hakkinda
+    ucbirim, dosyalar, izleyici, hesap, notdefteri, resim, pdf, hakkinda

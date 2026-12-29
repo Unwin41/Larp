@@ -261,13 +261,13 @@ pub fn load(path: &str) -> core::result::Result<Image, String> {
 }
 
 /// Çok büyük resimleri reddet (bellek)
-const MAX_PIXELS: u64 = 40_000_000;
+pub(crate) const MAX_PIXELS: u64 = 40_000_000;
 
 pub(crate) fn check_size(w: u64, h: u64) -> Result<()> {
     if w == 0 || h == 0 {
         return Err(dil!("resim boyutu sıfır", "image size is zero"));
     }
-    if w * h > MAX_PIXELS || w > 32768 || h > 32768 {
+    if w * h > MAX_PIXELS || w > 65535 || h > 65535 {
         return Err(dil!("resim çok büyük", "image too large"));
     }
     Ok(())

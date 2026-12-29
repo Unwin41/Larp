@@ -21,12 +21,14 @@ extern crate alloc;
 pub use libm;
 
 pub mod app;
+pub mod cff;
 pub mod client;
 pub mod gfx;
 pub mod gif;
 pub mod icons;
 pub mod image;
 pub mod jpeg;
+pub mod pdf;
 pub mod proto;
 pub mod svg;
 pub mod text;

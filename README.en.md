@@ -106,8 +106,9 @@ and comments included; the ported Lua, TinyCC and DOOM C sources are not counted
 - Damage-tracked compositor, anti-aliased drawing, shadowed windows with rounded corners
 - Dragging, resizing, maximize/minimize, Alt+Tab, Alt+F4, Ctrl+Alt+T, start menu, taskbar
 - Applications are separate processes and talk to the desktop through shared memory and local sockets; if one crashes, the desktop keeps running
-- Terminal (VT100), Files, Text Editor, Image Viewer, Music (WAV, FLAC), Clock, Screenshot, Settings, System Monitor, Calculator
+- Terminal (VT100), Files, Text Editor, Image Viewer, PDF Reader, Music (WAV, FLAC), Clock, Screenshot, Settings, System Monitor, Calculator
 - Four virtual desktops, window snapping, lock screen, clipboard, drag and drop, notifications (`bildir`)
+- `pdf`: PDF reader with its own renderer (transparency, shadings, embedded fonts, JPEG 2000, JBIG2, password-protected files), text selection and search, outline, links, full screen. Extracts text and PNGs from the terminal
 - `gui` library: drawing, TrueType text, image decoders (PNG, JPEG, WebP, GIF, SVG, BMP) and widgets
 
 ## Build and run
@@ -285,6 +286,7 @@ Architecture docs: [memory](docs/memory.md), [scheduler](docs/scheduler.md),
 | Instrument Sans font | `base/usr/share/fonts` | SIL OFL 1.1 ([`OFL.txt`](base/usr/share/fonts/OFL.txt)) |
 | Liberation fonts | `base/usr/share/fonts` | SIL OFL 1.1 ([`LICENSE-Liberation.txt`](base/usr/share/fonts/LICENSE-Liberation.txt)) |
 | DejaVu Sans font | `base/usr/share/fonts` | Bitstream Vera ([`LICENSE-DejaVu.txt`](base/usr/share/fonts/LICENSE-DejaVu.txt)) |
+| Adobe Glyph List | `userspace/gui/src/pdf/glifler.txt` | BSD-3-Clause ([`LICENSE-AGL.txt`](base/usr/share/fonts/LICENSE-AGL.txt)) |
 | Mozilla root certificates | [`base/etc/ssl/certs.pem`](base/etc/ssl/certs.pem) | MPL 2.0 |
 
 A few Rust crates (`limine`, `spin`, `log`, `x86_64`, `noto-sans-mono-bitmap`,
