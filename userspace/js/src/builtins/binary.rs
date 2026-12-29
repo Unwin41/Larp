@@ -169,12 +169,23 @@ pub fn install(vm: &mut Vm, n: Obj) {
         this_buf(vm, a)?;
         Ok(false.into())
     });
+    vm.method(p, "transfer", 0, |vm, a| {
+        let b = this_buf(vm, a)?;
+        let n = if a.get(0).is_undefined() { bytes(vm, b).len() } else { to_index(vm, &a.get(0))? };
+        if n > 1 << 28 {
+            return Err(vm.range_error("array buffer allocation failed"));
+        }
+        let mut v = vm.heap.detach(b);
+        v.resize(n, 0);
+        Ok(vm.buffer(v).into())
+    });
     vm.method(p, "slice", 2, |vm, a| {
         let b = this_buf(vm, a)?;
         let n = bytes(vm, b).len();
         let s = vm.to_relative(&a.get(0), n, 0)?;
         let e = vm.to_relative(&a.get(1), n, n)?.max(s);
-        let v = bytes(vm, b)[s..e].to_vec();
+        // Dönüşümler sayfanın kodunu çalıştırıp tamponu boşaltmış olabilir
+        let v = bytes(vm, b).get(s..e).unwrap_or_default().to_vec();
         let c = vm.get(b, Key::atom(crate::lexer::a::CONSTRUCTOR))?;
         let mut sp = Value::Undefined;
         if !c.is_undefined() {
@@ -294,7 +305,9 @@ pub fn install(vm: &mut Vm, n: Obj) {
         let c = e.saturating_sub(s).min(t.len - to);
         let z = t.elem.size();
         if let Kind::Buffer(b) = &mut vm.heap.get_mut(t.buf).kind {
-            b[t.off..t.off + t.len * z].copy_within(s * z..(s + c) * z, to * z);
+            if let Some(b) = b.get_mut(t.off..t.off + t.len * z) {
+                b.copy_within(s * z..(s + c) * z, to * z);
+            }
         }
         Ok(o.into())
     });
@@ -368,7 +381,10 @@ pub fn install(vm: &mut Vm, n: Obj) {
             return Err(vm.range_error("offset is outside the bounds of the DataView"));
         }
         let mut t = [0; 8];
-        t[..n].copy_from_slice(&bytes(vm, buf)[off + i..off + i + n]);
+        let Some(b) = bytes(vm, buf).get(off + i..off + i + n) else {
+            return Err(vm.type_error("the ArrayBuffer is detached"));
+        };
+        t[..n].copy_from_slice(b);
         if !a.get(1).truthy() {
             t[..n].reverse();
         }
@@ -388,7 +404,11 @@ pub fn install(vm: &mut Vm, n: Obj) {
             t[..n].reverse();
         }
         if let Kind::Buffer(b) = &mut vm.heap.get_mut(buf).kind {
-            b[off + i..off + i + n].copy_from_slice(&t[..n]);
+            if let Some(b) = b.get_mut(off + i..off + i + n) {
+                b.copy_from_slice(&t[..n]);
+                return Ok(Value::Undefined);
+            }
+            return Err(vm.type_error("the ArrayBuffer is detached"));
         }
         Ok(Value::Undefined)
     }

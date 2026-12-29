@@ -32,7 +32,7 @@ use larp::webnet::Request;
 use larp::{String, ToString, Vec, env, format, time};
 
 use crate::ag::{AGENT, Cancel, Kind};
-use crate::betik::{self, Answer, Area, Clock, Command, Input, Script, Setup, Surfaces, View};
+use crate::betik::{self, Answer, Area, Clock, Command, Input, Place, Script, Setup, Surfaces, View, WireEvent, WorkEvent};
 use crate::cizim::layer_scroll;
 use crate::sayfa::{Doc, Store};
 use crate::{Browser, Entry, Part, SCHEME};
@@ -161,7 +161,7 @@ fn ask(kind: u32, host: &str, text: &str, default: &str) -> Option<String> {
     s.strip_prefix('+').map(|s| s.to_string())
 }
 
-struct Watch;
+pub struct Watch;
 
 impl Clock for Watch {
     fn now(&self) -> f64 {
@@ -242,7 +242,7 @@ pub type Areas = BTreeMap<String, Rc<RefCell<Area>>>;
 
 /// Sayfa bu adresi isteyebilir mi? Yerel sayfalar kendi dizinlerinin altındaki
 /// dosyaları okuyabilir; ağdaki sayfalar hiçbir yerel dosyayı okuyamaz.
-fn reachable(page: &Url, ask: &betik::Ask) -> bool {
+pub fn reachable(page: &Url, ask: &betik::Ask) -> bool {
     if ask.url.is_http() {
         return true;
     }
@@ -260,6 +260,12 @@ pub struct Call {
     /// Betiğin verdiği numara
     id: u64,
     cancel: Cancel,
+}
+
+/// Sayfaya dışarıdan gelen, sırasını bekleyen olay
+pub enum Heard {
+    Wire(u64, u64, WireEvent),
+    Work(u64, u64, WorkEvent),
 }
 
 /// UTF-16 konumu ↔ bayt konumu
@@ -305,7 +311,7 @@ impl Browser {
         let live = Live {
             doc,
             store: core::mem::take(&mut self.store),
-            jar: self.loader.jar.clone(),
+            jar: self.loader.hub.jar.clone(),
             view: (area.w as f32 / z, area.h as f32 / z),
             zoom: z,
             scroll: start,
@@ -368,7 +374,7 @@ impl Browser {
                     self.replies.push((id, n, Err(format!("access to {} is not allowed", ask.url))));
                 } else {
                     let cancel = Cancel::default();
-                    let job = self.loader.ask(ask, cancel.clone());
+                    let job = self.loader.hub.ask(ask, cancel.clone());
                     self.calls.insert(job, Call { doc: id, id: n, cancel });
                 }
             }
@@ -432,7 +438,7 @@ impl Browser {
                     let url = Url::parse(&u).filter(|x| x.is_http() || x.scheme == "data" || x.scheme == "file" && local);
                     let Some(url) = url else { return self.landed.push((id, u, false, false)) };
                     let cancel = self.tabs[t].parts.clone();
-                    let job = self.loader.start(Kind::Picture, Request { url, body: None }, cancel.clone());
+                    let job = self.loader.hub.start(Kind::Picture, Request { url, body: None }, cancel.clone());
                     self.parts.insert(job, Part { url: u, sheet: false, font: false, cancel });
                 }
             }
@@ -444,6 +450,16 @@ impl Browser {
                     self.reveal(p.r.y, p.r.bottom());
                 }
             }
+            Command::Wire(n, w) => {
+                let Some(owner) = &from else { return };
+                self.posts.wire(&self.loader.hub, &crate::hat::Owner { doc: id, url: owner, origin: &betik::origin(owner) }, n, w);
+            }
+            Command::Work(n, w) => {
+                let Some(owner) = &from else { return };
+                self.posts.work(&self.loader.hub, &crate::hat::Owner { doc: id, url: owner, origin: &betik::origin(owner) }, n, w);
+            }
+            Command::Broadcast(name, b) => self.spread(id, None, name, b),
+            Command::Reply(_) | Command::Post { .. } | Command::Steer(..) => {}
             Command::Fonts => self.new_fonts(),
             Command::Copy(s) => self.actions.push(Action::CopyText(s)),
             Command::Notice(s) if here => self.say(s),
@@ -532,9 +548,10 @@ impl Browser {
             session,
             state,
             history,
+            place: Place { window: betik::new_window(), ..Default::default() },
         };
         doc.store_fields();
-        let live = Live { doc, store: Store::default(), jar: self.loader.jar.clone(), view: (1.0, 1.0), zoom: 1.0, scroll: (0.0, 0.0), dialogs: 0 };
+        let live = Live { doc, store: Store::default(), jar: self.loader.hub.jar.clone(), view: (1.0, 1.0), zoom: 1.0, scroll: (0.0, 0.0), dialogs: 0 };
         let (script, view) = Script::new(Rc::new(Watch), setup, Box::new(live));
         let Ok(live) = view.into_any().downcast::<Live>() else { return };
         let mut doc = live.doc;
@@ -563,6 +580,34 @@ impl Browser {
     pub fn answered(&mut self, job: u64, r: Result<Answer, String>) {
         if let Some(c) = self.calls.remove(&job) {
             self.replies.push((c.doc, c.id, r));
+        }
+    }
+
+    /// `BroadcastChannel`: aynı kökendeki bütün belgeler ve Worker'lar duyar.
+    fn spread(&mut self, doc: u64, work: Option<u64>, name: String, b: Vec<u8>) {
+        let Some(home) = self.tab_of(doc).and_then(|t| self.tabs[t].doc()).map(|d| d.url.clone()) else { return };
+        let same: Vec<(usize, u64)> = self.tabs.iter().enumerate().filter_map(|(t, x)| Some((t, x.doc()?))).filter(|(_, d)| d.script.is_some() && d.url.same_origin(&home)).map(|(t, d)| (t, d.id)).collect();
+        for (t, id) in same {
+            self.posts.spread(id, work.filter(|_| id == doc), &name, &b);
+            if id != doc || work.is_some() {
+                self.with_script(t, |s| s.heard(&name, b.clone()));
+            }
+        }
+    }
+
+    fn hear(&mut self, h: Heard) {
+        match h {
+            Heard::Work(doc, id, WorkEvent::Heard(name, b)) => self.spread(doc, Some(id), name, b),
+            Heard::Work(doc, id, e) => {
+                if let Some(t) = self.tab_of(doc) {
+                    self.with_script(t, |s| s.worked(id, e));
+                }
+            }
+            Heard::Wire(doc, id, e) => {
+                if let Some(t) = self.tab_of(doc) {
+                    self.with_script(t, |s| s.wire(id, e));
+                }
+            }
         }
     }
 
@@ -599,7 +644,7 @@ impl Browser {
             }
             c.doc != doc
         });
-        self.calls.len() != n
+        self.posts.drop_doc(doc) | (self.calls.len() != n)
     }
 
     /// Her pencere olayından sonra: bekleyen yanıtlar, odak ve kaydırma
@@ -628,6 +673,9 @@ impl Browser {
                 if self.tabs.get(t).is_some_and(|x| x.pump && (t == self.cur || x.doc().is_some_and(|d| d.laid))) {
                     self.pump(t);
                 }
+            }
+            for h in core::mem::take(&mut self.heard) {
+                self.hear(h);
             }
             if self.replies.is_empty() && self.landed.is_empty() {
                 break;

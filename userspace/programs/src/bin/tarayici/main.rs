@@ -17,6 +17,7 @@ mod betik;
 mod canli;
 mod cizim;
 mod girdi;
+mod hat;
 mod icsayfa;
 mod sayfa;
 mod soru;
@@ -251,6 +252,9 @@ struct Browser {
 
     // Betikler
     calls: BTreeMap<u64, canli::Call>,
+    /// Sayfaların bağlantıları ve Worker'ları
+    posts: hat::Posts,
+    heard: Vec<canli::Heard>,
     replies: Vec<(u64, u64, Result<betik::Answer, String>)>,
     /// İnen resim ve stiller: (belge, adres, başarılı, stil)
     landed: Vec<(u64, String, bool, bool)>,
@@ -332,6 +336,8 @@ impl Browser {
             page_state: String::new(),
             scrolled_only: false,
             calls: BTreeMap::new(),
+            posts: Default::default(),
+            heard: Vec::new(),
             replies: Vec::new(),
             landed: Vec::new(),
             actions: Vec::new(),
@@ -495,7 +501,7 @@ impl Browser {
             return self.show(t, raw, None, replace, None, hops);
         }
         let cancel = Cancel::default();
-        let id = self.loader.start(Kind::Page, Request { url: url.clone(), body: req.body.clone() }, cancel.clone());
+        let id = self.loader.hub.start(Kind::Page, Request { url: url.clone(), body: req.body.clone() }, cancel.clone());
         self.tabs[t].load = Some(Load { id, cancel, url, body: req.body, replace, hops, save: false });
         self.show_address();
         self.dirty = true;
@@ -823,7 +829,7 @@ impl Browser {
             l.cancel.store(true, Ordering::Relaxed);
         }
         let cancel = Cancel::default();
-        let id = self.loader.start(Kind::Page, Request { url: url.clone(), body: None }, cancel.clone());
+        let id = self.loader.hub.start(Kind::Page, Request { url: url.clone(), body: None }, cancel.clone());
         self.tab_mut().load = Some(Load { id, cancel, url, body: None, replace: false, hops: 0, save: true });
         self.dirty = true;
     }
@@ -861,6 +867,8 @@ impl Browser {
                 self.arrived(&p, ok);
             }
             Event::Answer(id, r) => self.answered(id, r),
+            Event::Wire(doc, id, e) => self.heard.push(canli::Heard::Wire(doc, id, e)),
+            Event::Work(doc, id, e) => self.heard.push(canli::Heard::Work(doc, id, e)),
             Event::Font(id, f) => {
                 let Some(p) = self.parts.remove(&id) else { return };
                 if p.cancel.load(Ordering::Relaxed) {
@@ -934,7 +942,7 @@ impl Browser {
                 }
                 continue;
             };
-            let id = self.loader.start(if sheet { Kind::Sheet } else { Kind::Picture }, Request { url, body: None }, cancel.clone());
+            let id = self.loader.hub.start(if sheet { Kind::Sheet } else { Kind::Picture }, Request { url, body: None }, cancel.clone());
             self.parts.insert(id, Part { url: u, sheet, font: false, cancel: cancel.clone() });
         }
         for u in gui::text::wanted() {
@@ -943,7 +951,7 @@ impl Browser {
             }
             match Url::parse(&u).filter(|x| x.is_http() || x.scheme == "data" || x.scheme == "file" && local) {
                 Some(url) => {
-                    let id = self.loader.start(Kind::Font, Request { url, body: None }, cancel.clone());
+                    let id = self.loader.hub.start(Kind::Font, Request { url, body: None }, cancel.clone());
                     self.parts.insert(id, Part { url: u, sheet: false, font: true, cancel: cancel.clone() });
                 }
                 None => gui::text::add_web(&u, None),

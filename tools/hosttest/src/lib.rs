@@ -103,6 +103,8 @@ pub mod tls;
 
 #[path = "../../../userspace/liblarp/src/ssh/mod.rs"]
 pub mod ssh;
+#[path = "../../../userspace/liblarp/src/ws.rs"]
+pub mod ws;
 
 #[path = "../../../userspace/liblarp/src/linediff.rs"]
 pub mod linediff;
@@ -148,3 +150,5 @@ mod tcp_tests;
 mod js_tests;
 #[cfg(test)]
 mod betik_tests;
+#[cfg(test)]
+mod ws_tests;

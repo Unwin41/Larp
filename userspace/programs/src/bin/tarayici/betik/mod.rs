@@ -8,6 +8,8 @@
 //! - [`dugum`]: ağacın yerel işlevleri, düğüm nesneleri, canlı listeler
 //! - [`gorunum`]: yerleşim, stil ve kaydırma soruları
 //! - [`yuzey`]: `<canvas>` çizimi
+//! - [`bag`]: öteki pencereler, `Worker`, `WebSocket`
+//! - [`mesaj`]: aralarında gidip gelen değerler
 //! - [`yukle`]: betiklerin sırası, modüller, ağ istekleri
 //! - `dom.js`: olaylar, öğe sınıfları, `fetch` ve ötekiler
 
@@ -16,9 +18,11 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::cell::{Cell, RefCell};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use gui::image::Image;
 use js::{Host, Marker, Obj, Value, Vm};
@@ -29,11 +33,14 @@ use larp::web::selector::Selector;
 use larp::web::style::Style;
 use larp::web::url::Url;
 
+mod bag;
 mod dugum;
 mod gorunum;
+mod mesaj;
 mod yukle;
 mod yuzey;
 
+pub use bag::{Frames, Place, Wire, WireEvent, Work, WorkEvent, new_window};
 pub use yuzey::Surfaces;
 pub use yukle::{Answer, Ask, Wanted, local, needed};
 
@@ -84,6 +91,14 @@ pub trait View: Any {
     fn set_cookie(&mut self, line: &str);
     /// 0 uyarı, 1 onay, 2 soru. Onayda boş metin "evet", None "vazgeç" demektir.
     fn dialog(&mut self, kind: u32, text: &str, default: &str) -> Option<String>;
+    /// `<iframe>` pencereleri
+    fn frames(&self) -> Frames {
+        Default::default()
+    }
+    /// `importScripts`: beklenerek indirilen (son adres, metin)
+    fn import(&mut self, _url: &Url) -> Result<(String, String), String> {
+        Err("not in a worker".into())
+    }
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
 }
 
@@ -131,6 +146,19 @@ pub enum Command {
     Notice(String),
     /// Yeni yazı tipi tanıtıldı: yazılar yeniden ölçülecek
     Fonts,
+    Wire(u64, Wire),
+    Work(u64, Work),
+    /// Worker'dan sahibine
+    Reply(WorkEvent),
+    /// Başka pencereye ileti; `target`: beklenen köken ya da "*"
+    Post {
+        to: u64,
+        target: String,
+        bytes: Vec<u8>,
+    },
+    /// Başka pencereyi gezindirme
+    Steer(u64, Url),
+    Broadcast(String, Vec<u8>),
 }
 
 /// `localStorage` / `sessionStorage`
@@ -151,6 +179,7 @@ pub struct Setup {
     /// `history.state` (JSON)
     pub state: String,
     pub history: usize,
+    pub place: Place,
 }
 
 pub struct St {
@@ -210,6 +239,7 @@ pub struct State(pub RefCell<St>, RefCell<Option<Vec<(NodeId, Obj)>>>);
 struct Machine {
     clock: Rc<dyn Clock>,
     deadline: Rc<Cell<f64>>,
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Host for Machine {
@@ -226,7 +256,11 @@ impl Host for Machine {
         self.clock.locale()
     }
     fn interrupted(&self) -> bool {
-        self.clock.uptime() > self.deadline.get()
+        match &self.stop {
+            // Worker'ın süresi yoktur, sahibi durdurur
+            Some(s) => s.load(Ordering::Relaxed),
+            None => self.clock.uptime() > self.deadline.get(),
+        }
     }
 }
 
@@ -304,7 +338,7 @@ impl Script {
     /// Belgenin betik dünyasını kurar; hiçbir sayfa betiği çalışmaz.
     pub fn new(clock: Rc<dyn Clock>, setup: Setup, view: Box<dyn View>) -> (Script, Box<dyn View>) {
         let deadline = Rc::new(Cell::new(f64::MAX));
-        let machine = Rc::new(Machine { clock: clock.clone(), deadline: deadline.clone() });
+        let machine = Rc::new(Machine { clock: clock.clone(), deadline: deadline.clone(), stop: setup.place.stop.clone() });
         let mut vm = Vm::new(machine.clone());
         vm.limit = HEAP_MAX;
         let st = St {
@@ -351,6 +385,8 @@ impl Script {
         let natives = vm.plain();
         dugum::install(&mut vm, natives);
         gorunum::install(&mut vm, natives);
+        mesaj::install(&mut vm, natives);
+        bag::install(&mut vm, natives);
         yukle::install(&mut vm, natives);
         yuzey::install(&mut vm, natives);
         install(&mut vm, natives);
@@ -480,6 +516,10 @@ impl Script {
         self.vm.jobs.clear();
         self.kills += 1;
         let mut st = self.st.0.borrow_mut();
+        if self.machine.stop.is_some() {
+            self.dead = true;
+            return true;
+        }
         st.log.push(('!', larp::dil!("Betik çok uzun sürdüğü için durduruldu", "The script was stopped because it took too long").to_string()));
         if self.kills >= 3 {
             self.dead = true;
@@ -729,6 +769,10 @@ fn install(vm: &mut Vm, o: Obj) {
             "charset" => Value::str(&s.setup.charset),
             "state" => Value::str(&s.setup.state),
             "history" => s.setup.history.into(),
+            "origin" => Value::str(&s.origin()),
+            "name" => Value::str(&s.setup.place.name),
+            "uid" => Value::Num(s.setup.place.window as f64),
+            "worker" => s.setup.place.stop.is_some().into(),
             _ => Value::Undefined,
         }))
     });
@@ -824,7 +868,7 @@ fn install(vm: &mut Vm, o: Obj) {
                     _ => {
                         let state = arg(vm, a, 3)?;
                         with(vm, |s| {
-                            if !url.same_origin(&s.setup.url) {
+                            if !s.at_home(&url) {
                                 return None;
                             }
                             // Taban adres `<base>` yoksa belgeninkidir
@@ -941,6 +985,9 @@ pub fn origin(u: &Url) -> String {
 impl St {
     /// Göreli adreslerin tabanı
     pub fn base(&self) -> Url {
+        if self.setup.place.stop.is_some() {
+            return self.setup.base.clone();
+        }
         match self.view.as_ref().and_then(|v| v.tree().base_href().map(String::from)) {
             Some(h) => self.setup.url.join(&h).filter(|b| b.is_http()).unwrap_or_else(|| self.setup.url.clone()),
             None => self.setup.url.clone(),

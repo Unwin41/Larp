@@ -19,7 +19,7 @@ use crate::web::cookie::Jar;
 use crate::web::url::Url;
 use crate::sync::Mutex;
 use crate::web::url::{form_encode, parse_data};
-use crate::{String, ToString, Vec, abi, brotli, deflate, env, format, fs, io, thread, time};
+use crate::{String, ToString, Vec, abi, brotli, deflate, env, format, fs, io, thread, time, ws};
 
 /// En büyük yanıt (sıkıştırılmış ve açılmış hâli)
 const MAX_BODY: usize = 32 << 20;
@@ -35,6 +35,8 @@ struct Control {
     interactive: bool,
     cancelled: RefCell<Arc<AtomicBool>>,
     timed_out: Cell<bool>,
+    /// Sunucunun susmasına izin var (olay akışları)
+    patient: Cell<bool>,
 }
 
 impl Control {
@@ -85,7 +87,7 @@ impl Sock {
             if fds[0].revents != 0 {
                 return self.s.read(buf).map_err(|_| ());
             }
-            if time::uptime_ms() - start > IDLE_MS {
+            if time::uptime_ms() - start > IDLE_MS && !self.ctl.patient.get() {
                 self.ctl.timed_out.set(true);
                 return Err(());
             }
@@ -118,6 +120,15 @@ impl Io for Conn {
         match self {
             Conn::Plain(s) => Transport::write_all(s, data),
             Conn::Tls(t) => t.write_all(data).map_err(|_| ()),
+        }
+    }
+}
+
+impl Conn {
+    fn sock(&self) -> &Sock {
+        match self {
+            Conn::Plain(s) => s,
+            Conn::Tls(t) => t.transport_ref(),
         }
     }
 }
@@ -179,6 +190,14 @@ impl From<String> for Fail {
     }
 }
 
+/// Geldikçe işlenen yanıt; `false` dönünce okuma biter.
+pub enum Piece<'a> {
+    Head(&'a Url, u16, &'a [(String, String)]),
+    Data(&'a [u8]),
+}
+
+pub type Stream = Rc<dyn Fn(Piece) -> bool>;
+
 pub struct Net {
     /// Aynı oturumun öteki iş parçacıklarıyla paylaşılır
     jar: Arc<Mutex<Jar>>,
@@ -197,6 +216,8 @@ pub struct Net {
     pub limit: usize,
     /// Gelen bayt sayısı değiştikçe çağrılır
     pub on_data: Option<Rc<dyn Fn(usize)>>,
+    /// Varsa yanıt gövdesi biriktirilmez, geldikçe buna verilir (bkz. [`Net::events`])
+    stream: Option<Stream>,
 }
 
 fn env_proxy(https: bool) -> Option<String> {
@@ -217,7 +238,7 @@ impl Net {
         Net {
             jar: Arc::default(),
             agent: "gez/1.0 (Larp; metin)",
-            ctl: Rc::new(Control { interactive, cancelled: RefCell::default(), timed_out: Cell::new(false) }),
+            ctl: Rc::new(Control { interactive, cancelled: RefCell::default(), timed_out: Cell::new(false), patient: Cell::new(false) }),
             pool: None,
             insecure,
             extra_roots,
@@ -227,6 +248,7 @@ impl Net {
             security: String::new(),
             limit: MAX_BODY,
             on_data: None,
+            stream: None,
         }
     }
 
@@ -443,6 +465,72 @@ impl Net {
         Err(dil!("çok fazla yönlendirme", "too many redirects").to_string().into())
     }
 
+    /// Yanıtı bitmesini beklemeden `f`'ye verir; sunucu uzun süre susabilir.
+    pub fn events(&mut self, url: Url, extra: Extra, cancel: Arc<AtomicBool>, f: Stream) -> Result<(), Fail> {
+        self.stream = Some(f);
+        let r = self.exchange(Request { url, body: None }, extra, cancel, &|_| {});
+        self.stream = None;
+        self.ctl.patient.set(false);
+        self.pool = None;
+        r.map(|_| ())
+    }
+
+    /// WebSocket bağlantısı kurar. `url` http(s) adresidir (ws → http, wss → https).
+    pub fn websocket(&mut self, url: &Url, origin: &str, protocols: &[String], cancel: Arc<AtomicBool>) -> Result<WebSocket, Fail> {
+        *self.ctl.cancelled.borrow_mut() = cancel;
+        self.ctl.timed_out.set(false);
+        let mut key = [0u8; 16];
+        if !crate::crypto::random_bytes(&mut key) {
+            return Err(dil!("rastgele sayı üretilemedi", "could not generate random numbers").to_string().into());
+        }
+        let key = crate::ssh::wire::base64(&key);
+        let mut conn = self.connect(url, &|_| {})?;
+        if let Conn::Plain(s) = &mut conn
+            && self.proxy_for(false)?.is_some()
+        {
+            self.tunnel(s, url)?;
+        }
+        let mut req = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: {origin}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n",
+            url.target(),
+            url.authority(),
+            self.agent,
+        );
+        if !protocols.is_empty() {
+            req.push_str(&format!("Sec-WebSocket-Protocol: {}\r\n", protocols.join(", ")));
+        }
+        if let Some(c) = self.jar.lock().header(url, time::unix_time()) {
+            req.push_str(&format!("Cookie: {c}\r\n"));
+        }
+        req.push_str("\r\n");
+        let mut r = Reader::new(conn);
+        let closed = || dil!("sunucu yanıt vermeden kapattı", "the server closed the connection without responding").to_string();
+        r.io.write_all(req.as_bytes()).map_err(|_| self.failure(closed()))?;
+        let head = r.head(64 * 1024).map_err(|e| self.failure(e.to_string()))?.ok_or_else(|| self.failure(closed()))?;
+        let now = time::unix_time();
+        for (_, v) in head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")) {
+            self.jar.lock().set(url, v, now);
+        }
+        match head.status_line() {
+            Some((_, 101, _)) => {}
+            Some((_, s, _)) => return Err(dil!(format!("beklenmeyen yanıt kodu: {s}" => "unexpected response code: {s}")).into()),
+            None => return Err(dil!("geçersiz HTTP yanıtı", "invalid HTTP response").to_string().into()),
+        }
+        let protocol = head.get("sec-websocket-protocol").unwrap_or("").trim().to_string();
+        let good = head.has_token("upgrade", "websocket")
+            && head.has_token("connection", "upgrade")
+            && head.get("sec-websocket-accept").is_some_and(|a| a.trim() == ws::accept(&key))
+            && head.get("sec-websocket-extensions").is_none_or(|e| e.trim().is_empty())
+            && (protocol.is_empty() || protocols.contains(&protocol));
+        if !good {
+            return Err(dil!("sunucu WebSocket el sıkışmasını tamamlamadı", "the server did not complete the WebSocket handshake").to_string().into());
+        }
+        let (conn, rest) = r.into_parts();
+        let mut decoder = ws::Decoder::default();
+        decoder.feed(&rest);
+        Ok(WebSocket { conn, decoder, protocol })
+    }
+
     fn request(&mut self, url: &Url, body: Option<&(String, Vec<u8>)>, extra: &Extra, ui: &dyn Fn(&str)) -> Result<Response, Fail> {
         let https = url.scheme == "https";
         let key = format!("{}://{}", url.scheme, url.authority());
@@ -452,10 +540,12 @@ impl Net {
         let absolute = !https && self.proxy_for(false)?.is_some();
         let target = if absolute { format!("{key}{}", url.target()) } else { url.target() };
         let mut req = format!(
-            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept-Encoding: gzip, deflate, br\r\n",
+            "{} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept-Encoding: {}\r\n",
             method,
             url.authority(),
             self.agent,
+            // Geldikçe işlenen yanıt açılmaz
+            if self.stream.is_some() { "identity" } else { "gzip, deflate, br" },
         );
         let fixed = [
             ("Accept", if extra.method.is_empty() { "text/html,application/xhtml+xml,text/plain;q=0.9,image/webp,image/png,image/jpeg,*/*;q=0.5" } else { "*/*" }),
@@ -517,6 +607,16 @@ impl Net {
             self.jar.lock().set(url, v, now);
         }
         let kind = http::response_body(&head, bodyless).map_err(|e| Fail::Message(e.to_string()))?;
+        if let Some(f) = self.stream.clone()
+            && !matches!(status, 301 | 302 | 303 | 307 | 308)
+        {
+            if f(Piece::Head(url, status, &head.headers)) {
+                self.ctl.patient.set(true);
+                let r = self.pool.as_mut().unwrap().reader.body(kind, u64::MAX, &mut |d| f(Piece::Data(d)));
+                r.map_err(|e| self.failure(e.to_string()))?;
+            }
+            return Ok(Response { url: url.clone(), status, reason, headers: Vec::new(), body: Vec::new(), security: String::new(), partial: false });
+        }
         let total = if let Body::Length(n) = kind { n } else { 0 };
         let mut data = Vec::new();
         let mut last = time::uptime_ms();
@@ -564,6 +664,82 @@ impl Net {
             data = out.map_err(|e| self.failure(dil!(format!("sıkıştırılmış veri açılamadı: {e}" => "could not decompress the data: {e}"))))?;
         }
         Ok(Response { url: url.clone(), status, reason, headers: head.headers, body: data, security: self.security.clone(), partial })
+    }
+}
+
+/// Açık WebSocket bağlantısı. Hiçbir okuma, gelen veri yokken beklemez:
+/// çağıran [`WebSocket::fd`]'yi yoklar.
+pub struct WebSocket {
+    conn: Conn,
+    decoder: ws::Decoder,
+    /// Sunucunun seçtiği alt protokol
+    pub protocol: String,
+}
+
+impl WebSocket {
+    pub fn fd(&self) -> usize {
+        self.conn.sock().s.fd()
+    }
+
+    /// Büyük iletiler parça parça yazılır; bu sırada gelenler okunur, yoksa
+    /// iki taraf da birbirinin okumasını bekleyebilirdi.
+    pub fn send(&mut self, m: &ws::Message) -> Result<(), ()> {
+        let mut mask = [0u8; 4];
+        crate::crypto::random_bytes(&mut mask);
+        for part in ws::encode(m, Some(mask)).chunks(4096) {
+            loop {
+                let mut fds = [abi::PollFd { fd: self.fd() as i32, events: abi::POLL_IN | abi::POLL_OUT, revents: 0 }];
+                io::poll(&mut fds, Some(500));
+                if self.conn.sock().ctl.is_cancelled() {
+                    return Err(());
+                }
+                if (self.ready() || fds[0].revents & abi::POLL_IN != 0) && !self.fill() {
+                    return Err(());
+                }
+                if fds[0].revents & abi::POLL_OUT != 0 {
+                    break;
+                }
+            }
+            self.conn.write_all(part)?;
+        }
+        Ok(())
+    }
+
+    /// Çözülmüş ileti; daha gelmediyse None, bozuksa kapanış kodu
+    pub fn next(&mut self) -> Result<Option<ws::Message>, u16> {
+        self.decoder.next()
+    }
+
+    /// Soketten okumadan işlenecek veri var mı
+    pub fn ready(&self) -> bool {
+        matches!(&self.conn, Conn::Tls(t) if t.ready())
+    }
+
+    /// `fd` okunabilirken çağrılır; bağlantı bittiyse false.
+    pub fn fill(&mut self) -> bool {
+        let mut buf = [0u8; 16384];
+        loop {
+            let n = match &mut self.conn {
+                Conn::Plain(s) => match s.s.read(&mut buf) {
+                    Ok(n) if n > 0 => n,
+                    _ => return false,
+                },
+                Conn::Tls(t) => match t.read_record(&mut buf) {
+                    Ok(Some(0)) | Err(_) => return false,
+                    Ok(n) => n.unwrap_or(0),
+                },
+            };
+            self.decoder.feed(&buf[..n]);
+            if !self.ready() {
+                return true;
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        if let Conn::Tls(t) = &mut self.conn {
+            t.close();
+        }
     }
 }
 

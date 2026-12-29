@@ -129,7 +129,7 @@
       try { dispatch(G, ev); } catch { }
       report.busy = false;
     }
-    if (!ev.defaultPrevented) N.log("!", text);
+    if (!ev.defaultPrevented) { if (N.info("worker")) N.failed(ev.message, ev.filename, ev.lineno); else N.log("!", text); }
   };
 
   const listenersOf = (o) => {
@@ -1164,7 +1164,7 @@
     show() { this.open = true; }, showModal() { if (this.open) throw fault("InvalidStateError", "The dialog is already open."); this.open = true; setAttr(this, "larp-modal", ""); this.querySelector("[autofocus],input,button,select,textarea")?.focus(); },
     close(v) { if (!this.open) return; this.open = false; delAttr(this, "larp-modal"); if (v !== undefined) this.returnValue = v; later(() => fire(this, "close")); },
   });
-  html("HTMLIFrameElement", "iframe", { text: "name srcdoc allow loading width height", url: "src" }, { get contentWindow() { return null; }, get contentDocument() { return null; } });
+  html("HTMLIFrameElement", "iframe", { text: "name srcdoc allow loading width height", url: "src" }, { get contentWindow() { return this.isConnected ? windowOf(N.frame(this)) : null; }, get contentDocument() { return null; }, getSVGDocument() { return null; } });
   html("HTMLObjectElement", "object", { text: "type name", url: "data" });
   html("HTMLEmbedElement", "embed", { text: "type", url: "src" });
   html("HTMLSourceElement", "source", { text: "type srcset sizes media", url: "src" });
@@ -2094,34 +2094,267 @@
   ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"].forEach((k, i) => { defineProperty(XMLHttpRequest, k, { value: i }); defineProperty(XMLHttpRequest.prototype, k, { value: i }); });
 
   // ───────────────────────────── İletiler ─────────────────────────────
+  // Başka betik dünyasına (çerçeve, Worker) giden her şey baytlara çevrilir
+  // (mesaj.rs). Bağ (`link`): karşı dünyaya bayt taşıyan `{ send }`.
 
-  const structuredClone = (v) => {
-    const seen = new Map();
-    const bad = (x) => fault("DataCloneError", `${typeof x === "function" ? "A function" : str(Object.prototype.toString.call(x))} could not be cloned.`);
-    const go = (x) => {
-      if (typeof x === "symbol" || typeof x === "function") throw bad(x);
-      if (typeof x !== "object" || x === null) return x;
-      if (seen.has(x)) return seen.get(x);
-      const put = (o) => (seen.set(x, o), o);
-      if (Array.isArray(x)) { const o = put(new Array(x.length)); for (const k of keys(x)) o[k] = go(x[k]); return o; }
-      if (x instanceof Date) return put(new Date(+x)); if (x instanceof RegExp) return put(new RegExp(x.source, x.flags));
-      if (x instanceof Map) { const o = put(new Map()); for (const [k, v] of [...x]) o.set(go(k), go(v)); return o; } if (x instanceof Set) { const o = put(new Set()); for (const k of [...x]) o.add(go(k)); return o; }
-      if (x instanceof ArrayBuffer) return put(x.slice(0)); if (ArrayBuffer.isView(x)) return put(x instanceof DataView ? new DataView(go(x.buffer), x.byteOffset, x.byteLength) : new x.constructor(go(x.buffer), x.byteOffset, x.length));
-      if (x instanceof Error) { const o = put(create(({ TypeError, RangeError, SyntaxError, ReferenceError, URIError, EvalError }[x.name] ?? Error).prototype)); for (const k of ["message", "stack", "cause"]) if (Object.hasOwn(x, k)) hide(o, k, k === "cause" ? go(x[k]) : x[k]); return o; }
-      if (x instanceof Blob) return x; if (N.isNode(x) || x instanceof Promise || x instanceof WeakMap || x === G) throw bad(x);
-      if (x instanceof Boolean || x instanceof Number || x instanceof String) return put(Object(x.valueOf()));
-      const o = put({}); for (const k of keys(x)) o[k] = go(x[k]); return o;
-    };
-    return go(v);
-  };
+  const uncloneable = (x) => fault("DataCloneError", `${typeof x === "function" ? "A function" : typeof x === "symbol" ? x.toString() : str(Object.prototype.toString.call(x))} could not be cloned.`);
+  // Bağın karşısındaki kapıların buradaki vekilleri: numara → kapı
+  const far = new Map();
+  const PORT = Symbol("kapı");
+  let lastPort = 0;
   class MessagePort extends EventTarget {
-    postMessage(m) { const o = this[S]?.other; if (!o) return; const data = structuredClone(m); later(() => fire(o, "message", { data }, MessageEvent)); } start() { } close() { this[S].other = null; }
+    constructor(key) { if (key !== PORT) illegal(); super(); hide(this, S, { other: null, queue: [], open: false, link: null, id: null, gone: false }); }
+    postMessage(m, opt) {
+      const list = transfers(opt);
+      if (list.includes(this)) throw fault("DataCloneError", "The source port cannot be transferred through itself.");
+      relay(this, m, list);
+    }
+    start() { const s = this[S]; if (s.open) return; s.open = true; for (const b of s.queue.splice(0)) heed(this, b); }
+    close() { const o = this[S].other; this[S].other = null; if (o) { o[S].other = null; far.delete(o[S].id); } }
   }
-  handlers(MessagePort.prototype, "message messageerror");
-  class MessageChannel { constructor() { const a = this.port1 = new MessagePort(), b = this.port2 = new MessagePort(); hide(a, S, { other: b }); hide(b, S, { other: a }); } }
+  handlers(MessagePort.prototype, "message messageerror close");
+  { // onmessage atamak kapıyı da açar
+    const d = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
+    defineProperty(MessagePort.prototype, "onmessage", { ...d, set(f) { d.set.call(this, f); this.start(); } });
+  }
+  const newPort = () => new MessagePort(PORT);
+  const tie = (a, b) => { a[S].other = b; b[S].other = a; };
+  const transfers = (o) => {
+    const list = Array.isArray(o) ? o : [...(o?.transfer ?? [])];
+    for (const x of list) if (!(x instanceof ArrayBuffer || x instanceof MessagePort) || x[S]?.gone) throw fault("DataCloneError", "Value at index 0 of the transfer list could not be transferred.");
+    if (new Set(list).size !== list.length) throw fault("DataCloneError", "The transfer list contains a duplicate.");
+    return list;
+  };
+  // Kapıyı bağın öteki ucuna verir: burada, eşine bağlı bir vekil kalır
+  const give = (p, link) => {
+    const s = p[S], next = newPort(), id = link ? `${N.info("uid")}.${++lastPort}` : null;
+    if (s.other) tie(next, s.other);
+    next[S].queue = s.queue.splice(0);
+    s.other = null; s.gone = true;
+    if (link) { assign(next[S], { link, id, open: true }); far.set(id, next); const list = next[S].queue.splice(0); if (list.length) later(() => { for (const b of list) arrive(next, b); }); }
+    return next;
+  };
+  const pack = (v, list = [], link = null) => {
+    const given = new Map();
+    const bytes = N.pack(v, (x) => {
+      if (x instanceof MessagePort) {
+        if (!list.includes(x)) throw fault("DataCloneError", "A MessagePort could not be cloned because it was not transferred.");
+        if (!given.has(x)) given.set(x, give(x, link));
+        const p = given.get(x);
+        return ["port", link ? p[S].id : (movers.push(p), movers.length - 1)];
+      }
+      if (x instanceof File) return ["file", [x[S], x.type, x.name, x.lastModified]];
+      if (x instanceof Blob) return ["blob", [x[S], x.type]];
+      if (x instanceof ImageData) return ["image", [x.data, x.width, x.height]];
+      if (x instanceof DOMException) return ["fault", [x.message, x.name]];
+      if (x === null || typeof x !== "object" || N.isNode(x) || x instanceof Promise || x instanceof WeakMap || x instanceof WeakSet || x === G || x instanceof EventTarget || x[S] !== undefined && !(x instanceof Error)) throw uncloneable(x);
+    });
+    for (const x of list) if (x instanceof ArrayBuffer) N.detach(x);
+    return bytes;
+  };
+  const movers = [];
+  const unpack = (bytes, link = null) => N.unpack(bytes, (tag, v) => {
+    switch (tag) {
+      case "port": {
+        if (!link) return movers[v];
+        const p = newPort(), stub = newPort();
+        assign(stub[S], { link, id: v, open: true });
+        far.set(v, stub);
+        tie(p, stub);
+        return p;
+      }
+      case "file": return new File([v[0]], v[2], { type: v[1], lastModified: v[3] });
+      case "blob": return new Blob([v[0]], { type: v[1] });
+      case "image": return new ImageData(v[0], v[1], v[2]);
+      case "fault": return fault(v[1], v[0]);
+    }
+  });
+  const portsIn = (list) => list.filter((x) => x instanceof MessagePort);
+  // Aynı dünyada: [değer, kapılar]
+  const copy = (v, list = []) => { const r = unpack(pack([v, portsIn(list)], list)); movers.length = 0; return r; };
+  const structuredClone = (v, opt) => copy(v, transfers(opt))[0];
+  // `p`den gönderilmiş gibi eşine iletir
+  const relay = (p, m, list) => {
+    const o = p[S].other;
+    if (!o) { pack(m, list); movers.length = 0; return; }
+    const { link, id } = o[S];
+    if (link) link.send(pack(["p", id, m, portsIn(list)], list, link));
+    else arrive(o, copy(m, list));
+  };
+  const arrive = (p, b) => {
+    const s = p[S];
+    if (s.link) return s.link.send(pack(["p", s.id, b[0], b[1]], b[1], s.link));
+    if (!s.open) return s.queue.push(b);
+    heed(p, b);
+  };
+  const heed = (p, b) => later(() => fire(p, "message", { data: b[0], ports: b[1] }, MessageEvent));
+  // Bağdan gelen: kapı iletisiyse yerine gider, değilse [değer, kapılar]
+  const receive = (bytes, link) => {
+    const m = unpack(bytes, link);
+    if (m.length !== 4) return m;
+    const stub = far.get(m[1]);
+    if (stub) relay(stub, m[2], m[3]);
+    return null;
+  };
+  const hand = (target, bytes, link, init) => {
+    let m;
+    try { m = receive(bytes, link); } catch { fire(target, "messageerror", init, MessageEvent); return; }
+    if (m) fire(target, "message", { ...init, data: m[0], ports: m[1] }, MessageEvent);
+  };
+  class MessageChannel { constructor() { const a = newPort(), b = newPort(); tie(a, b); defineProperty(this, "port1", { value: a, enumerable: true }); defineProperty(this, "port2", { value: b, enumerable: true }); } }
   const channels = new Set();
-  class BroadcastChannel extends EventTarget { constructor(name) { super(); this.name = str(name); channels.add(this); } postMessage(m) { const data = structuredClone(m); for (const c of channels) if (c !== this && c.name === this.name) later(() => fire(c, "message", { data, origin: location.origin }, MessageEvent)); } close() { channels.delete(this); } }
+  class BroadcastChannel extends EventTarget {
+    constructor(name) { super(); defineProperty(this, "name", { value: str(name) }); channels.add(this); }
+    postMessage(m) { if (!channels.has(this)) throw fault("InvalidStateError", "The channel is closed."); const b = pack([m, []]); heardOn(this.name, b, this); N.broadcast(this.name, b); }
+    close() { channels.delete(this); }
+  }
   handlers(BroadcastChannel.prototype, "message messageerror");
+  const heardOn = (name, b, from) => { for (const c of channels) if (c !== from && c.name === name) later(() => { if (channels.has(c)) fire(c, "message", { data: unpack(b)[0], origin: N.info("origin") }, MessageEvent); }); };
+
+  // ───────────────────────────── WebSocket, EventSource ─────────────────────────────
+
+  const wires = new Map();
+  const SUBPROTOCOL = /^[!#$%&'*+\-.^_`|~\w]+$/;
+  const ready = (C, names) => names.forEach((k, i) => { defineProperty(C, k, { value: i, enumerable: true }); defineProperty(C.prototype, k, { value: i, enumerable: true }); });
+  class WebSocket extends EventTarget {
+    #id; #state = 0; #left = 0; #protocol = ""; #kind = "blob"; #url;
+    constructor(url, protocols = []) {
+      super();
+      let u;
+      try { u = new URL(url, N.info("base")); } catch { throw fault("SyntaxError", `The URL '${url}' is invalid.`); }
+      this.#url = u.href.replace(/^http/, "ws");
+      if (!/^(wss?|https?):$/.test(u.protocol)) throw fault("SyntaxError", `The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '${u.protocol.slice(0, -1)}' is not allowed.`);
+      if (u.hash || str(url).includes("#")) throw fault("SyntaxError", `The URL contains a fragment identifier. Fragment identifiers are not allowed in WebSocket URLs.`);
+      const list = typeof protocols === "string" ? [protocols] : [...protocols].map(str);
+      if (list.some((p, i) => !SUBPROTOCOL.test(p) || list.indexOf(p) !== i)) throw fault("SyntaxError", "The subprotocol list is invalid.");
+      if (N.info("origin").startsWith("https:") && /^(ws|http):/.test(u.protocol)) throw fault("SecurityError", "An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.");
+      this.#id = N.socket("open", 0, this.#url.replace(/^ws/, "http"), list);
+      wires.set(this.#id, (type, a, b, c) => {
+        switch (type) {
+          case "open": this.#protocol = a; this.#state = 1; fire(this, "open"); break;
+          case "message": if (this.#state === 1) fire(this, "message", { data: typeof a === "string" || this.#kind === "arraybuffer" ? a : new Blob([a]), origin: new URL(this.#url).origin }, MessageEvent); break;
+          case "sent": this.#left -= a; break;
+          case "closing": if (this.#state < 2) this.#state = 2; break;
+          case "close": this.#state = 3; wires.delete(this.#id); if (!c) fire(this, "error"); fire(this, "close", { code: a, reason: b, wasClean: c }, CloseEvent);
+        }
+      });
+    }
+    get url() { return this.#url; } get readyState() { return this.#state; } get bufferedAmount() { return this.#left; } get protocol() { return this.#protocol; } get extensions() { return ""; }
+    get binaryType() { return this.#kind; } set binaryType(v) { if (v === "blob" || v === "arraybuffer") this.#kind = v; }
+    send(v) {
+      if (this.#state === 0) throw fault("InvalidStateError", "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
+      const data = v instanceof Blob ? v[S] : v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? v : str(v).toWellFormed();
+      const n = typeof data === "string" ? N.utf8(data).byteLength : data.byteLength;
+      this.#left += n;
+      if (this.#state === 1) N.socket("send", this.#id, data);
+    }
+    close(code, reason = "") {
+      if (code !== undefined && code !== 1000 && !(code >= 3000 && code <= 4999)) throw fault("InvalidAccessError", `The close code must be either 1000, or between 3000 and 4999. ${code} is neither.`);
+      reason = str(reason).toWellFormed();
+      if (N.utf8(reason).byteLength > 123) throw fault("SyntaxError", "The close reason must not be greater than 123 UTF-8 bytes.");
+      if (this.#state >= 2) return;
+      this.#state = 2;
+      N.socket("close", this.#id, code ?? 1005, reason);
+    }
+  }
+  ready(WebSocket, ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]);
+  handlers(WebSocket.prototype, "open message error close");
+
+  class EventSource extends EventTarget {
+    #id = 0; #state = 0; #url; #last = ""; #wait = 3000; #cookies; #rest = ""; #origin = ""; #timer = 0; #data = []; #type = ""; #given = "";
+    constructor(url, opt) {
+      super();
+      try { this.#url = new URL(url, N.info("base")).href; } catch { throw fault("SyntaxError", `Cannot open an EventSource to '${url}'. The URL is invalid.`); }
+      this.#cookies = !!opt?.withCredentials;
+      this.#open();
+    }
+    #open() {
+      this.#rest = ""; this.#data = []; this.#type = ""; this.#given = this.#last;
+      this.#id = N.socket("stream", 0, this.#url, this.#cookies, this.#last);
+      wires.set(this.#id, (type, a, b) => {
+        if (type === "open") { this.#state = 1; this.#origin = a; fire(this, "open"); }
+        else if (type === "message") this.#read(a);
+        else if (type === "close") { wires.delete(this.#id); this.#lost(b); }
+      });
+    }
+    #lost(final) {
+      if (this.#state === 2) return;
+      this.#state = final ? 2 : 0;
+      if (final) N.log("!", `EventSource: ${final}`); else this.#timer = setTimer(false)(() => this.#open(), this.#wait);
+      fire(this, "error");
+    }
+    #read(t) {
+      t = this.#rest + t;
+      // Sonda kalan \r'nin ardından \n gelebilir
+      const lines = t.split(/\r\n|\n|\r(?!$)/);
+      this.#rest = lines.pop();
+      for (const l of lines) {
+        if (this.#state === 2) return;
+        if (l === "") {
+          this.#last = this.#given;
+          if (this.#data.length) fire(this, this.#type || "message", { data: this.#data.join("\n"), origin: this.#origin, lastEventId: this.#last }, MessageEvent);
+          this.#data = []; this.#type = "";
+          continue;
+        }
+        const i = l.indexOf(":"), k = i < 0 ? l : l.slice(0, i), v = i < 0 ? "" : l.slice(i + 1).replace(/^ /, "");
+        if (k === "data") this.#data.push(v); else if (k === "event") this.#type = v; else if (k === "id" && !v.includes("\0")) this.#given = v; else if (k === "retry" && /^\d+$/.test(v)) this.#wait = +v;
+      }
+    }
+    get url() { return this.#url; } get readyState() { return this.#state; } get withCredentials() { return this.#cookies; }
+    close() { if (this.#state === 2) return; this.#state = 2; clearTimer(this.#timer); wires.delete(this.#id); N.socket("close", this.#id, 1000, ""); }
+  }
+  ready(EventSource, ["CONNECTING", "OPEN", "CLOSED"]);
+  handlers(EventSource.prototype, "open message error");
+
+  // ───────────────────────────── Worker ─────────────────────────────
+
+  const workers = new Map();
+  class Worker extends EventTarget {
+    constructor(url, opt) {
+      super();
+      let u;
+      try { u = new URL(url, N.info("base")); } catch { throw fault("SyntaxError", `The URL '${url}' is invalid.`); }
+      if (!/^(data|blob):$/.test(u.protocol) && u.origin !== N.info("origin")) throw fault("SecurityError", `Script at '${u.href}' cannot be accessed from origin '${N.info("origin")}'.`);
+      const b = blobs.get(u.href), id = N.worker("open", 0, u.href, opt?.type === "module", str(opt?.name ?? ""), b ? N.decode(b[S], "utf-8", false) : null);
+      const link = { send: (b) => N.worker("post", id, b) };
+      hide(this, S, { id, link });
+      workers.set(id, this);
+    }
+    postMessage(m, opt) { const { link } = this[S], list = transfers(opt); link.send(pack([m, portsIn(list)], list, link)); }
+    terminate() { N.worker("stop", this[S].id); workers.delete(this[S].id); }
+  }
+  handlers(Worker.prototype, "message messageerror error");
+
+  // ───────────────────────────── Öteki pencereler ─────────────────────────────
+
+  const ME = N.info("uid");
+  const windows = new Map();
+  const targetOrigin = (o) => { if (o === "*" || o === "/") return o; try { return new URL(o).origin; } catch { throw fault("SyntaxError", `Invalid target origin '${o}' in a call to 'postMessage'.`); } };
+  const windowLink = (id) => ({ send: (b) => N.post(id, "*", b) });
+  // Başka belgelerin pencereleri; köken aynı olsa da içlerine bakılamaz
+  const windowOf = (id) => {
+    if (!id) return null;
+    if (id === ME) return G;
+    if (windows.has(id)) return windows.get(id);
+    const link = windowLink(id), nothing = () => { };
+    const place = { replace(u) { N.steer(id, new URL(u, N.info("base")).href); }, assign(u) { this.replace(u); }, set href(u) { this.replace(u); } };
+    const w = new Proxy(create(null), {
+      get(_, k) {
+        switch (k) {
+          case "postMessage": return (m, o, t) => { const opt = typeof o === "object" && o ? o : { targetOrigin: o, transfer: t }, to = targetOrigin(str(opt.targetOrigin ?? "/")), list = transfers(opt); N.post(id, to, pack([m, portsIn(list)], list, link)); };
+          case "location": return place; case "window": case "self": case "frames": return w; case "closed": return false; case "length": return 0;
+          case "parent": case "top": return windowOf(N.above(id, k === "top")); case "opener": return null;
+          case "focus": case "blur": case "close": return nothing;
+          case "then": case Symbol.toStringTag: case Symbol.hasInstance: case Symbol.isConcatSpreadable: case Symbol.toPrimitive: return undefined;
+        }
+        throw fault("SecurityError", `Blocked a frame with origin "${N.info("origin")}" from accessing a cross-origin frame.`);
+      },
+      set(_, k, v) { if (k !== "location") throw fault("SecurityError", `Blocked a frame with origin "${N.info("origin")}" from accessing a cross-origin frame.`); place.replace(v); return true; },
+      getPrototypeOf: () => null,
+    });
+    windows.set(id, w);
+    return w;
+  };
 
   // ───────────────────────────── Görünürlük gözlemcileri ─────────────────────────────
 
@@ -2535,6 +2768,55 @@
     return copyOf(v, x, y, w, h, opt?.resizeWidth, opt?.resizeHeight);
   };
 
+  // Sayfada da Worker'da da Rust'ın çağırdıkları
+  const shared = {
+    wire(id, ...rest) { wires.get(id)?.(...rest); },
+    worker(id, type, a, file, line) {
+      const w = workers.get(id);
+      if (!w) return;
+      if (type === "message") hand(w, a, w[S].link);
+      else if (type === "error") { if (fire(w, "error", { cancelable: true, message: a, filename: file, lineno: line }, ErrorEvent)) N.log("!", `Worker: ${a}`); }
+      else workers.delete(id);
+    },
+    broadcast(name, bytes) { heardOn(name, bytes); },
+    fetched(id, ...rest) { const f = requests.get(id); requests.delete(id); f?.(...rest); },
+    failed: report,
+    rejected(reason, promise) { if (fire(G, "unhandledrejection", { cancelable: true, reason, promise }, PromiseRejectionEvent)) N.log("!", `Uncaught (in promise) ${reason instanceof Error ? N.describe(reason) : show(reason)}`); },
+    show: (v) => show(v, 1),
+  };
+  const timer = (id) => { const t = timers.get(id); if (!t) return; if (!t.again) timers.delete(id); run(t.f, t.args); };
+
+  // ───────────────────────────── Worker'ın içi ─────────────────────────────
+
+  if (N.info("worker")) {
+    class WorkerGlobalScope extends EventTarget { constructor() { illegal(); } }
+    class DedicatedWorkerGlobalScope extends WorkerGlobalScope { }
+    class WorkerLocation { constructor() { illegal(); } }
+    class WorkerNavigator { constructor() { illegal(); } }
+    const place = create(WorkerLocation.prototype), nav = create(WorkerNavigator.prototype), d = getOwnPropertyDescriptors(Navigator.prototype);
+    PARTS.forEach((k, i) => defineProperty(place, k, { enumerable: true, get: () => parts()[i] }));
+    defineProperties(place, { origin: { enumerable: true, get: () => N.info("origin") }, toString: { value() { return this.href; } } });
+    for (const k of ["userAgent", "appVersion", "appName", "appCodeName", "product", "platform", "language", "languages", "onLine", "hardwareConcurrency", "deviceMemory", "storage"]) defineProperty(nav, k, d[k]);
+    setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
+    const home = { send: (b) => N.reply(b) };
+    const list = {
+      addEventListener: EventTarget.prototype.addEventListener, removeEventListener: EventTarget.prototype.removeEventListener, dispatchEvent: EventTarget.prototype.dispatchEvent,
+      WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator,
+      DOMException, Event, CustomEvent, MessageEvent, ProgressEvent, ErrorEvent, PromiseRejectionEvent, CloseEvent, EventTarget, URL, URLSearchParams, Blob, File, FileReader, ImageData, DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMRect, DOMRectReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, WebSocket, EventSource, Worker, Performance,
+      fetch, structuredClone, btoa, atob, console, crypto, performance: new Performance(), navigator: nav, location: place, self: G, name: N.info("name"), isSecureContext: true, crossOriginIsolated: false,
+      setTimeout: setTimer(false), setInterval: setTimer(true), clearTimeout: clearTimer, clearInterval: clearTimer, reportError: report,
+      postMessage(m, opt) { const t = transfers(opt); home.send(pack([m, portsIn(t)], t, home)); },
+      close() { N.quit(); },
+      importScripts(...list) { for (const u of list) { const e = N.importScript(new URL(u, N.info("base")).href); if (e) throw fault("NetworkError", `Failed to execute 'importScripts': ${e}`); } },
+    };
+    for (const k of keys(list)) hide(G, k, list[k]);
+    defineProperty(G, "origin", { configurable: true, get: () => N.info("origin") });
+    handlers(G, "message messageerror error rejectionhandled unhandledrejection languagechange offline online");
+    return {
+      ...shared, timer, read() { }, ready() { }, loaded() { }, mail(bytes) { hand(G, bytes, home); },
+    };
+  }
+
   // Örneği olmayan ama `instanceof` ile sorulan sınıflar
   for (const [n, C] of Object.entries({ ShadowRoot: DocumentFragment, XMLDocument: Document, DocumentType: Node, ProcessingInstruction: CharacterData, CDATASection: Text, SVGGraphicsElement: SVGElement, SVGGeometryElement: SVGElement, SVGPathElement: SVGElement, SVGTextElement: SVGElement, SVGUseElement: SVGElement, SVGImageElement: SVGElement, SVGAnimatedString: Object, HTMLFrameSetElement: HTMLElement, HTMLFrameElement: HTMLElement, HTMLFormControlsCollection: HTMLCollection, HTMLOptionsCollection: HTMLCollection, RadioNodeList: NodeList, FileList: Object, DataTransfer: Object, DataTransferItemList: Object, StaticRange: Object, CSSFontFaceRule: CSSRule, CSSKeyframesRule: CSSRule, CSSImportRule: CSSRule, CSSSupportsRule: CSSRule, StyleSheetList: Object, DOMStringMap: Object, Screen: EventTarget, VisualViewport: EventTarget, ElementInternals: Object, Clipboard: EventTarget, XPathResult: Object, Animation: EventTarget }))
     hide(G, n, { [n]: class extends C { constructor() { super(); illegal(); } } }[n]);
@@ -2552,17 +2834,21 @@
     Animation, KeyframeEffect, AnimationEffect: KeyframeEffect, AnimationPlaybackEvent,
     DOMException, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, DragEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, CompositionEvent, TouchEvent, SubmitEvent, MessageEvent, ProgressEvent, PopStateEvent, HashChangeEvent, ErrorEvent, PromiseRejectionEvent, StorageEvent, PageTransitionEvent, TransitionEvent, AnimationEvent, ClipboardEvent, ToggleEvent, MediaQueryListEvent, FormDataEvent, CloseEvent,
     FontFace, FontFaceSet, EventTarget, Node, CharacterData, Text, Comment, Element, HTMLElement, SVGElement, SVGSVGElement, Document, HTMLDocument, DocumentFragment, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, MutationObserver, MutationRecord, CustomElementRegistry, CSSStyleDeclaration, StyleSheet, CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, ValidityState, ...classes,
-    DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, CanvasRenderingContext2D, OffscreenCanvas, OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics, Path2D, ImageData, ImageBitmap, createImageBitmap, DOMMatrix, DOMMatrixReadOnly, WebKitCSSMatrix: DOMMatrix, DOMPoint, DOMPointReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
+    DOMParser, XMLSerializer, NodeFilter, TreeWalker, NodeIterator, Range, Selection, DOMRect, DOMRectReadOnly, Location, History, Storage, URL, URLSearchParams, Blob, File, FileReader, CanvasRenderingContext2D, OffscreenCanvas, OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics, Path2D, ImageData, ImageBitmap, createImageBitmap, DOMMatrix, DOMMatrixReadOnly, WebKitCSSMatrix: DOMMatrix, DOMPoint, DOMPointReadOnly, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextDecoderStream, AbortSignal, AbortController, Headers, FormData, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel, WebSocket, EventSource, Worker, ResizeObserver, IntersectionObserver, MediaQueryList, Navigator, Performance, PerformanceObserver, Window, Image, Option, Audio,
     webkitURL: URL, WebKitMutationObserver: MutationObserver,
     fetch, structuredClone, btoa, atob, matchMedia, getComputedStyle, console, crypto, customElements: new CustomElementRegistry(), performance: new Performance(), navigator: create(Navigator.prototype), clientInformation: null, history: create(History.prototype), localStorage: storage(true), sessionStorage: storage(false),
     setTimeout: setTimer(false), setInterval: setTimer(true), clearTimeout: clearTimer, clearInterval: clearTimer, setImmediate: undefined,
     requestAnimationFrame(f) { frames.set(++frameId, f); N.wantFrame(); return frameId; }, cancelAnimationFrame(id) { frames.delete(id); }, requestIdleCallback(f) { return setTimer(false)(() => f(idle), 1); }, cancelIdleCallback: clearTimer,
     alert(t = "") { N.dialog(0, str(t), ""); }, confirm(t = "") { return N.dialog(1, str(t), "") !== null; }, prompt(t = "", d = "") { return N.dialog(2, str(t), str(d)); }, print() { },
     getSelection() { return selection; }, open(u = "") { if (u && N.gesture()) N.ask("open", str(u)); return null; }, close() { }, stop() { }, focus() { }, blur() { }, moveTo() { }, moveBy() { }, resizeTo() { }, resizeBy() { }, find: () => false, reportError: report,
-    postMessage(m, o) { const data = structuredClone(m); later(() => fire(G, "message", { data, origin: location.origin, source: G }, MessageEvent)); },
+    postMessage(m, o, t) {
+      const opt = typeof o === "object" && o ? o : { targetOrigin: o, transfer: t }, to = targetOrigin(str(opt.targetOrigin ?? "/")), origin = N.info("origin");
+      const [data, ports] = copy(m, transfers(opt));
+      if (to === "*" || to === "/" || to === origin) later(() => fire(G, "message", { data, ports, origin, source: G }, MessageEvent));
+    },
     scrollTo(x, y) { if (typeof x === "object" && x) { y = x.top ?? G.scrollY; x = x.left ?? G.scrollX; } N.scrollPage(+x || 0, +y || 0); }, scroll(x, y) { G.scrollTo(x, y); }, scrollBy(x, y) { if (typeof x === "object" && x) { y = x.top ?? 0; x = x.left ?? 0; } G.scrollTo(G.scrollX + x, G.scrollY + y); },
     CSS: { supports: (a, b) => N.supports(str(a), b === undefined ? undefined : str(b)), escape: (s) => str(s).replace(/[\0-\x1f\x7f]|^-?\d|^-$|[^\x80-\uffff\w-]/g, (c, i) => c === "\0" ? "\ufffd" : /[\x01-\x1f\x7f]/.test(c) || /\d$/.test(c) ? `${c.length > 1 ? "-" : ""}\\${c.charCodeAt(c.length - 1).toString(16)} ` : `\\${c}`) },
-    closed: false, name: "", status: "", length: 0, opener: null, frameElement: null, isSecureContext: true, crossOriginIsolated: false, event: undefined, external: {}, chrome: undefined, trustedTypes: undefined,
+    closed: false, name: N.info("name"), status: "", opener: null, frameElement: null, isSecureContext: true, crossOriginIsolated: false, event: undefined, external: {}, chrome: undefined, trustedTypes: undefined,
   });
   delete G.chrome;
   delete G.setImmediate;
@@ -2572,14 +2858,19 @@
   live({
     get innerWidth() { return Math.round(N.view()[0]); }, get innerHeight() { return Math.round(N.view()[1]); }, get outerWidth() { return this.innerWidth; }, get outerHeight() { return this.innerHeight + 80; }, get devicePixelRatio() { return N.view()[2]; },
     get scrollX() { return N.view()[3]; }, get scrollY() { return N.view()[4]; }, get pageXOffset() { return N.view()[3]; }, get pageYOffset() { return N.view()[4]; }, get screenX() { return 0; }, get screenY() { return 0; }, get screenLeft() { return 0; }, get screenTop() { return 0; },
-    get visualViewport() { return viewport; }, get screen() { return screen; }, get origin() { return location.origin; },
+    get visualViewport() { return viewport; }, get screen() { return screen; }, get origin() { return N.info("origin"); },
   });
   // Atanınca düz değişkene dönenler (sayfa `var screen` diyebilir)
   for (const k of ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio", "scrollX", "scrollY", "screen", "origin", "screenX", "screenY"]) { const d = Object.getOwnPropertyDescriptor(G, k); defineProperty(G, k, { ...d, set(v) { defineProperty(G, k, { value: v, writable: true, enumerable: true, configurable: true }); } }); }
   const screen = { get width() { return G.outerWidth; }, get height() { return G.outerHeight; }, get availWidth() { return G.outerWidth; }, get availHeight() { return G.outerHeight; }, colorDepth: 24, pixelDepth: 24, availLeft: 0, availTop: 0, orientation: assign(new EventTarget(), { type: "landscape-primary", angle: 0 }) };
   const viewport = mix(new EventTarget(), { get width() { return N.view()[0]; }, get height() { return N.view()[1]; }, get scale() { return 1; }, get offsetLeft() { return 0; }, get offsetTop() { return 0; }, get pageLeft() { return G.scrollX; }, get pageTop() { return G.scrollY; } });
   for (const k of ["window", "document"]) defineProperty(G, k, { value: k === "window" ? G : document, enumerable: true });
-  for (const k of ["self", "top", "parent", "frames"]) defineProperty(G, k, { value: G, enumerable: true, writable: true, configurable: true });
+  for (const k of ["self", "frames"]) defineProperty(G, k, { value: G, enumerable: true, writable: true, configurable: true });
+  for (const k of ["top", "parent"]) defineProperty(G, k, { value: windowOf(N.above(ME, k === "top")) ?? G, enumerable: true, writable: k === "parent", configurable: k === "parent" });
+  // Çerçeveler: window.length, window[0]…
+  const inner = () => [...document.getElementsByTagName("iframe")];
+  defineProperty(G, "length", { configurable: true, enumerable: true, get: () => inner().length, set(v) { defineProperty(G, "length", { value: v, writable: true }); } });
+  for (let i = 0; i < 16; i++) defineProperty(Window.prototype, i, { configurable: true, get: () => inner()[i]?.contentWindow });
   defineProperty(G, "location", { enumerable: true, get: () => location, set(v) { location.href = v; } });
   handlers(G, GLOBAL_EVENTS + " " + WINDOW_EVENTS);
   for (const [C, name] of [[CanvasRenderingContext2D, "CanvasRenderingContext2D"], [OffscreenCanvas, "OffscreenCanvas"], [ImageData, "ImageData"], [ImageBitmap, "ImageBitmap"], [CanvasGradient, "CanvasGradient"], [CanvasPattern, "CanvasPattern"], [Path2D, "Path2D"], [TextMetrics, "TextMetrics"], [DOMMatrix, "DOMMatrix"], [DOMPoint, "DOMPoint"], [Window, "Window"], [HTMLDocument, "HTMLDocument"], [Navigator, "Navigator"], [Location, "Location"], [History, "History"], [Storage, "Storage"], [Text, "Text"], [Comment, "Comment"], [DocumentFragment, "DocumentFragment"], [HTMLElement, "HTMLElement"], [SVGElement, "SVGElement"], [Event, "Event"], [URL, "URL"], [URLSearchParams, "URLSearchParams"], [FormData, "FormData"], [Blob, "Blob"], [File, "File"], [Headers, "Headers"], [Request, "Request"], [Response, "Response"], [CSSStyleDeclaration, "CSSStyleDeclaration"], [ReadableStream, "ReadableStream"], [AbortSignal, "AbortSignal"], [XMLHttpRequest, "XMLHttpRequest"], ...Object.entries(classes).map(([k, c]) => [c, k])]) defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
@@ -2591,6 +2882,7 @@
   const pointerInit = { pointerId: 1, pointerType: "mouse", isPrimary: true };
   let typing = null;
   return {
+    ...shared, timer,
     event(type, target, x, y, button, buttons, m, detail, key, code, keyCode, repeat, dx, dy, data, inputType, related) {
       target ??= document.body;
       const mk = { shiftKey: !!(m & 1), ctrlKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) };
@@ -2624,7 +2916,6 @@
       for (const n of b.reverse()) if (!a.includes(n)) both(n, "mouseenter", { relatedTarget: from, bubbles: false, cancelable: false });
     },
     focused: focusEvents,
-    timer(id) { const t = timers.get(id); if (!t) return; if (!t.again) timers.delete(id); run(t.f, t.args); },
     frame() {
       const list = [...frames], now = nowMs();
       for (const [id, f] of list) if (frames.delete(id)) run(f, [now]);
@@ -2645,14 +2936,11 @@
       if (!sheet) { for (const i of awaited.get(url) ?? []) list.add(i); awaited.delete(url); }
       for (const n of list) fire(n, ok ? "load" : "error");
     },
-    fetched(id, ...rest) { const f = requests.get(id); requests.delete(id); f?.(...rest); },
+    posted(from, origin, bytes) { hand(G, bytes, windowLink(from), { origin, source: windowOf(from) }); },
     tell(n, type) { fire(n, type); },
     read() { fire(document, "readystatechange"); },
     ready() { fire(document, "DOMContentLoaded", { bubbles: true }); },
     loaded() { fire(document, "readystatechange"); fire(G, "load"); fire(G, "pageshow", {}, PageTransitionEvent); },
     unload() { fire(document, "visibilitychange", { bubbles: true }); fire(G, "pagehide", {}, PageTransitionEvent); fire(G, "unload"); },
-    failed: report,
-    rejected(reason, promise) { if (fire(G, "unhandledrejection", { cancelable: true, reason, promise }, PromiseRejectionEvent)) N.log("!", `Uncaught (in promise) ${reason instanceof Error ? N.describe(reason) : show(reason)}`); },
-    show: (v) => show(v, 1),
   };
 })

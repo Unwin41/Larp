@@ -19,7 +19,7 @@ use crate::webview::Fonts;
 #[path = "../../../userspace/programs/src/bin/tarayici/betik/mod.rs"]
 mod betik;
 
-use betik::{Answer, Ask, Clock, Command, Input, Script, Setup, View};
+use betik::{Answer, Ask, Clock, Command, Frames, Input, Place, Script, Setup, View, Wire, WireEvent, Work, WorkEvent};
 
 const VIEW: (f32, f32) = (800.0, 600.0);
 
@@ -37,6 +37,9 @@ pub struct World {
     asked: Vec<(u32, String, String)>,
     surfaces: betik::Surfaces,
     motions: motion::Motions,
+    frames: Frames,
+    /// Worker'ın `importScripts`'i
+    imports: BTreeMap<String, String>,
 }
 
 impl World {
@@ -56,6 +59,8 @@ impl World {
             asked: Vec::new(),
             surfaces: Default::default(),
             motions: Default::default(),
+            frames: Default::default(),
+            imports: Default::default(),
         };
         w.layout();
         w
@@ -151,6 +156,13 @@ impl View for World {
         self.asked.push((kind, text.into(), default.into()));
         if self.answers.is_empty() { None } else { self.answers.remove(0) }
     }
+    fn frames(&self) -> Frames {
+        self.frames.clone()
+    }
+    fn import(&mut self, url: &Url) -> Result<(String, String), String> {
+        let u = url.to_string();
+        self.imports.get(u.strip_prefix("http://ornek.com").unwrap_or("")).map(|t| (u.clone(), t.clone())).ok_or("404".into())
+    }
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
     }
@@ -191,12 +203,19 @@ pub struct Site {
     pub out: Vec<Command>,
     pub asks: Vec<Ask>,
     show: bool,
+    workers: BTreeMap<u64, Box<Site>>,
 }
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
 impl Site {
     pub fn open(src: &str, files: Files) -> Site {
+        let mut s = Self::make(src, files, Place { window: 1, ..Default::default() });
+        s.idle();
+        s
+    }
+
+    fn make(src: &str, files: Files, place: Place) -> Site {
         let time = Rc::new(Time { real: std::time::Instant::now(), skew: Cell::new(0.0), seed: Cell::new(7) });
         let url = Url::parse("http://ornek.com/dizin/sayfa.html?a=1#bir").unwrap();
         let setup = Setup {
@@ -209,12 +228,11 @@ impl Site {
             session: Default::default(),
             state: String::new(),
             history: 1,
+            place,
         };
         let (script, view) = Script::new(time.clone(), setup, Box::new(World::new(src)));
         let files = files.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let mut s = Site { script, view: Some(view), time, files, out: Vec::new(), asks: Vec::new(), show: std::env::var("GOSTER").is_ok() };
-        s.idle();
-        s
+        Site { script, view: Some(view), time, files, out: Vec::new(), asks: Vec::new(), show: std::env::var("GOSTER").is_ok(), workers: Default::default() }
     }
 
     pub fn enter<R>(&mut self, f: impl FnOnce(&mut Script) -> R) -> R {
@@ -252,7 +270,67 @@ impl Site {
                         self.world(|w| _ = w.pictures.insert(u.clone(), size));
                         self.enter(|s| s.arrived(&u, size.is_some(), false));
                     }
+                    Command::Work(id, Work::Open { url, text, module, name }) => {
+                        worked = true;
+                        let files: Vec<(&str, &str)> = self.files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                        let mut w = Site::make("", &files, Place { name, stop: Some(Default::default()), ..Default::default() });
+                        let imports = self.files.clone();
+                        w.world(|v| v.imports = imports);
+                        let text = text.or_else(|| larp::web::url::parse_data(&url.path).map(|d| String::from_utf8(d.1).unwrap()));
+                        let text = text.or_else(|| self.files.get(&url.path).cloned()).unwrap();
+                        let url = url.to_string();
+                        if module { w.enter(|s| s.run_worker(&url, &format!("import({url:?})"))) } else { w.enter(|s| s.run_worker(&url, &text)) }
+                        self.workers.insert(id, Box::new(w));
+                    }
+                    Command::Work(id, Work::Post(b)) => {
+                        worked = true;
+                        if let Some(w) = self.workers.get_mut(&id) {
+                            w.enter(|s| s.mail(b));
+                        }
+                    }
+                    Command::Work(id, Work::Stop) => _ = self.workers.remove(&id),
+                    // Yankı sunucusu
+                    Command::Wire(id, w) => {
+                        worked = true;
+                        let list = match w {
+                            Wire::Open { protocols, .. } => vec![WireEvent::Open(protocols.last().cloned().unwrap_or_default())],
+                            Wire::Text(t) => vec![WireEvent::Sent(t.len()), WireEvent::Text(format!("yankı {t}"))],
+                            Wire::Data(d) => vec![WireEvent::Sent(d.len()), WireEvent::Data(d.into_iter().rev().collect())],
+                            Wire::Close(code, reason) => vec![WireEvent::Closing, WireEvent::Close { code, reason, clean: true }],
+                            Wire::Stream { last, .. } => ["\u{feff}: yorum\ndata: bir\nda", "ta: iki\r\n\r", "\nevent: özel\nid: 7\ndata:üç\n\ndata: yarım\n"]
+                                .into_iter()
+                                .map(|t| WireEvent::Text(t.into()))
+                                .fold(vec![WireEvent::Open("http://ornek.com".into())], |mut v, t| {
+                                    v.push(t);
+                                    v
+                                })
+                                .into_iter()
+                                .chain([WireEvent::Close { code: 0, reason: if last == "7" { "bitti".into() } else { String::new() }, clean: true }])
+                                .collect(),
+                        };
+                        for e in list {
+                            self.enter(|s| s.wire(id, e));
+                        }
+                    }
                     c => self.out.push(c),
+                }
+            }
+            for id in self.workers.keys().copied().collect::<Vec<_>>() {
+                let mut w = self.workers.remove(&id).unwrap();
+                w.idle();
+                let mut end = false;
+                for c in std::mem::take(&mut w.out) {
+                    worked = true;
+                    match c {
+                        Command::Reply(e) => {
+                            end |= e == WorkEvent::End;
+                            self.enter(|s| s.worked(id, e));
+                        }
+                        c => panic!("{c:?}"),
+                    }
+                }
+                if !end {
+                    self.workers.insert(id, w);
                 }
             }
             if worked {
@@ -1048,4 +1126,82 @@ fn loads_fonts() {
     let want = ["unloaded Benim 0 true", "true loaded true 1 true 1", "true true true", "false", "1 true true", "NetworkError", "bitti true", "loaded true", "SyntaxError error", "1 true", "true loaded"];
     let got = s.log();
     assert_eq!(got, want, "{got:#?}");
+}
+
+/// Yapısal kopya: türler, döngüler, aktarım, kapılar
+#[test]
+fn clones_values() {
+    let mut s = Site::open("<p id=p>x</p>", &[]);
+    let mut t = |code: &str, want: &str| assert_eq!(s.eval(code).trim_matches('"'), want, "{code}");
+    t("var o = { a: [1,, 'ş', null, undefined], d: new Date(5), r: /a+/gi, m: new Map([[1, { x: 2 }]]), s: new Set(['k']), n: new Number(3), t: new Float32Array([1.5, 2]) }; o.self = o; o.t2 = new Uint8Array(o.t.buffer, 2, 3); o.v = new DataView(o.t.buffer, 1); var c = structuredClone(o); [c !== o, c.self === c, c.a.length, 1 in c.a, c.a[2], c.a[3], c.d.getTime(), c.r.flags, c.m.get(1).x, c.s.has('k'), +c.n, c.t[0], c.t2.buffer === c.t.buffer, c.t2.length, c.v.byteLength].join()", "true,true,5,false,ş,,5,gi,2,true,3,1.5,true,3,7");
+    t("var e = structuredClone(new RangeError('m', { cause: [1] })); [e instanceof RangeError, e.message, e.cause[0], e.stack.length > 0].join()", "true,m,1,true");
+    t("var x = structuredClone(new DOMException('a', 'AbortError')); [x instanceof DOMException, x.name, x.code].join()", "true,AbortError,20");
+    t("class K { constructor() { this.y = 1; } get z() { return 2; } } var k = structuredClone(new K); [k.constructor === Object, k.y, k.z].join()", "true,1,");
+    t("var sp = []; sp[5000000] = 1; sp.ad = 2; var q = structuredClone(sp); [q.length, q[5000000], q.ad].join()", "5000001,1,2");
+    for bad in ["() => 1", "Symbol('a')", "document.body", "window", "Promise.resolve()", "new WeakMap", "{ f() {} }"] {
+        t(&format!("try {{ structuredClone({bad}); 'olmadı' }} catch (e) {{ e.name }}"), "DataCloneError");
+    }
+    t("var b = new Uint8Array([1, 2, 3]), c = structuredClone(b, { transfer: [b.buffer] }); [c.length, c[2], b.length, b.byteLength, b.buffer.byteLength, b[0]].join()", "3,3,0,0,0,");
+    // Dönüşüm sırasında boşalan tampon çökertmemeli
+    t("var u = new Uint8Array(8), gone = { valueOf() { structuredClone(0, { transfer: [u.buffer] }); return 1; } }; u.copyWithin(0, gone, 5); u = new Uint8Array(8); u.fill(3, gone); u = new Uint8Array(8); u.buffer.slice(gone); u = new Uint8Array(8); u.set([1, gone, 3]); u = new Uint8Array(8); try { new DataView(u.buffer).setInt32(gone, 1) } catch (e) { e.name }", "TypeError");
+    t("var ab = new ArrayBuffer(4), n = ab.transfer(8); [ab.byteLength, n.byteLength].join()", "0,8");
+    t("structuredClone(new File(['ab'], 'a.txt', { type: 'x/y' })).text().then(v => got = v); structuredClone(new ImageData(2, 1)).data.length", "8");
+    t("got", "ab");
+    t("var deep = []; for (let i = 0; i < 1e5; i++) deep = [deep]; try { structuredClone(deep) } catch (e) { e.name }", "RangeError");
+}
+
+#[test]
+fn passes_messages() {
+    let mut s = Site::open("", &[]);
+    let mut t = |code: &str, want: &str| assert_eq!(s.eval(code).trim_matches('"'), want, "{code}");
+    // Kapı açılana dek iletiler bekler; aktarılan kapı da kuyruğunu taşır
+    t("var log = [], { port1: a, port2: b } = new MessageChannel(); a.postMessage(1); b.addEventListener('message', e => log.push(e.data)); 0", "0");
+    t("log.length", "0");
+    t("b.start(); a.postMessage(2); 0", "0");
+    t("log.join()", "1,2");
+    t("var c = new MessageChannel, d = new MessageChannel; c.port1.postMessage('önce'); d.port1.postMessage({ p: c.port2 }, [c.port2]); d.port2.onmessage = e => { q = e.data.p; log.push(e.ports[0] === q); q.onmessage = e => { log.push(e.data); q.postMessage('geri') } }; c.port1.onmessage = e => log.push(e.data); c.port1.postMessage('sonra'); 0", "0");
+    t("log.slice(2).join()", "true,önce,sonra,geri,geri");
+    t("try { d.port1.postMessage(c.port1); } catch (e) { e.name }", "DataCloneError");
+    t("addEventListener('message', e => log = [e.data.x, e.origin, e.source === window]); postMessage({ x: 5 }, '*'); postMessage({ x: 6 }, 'http://baska.com'); try { postMessage(1, 'bozuk') } catch (e) { e.name }", "SyntaxError");
+    t("log.join()", "5,http://ornek.com,true");
+    t("var h = []; var b1 = new BroadcastChannel('k'), b2 = new BroadcastChannel('k'); b2.onmessage = e => h.push(e.data); b1.onmessage = () => h.push('kendi'); b1.postMessage([1]); b2.close(); 0", "0");
+    t("h.length", "0");
+}
+
+#[test]
+fn runs_workers() {
+    let files: Files = &[
+        ("/dizin/isci.js", "importScripts('ek.js'); onmessage = async (e) => { if (e.data === 'hata') return setTimeout(() => { throw new TypeError('işçi hatası') }); if (e.data.port) { e.data.port.onmessage = (m) => e.data.port.postMessage(m.data * 2); return; } const r = await (await fetch('veri.json')).json(); postMessage({ kare: kare(e.data.n), veri: r.a, ad: name, kendi: self === globalThis, belge: typeof document, tur: self instanceof DedicatedWorkerGlobalScope, yer: location.pathname, buf: e.data.buf }, e.data.buf ? [e.data.buf] : []); };"),
+        ("/dizin/ek.js", "var kare = (x) => x * x;"),
+        ("/dizin/veri.json", "{\"a\": 9}"),
+        ("/dizin/mod.js", "import { ad } from './m2.js'; postMessage(ad); setTimeout(() => { postMessage('saat'); close(); }, 10);"),
+        ("/dizin/m2.js", "export const ad = 'modül';"),
+    ];
+    let mut s = Site::open("", files);
+    let mut t = |code: &str, want: &str| assert_eq!(s.eval(code).trim_matches('"'), want, "{code}");
+    t("var log = [], w = new Worker('isci.js', { name: 'ali' }); w.onmessage = e => log.push(e.data); w.onerror = e => { log.push(e.message, e.lineno); e.preventDefault() }; var buf = new ArrayBuffer(5); w.postMessage({ n: 7, buf }, [buf]); buf.byteLength", "0");
+    t("var r = log[0]; [r.kare, r.veri, r.ad, r.kendi, r.belge, r.tur, r.yer, r.buf.byteLength].join()", "49,9,ali,true,undefined,true,/dizin/sayfa.html,5");
+    t("log = []; w.postMessage('hata'); 0", "0");
+    t("log.join()", "Uncaught TypeError: işçi hatası,1");
+    // Kapı üzerinden iki dünya arasında
+    t("log = []; var ch = new MessageChannel; ch.port1.onmessage = e => log.push(e.data); w.postMessage({ port: ch.port2 }, [ch.port2]); ch.port1.postMessage(21); 0", "0");
+    t("log.join()", "42");
+    t("log = []; w.terminate(); w.postMessage({ n: 1 }); var m = new Worker('mod.js', { type: 'module' }); m.onmessage = e => log.push(e.data); 0", "0");
+    t("log.join()", "modül,saat");
+    t("log = []; var bl = new Worker(URL.createObjectURL(new Blob(['onmessage = e => { postMessage([location.href.length > 0, e.data]) }']))); bl.onmessage = e => log.push(e.data.join()); bl.postMessage('blob'); 0", "0");
+    t("log.join()", "true,blob");
+    t("try { new Worker('http://baska.com/a.js') } catch (e) { e.name }", "SecurityError");
+}
+
+#[test]
+fn talks_over_sockets() {
+    let mut s = Site::open("", &[]);
+    let mut t = |code: &str, want: &str| assert_eq!(s.eval(code).trim_matches('"'), want, "{code}");
+    t("var log = [], w = new WebSocket('/ws', ['a', 'b']); w.binaryType = 'arraybuffer'; w.onopen = () => { log.push(w.protocol, w.readyState); w.send('selam'); w.send(new Uint8Array([1, 2, 3]).subarray(1)); log.push(w.bufferedAmount); }; w.onmessage = e => { log.push(typeof e.data === 'string' ? e.data : new Uint8Array(e.data).join('-')); if (log.length === 5) w.close(3001, 'bye'); }; w.onclose = e => log.push(e.code, e.reason, e.wasClean, w.readyState, w.bufferedAmount); [w.url, w.readyState].join()", "ws://ornek.com/ws,0");
+    t("log.join()", "b,1,7,yankı selam,3-2,3001,bye,true,3,0");
+    for (code, want) in [("new WebSocket('ftp://a')", "SyntaxError"), ("new WebSocket('ws://a/#b')", "SyntaxError"), ("new WebSocket('ws://a', ['x', 'x'])", "SyntaxError"), ("w.close(1001)", "InvalidAccessError"), ("new WebSocket('ws://a').send('')", "InvalidStateError")] {
+        t(&format!("try {{ {code}; 0 }} catch (e) {{ e.name }}"), want);
+    }
+    t("var ev = []; var es = new EventSource('/olay'); es.onmessage = e => ev.push(e.data.replace('\\n', '|')); es.addEventListener('özel', e => ev.push(e.data, e.lastEventId, e.origin)); es.onerror = () => ev.push(es.readyState); 0", "0");
+    t("ev.join()", "bir|iki,üç,7,http://ornek.com,0,bir|iki,üç,7,http://ornek.com,2");
 }

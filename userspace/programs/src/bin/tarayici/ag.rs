@@ -2,11 +2,12 @@
 //! parçacığı sayfa, stil ve resimleri indirir; resimler de orada çözülür.
 //!
 //! Biten iş bir boruya yazılan baytla pencere döngüsünü uyandırır.
+//! Worker'ların istekleri aynı sıradan geçer, yanıtları onlara döner.
 
 use larp::dil;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gui::image::{self, Animation, Image};
 use gui::svg;
@@ -20,7 +21,7 @@ use larp::web::{charset, url::Url};
 use larp::webnet::{Extra, Fail, Net, Raw, Request, load, sniff};
 use larp::{String, ToString, Vec};
 
-use crate::betik::{Answer, Ask};
+use crate::betik::{Answer, Ask, WireEvent, WorkEvent};
 
 const WORKERS: usize = 6;
 /// TLS ve resim çözme için yığın
@@ -82,6 +83,7 @@ struct Job {
     req: Request,
     extra: Extra,
     cancel: Cancel,
+    hub: Hub,
 }
 
 pub enum Event {
@@ -92,7 +94,13 @@ pub enum Event {
     Picture(u64, Option<Loaded>),
     Font(u64, Option<Face>),
     Answer(u64, Result<Answer, String>),
+    /// (belge, betiğin numarası, olay)
+    Wire(u64, u64, WireEvent),
+    Work(u64, u64, WorkEvent),
 }
+
+/// Olayların gideceği yer
+pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
 struct Shared {
     jobs: Mutex<VecDeque<Job>>,
@@ -112,44 +120,54 @@ impl Shared {
     }
 }
 
-pub struct Loader {
+/// İş sırasının ortak ucu
+#[derive(Clone)]
+pub struct Hub {
     shared: Arc<Shared>,
-    wake: File,
-    next: u64,
+    next: Arc<AtomicU64>,
     pub jar: Arc<Mutex<Jar>>,
+    insecure: bool,
+    roots: Option<&'static str>,
+    /// Yoksa olaylar pencere döngüsüne gider
+    sink: Option<Sink>,
 }
 
-impl Loader {
-    pub fn new(insecure: bool, roots: Option<&'static str>) -> Result<Loader, String> {
-        let err = |e: larp::Error| e.to_string();
-        let (wake, tx) = fs::pipe().map_err(err)?;
-        let shared = Arc::new(Shared { jobs: Mutex::new(VecDeque::new()), ready: Condvar::new(), out: Mutex::new(Vec::new()), wake: tx });
-        let jar: Arc<Mutex<Jar>> = Arc::default();
-        for _ in 0..WORKERS {
-            let (shared, jar) = (shared.clone(), jar.clone());
-            Builder::new().stack_size(STACK).spawn(move || work(&shared, Net::shared(jar, AGENT, insecure, roots))).map_err(err)?;
+pub struct Loader {
+    pub hub: Hub,
+    wake: File,
+}
+
+impl Hub {
+    /// Aynı sıra, olaylar `sink`e
+    pub fn with_sink(&self, sink: Sink) -> Hub {
+        Hub { sink: Some(sink), ..self.clone() }
+    }
+
+    pub fn emit(&self, e: Event) {
+        match &self.sink {
+            Some(f) => f(e),
+            None => self.shared.send(e),
         }
-        Ok(Loader { shared, wake, next: 1, jar })
     }
 
-    pub fn fd(&self) -> usize {
-        self.wake.fd()
+    /// Yeni iş parçacığının ağ bağlantısı; çerezler ortaktır.
+    pub fn net(&self) -> Net {
+        Net::shared(self.jar.clone(), AGENT, self.insecure, self.roots)
     }
 
-    pub fn start(&mut self, kind: Kind, req: Request, cancel: Cancel) -> u64 {
+    pub fn start(&self, kind: Kind, req: Request, cancel: Cancel) -> u64 {
         self.queue(kind, req, Extra::default(), cancel)
     }
 
     /// Betiğin isteği
-    pub fn ask(&mut self, ask: Ask, cancel: Cancel) -> u64 {
+    pub fn ask(&self, ask: Ask, cancel: Cancel) -> u64 {
         let extra = Extra { method: ask.method, headers: ask.headers, cookies: ask.cookies };
         self.queue(Kind::Data, Request { url: ask.url, body: ask.body.map(|b| (String::new(), b)) }, extra, cancel)
     }
 
-    fn queue(&mut self, kind: Kind, req: Request, extra: Extra, cancel: Cancel) -> u64 {
-        let id = self.next;
-        self.next += 1;
-        let job = Job { id, kind, req, extra, cancel };
+    fn queue(&self, kind: Kind, req: Request, extra: Extra, cancel: Cancel) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let job = Job { id, kind, req, extra, cancel, hub: self.clone() };
         let mut jobs = self.shared.jobs.lock();
         match kind {
             Kind::Page => jobs.push_front(job),
@@ -163,11 +181,29 @@ impl Loader {
         self.shared.ready.notify_one();
         id
     }
+}
+
+impl Loader {
+    pub fn new(insecure: bool, roots: Option<&'static str>) -> Result<Loader, String> {
+        let err = |e: larp::Error| e.to_string();
+        let (wake, tx) = fs::pipe().map_err(err)?;
+        let shared = Arc::new(Shared { jobs: Mutex::new(VecDeque::new()), ready: Condvar::new(), out: Mutex::new(Vec::new()), wake: tx });
+        let hub = Hub { shared: shared.clone(), next: Arc::new(AtomicU64::new(1)), jar: Arc::default(), insecure, roots, sink: None };
+        for _ in 0..WORKERS {
+            let (shared, hub) = (shared.clone(), hub.clone());
+            Builder::new().stack_size(STACK).spawn(move || work(&shared, hub.net())).map_err(err)?;
+        }
+        Ok(Loader { hub, wake })
+    }
+
+    pub fn fd(&self) -> usize {
+        self.wake.fd()
+    }
 
     /// Biten işler; `fd` okunabilir olunca çağrılır.
     pub fn take(&mut self) -> Vec<Event> {
         let mut b = [0u8; 16];
-        let mut out = self.shared.out.lock();
+        let mut out = self.hub.shared.out.lock();
         if !out.is_empty() {
             let _ = self.wake.read(&mut b);
         }
@@ -181,9 +217,9 @@ fn work(s: &Shared, mut net: Net) {
             let mut jobs = s.ready.wait_while(s.jobs.lock(), |j| j.is_empty());
             jobs.pop_front()
         };
-        let Some(Job { id, kind, req, extra, cancel }) = job else { continue };
+        let Some(Job { id, kind, req, extra, cancel, hub }) = job else { continue };
         if kind == Kind::Data {
-            s.send(Event::Answer(id, fetch(&mut net, req, extra, cancel)));
+            hub.emit(Event::Answer(id, fetch(&mut net, req, extra, cancel)));
             continue;
         }
         let result = if cancel.load(Ordering::Relaxed) {
@@ -191,12 +227,12 @@ fn work(s: &Shared, mut net: Net) {
         } else {
             load(&mut net, req, cancel, &|m| {
                 if kind == Kind::Page {
-                    s.send(Event::Status(id, m.to_string()));
+                    hub.emit(Event::Status(id, m.to_string()));
                 }
             })
         };
         let good = |r: Result<Raw, Fail>| r.ok().filter(|r| r.info.first().is_none_or(|(k, v)| k != dil!("Durum", "Status") || v.starts_with('2')));
-        s.send(match kind {
+        hub.emit(match kind {
             Kind::Page => Event::Page(id, result),
             Kind::Sheet => Event::Sheet(
                 id,

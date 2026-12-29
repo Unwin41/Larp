@@ -310,7 +310,7 @@ pub struct Doc {
     pub mark: usize,
 }
 
-fn empty_page() -> Page {
+pub fn empty_page() -> Page {
     Page { width: 0.0, height: 0.0, draws: Vec::new(), layers: alloc::vec![Default::default()], canvas: None, places: BTreeMap::new() }
 }
 

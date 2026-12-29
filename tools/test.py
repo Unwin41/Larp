@@ -9,7 +9,7 @@ yazar), xHCI + USB klavye.
 Kullanım: test.py ISO [--bios] [--keep DİZİN] [--only AD,AD] [--smp N]
 Çıkış kodu: tüm testler geçerse 0.
 """
-import argparse, base64, http.server, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, hashlib, http.server, json, math, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -1835,11 +1835,57 @@ MEDYA = {k: base64.b64decode(v) for k, v in {
 MEDYA_YAZI_EN = 157
 
 
+HAT_SAYFASI = """<!doctype html><html lang=tr><title>Hat</title><h1>Hat</h1><script>
+const log = [], bekle = (o, t) => new Promise((r) => o.addEventListener(t, r, { once: true }));
+(async () => {
+  const w = new WebSocket("/hat/ws", ["bir", "iki"]);
+  w.binaryType = "arraybuffer";
+  await bekle(w, "open");
+  log.push(w.protocol);
+  w.send("ışık");
+  log.push((await bekle(w, "message")).data);
+  const b = new Uint8Array(3000001); b[0] = 7; b[1] = 8;
+  w.send(b);
+  const c = new Uint8Array((await bekle(w, "message")).data);
+  log.push(c.length, c.at(-1), c.at(-2), w.bufferedAmount);
+  w.close(3500, "tamam");
+  const k = await bekle(w, "close");
+  log.push(k.code, k.reason, k.wasClean);
+  const yok = new WebSocket("/yok");
+  yok.onerror = () => log.push("hata");
+  log.push((await bekle(yok, "close")).code);
+  const e = new EventSource("/hat/olay");
+  log.push((await bekle(e, "message")).data);
+  log.push((await bekle(e, "son")).data);
+  e.close();
+  const i = new Worker("/hat/isci.js", { name: "ali" });
+  i.postMessage({ n: 12, k: new Map([["a", [1, 2]]]) });
+  const m = (await bekle(i, "message")).data;
+  log.push(m.kare, m.ad, m.harita, m.ws);
+  // Worker meşgulken sayfa çalışır
+  i.postMessage("dön");
+  const once = performance.now(); let kac = 0;
+  while (performance.now() - once < 300) { await new Promise((r) => setTimeout(r, 5)); kac++; }
+  i.terminate();
+  log.push(kac > 5);
+  document.title = "Bitti";
+})().catch((e) => log.push(String(e))).then(() => fetch("/rapor/hat", { method: "POST", body: JSON.stringify(log) }));
+</script>"""
+HAT_ISCI = """importScripts("ek.js");
+onmessage = (e) => {
+  if (e.data === "dön") for (;;);
+  const w = new WebSocket("ws://" + location.host + "/hat/ws", ["isci"]);
+  w.onopen = () => w.send(name);
+  w.onmessage = (m) => { w.close(); postMessage({ kare: kare(e.data.n), ad: name, harita: e.data.k.get("a").length, ws: m.data }); };
+};"""
+
+
 class GezSite:
     """gez'in gezdiği küçük site: Türkçe kodlama, gzip, chunked, yönlendirme, çerez, form, resim."""
     def __init__(self, d, tls=None):
         import gzip, http.server, ssl
         self.requests = []
+        self.sockets = []
         site = self
         with open(os.path.join(ROOT, "tools/hosttest/data/gez/kopru.png"), "rb") as f:
             png = f.read()
@@ -1879,6 +1925,9 @@ class GezSite:
             "/duz.webp": ("image/webp", MEDYA["duz"]),
             "/oynar.webp": ("image/webp", MEDYA["oynar_webp"]),
             "/oynar.gif": ("image/gif", MEDYA["oynar_gif"]),
+            "/hat.html": ("text/html; charset=utf-8", HAT_SAYFASI.encode()),
+            "/hat/isci.js": ("text/javascript", HAT_ISCI.encode()),
+            "/hat/ek.js": ("text/javascript", b"var kare = (x) => x * x;"),
             "/daire.svg": ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='#c41256'/></svg>"),
         }
 
@@ -1925,6 +1974,21 @@ class GezSite:
                     self.reply(html, b"", 302, [("Location", "/dongu")])
                 elif path == "/dosyaya":
                     self.reply(html, b"", 302, [("Location", "file:///etc/passwd")])
+                elif path == "/hat/ws":
+                    self.websocket()
+                elif path == "/hat/olay":
+                    last = self.headers.get("Last-Event-ID")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    text = "retry: 50\nid: 7\ndata: ilk ş\n\n" if last is None else f"event: son\ndata: {last}\n\n"
+                    # Harfin ortasından bölünür
+                    b = text.encode()
+                    self.wfile.write(b[:-3])
+                    self.wfile.flush()
+                    time.sleep(0.3)
+                    self.wfile.write(b[-3:])
+                    self.close_connection = True
                 elif path == "/yavas":
                     self.send_response(200)
                     self.send_header("Content-Length", "1000")
@@ -1935,6 +1999,41 @@ class GezSite:
                     self.reply(html, f"<title>Sonuç</title><p>Aranan: {self.path}".encode())
                 else:
                     self.reply(html, "<title>Yok</title><h1>Bulunamadı</h1>".encode(), 404)
+
+            def websocket(self):
+                """Yankı sunucusu: metne "yankı " ekler, ikiliyi çevirir, 5 MB'ı parçalar."""
+                key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                site.sockets.append((self.headers.get("Origin"), self.headers.get("Cookie")))
+                self.send_response(101)
+                for k, v in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()),
+                             ("Sec-WebSocket-Protocol", self.headers["Sec-WebSocket-Protocol"].split(",")[-1].strip())]:
+                    self.send_header(k, v)
+                self.end_headers()
+
+                def frame(op, b, fin=True):
+                    n = len(b)
+                    head = bytes([(0x80 if fin else 0) | op]) + (bytes([n]) if n < 126 else b"\x7e" + struct.pack(">H", n) if n < 65536 else b"\x7f" + struct.pack(">Q", n))
+                    self.wfile.write(head + b)
+                self.close_connection = True
+                frame(9, b"nabiz")
+                while True:
+                    a, b = self.rfile.read(2)
+                    n = b & 127
+                    n = struct.unpack(">H", self.rfile.read(2))[0] if n == 126 else struct.unpack(">Q", self.rfile.read(8))[0] if n == 127 else n
+                    mask = self.rfile.read(4)
+                    data = self.rfile.read(n)
+                    data = (int.from_bytes(data, "big") ^ int.from_bytes((mask * (n // 4 + 1))[:n], "big")).to_bytes(n, "big")
+                    op = a & 15
+                    if op == 1:
+                        frame(1, "yankı ".encode(), fin=False)
+                        frame(0, data)
+                    elif op == 2:
+                        frame(2, data[::-1])
+                    elif op == 10:
+                        site.sockets.append(data)
+                    elif op == 8:
+                        frame(8, data)
+                        return
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -2262,6 +2361,30 @@ def t_browser_media(vm):
                 break
             time.sleep(0.15)
         expect(len(seen) == 2, f"animasyon oynamıyor: {seen}")
+    finally:
+        site.close()
+        vm.keys("ctrl-alt-backspace")
+        time.sleep(3)
+
+
+def t_browser_lines(vm):
+    """tarayici: WebSocket, EventSource ve Worker."""
+    d = os.path.join(vm.work, "hat")
+    os.makedirs(d, exist_ok=True)
+    site = GezSite(d)
+    try:
+        ok_run(vm, "rm -rf ~/.gez; masa & echo MASA=$!", contains=["MASA="])
+        time.sleep(4)
+        ok_run(vm, f"tarayici http://10.0.2.2:{site.port}/hat.html & echo T=$!", contains=["T="])
+        end = time.time() + 60
+        while not (r := [r for r in site.requests if r[1] == "/rapor/hat"]):
+            expect(time.time() < end, f"rapor gelmedi: {[r[:2] for r in site.requests]} {site.sockets}")
+            time.sleep(0.2)
+        want = ["iki", "yankı ışık", 3000001, 7, 8, 0, 3500, "tamam", True, "hata", 1006, "ilk ş", "7", 144, "ali", 2, "yankı ali", True]
+        got = json.loads(r[0][3])
+        expect(got == want, f"{got} (beklenen {want})")
+        origin = f"http://10.0.2.2:{site.port}"
+        expect(site.sockets == [(origin, "oturum=abc123"), b"nabiz", (origin, "oturum=abc123"), b"nabiz"], f"el sıkışma: {site.sockets}")
     finally:
         site.close()
         vm.keys("ctrl-alt-backspace")
@@ -2830,6 +2953,7 @@ TESTS = [
     ("tarayıcı", t_browser),
     ("tarayıcı-betik", t_browser_scripts),
     ("tarayıcı-medya", t_browser_media),
+    ("tarayıcı-hat", t_browser_lines),
     ("terminal-pano", t_term_clip),
     ("müzik", t_music),
     ("ekran-aracı", t_screenshot_tool),

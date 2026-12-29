@@ -37,6 +37,13 @@ pub struct Ask {
     pub wanted: Wanted,
 }
 
+impl Ask {
+    /// Betik dosyası isteği
+    pub fn script(url: Url) -> Ask {
+        Ask { url, method: "GET".to_string(), headers: Vec::new(), body: None, cookies: true, wanted: Wanted::Script }
+    }
+}
+
 pub struct Answer {
     pub status: u16,
     pub reason: String,
@@ -618,7 +625,7 @@ impl Script {
     }
 
     fn data(&mut self, id: u64, ask: Ask, cross: bool, preflight: bool, opaque: bool, r: Result<Answer, String>) {
-        let from = origin(&self.state().setup.url);
+        let from = self.state().origin();
         let r = r.and_then(|a| {
             if !(cross || origin(&a.url) != from && a.url.is_http()) || opaque {
                 return Ok(a);
@@ -838,21 +845,21 @@ pub fn install(vm: &mut Vm, o: Obj) {
             if method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || matches!(method.as_str(), "CONNECT" | "TRACE" | "TRACK") {
                 return Err("invalid method".to_string());
             }
-            let cross = url.scheme != "data" && !url.same_origin(&s.setup.url);
+            let cross = url.scheme != "data" && !s.at_home(&url);
             if cross && mode == "same-origin" {
                 return Err(format!("cross-origin request to {url} is not allowed"));
             }
             let mut headers = headers;
             let simple = matches!(method.as_str(), "GET" | "HEAD" | "POST") && headers.iter().all(|h| simple_header(&h.0, &h.1));
             if cross || !matches!(method.as_str(), "GET" | "HEAD") {
-                headers.push(("Origin".to_string(), origin(&s.setup.url)));
+                headers.push(("Origin".to_string(), s.origin()));
             }
             let opaque = mode == "no-cors";
             let ask = Ask { url, method, headers, body, cookies: creds == "include" || creds != "omit" && !cross, wanted: Wanted::Data };
             let preflight = cross && !simple && !opaque;
             let first = if preflight {
                 let names: Vec<String> = ask.headers.iter().filter(|h| !simple_header(&h.0, &h.1) && h.0 != "Origin").map(|h| h.0.to_ascii_lowercase()).collect();
-                let mut h = Vec::from([("Origin".to_string(), origin(&s.setup.url)), ("Access-Control-Request-Method".to_string(), ask.method.clone())]);
+                let mut h = Vec::from([("Origin".to_string(), s.origin()), ("Access-Control-Request-Method".to_string(), ask.method.clone())]);
                 if !names.is_empty() {
                     h.push(("Access-Control-Request-Headers".to_string(), names.join(",")));
                 }

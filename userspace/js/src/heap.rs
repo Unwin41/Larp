@@ -672,6 +672,25 @@ impl Heap {
         self.list[o.0 as usize].as_mut().expect("ölü nesne")
     }
 
+    /// Tampona bakan dizi ve görünümleri boşaltır (tampon ayrılınca).
+    fn blind(&mut self, b: Obj) {
+        for o in self.list.iter_mut().flatten() {
+            if let Kind::Typed { buf, off, len, .. } | Kind::View { buf, off, len } = &mut o.kind
+                && *buf == b
+            {
+                (*off, *len) = (0, 0);
+            }
+        }
+    }
+
+    /// Tamponun baytlarını alır; geriye boş tampon ve boş görünümler kalır.
+    pub fn detach(&mut self, b: Obj) -> Vec<u8> {
+        let Kind::Buffer(v) = &mut self.get_mut(b).kind else { return Vec::new() };
+        let v = core::mem::take(v);
+        self.blind(b);
+        v
+    }
+
     pub fn cell(&mut self, v: Value) -> u32 {
         self.fresh += 24;
         match self.cell_free.pop() {

@@ -1,4 +1,4 @@
-//! Larp'ın PDF okuyucusu ana makinede: poppler bunu kullanır.
+//! Larp'ın PDF okuyucusu ana makinede; çizimi poppler'la karşılaştırmak için.
 //! pdflarp çiz DOSYA SAYFA ÖLÇEK ÇIKTI.ppm | metin DOSYA [SAYFA] | bilgi DOSYA [PAROLA]
 use larp_hosttest::pdf::{Doc, text};
 use std::io::Write;

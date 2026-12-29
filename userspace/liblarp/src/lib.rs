@@ -51,6 +51,7 @@ pub mod tty;
 pub mod users;
 pub mod web;
 pub mod webnet;
+pub mod ws;
 
 pub use alloc::{
     borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec,

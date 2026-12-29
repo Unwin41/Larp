@@ -1211,60 +1211,75 @@ impl<T: Transport> Client<T> {
     /// Uygulama verisi okur; sunucu close_notify gönderdiyse 0.
     pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
         loop {
-            if self.pos < self.pending.len() {
-                let n = buf.len().min(self.pending.len() - self.pos);
-                buf[..n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
-                self.pos += n;
+            if let Some(n) = self.read_record(buf)? {
                 return Ok(n);
             }
-            if self.closed {
-                return Ok(0);
-            }
-            let mut rd = Reader { t: &mut self.t, buf: core::mem::take(&mut self.inbuf) };
-            let r = rd.record();
-            self.inbuf = rd.buf;
-            let (ty, body) = match r {
-                Ok(x) => x,
-                // close_notify'sız kapanış: HTTP/1.0 için yaygın
-                Err(Error::Eof) => {
-                    self.closed = true;
-                    return Ok(0);
-                }
-                Err(e) => return Err(e),
-            };
-            let v12 = v12::is_v12(self.suite);
-            match ty {
-                CT_CCS if !v12 => continue,
-                CT_APPDATA => {}
-                CT_ALERT | CT_HANDSHAKE if v12 => {}
-                CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
-                _ => return Err(Error::Protocol(dil!("beklenmeyen kayıt türü", "unexpected record type"))),
-            }
-            let (inner, data) = decrypt(&mut self.read, ty, &body)?;
-            match inner {
-                CT_APPDATA => {
-                    self.pending = data;
-                    self.pos = 0;
-                }
-                CT_ALERT => {
-                    if data.get(1) == Some(&0) {
-                        self.closed = true;
-                        return Ok(0);
-                    }
-                    return Err(Error::Alert(*data.get(1).unwrap_or(&0)));
-                }
-                // TLS 1.2'de tek olasılık HelloRequest: no_renegotiation uyarısıyla geri çevrilir
-                CT_HANDSHAKE if v12 => {
-                    if data != [0, 0, 0, 0] {
-                        return Err(Error::Protocol(dil!("beklenmeyen el sıkışma sonrası ileti", "unexpected post-handshake message")));
-                    }
-                    let rec = encrypt_record(&mut self.write, CT_ALERT, &[1, 100]);
-                    self.t.write_all(&rec).map_err(|_| Error::Io)?;
-                }
-                CT_HANDSHAKE => self.post_handshake(&data)?,
-                _ => return Err(Error::Protocol(dil!("beklenmeyen iç kayıt türü", "unexpected inner record type"))),
-            }
         }
+    }
+
+    /// Taşımadan okumadan verilebilecek veri var mı
+    pub fn ready(&self) -> bool {
+        let whole = |b: &[u8]| b.len() >= 5 && b.len() - 5 >= u16::from_be_bytes([b[3], b[4]]) as usize;
+        self.pos < self.pending.len() || self.closed || whole(&self.inbuf)
+    }
+
+    /// En çok bir kayıt okur; uygulama verisi taşımıyorsa (bilet, anahtar
+    /// yenileme) None. Aynı bağlantıdan yazan da varsa bekleyip kalmaz.
+    pub fn read_record(&mut self, buf: &mut [u8]) -> Result<Option<usize>, Error> {
+        if self.pos < self.pending.len() {
+            let n = buf.len().min(self.pending.len() - self.pos);
+            buf[..n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(Some(n));
+        }
+        if self.closed {
+            return Ok(Some(0));
+        }
+        let mut rd = Reader { t: &mut self.t, buf: core::mem::take(&mut self.inbuf) };
+        let r = rd.record();
+        self.inbuf = rd.buf;
+        let (ty, body) = match r {
+            Ok(x) => x,
+            // close_notify'sız kapanış: HTTP/1.0 için yaygın
+            Err(Error::Eof) => {
+                self.closed = true;
+                return Ok(Some(0));
+            }
+            Err(e) => return Err(e),
+        };
+        let v12 = v12::is_v12(self.suite);
+        match ty {
+            CT_CCS if !v12 => return Ok(None),
+            CT_APPDATA => {}
+            CT_ALERT | CT_HANDSHAKE if v12 => {}
+            CT_ALERT => return Err(Error::Alert(*body.get(1).unwrap_or(&0))),
+            _ => return Err(Error::Protocol(dil!("beklenmeyen kayıt türü", "unexpected record type"))),
+        }
+        let (inner, data) = decrypt(&mut self.read, ty, &body)?;
+        match inner {
+            CT_APPDATA => {
+                self.pending = data;
+                self.pos = 0;
+            }
+            CT_ALERT => {
+                if data.get(1) == Some(&0) {
+                    self.closed = true;
+                    return Ok(Some(0));
+                }
+                return Err(Error::Alert(*data.get(1).unwrap_or(&0)));
+            }
+            // TLS 1.2'de tek olasılık HelloRequest: no_renegotiation uyarısıyla geri çevrilir
+            CT_HANDSHAKE if v12 => {
+                if data != [0, 0, 0, 0] {
+                    return Err(Error::Protocol(dil!("beklenmeyen el sıkışma sonrası ileti", "unexpected post-handshake message")));
+                }
+                let rec = encrypt_record(&mut self.write, CT_ALERT, &[1, 100]);
+                self.t.write_all(&rec).map_err(|_| Error::Io)?;
+            }
+            CT_HANDSHAKE => self.post_handshake(&data)?,
+            _ => return Err(Error::Protocol(dil!("beklenmeyen iç kayıt türü", "unexpected inner record type"))),
+        }
+        Ok(None)
     }
 
     /// El sıkışma sonrası iletiler: oturum biletleri, KeyUpdate.
@@ -1333,6 +1348,10 @@ impl<T: Transport> Client<T> {
     pub fn close(&mut self) {
         let rec = encrypt_record(&mut self.write, CT_ALERT, &[1, 0]);
         let _ = self.t.write_all(&rec);
+    }
+
+    pub fn transport_ref(&self) -> &T {
+        &self.t
     }
 
     /// Altındaki taşımaya erişim

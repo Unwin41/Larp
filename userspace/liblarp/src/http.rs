@@ -175,6 +175,12 @@ impl<T: Io> Reader<T> {
         self.buf.len() - self.pos
     }
 
+    /// Akışı ve okunup kullanılmamış baytları geri verir (protokol değişince).
+    pub fn into_parts(self) -> (T, Vec<u8>) {
+        let rest = self.buf[self.pos..].to_vec();
+        (self.io, rest)
+    }
+
     fn fill(&mut self) -> Result<bool, Error> {
         if self.pos > 0 && self.pos == self.buf.len() {
             self.buf.clear();
